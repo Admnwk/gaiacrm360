@@ -1,0 +1,33 @@
+[package]
+name = "crm360-api"
+description = "API HTTP do gaiacrm360: /api/v1, descricao OpenAPI e erro em formato unico."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+crm360-core.workspace = true
+crm360-tipos = { workspace = true, features = ["openapi"] }
+form_urlencoded = "1"
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+serde_urlencoded = "0.7"
+time.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5.3", features = ["util"] }

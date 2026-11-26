@@ -4,9 +4,14 @@
 
 //! Nucleo do gaiacrm360: regras de CRM e de cliente 360.
 //!
-//! Este crate nao conhece transporte: nada de HTTP, de tela nem de linha de comando. Quem expoe as regras e'
-//! outro crate, que so' le a entrada, chama o nucleo e escreve a saida.
+//! Este crate nao conhece transporte: nada de rede, de tela nem de linha de comando (o teste `arquitetura`
+//! confere). Quem expoe as regras e' outro crate, que so' le a entrada, chama o nucleo e escreve a saida.
+//!
+//! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360; [`sessao`] e
+//! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`pais`] guarda a regra de pais e
+//! [`mensagens`], todo texto que a pessoa le.
 
+mod acaso;
 pub mod banco;
 pub mod documento;
 pub mod erro;
@@ -14,5 +19,8 @@ pub mod evento;
 pub mod mensagens;
 pub mod pais;
 pub mod pessoa;
+pub mod senha;
+pub mod sessao;
 pub mod tempo;
 pub mod texto;
+pub mod usuario;

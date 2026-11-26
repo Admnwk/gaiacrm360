@@ -8,5 +8,6 @@
 //! Este crate so' tem dados: nenhuma regra, nenhum banco, nenhum transporte. A feature `openapi` acrescenta a
 //! descricao dos tipos para o contrato da API.
 
+pub mod acesso;
 pub mod erro;
 pub mod pessoa;

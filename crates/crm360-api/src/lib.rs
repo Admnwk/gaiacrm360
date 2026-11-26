@@ -1,0 +1,135 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A API HTTP do gaiacrm360, em `/api/v1`.
+//!
+//! Este crate so' traduz: le o pedido, confere a sessao, chama o nucleo e escreve a resposta. Regra nenhuma mora
+//! aqui. Todo erro sai no formato unico `{"erro": {"codigo", "mensagem", "id"}}`, com o mesmo `id` no cabecalho
+//! `x-request-id` e no registro do servidor; erro interno nunca mostra o detalhe a quem pediu.
+//!
+//! A descricao OpenAPI sai do proprio codigo das rotas ([`descricao`]), entao rota sem descricao nao compila no
+//! roteador.
+
+use std::sync::Arc;
+
+use axum::Router;
+use crm360_core::banco::Banco;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
+
+mod borda;
+mod erro;
+mod limite;
+mod logado;
+mod rotas;
+
+pub use borda::CABECALHO_ID;
+pub use logado::COOKIE_SESSAO;
+
+/// O que toda rota recebe.
+#[derive(Clone)]
+pub struct Estado {
+    pub(crate) banco: Banco,
+    pub(crate) config: Arc<Config>,
+    pub(crate) limite_de_entrada: Arc<limite::Janela>,
+}
+
+/// Configuracao da borda.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Cookie so' por HTTPS (`Secure`). Desligado so' para uso local em `http://127.0.0.1`.
+    pub cookie_seguro: bool,
+    /// Tentativas de entrada por endereco IP por minuto (alem do bloqueio da conta).
+    pub entradas_por_minuto: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            cookie_seguro: true,
+            entradas_por_minuto: 10,
+        }
+    }
+}
+
+impl Estado {
+    /// Junta o banco e a configuracao.
+    pub fn novo(banco: Banco, config: Config) -> Self {
+        let por_minuto = config.entradas_por_minuto;
+        Self {
+            banco,
+            config: Arc::new(config),
+            limite_de_entrada: Arc::new(limite::Janela::nova(
+                por_minuto,
+                std::time::Duration::from_secs(60),
+            )),
+        }
+    }
+}
+
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "gaiacrm360",
+        description = "API do gaiacrm360. Todo erro vem como {\"erro\": {\"codigo\", \"mensagem\", \"id\"}}; o \
+                       id e' o mesmo do cabecalho x-request-id.",
+        license(name = "MPL-2.0", identifier = "MPL-2.0")
+    ),
+    servers((url = "/api/v1")),
+    modifiers(&Seguranca),
+    tags(
+        (name = "sessao", description = "Entrar, sair e a propria conta"),
+        (name = "pessoas", description = "Pessoas, empresas e a ficha 360"),
+        (name = "usuarios", description = "Usuarios e perfis"),
+        (name = "trilha", description = "Trilha de auditoria"),
+        (name = "sistema", description = "Saude e catalogo de mensagens")
+    )
+)]
+struct Documento;
+
+struct Seguranca;
+
+impl Modify for Seguranca {
+    fn modify(&self, api: &mut utoipa::openapi::OpenApi) {
+        let c = api.components.get_or_insert_with(Default::default);
+        c.add_security_scheme(
+            "cookie",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(COOKIE_SESSAO))),
+        );
+        c.add_security_scheme(
+            "token",
+            SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
+        );
+    }
+}
+
+fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
+    OpenApiRouter::with_openapi(Documento::openapi())
+        .merge(rotas::sistema::rotas())
+        .merge(rotas::sessao::rotas())
+        .merge(rotas::pessoas::rotas())
+        .merge(rotas::usuarios::rotas())
+        .merge(rotas::trilha::rotas())
+        .split_for_parts()
+}
+
+/// O roteador inteiro, ja' com o prefixo `/api/v1` e a borda (id do pedido, cabecalhos de seguranca).
+pub fn roteador(estado: Estado) -> Router {
+    let (api, _) = montar();
+    let api = api.route(
+        "/openapi.json",
+        axum::routing::get(|| async { axum::Json(descricao()) }),
+    );
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(borda::nao_encontrado)
+        .layer(axum::middleware::from_fn(borda::borda))
+        .with_state(estado)
+}
+
+/// A descricao OpenAPI 3.1 da API.
+pub fn descricao() -> utoipa::openapi::OpenApi {
+    montar().1
+}

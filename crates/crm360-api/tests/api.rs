@@ -1,0 +1,639 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A API de ponta a ponta, sem abrir porta: cada teste monta o roteador sobre um banco novo em memoria e manda
+//! pedidos com `oneshot`.
+
+use std::net::SocketAddr;
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{header, Request, StatusCode};
+use axum::Router;
+use crm360_api::{roteador, Config, Estado, CABECALHO_ID};
+use crm360_core::banco::Banco;
+use crm360_core::evento::Autor;
+use crm360_core::usuario;
+use crm360_tipos::acesso::{NovoUsuario, Perfil};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+const NOVA: &str = "cafe com leite toda manha";
+const CPF: &str = "52998224725";
+
+struct Resp {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    corpo: Value,
+}
+
+struct Api {
+    app: Router,
+    banco: Banco,
+}
+
+impl Api {
+    async fn nova() -> Self {
+        let banco = Banco::em_memoria().await.unwrap();
+        let app = roteador(Estado::novo(
+            banco.clone(),
+            Config {
+                cookie_seguro: true,
+                entradas_por_minuto: 10,
+            },
+        ));
+        Self { app, banco }
+    }
+
+    async fn pedir(&self, req: Request<Body>) -> Resp {
+        let r = self.app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let headers = r.headers().clone();
+        let bytes = r.into_body().collect().await.unwrap().to_bytes();
+        let corpo = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        Resp {
+            status,
+            headers,
+            corpo,
+        }
+    }
+
+    async fn get(&self, uri: &str, token: Option<&str>) -> Resp {
+        let mut b = Request::get(uri);
+        if let Some(t) = token {
+            b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        self.pedir(b.body(Body::empty()).unwrap()).await
+    }
+
+    async fn enviar(&self, metodo: &str, uri: &str, token: Option<&str>, corpo: Value) -> Resp {
+        let mut b = Request::builder()
+            .method(metodo)
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(t) = token {
+            b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        self.pedir(b.body(Body::from(corpo.to_string())).unwrap())
+            .await
+    }
+
+    /// Cria o usuario, entra, troca a senha provisoria e devolve o token.
+    async fn logado(&self, login: &str, perfil: Perfil) -> String {
+        usuario::criar(
+            &self.banco,
+            NovoUsuario {
+                login: login.into(),
+                nome: login.into(),
+                perfil,
+                senha: "senha provisoria longa".into(),
+            },
+            &Autor::sistema(),
+        )
+        .await
+        .unwrap();
+        let r = self
+            .enviar(
+                "POST",
+                "/api/v1/sessao",
+                None,
+                json!({"login": login, "senha": "senha provisoria longa"}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+        let t = r.corpo["token"].as_str().unwrap().to_string();
+        let r = self
+            .enviar(
+                "PUT",
+                "/api/v1/eu/senha",
+                Some(&t),
+                json!({"atual": "senha provisoria longa", "nova": NOVA}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+        t
+    }
+}
+
+fn id_do_cabecalho(r: &Resp) -> String {
+    r.headers
+        .get(CABECALHO_ID)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+// ------------------------------------------------------------------ borda
+
+#[tokio::test]
+async fn todo_pedido_tem_id_gerado_no_servidor_e_cabecalhos_de_seguranca() {
+    let api = Api::nova().await;
+    let req = Request::get("/api/v1/saude")
+        .header(CABECALHO_ID, "id-escolhido-pelo-cliente")
+        .body(Body::empty())
+        .unwrap();
+    let r = api.pedir(req).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["ok"], true);
+    let id = id_do_cabecalho(&r);
+    assert_eq!(id.len(), 32);
+    assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+    assert_eq!(r.headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(r.headers[header::X_FRAME_OPTIONS], "DENY");
+    assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
+}
+
+#[tokio::test]
+async fn erro_vem_no_envelope_com_o_mesmo_id_do_cabecalho() {
+    let api = Api::nova().await;
+    let r = api.get("/api/v1/pessoas", None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.corpo["erro"]["codigo"], "sessao.expirada");
+    assert!(!r.corpo["erro"]["mensagem"].as_str().unwrap().is_empty());
+    assert_eq!(r.corpo["erro"]["id"], id_do_cabecalho(&r));
+    let r = api.get("/api/v1/nao-existe", None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.nao_encontrado");
+    let r = api.get("/outra-coisa", None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn corpo_invalido_diz_o_campo_e_nao_repete_o_valor() {
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Vendedor).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({"nome": "Helena", "tipo": "valor-secreto-xyz"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "tipo");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "geral.requisicao_invalida"
+    );
+    assert!(
+        !r.corpo.to_string().contains("valor-secreto-xyz"),
+        "{}",
+        r.corpo
+    );
+    let req = Request::post("/api/v1/pessoas")
+        .header(header::AUTHORIZATION, format!("Bearer {t}"))
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_eq!(
+        api.pedir(req).await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let r = api
+        .get("/api/v1/pessoas?estagio=valor-secreto-xyz", Some(&t))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "estagio");
+    assert!(!r.corpo.to_string().contains("valor-secreto-xyz"));
+}
+
+#[tokio::test]
+async fn erro_interno_nao_mostra_o_detalhe() {
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Vendedor).await;
+    api.banco.fechar().await;
+    let r = api.get("/api/v1/pessoas", Some(&t)).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.interno");
+    let texto = r.corpo.to_string().to_lowercase();
+    assert!(
+        !texto.contains("pool") && !texto.contains("sql") && !texto.contains("closed"),
+        "{texto}"
+    );
+    assert_eq!(r.corpo["erro"]["id"], id_do_cabecalho(&r));
+}
+
+// ------------------------------------------------------------------ sessao
+
+#[tokio::test]
+async fn primeira_entrada_com_senha_provisoria_so_deixa_trocar_a_senha() {
+    let api = Api::nova().await;
+    let senha = usuario::semear_administrador(&api.banco)
+        .await
+        .unwrap()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "admin", "senha": senha}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let cookie = r.headers[header::SET_COOKIE].to_str().unwrap().to_string();
+    for parte in [
+        "crm360_sessao=",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Secure",
+        "Path=/",
+    ] {
+        assert!(cookie.contains(parte), "{cookie}");
+    }
+    assert_eq!(r.corpo["eu"]["trocar_senha"], true);
+    let t = r.corpo["token"].as_str().unwrap().to_string();
+    let r = api.get("/api/v1/pessoas", Some(&t)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.corpo["erro"]["codigo"], "sessao.senha_provisoria");
+    assert_eq!(api.get("/api/v1/eu", Some(&t)).await.status, StatusCode::OK);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/eu/senha",
+            Some(&t),
+            json!({"atual": senha, "nova": NOVA}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.get("/api/v1/pessoas", Some(&t)).await.status,
+        StatusCode::OK
+    );
+    // sair encerra e apaga o cookie
+    let req = Request::delete("/api/v1/sessao")
+        .header(header::AUTHORIZATION, format!("Bearer {t}"))
+        .body(Body::empty())
+        .unwrap();
+    let r = api.pedir(req).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert!(r.headers[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .contains("Max-Age=0"));
+    assert_eq!(
+        api.get("/api/v1/eu", Some(&t)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn credencial_errada_da_sempre_a_mesma_resposta() {
+    let api = Api::nova().await;
+    api.logado("ana", Perfil::Vendedor).await;
+    let a = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "ana", "senha": "errada errada errada"}),
+        )
+        .await;
+    let b = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "ninguem", "senha": "errada errada errada"}),
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(a.status, b.status);
+    assert_eq!(a.corpo["erro"]["codigo"], b.corpo["erro"]["codigo"]);
+    assert_eq!(a.corpo["erro"]["mensagem"], b.corpo["erro"]["mensagem"]);
+}
+
+#[tokio::test]
+async fn muitas_entradas_do_mesmo_ip_esperam() {
+    let api = Api::nova().await;
+    let ip: SocketAddr = "192.0.2.7:5000".parse().unwrap();
+    let mut ultimo = StatusCode::OK;
+    for i in 0..11 {
+        let mut req = Request::post("/api/v1/sessao")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"login": format!("u{i}"), "senha": "errada errada errada"}).to_string(),
+            ))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(ip));
+        ultimo = api.pedir(req).await.status;
+        if i < 10 {
+            assert_eq!(ultimo, StatusCode::UNAUTHORIZED, "tentativa {i}");
+        }
+    }
+    assert_eq!(ultimo, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn cookie_vale_so_na_propria_origem_para_mudar_algo() {
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Vendedor).await;
+    let pedido = |origem: Option<&str>, site: Option<&str>| {
+        let mut b = Request::post("/api/v1/pessoas")
+            .header(header::HOST, "crm.exemplo.com.br")
+            .header(header::COOKIE, format!("outro=1; crm360_sessao={t}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(o) = origem {
+            b = b.header(header::ORIGIN, o);
+        }
+        if let Some(s) = site {
+            b = b.header("sec-fetch-site", s);
+        }
+        b.body(Body::from(
+            json!({"nome": "Helena Prado", "ignorar_parecidas": true}).to_string(),
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        api.pedir(pedido(
+            Some("https://crm.exemplo.com.br"),
+            Some("same-origin")
+        ))
+        .await
+        .status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        api.pedir(pedido(None, None)).await.status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        api.pedir(pedido(Some("https://outro.exemplo.com.br"), None))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.pedir(pedido(None, Some("cross-site"))).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // leitura pelo cookie vale de qualquer jeito; o token no cabecalho nao depende de origem
+    let req = Request::get("/api/v1/pessoas")
+        .header(header::COOKIE, format!("crm360_sessao={t}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(api.pedir(req).await.status, StatusCode::OK);
+}
+
+// ------------------------------------------------------------------ pessoas
+
+#[tokio::test]
+async fn cadastro_duplicidade_ficha_nota_e_exclusao_pela_api() {
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Gestor).await;
+    let helena = json!({"nome": "Helena Prado", "documento": CPF, "contatos": [{"tipo": "whatsapp", "valor": "(34) 99999-0000"}]});
+    let r = api
+        .enviar("POST", "/api/v1/pessoas", Some(&t), helena)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+
+    let r = api.enviar("POST", "/api/v1/pessoas", Some(&t), json!({"nome": "H. Prado", "contatos": [{"tipo": "telefone", "valor": "34 9999-0000"}]})).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.duplicidade");
+    assert_eq!(r.corpo["erro"]["parecidas"][0]["id"], id);
+
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({"nome": " ", "documento": "52998224724"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let campos: Vec<&str> = r.corpo["erro"]["campos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["campo"].as_str().unwrap())
+        .collect();
+    assert_eq!(campos, ["nome", "documento"]);
+
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{id}/notas"),
+            Some(&t),
+            json!({"texto": "Pediu proposta"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let r = api.get(&format!("/api/v1/pessoas/{id}"), Some(&t)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["pessoa"]["documento"], CPF);
+    assert_eq!(r.corpo["resumo"]["dias_sem_contato"], 0);
+    let rev = r.corpo["pessoa"]["rev"].as_i64().unwrap();
+
+    let r = api
+        .get(&format!("/api/v1/pessoas/{id}/eventos?limite=1"), Some(&t))
+        .await;
+    assert_eq!(r.corpo["itens"][0]["tipo"], "pessoa.nota");
+    assert!(r.corpo["proxima"].is_i64());
+
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/pessoas/{id}"),
+            Some(&t),
+            json!({"nome": "Helena Souza", "rev": rev + 5}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.conflito");
+
+    let req = Request::delete(format!("/api/v1/pessoas/{id}?rev={rev}"))
+        .header(header::AUTHORIZATION, format!("Bearer {t}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(api.pedir(req).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.get(&format!("/api/v1/pessoas/{id}"), Some(&t))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn cada_perfil_ve_e_faz_so_o_que_pode() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let r = api.enviar("POST", "/api/v1/pessoas", Some(&gestor), json!({"nome": "Helena Prado", "documento": CPF, "contatos": [{"tipo": "email", "valor": "helena@exemplo.com.br"}]})).await;
+    let id = r.corpo["id"].as_i64().unwrap();
+
+    let r = api
+        .get(&format!("/api/v1/pessoas/{id}"), Some(&leitor))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["mascarado"], true);
+    assert_ne!(r.corpo["pessoa"]["documento"], CPF);
+    assert!(!r.corpo["contatos"][0]["valor"]
+        .as_str()
+        .unwrap()
+        .contains("helena@"));
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&leitor),
+            json!({"nome": "Outra"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.sem_permissao");
+
+    let req = Request::delete(format!("/api/v1/pessoas/{id}?rev=1"))
+        .header(header::AUTHORIZATION, format!("Bearer {vendedor}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        api.pedir(req).await.status,
+        StatusCode::FORBIDDEN,
+        "vendedor nao exclui"
+    );
+    assert_eq!(
+        api.get("/api/v1/usuarios", Some(&gestor)).await.status,
+        StatusCode::FORBIDDEN,
+        "gestor nao mexe em usuario"
+    );
+    let r = api.get("/api/v1/trilha?alvo=usuario", Some(&gestor)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["tipo"].as_str().unwrap().starts_with("sessao.")
+            || e["tipo"].as_str().unwrap().starts_with("usuario.")));
+    assert_eq!(
+        api.get("/api/v1/trilha", Some(&vendedor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn administrador_cria_redefine_e_desbloqueia_usuario() {
+    let api = Api::nova().await;
+    let adm = api.logado("chefe", Perfil::Administrador).await;
+    let r = api.enviar("POST", "/api/v1/usuarios", Some(&adm), json!({"login": "bia", "nome": "Bia", "perfil": "vendedor", "senha": "senha provisoria longa"})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/usuarios/{id}/senha"),
+            Some(&adm),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let provisoria = r.corpo["senha"].as_str().unwrap().to_string();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "bia", "senha": provisoria}),
+        )
+        .await;
+    assert_eq!(r.corpo["eu"]["trocar_senha"], true);
+    let r = api.get(&format!("/api/v1/usuarios/{id}"), Some(&adm)).await;
+    let rev = r.corpo["rev"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/usuarios/{id}"),
+            Some(&adm),
+            json!({"nome": "Bia Lima", "perfil": "consulta", "ativo": true, "rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/usuarios/{id}/desbloqueio"),
+            Some(&adm),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+}
+
+// ------------------------------------------------------------------ contrato
+
+#[tokio::test]
+async fn o_contrato_publicado_e_o_do_codigo_e_esta_no_repositorio() {
+    let api = Api::nova().await;
+    let r = api.get("/api/v1/openapi.json", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let gerado = serde_json::to_value(crm360_api::descricao()).unwrap();
+    assert_eq!(r.corpo, gerado);
+    assert_eq!(gerado["openapi"].as_str().unwrap().get(..3), Some("3.1"));
+
+    // o arquivo versionado e' o contrato que a interface e quem integra leem; mudou a API, muda o arquivo
+    let caminho = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("openapi.json");
+    let texto = serde_json::to_string_pretty(&gerado).unwrap() + "\n";
+    if std::env::var_os("ATUALIZAR_OPENAPI").is_some() {
+        std::fs::write(&caminho, &texto).unwrap();
+    }
+    let gravado = std::fs::read_to_string(&caminho)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert!(
+        gravado == texto,
+        "openapi.json desatualizado: rode o teste com ATUALIZAR_OPENAPI=1 e confira o diff"
+    );
+}
+
+#[test]
+fn toda_operacao_com_sessao_declara_a_seguranca_e_o_erro() {
+    let doc = serde_json::to_value(crm360_api::descricao()).unwrap();
+    let abertas = [
+        "get /saude",
+        "get /mensagens",
+        "post /sessao",
+        "delete /sessao",
+    ];
+    let mut operacoes = 0;
+    let mut ids = std::collections::BTreeSet::new();
+    for (caminho, item) in doc["paths"].as_object().unwrap() {
+        for (metodo, op) in item.as_object().unwrap() {
+            operacoes += 1;
+            let nome = format!("{metodo} {caminho}");
+            let seguranca = op
+                .get("security")
+                .and_then(Value::as_array)
+                .is_some_and(|s| !s.is_empty());
+            assert_eq!(
+                seguranca,
+                !abertas.contains(&nome.as_str()),
+                "{nome}: security"
+            );
+            let id = op["operationId"].as_str().unwrap_or_default().to_string();
+            assert!(
+                !id.is_empty() && ids.insert(id.clone()),
+                "{nome}: operationId vazio ou repetido ({id})"
+            );
+            if seguranca {
+                assert!(
+                    op["responses"].get("401").is_some(),
+                    "{nome}: falta a resposta 401"
+                );
+            }
+        }
+    }
+    assert!(
+        operacoes >= 20,
+        "so' {operacoes} operacoes: o teste nao esta olhando o contrato"
+    );
+}

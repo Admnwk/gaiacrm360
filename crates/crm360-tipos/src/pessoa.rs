@@ -433,3 +433,43 @@ pub struct BuscaPessoas {
     /// Quantos por pagina (1 a 200; 0 = 50).
     pub limite: i64,
 }
+
+/// Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PedidoParecidas {
+    /// CPF ou CNPJ, com ou sem mascara.
+    pub documento: String,
+    /// Os contatos digitados.
+    pub contatos: Vec<Contato>,
+    /// A propria ficha, na edicao.
+    pub excluir: Option<i64>,
+}
+
+/// Uma nota na linha do tempo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovaNota {
+    /// O texto.
+    pub texto: String,
+}
+
+/// O cursor de uma pagina da linha do tempo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaEventos {
+    /// O cursor devolvido pela pagina anterior.
+    pub antes_de: Option<i64>,
+    /// Quantos por pagina (1 a 200; 0 = 50).
+    pub limite: i64,
+}
+
+/// A revisao que a tela carregou, para excluir.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+pub struct Revisao {
+    /// A revisao.
+    pub rev: i64,
+}

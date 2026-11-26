@@ -96,6 +96,14 @@ pub mod tipo {
         PESSOA_ESTAGIO,
         PESSOA_EXCLUIDA,
         PESSOA_NOTA,
+        crate::sessao::tipo::ENTRADA,
+        crate::sessao::tipo::FALHA,
+        crate::sessao::tipo::SAIDA,
+        crate::usuario::tipo::CRIADO,
+        crate::usuario::tipo::ALTERADO,
+        crate::usuario::tipo::SENHA_TROCADA,
+        crate::usuario::tipo::SENHA_REDEFINIDA,
+        crate::usuario::tipo::DESBLOQUEADO,
     ];
 }
 
@@ -179,6 +187,48 @@ impl Linha {
             anonimizado: self.anonimizado == 1,
         }
     }
+}
+
+/// A trilha de auditoria: todos os eventos, do mais novo para o mais antigo, com filtro e cursor.
+pub async fn trilha(
+    b: &crate::banco::Banco,
+    busca: &crm360_tipos::acesso::BuscaTrilha,
+) -> Resultado<crm360_tipos::pessoa::Pagina<Evento>> {
+    let limite = if busca.limite <= 0 {
+        50
+    } else {
+        busca.limite.min(200)
+    };
+    let alvo = match busca.alvo.as_deref() {
+        None | Some("") => "",
+        Some("usuario") => "AND alvo = 'usuario'",
+        Some("pessoa") => "AND pessoa_id IS NOT NULL",
+        Some(_) => {
+            return Err(crate::erro::Erro::campo(
+                "alvo",
+                "geral.requisicao_invalida",
+            ))
+        }
+    };
+    let sql = format!(
+        "SELECT {COLUNAS} FROM evento WHERE (?1 IS NULL OR usuario_id = ?1) AND (?2 IS NULL OR id < ?2) {alvo}
+         ORDER BY id DESC LIMIT ?3"
+    );
+    let mut linhas: Vec<Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(busca.usuario_id)
+        .bind(busca.antes_de)
+        .bind(limite + 1)
+        .fetch_all(b.pool())
+        .await?;
+    let mais = linhas.len() as i64 > limite;
+    linhas.truncate(limite as usize);
+    let itens: Vec<Evento> = linhas.into_iter().map(Linha::evento).collect();
+    let proxima = if mais {
+        itens.last().map(|e| e.id)
+    } else {
+        None
+    };
+    Ok(crm360_tipos::pessoa::Pagina { itens, proxima })
 }
 
 /// O texto de catalogo de um tipo de evento.
