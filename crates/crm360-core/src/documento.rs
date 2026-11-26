@@ -7,7 +7,9 @@
 //! O CNPJ e' tratado como texto de 14 posicoes: as 12 primeiras aceitam digito ou letra maiuscula e as 2 ultimas
 //! sao os digitos verificadores, sempre numericos. No calculo cada caractere vale o seu codigo ASCII menos 48
 //! (digito vale ele mesmo, `A` vale 17), com os mesmos pesos e o mesmo modulo 11 do CNPJ so' de digitos.
-//! Fonte do formato alfanumerico: <https://serpro.gov.br/menu/noticias/noticias-2024/cnpj-alfanumerico>.
+//! Fonte: perguntas e respostas da Receita Federal sobre o CNPJ alfanumerico, perguntas 2, 14 e 21 (formato,
+//! conversao pela tabela ASCII, pesos e o exemplo `12.ABC.345/01DE-35`), em
+//! <https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/cnpj/cnpj-alfanumerico.pdf>.
 //!
 //! As funcoes de validacao recebem o texto ja' normalizado (sem mascara, em maiuscula): veja [`normalizar`].
 

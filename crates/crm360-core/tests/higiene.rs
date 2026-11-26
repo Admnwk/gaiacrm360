@@ -441,13 +441,16 @@ fn urls_fora_da_lista(texto: &str, rotulo: &str, aceitas: &[Regex], achar: &Rege
     saida
 }
 
-fn regex_de_urls() -> (Vec<Regex>, Regex) {
-    let aceitas = URLS_ACEITAS
+fn compilar_urls(padroes: &[&str]) -> Vec<Regex> {
+    padroes
         .iter()
         .map(|p| Regex::new(&format!("(?i){p}")).expect("padrao de URL valido"))
-        .collect();
+        .collect()
+}
+
+fn regex_de_urls() -> (Vec<Regex>, Regex) {
     let achar = Regex::new(r#"https?://[^\s"'<>()\[\]{}\\`|]+"#).expect("padrao valido");
-    (aceitas, achar)
+    (compilar_urls(URLS_ACEITAS), achar)
 }
 
 #[test]
