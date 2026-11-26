@@ -100,6 +100,9 @@ pub struct Eu {
     pub perfil: Perfil,
     /// `true` = a senha e' provisoria: enquanto nao trocar, so' a troca de senha funciona.
     pub trocar_senha: bool,
+    /// O fuso da organizacao, em minutos a partir do UTC (Brasilia = -180): a interface mostra data e hora nele,
+    /// o mesmo que define "hoje" e "dias sem contato".
+    pub fuso_minutos: i32,
 }
 
 /// Troca da propria senha.

@@ -822,6 +822,113 @@ async fn dias_sem_contato_contam_na_data_do_fuso_da_organizacao() {
     assert_eq!(f.resumo.dias_sem_contato, Some(1), "em UTC dava 0");
 }
 
+async fn usuario(b: &Banco, login: &str, nome: &str) -> i64 {
+    crm360_core::usuario::criar(
+        b,
+        crm360_tipos::acesso::NovoUsuario {
+            login: login.into(),
+            nome: nome.into(),
+            perfil: crm360_tipos::acesso::Perfil::Vendedor,
+            senha: "senha provisoria longa".into(),
+        },
+        &eu(),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn o_evento_diz_o_nome_de_quem_fez_e_o_do_sistema_vem_vazio() {
+    let b = banco().await;
+    let marina = usuario(&b, "marina", "Marina Souza").await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    pessoa::nota(&b, g.id, "Prefere contato a tarde", &Autor::usuario(marina))
+        .await
+        .unwrap();
+    let p = pessoa::eventos(&b, g.id, None, 10).await.unwrap();
+    assert_eq!(p.itens[0].tipo, "pessoa.nota");
+    assert_eq!(p.itens[0].autor, "Marina Souza");
+    assert_eq!(p.itens[1].tipo, "pessoa.cadastrada");
+    assert_eq!(p.itens[1].autor, "", "o sistema nao tem nome");
+}
+
+#[tokio::test]
+async fn a_ficha_traz_o_nome_do_responsavel_e_o_cursor_da_linha_do_tempo() {
+    let b = banco().await;
+    let marina = usuario(&b, "marina", "Marina Souza").await;
+    let e = PessoaEntrada {
+        responsavel_id: Some(marina),
+        ..pf("Helena Prado")
+    };
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.responsavel_nome, "Marina Souza");
+    assert_eq!(f.eventos.len(), 1);
+    assert_eq!(
+        f.eventos_proxima, None,
+        "um evento so': nao ha mais antigos"
+    );
+
+    for i in 0..25 {
+        pessoa::nota(&b, g.id, &format!("nota {i}"), &eu())
+            .await
+            .unwrap();
+    }
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.eventos.len(), 20);
+    let cursor = f.eventos_proxima.expect("ha mais antigos");
+    assert_eq!(cursor, f.eventos[19].id);
+    let resto = pessoa::eventos(&b, g.id, Some(cursor), 50).await.unwrap();
+    assert_eq!(resto.itens.len(), 6, "5 notas e o cadastro");
+    assert_eq!(resto.itens[5].tipo, "pessoa.cadastrada");
+
+    let sem = pessoa::salvar(&b, None, pf("Maria Lima"), &eu())
+        .await
+        .unwrap();
+    let f = pessoa::ficha(&b, sem.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.responsavel_nome, "");
+}
+
+#[tokio::test]
+async fn a_lista_traz_os_dias_sem_contato_no_fuso_da_organizacao() {
+    let b = banco().await; // fuso padrao: -03:00
+    let com = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    let sem = pessoa::salvar(&b, None, pf("Maria Lima"), &eu())
+        .await
+        .unwrap();
+    // 26/11 01:00 UTC = 25/11 22:00 em Brasilia; a nota mais nova e' a que vale
+    b.registrar_nota_em_para_teste(com.id, "2026-11-20T15:00:00Z")
+        .await
+        .unwrap();
+    b.registrar_nota_em_para_teste(com.id, "2026-11-26T01:00:00Z")
+        .await
+        .unwrap();
+    let r = pessoa::listar(
+        &b,
+        &BuscaPessoas::default(),
+        tudo(),
+        datetime!(2026-11-26 12:00 UTC),
+    )
+    .await
+    .unwrap();
+    let achar = |id: i64| r.itens.iter().find(|p| p.id == id).unwrap().clone();
+    assert_eq!(achar(com.id).dias_sem_contato, Some(1), "em UTC dava 0");
+    assert_eq!(
+        achar(com.id).ultimo_contato.as_deref(),
+        Some("2026-11-26T01:00:00Z")
+    );
+    assert_eq!(
+        achar(sem.id).dias_sem_contato,
+        None,
+        "cadastro nao e' contato"
+    );
+    assert_eq!(achar(sem.id).ultimo_contato, None);
+}
+
 #[tokio::test]
 async fn linha_do_tempo_pagina_por_cursor_do_mais_novo_ao_mais_antigo() {
     let b = banco().await;
@@ -866,7 +973,7 @@ async fn busca_por_nome_sem_acento_por_telefone_em_qualquer_grafia_e_por_documen
             texto: texto.into(),
             ..Default::default()
         };
-        let r = pessoa::listar(&b, &busca, tudo()).await.unwrap();
+        let r = pessoa::listar(&b, &busca, tudo(), agora()).await.unwrap();
         assert_eq!(
             r.itens.iter().map(|p| p.id).collect::<Vec<_>>(),
             [a.id],
@@ -880,7 +987,7 @@ async fn busca_por_nome_sem_acento_por_telefone_em_qualquer_grafia_e_por_documen
             ..Default::default()
         };
         assert!(
-            pessoa::listar(&b, &busca, tudo())
+            pessoa::listar(&b, &busca, tudo(), agora())
                 .await
                 .unwrap()
                 .itens
@@ -893,7 +1000,7 @@ async fn busca_por_nome_sem_acento_por_telefone_em_qualquer_grafia_e_por_documen
         ..Default::default()
     };
     assert!(
-        pessoa::listar(&b, &busca, tudo())
+        pessoa::listar(&b, &busca, tudo(), agora())
             .await
             .unwrap()
             .itens
@@ -921,6 +1028,7 @@ async fn lista_mascara_contato_e_filtra_por_estagio_e_etiqueta() {
             ..Default::default()
         },
         Visao { ver_pii: false },
+        agora(),
     )
     .await
     .unwrap();
@@ -934,6 +1042,7 @@ async fn lista_mascara_contato_e_filtra_por_estagio_e_etiqueta() {
             ..Default::default()
         },
         tudo(),
+        agora(),
     )
     .await
     .unwrap();
@@ -955,6 +1064,7 @@ async fn lista_pagina_por_cursor() {
             ..Default::default()
         },
         tudo(),
+        agora(),
     )
     .await
     .unwrap();
@@ -967,6 +1077,7 @@ async fn lista_pagina_por_cursor() {
             ..Default::default()
         },
         tudo(),
+        agora(),
     )
     .await
     .unwrap();

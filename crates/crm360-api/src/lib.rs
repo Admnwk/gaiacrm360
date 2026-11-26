@@ -21,11 +21,13 @@ use utoipa_axum::router::OpenApiRouter;
 
 mod borda;
 mod erro;
+mod face;
 mod limite;
 mod logado;
 mod rotas;
 
 pub use borda::CABECALHO_ID;
+pub use face::{tipo_do_arquivo, Arquivo};
 pub use logado::COOKIE_SESSAO;
 
 /// O que toda rota recebe.
@@ -34,6 +36,7 @@ pub struct Estado {
     pub(crate) banco: Banco,
     pub(crate) config: Arc<Config>,
     pub(crate) limite_de_entrada: Arc<limite::Janela>,
+    pub(crate) face: &'static [Arquivo],
 }
 
 /// Configuracao da borda.
@@ -65,7 +68,14 @@ impl Estado {
                 por_minuto,
                 std::time::Duration::from_secs(60),
             )),
+            face: &[],
         }
+    }
+
+    /// Serve tambem a interface, fora de `/api`. Sem ela, o que nao e' `/api` e' 404.
+    pub fn com_face(mut self, face: &'static [Arquivo]) -> Self {
+        self.face = face;
+        self
     }
 }
 
@@ -115,7 +125,8 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .split_for_parts()
 }
 
-/// O roteador inteiro, ja' com o prefixo `/api/v1` e a borda (id do pedido, cabecalhos de seguranca).
+/// O roteador inteiro, ja' com o prefixo `/api/v1`, a interface (se o estado tiver uma) e a borda (id do pedido,
+/// cabecalhos de seguranca).
 pub fn roteador(estado: Estado) -> Router {
     let (api, _) = montar();
     let api = api.route(

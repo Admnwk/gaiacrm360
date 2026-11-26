@@ -258,6 +258,11 @@
       "Eu": {
         "description": "Quem esta logado.",
         "properties": {
+          "fuso_minutos": {
+            "description": "O fuso da organizacao, em minutos a partir do UTC (Brasilia = -180): a interface mostra data e hora nele,\no mesmo que define \"hoje\" e \"dias sem contato\".",
+            "format": "int32",
+            "type": "integer"
+          },
           "id": {
             "description": "Id do usuario.",
             "format": "int64",
@@ -285,7 +290,8 @@
           "login",
           "nome",
           "perfil",
-          "trocar_senha"
+          "trocar_senha",
+          "fuso_minutos"
         ],
         "type": "object"
       },
@@ -295,6 +301,10 @@
           "anonimizado": {
             "description": "O conteudo foi apagado por pedido do titular.",
             "type": "boolean"
+          },
+          "autor": {
+            "description": "O nome de quem fez; vazio quando foi o sistema.",
+            "type": "string"
           },
           "dados": {
             "description": "Os valores do evento (o texto da nota, os campos alterados)."
@@ -337,6 +347,7 @@
           "id",
           "em",
           "tipo",
+          "autor",
           "dados",
           "origem",
           "anonimizado"
@@ -367,6 +378,14 @@
             },
             "type": "array"
           },
+          "eventos_proxima": {
+            "description": "O cursor dos mais antigos que `eventos`; vazio quando nao ha mais.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "mascarado": {
             "description": "`true` = documento, nascimento e contatos vieram mascarados.",
             "type": "boolean"
@@ -374,6 +393,10 @@
           "pessoa": {
             "$ref": "#/components/schemas/Pessoa",
             "description": "A pessoa."
+          },
+          "responsavel_nome": {
+            "description": "O nome do responsavel; vazio sem responsavel.",
+            "type": "string"
           },
           "resumo": {
             "$ref": "#/components/schemas/Resumo360",
@@ -396,6 +419,7 @@
         },
         "required": [
           "pessoa",
+          "responsavel_nome",
           "contatos",
           "enderecos",
           "tags",
@@ -479,6 +503,10 @@
                   "description": "O conteudo foi apagado por pedido do titular.",
                   "type": "boolean"
                 },
+                "autor": {
+                  "description": "O nome de quem fez; vazio quando foi o sistema.",
+                  "type": "string"
+                },
                 "dados": {
                   "description": "Os valores do evento (o texto da nota, os campos alterados)."
                 },
@@ -520,6 +548,7 @@
                 "id",
                 "em",
                 "tipo",
+                "autor",
                 "dados",
                 "origem",
                 "anonimizado"
@@ -553,6 +582,14 @@
                 "atualizado_em": {
                   "description": "Ultima alteracao (UTC).",
                   "type": "string"
+                },
+                "dias_sem_contato": {
+                  "description": "Dias desde o ultimo contato real, na data do fuso da organizacao.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 },
                 "email": {
                   "description": "E-mail principal (mascarado para quem nao pode ver dado pessoal).",
@@ -597,6 +634,13 @@
                 "tipo": {
                   "$ref": "#/components/schemas/TipoPessoa",
                   "description": "Fisica ou juridica."
+                },
+                "ultimo_contato": {
+                  "description": "O ultimo contato real (UTC); vazio se nunca houve.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -861,6 +905,14 @@
             "description": "Ultima alteracao (UTC).",
             "type": "string"
           },
+          "dias_sem_contato": {
+            "description": "Dias desde o ultimo contato real, na data do fuso da organizacao.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "email": {
             "description": "E-mail principal (mascarado para quem nao pode ver dado pessoal).",
             "type": "string"
@@ -904,6 +956,13 @@
           "tipo": {
             "$ref": "#/components/schemas/TipoPessoa",
             "description": "Fisica ou juridica."
+          },
+          "ultimo_contato": {
+            "description": "O ultimo contato real (UTC); vazio se nunca houve.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

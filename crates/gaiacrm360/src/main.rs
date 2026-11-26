@@ -22,6 +22,8 @@ use crm360_api::{roteador, Config, Estado};
 use crm360_core::banco::Banco;
 use crm360_core::usuario;
 
+include!(concat!(env!("OUT_DIR"), "/face.rs"));
+
 const AJUDA: &str = "uso:
   gaiacrm360 servir [--banco ARQUIVO] [--endereco IP:PORTA] [--cookie-seguro | --sem-cookie-seguro]
   gaiacrm360 redefinir-senha LOGIN [--banco ARQUIVO]
@@ -111,12 +113,16 @@ async fn servir(o: Opcoes) -> Result<(), String> {
             cookie_seguro,
             ..Config::default()
         },
-    );
+    )
+    .com_face(FACE);
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await
         .map_err(|e| format!("nao consegui abrir {}: {e}", o.endereco))?;
-    tracing::info!(endereco = %o.endereco, "gaiacrm360 no ar");
+    if FACE.is_empty() {
+        tracing::warn!("este executavel nao traz a interface: so' a API responde");
+    }
+    tracing::info!(endereco = %o.endereco, arquivos_da_interface = FACE.len(), "gaiacrm360 no ar");
     axum::serve(
         ouvinte,
         app.into_make_service_with_connect_info::<SocketAddr>(),
