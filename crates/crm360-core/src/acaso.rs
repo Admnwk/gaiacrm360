@@ -6,10 +6,12 @@
 
 use sha2::{Digest, Sha256};
 
-/// Enche o buffer com bytes do gerador do sistema operacional. Sem gerador nao ha como criar sessao segura, entao
-/// a falha para o programa em vez de seguir com bytes previsiveis.
-pub(crate) fn encher(buf: &mut [u8]) {
-    getrandom::fill(buf).expect("gerador aleatorio do sistema operacional");
+use crate::erro::{Erro, Resultado};
+
+/// Enche o buffer com bytes do gerador do sistema operacional. Sem gerador nao ha como criar sessao nem senha
+/// segura: a falha vira erro interno, nunca bytes previsiveis.
+pub(crate) fn encher(buf: &mut [u8]) -> Resultado<()> {
+    getrandom::fill(buf).map_err(|e| Erro::Interno(format!("gerador aleatorio: {e}")))
 }
 
 /// Texto hexadecimal minusculo.
@@ -24,10 +26,10 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// Token de 32 bytes (256 bits) em hexadecimal.
-pub(crate) fn token() -> String {
+pub(crate) fn token() -> Resultado<String> {
     let mut b = [0u8; 32];
-    encher(&mut b);
-    hex(&b)
+    encher(&mut b)?;
+    Ok(hex(&b))
 }
 
 /// O SHA-256 do token, em hexadecimal: e' o que o banco guarda.

@@ -118,7 +118,7 @@ pub async fn criar(b: &Banco, novo: NovoUsuario, autor: &Autor) -> Resultado<i64
         return Err(Erro::Campos(problemas));
     }
     let login = login.unwrap_or_default();
-    let hash = senha::hash(&novo.senha);
+    let hash = senha::hash(&novo.senha)?;
     inserir(b, &login, &nome, novo.perfil, &hash, autor).await
 }
 
@@ -254,7 +254,7 @@ pub async fn trocar_senha(b: &Banco, s: &Sessao, troca: &TrocaSenha) -> Resultad
     if let Err(c) = senha::politica(&s.eu.login, &troca.nova) {
         return Err(Erro::campo("nova", c));
     }
-    let hash = senha::hash(&troca.nova);
+    let hash = senha::hash(&troca.nova)?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("UPDATE usuario SET senha_hash = ?, trocar_senha = 0, rev = rev + 1, atualizado_em = ? WHERE id = ?")
@@ -282,8 +282,8 @@ pub async fn trocar_senha(b: &Banco, s: &Sessao, troca: &TrocaSenha) -> Resultad
 /// Sorteia uma senha provisoria para o usuario, derruba as sessoes dele e tira o bloqueio. A senha volta UMA vez,
 /// para quem redefiniu entregar ao usuario.
 pub async fn redefinir_senha(b: &Banco, id: i64, autor: &Autor) -> Resultado<String> {
-    let nova = senha::sortear();
-    let hash = senha::hash(&nova);
+    let nova = senha::sortear()?;
+    let hash = senha::hash(&nova)?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let n = sqlx::query(
@@ -341,8 +341,8 @@ pub async fn desbloquear(b: &Banco, id: i64, autor: &Autor) -> Resultado<()> {
 /// mostrar uma vez, na console). Com usuario ja' cadastrado, nao faz nada. Conferir e criar estao na mesma
 /// transacao: duas partidas ao mesmo tempo nao criam dois.
 pub async fn semear_administrador(b: &Banco) -> Resultado<Option<String>> {
-    let nova = senha::sortear();
-    let hash = senha::hash(&nova);
+    let nova = senha::sortear()?;
+    let hash = senha::hash(&nova)?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usuario")

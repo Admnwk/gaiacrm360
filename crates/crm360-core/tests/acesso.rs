@@ -108,8 +108,8 @@ fn politica_de_senha() {
 
 #[test]
 fn hash_e_argon2id_com_sal_proprio_e_confere_em_qualquer_forma_unicode() {
-    let h1 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga");
-    let h2 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga");
+    let h1 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga").unwrap();
+    let h2 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga").unwrap();
     assert!(h1.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{h1}");
     assert_ne!(h1, h2, "cada hash tem o seu sal");
     // a mesma senha digitada com o acento separado (forma NFD)
@@ -120,10 +120,10 @@ fn hash_e_argon2id_com_sal_proprio_e_confere_em_qualquer_forma_unicode() {
 
 #[test]
 fn senha_sorteada_tem_16_simbolos_sem_os_que_se_confundem() {
-    let s = senha::sortear();
+    let s = senha::sortear().unwrap();
     assert_eq!(s.chars().count(), 16);
     assert!(!s.chars().any(|c| "0O1lI".contains(c)), "{s}");
-    assert_ne!(senha::sortear(), s);
+    assert_ne!(senha::sortear().unwrap(), s);
 }
 
 // ------------------------------------------------------------------ usuario
@@ -364,7 +364,7 @@ async fn sessao_vence_por_ociosidade_e_por_tempo_total() {
     let e = sessao::entrar(&b, &entrar("ana", OUTRA), t0).await.unwrap();
     // usada a cada 50 minutos, nao vence por ociosidade...
     let mut t = t0;
-    for _ in 0..13 {
+    for _ in 0..20 {
         t += Duration::minutes(50);
         if t - t0 >= sessao::DURACAO_MAXIMA {
             break;
@@ -396,6 +396,25 @@ async fn sessao_vence_por_ociosidade_e_por_tempo_total() {
     );
     assert!(matches!(
         sessao::validar(&b, "lixo", t0).await,
+        Err(Erro::NaoAutenticado(_))
+    ));
+}
+
+#[tokio::test]
+async fn usuario_desativado_por_qualquer_caminho_perde_a_sessao_no_proximo_pedido() {
+    // sem passar por `usuario::alterar` (que ja' apaga as sessoes): a conferencia do `validar` e' a que vale
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert!(matches!(
+        sessao::validar(&b, &e.token, agora()).await,
         Err(Erro::NaoAutenticado(_))
     ));
 }

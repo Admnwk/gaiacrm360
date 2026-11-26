@@ -578,8 +578,8 @@ async fn endereco_parcial_fica_e_o_principal_enviado_e_respeitado() {
 #[tokio::test]
 async fn responsavel_tem_de_ser_usuario_ativo() {
     let b = banco().await;
-    let ativo = b.criar_usuario_para_teste("ana", true).await;
-    let inativo = b.criar_usuario_para_teste("bia", false).await;
+    let ativo = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    let inativo = b.criar_usuario_para_teste("bia", false).await.unwrap();
     let e = PessoaEntrada {
         responsavel_id: Some(inativo),
         ..pf("Helena Prado")
@@ -814,7 +814,8 @@ async fn dias_sem_contato_contam_na_data_do_fuso_da_organizacao() {
         .unwrap();
     // 26/11 01:00 UTC = 25/11 22:00 em Brasilia
     b.registrar_nota_em_para_teste(g.id, "2026-11-26T01:00:00Z")
-        .await;
+        .await
+        .unwrap();
     let f = pessoa::ficha(&b, g.id, tudo(), datetime!(2026-11-26 12:00 UTC))
         .await
         .unwrap();
@@ -870,6 +871,21 @@ async fn busca_por_nome_sem_acento_por_telefone_em_qualquer_grafia_e_por_documen
             r.itens.iter().map(|p| p.id).collect::<Vec<_>>(),
             [a.id],
             "{texto}"
+        );
+    }
+    // sem o escape, "e%o" e "e_a" virariam curinga e achariam "jose antonio prado" e "maria lima"
+    for curinga in ["e%o", "a_l", "%", "_"] {
+        let busca = BuscaPessoas {
+            texto: curinga.into(),
+            ..Default::default()
+        };
+        assert!(
+            pessoa::listar(&b, &busca, tudo())
+                .await
+                .unwrap()
+                .itens
+                .is_empty(),
+            "{curinga}"
         );
     }
     let busca = BuscaPessoas {

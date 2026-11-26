@@ -108,9 +108,9 @@ impl Banco {
 
     /// So' para teste: cria um usuario minimo e devolve o id.
     #[doc(hidden)]
-    pub async fn criar_usuario_para_teste(&self, login: &str, ativo: bool) -> i64 {
+    pub async fn criar_usuario_para_teste(&self, login: &str, ativo: bool) -> Resultado<i64> {
         let agora = crate::tempo::agora_texto();
-        sqlx::query(
+        Ok(sqlx::query(
             "INSERT INTO usuario (login, nome, perfil, senha_hash, ativo, criado_em, atualizado_em)
              VALUES (?, ?, 'vendedor', '-', ?, ?, ?)",
         )
@@ -120,22 +120,21 @@ impl Banco {
         .bind(&agora)
         .bind(&agora)
         .execute(&self.pool)
-        .await
-        .expect("usuario de teste")
-        .last_insert_rowid()
+        .await?
+        .last_insert_rowid())
     }
 
     /// So' para teste: grava uma nota com a hora dada.
     #[doc(hidden)]
-    pub async fn registrar_nota_em_para_teste(&self, pessoa_id: i64, em: &str) {
+    pub async fn registrar_nota_em_para_teste(&self, pessoa_id: i64, em: &str) -> Resultado<()> {
         sqlx::query(
             "INSERT INTO evento (em, tipo, pessoa_id, dados) VALUES (?, 'pessoa.nota', ?, '{\"texto\":\"x\"}')",
         )
         .bind(em)
         .bind(pessoa_id)
         .execute(&self.pool)
-        .await
-        .expect("nota de teste");
+        .await?;
+        Ok(())
     }
 }
 

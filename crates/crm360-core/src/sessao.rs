@@ -174,7 +174,7 @@ pub async fn entrar(b: &Banco, pedido: &Entrar, agora: OffsetDateTime) -> Result
         return Err(CREDENCIAIS);
     }
 
-    let token = acaso::token();
+    let token = acaso::token()?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("UPDATE usuario SET falhas = 0, bloqueado_ate = NULL WHERE id = ?")
         .bind(u.id)

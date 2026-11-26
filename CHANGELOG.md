@@ -4,8 +4,25 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Mudado
+
+* `rust-version` do workspace passa a 1.94 (exigido pelo sqlx 0.9).
+
 ### Adicionado
 
+* Executavel `gaiacrm360` (`servir`, `redefinir-senha`, `versao`); o primeiro administrador nasce com senha
+  provisoria sorteada.
+* `crm360-api`: API `/api/v1` (sessao, pessoas, usuarios, trilha, saude e catalogo de mensagens), erro em formato
+  unico com o id do pedido, cookie de sessao `HttpOnly` e `SameSite=Strict` com conferencia de origem, limite de
+  entradas por IP e descricao OpenAPI 3.1 versionada e conferida por teste.
+* `crm360-core`: usuarios, senha Argon2id, sessao com vencimento por ociosidade e por tempo total, bloqueio
+  progressivo por tentativas e quatro perfis de permissao.
+* `crm360-core`: banco SQLite com migracoes; pessoa fisica e juridica com contatos, enderecos, etiquetas e
+  vinculos; aviso de duplicidade por documento, telefone (com e sem o nono digito) e e-mail; edicao concorrente
+  como conflito; exclusao logica; ficha 360 e lista com busca; linha do tempo e trilha de auditoria so' de
+  insercao, garantidas por trigger.
+* `crm360-core`: regra de pais atras de `RegrasDoPais` (telefone, e-mail, CEP, UF) e catalogo de mensagens.
+* `crm360-tipos`: os tipos da API, compartilhados pelo servidor e pela interface.
 * Fundação do repositório: licença MPL 2.0, teste de higiene, integração contínua, conferência de licenças e de
   avisos de segurança das dependências, varredura de segredo.
 * `crm360-ui`: prova da interface em Rust (Dioxus), com dados fictícios: tema claro e escuro gerado de

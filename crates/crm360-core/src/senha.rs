@@ -18,6 +18,7 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::erro::{Erro, Resultado};
 use crate::mensagens::Codigo;
 
 /// Minimo de caracteres.
@@ -25,9 +26,10 @@ pub const MINIMO: usize = 15;
 /// Maximo de caracteres (o hash de texto enorme vira negacao de servico).
 pub const MAXIMO: usize = 128;
 
-fn argon() -> Argon2<'static> {
-    let params = Params::new(19_456, 2, 1, None).expect("parametros fixos do Argon2 sao validos");
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+fn argon() -> Resultado<Argon2<'static>> {
+    let params = Params::new(19_456, 2, 1, None)
+        .map_err(|e| Erro::Interno(format!("parametros do Argon2: {e}")))?;
+    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
 }
 
 fn nfc(senha: &str) -> String {
@@ -80,45 +82,47 @@ fn previsivel(s: &str) -> bool {
 }
 
 /// O hash da senha, no formato PHC.
-pub fn hash(senha: &str) -> String {
-    argon()
+pub fn hash(senha: &str) -> Resultado<String> {
+    Ok(argon()?
         .hash_password(nfc(senha).as_bytes())
-        .expect("hash de senha com parametros fixos")
-        .to_string()
+        .map_err(|e| Erro::Interno(format!("hash de senha: {e}")))?
+        .to_string())
 }
 
 /// `true` se a senha confere com o hash. Hash ilegivel = nao confere.
 pub fn confere(senha: &str, hash_gravado: &str) -> bool {
-    match PasswordHash::new(hash_gravado) {
-        Ok(h) => argon().verify_password(nfc(senha).as_bytes(), &h).is_ok(),
-        Err(_) => false,
+    match (PasswordHash::new(hash_gravado), argon()) {
+        (Ok(h), Ok(a)) => a.verify_password(nfc(senha).as_bytes(), &h).is_ok(),
+        _ => false,
     }
 }
 
 /// Gasta o mesmo tempo de uma conferencia de verdade, para login inexistente nao responder mais rapido.
 pub fn conferir_em_vao(senha: &str) {
-    static FANTASMA: OnceLock<String> = OnceLock::new();
-    let h = FANTASMA.get_or_init(|| hash("hash fantasma para igualar o tempo de resposta"));
-    let _ = confere(senha, h);
+    static FANTASMA: OnceLock<Option<String>> = OnceLock::new();
+    let h = FANTASMA.get_or_init(|| hash("hash fantasma para igualar o tempo de resposta").ok());
+    if let Some(h) = h {
+        let _ = confere(senha, h);
+    }
 }
 
 /// Alfabeto da senha sorteada: sem `0 O 1 l I`, que se confundem ao ler.
 const ALFABETO: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 /// Senha provisoria de 16 simbolos (cerca de 93 bits), sorteada sem vies.
-pub fn sortear() -> String {
+pub fn sortear() -> Resultado<String> {
     let n = ALFABETO.len();
     // maior multiplo de n que cabe num byte: acima dele o sorteio repete, para todo simbolo ter a mesma chance
     let teto = 256 - (256 % n);
     let mut saida = String::with_capacity(16);
     while saida.len() < 16 {
         let mut b = [0u8; 32];
-        crate::acaso::encher(&mut b);
+        crate::acaso::encher(&mut b)?;
         for x in b {
             if (x as usize) < teto && saida.len() < 16 {
                 saida.push(char::from(ALFABETO[x as usize % n]));
             }
         }
     }
-    saida
+    Ok(saida)
 }
