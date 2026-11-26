@@ -1,0 +1,3 @@
+# Configuracao do gitleaks (varredura de segredo). Usa as regras padrao, sem excecao.
+[extend]
+useDefault = true

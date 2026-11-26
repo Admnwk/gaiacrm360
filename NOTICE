@@ -1,0 +1,4 @@
+gaiacrm360
+Copyright (c) Os autores do gaiacrm360. Licença: Mozilla Public License 2.0 (arquivo LICENSE).
+
+As bibliotecas Rust usadas pelo projeto têm licenças próprias, conferidas pelo `cargo deny` (veja deny.toml).

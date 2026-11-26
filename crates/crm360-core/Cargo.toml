@@ -1,0 +1,18 @@
+[package]
+name = "crm360-core"
+description = "Nucleo do gaiacrm360: regras de CRM e de cliente 360, sem transporte."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+regex = "1"

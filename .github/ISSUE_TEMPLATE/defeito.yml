@@ -1,0 +1,33 @@
+name: Defeito
+description: Algo no gaiacrm360 não faz o que a documentação diz.
+title: "Defeito: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Para problema de segurança, não abra issue: use o relato privado (veja o `SECURITY.md`).
+
+        **Não anexe senha, token, nem arquivo ou imagem de tela com dado de pessoa ou empresa real.**
+  - type: textarea
+    id: o_que
+    attributes:
+      label: O que acontece
+      description: O que você fez, a entrada (com dados fictícios) e o que apareceu.
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que deveria acontecer
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do gaiacrm360 ou commit
+    validations:
+      required: true
+  - type: input
+    id: sistema
+    attributes:
+      label: Sistema operacional
