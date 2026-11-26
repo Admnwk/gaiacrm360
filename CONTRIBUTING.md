@@ -16,6 +16,16 @@ Os testes não dependem de rede nem de porta fixa. Rode só o que a mudança toc
 ```
 cargo test -p crm360-core --test documento    # CPF e CNPJ
 cargo test -p crm360-core --test higiene      # o que nao pode entrar no repositorio
+cargo test -p crm360-ui                       # regras das telas (funil, tabela, rascunho)
+```
+
+A interface (`crates/crm360-ui`) compila para o navegador com o `dx`, a ferramenta de linha de comando do Dioxus,
+na mesma versão do crate `dioxus` do `Cargo.lock`, e com o alvo `wasm32-unknown-unknown` instalado:
+
+```
+cd crates/crm360-ui
+dx serve --web                    # desenvolvimento, com recarga
+dx bundle --web --profile web     # pacote de producao em target/dx/crm360-ui/release/web/public
 ```
 
 Antes de pedir a integração, o CI roda também:

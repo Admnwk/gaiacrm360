@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/crm360-core"]
+members = ["crates/crm360-core", "crates/crm360-ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,15 @@ rust-version = "1.92"
 license = "MPL-2.0"
 authors = ["Os autores do gaiacrm360"]
 repository = "https://github.com/Admnwk/gaiacrm360"
+
+# Perfil da interface web: o que pesa e' o tamanho do arquivo que o navegador baixa, nao a velocidade de pico.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+# sem `strip`: o wasm-bindgen le do arquivo a secao que o `strip` apaga; a limpeza fica com o wasm-opt
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

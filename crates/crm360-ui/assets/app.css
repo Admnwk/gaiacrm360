@@ -1,0 +1,86 @@
+/* Estilo da interface. As cores vem de docs/desenho/tokens.json (geradas em tokens.css); aqui so' entram
+   medidas e disposicao. */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+.app{--sombra-baixa:0 1px 2px rgba(16,24,22,.08);--sombra-media:0 6px 20px rgba(16,24,22,.12);
+  --r-m:12px;--r-g:20px;min-height:100vh;display:flex;flex-direction:column;background:var(--fundo);
+  color:var(--texto);font:400 15px/22px system-ui,"Segoe UI",Roboto,sans-serif}
+.app[data-tema="escuro"]{color-scheme:dark;--sombra-baixa:0 1px 2px rgba(0,0,0,.4);--sombra-media:0 8px 24px rgba(0,0,0,.5)}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+h1{font-size:26px;line-height:32px;font-weight:700;margin:0}
+h2{font-size:16px;line-height:22px;font-weight:600;margin:0}
+.suave{color:var(--texto-suave)}
+.legenda{font-size:12px;line-height:16px;color:var(--texto-suave)}
+.rotulo{font-size:13px;line-height:18px;font-weight:600}
+
+.topo{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 16px;
+  background:var(--fundo)}
+.marca{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:10px;
+  background:var(--primaria);color:var(--sobre-primaria);font-size:13px;font-weight:700}
+.busca{flex:1;min-width:0;height:44px;padding:0 14px;border-radius:999px;display:flex;align-items:center;
+  background:var(--superficie);border:1px solid var(--contorno);color:var(--texto-suave);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.redondo{flex:none;height:44px;padding:0 14px;border-radius:999px;background:var(--superficie);
+  border:1px solid var(--contorno);font-weight:600;font-size:13px}
+main{flex:1;padding:8px 16px 104px;max-width:1180px;width:100%;margin:0 auto}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:var(--superficie-elevada);
+  border-top:1px solid var(--contorno);padding:6px 4px}
+nav a{flex:1;min-height:52px;display:flex;align-items:center;justify-content:center;text-decoration:none;
+  color:var(--texto-suave);font-size:13px;font-weight:600;border-radius:var(--r-m)}
+nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
+@media (min-width:1040px){
+  .app{padding-left:108px}
+  nav{top:0;right:auto;width:108px;flex-direction:column;justify-content:flex-start;gap:6px;padding:76px 8px 8px;
+    border-top:0;border-right:1px solid var(--contorno)}
+  nav a{flex:none}
+  main{padding-bottom:40px}
+}
+
+.cabeca{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:8px 0 16px}
+.secao{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 8px;margin:0 0 4px}
+.cartao{background:var(--superficie);border:1px solid var(--contorno);border-radius:var(--r-g);padding:16px;
+  box-shadow:var(--sombra-baixa)}
+.grade{display:grid;gap:12px}
+.grade>*{min-width:0}
+.g4{grid-template-columns:repeat(2,1fr)}
+@media (min-width:720px){.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:1fr 1fr}}
+.numero{font-size:28px;line-height:34px;font-weight:700;letter-spacing:-.5px}
+.pilula{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:12px;
+  font-weight:600;white-space:nowrap}
+.p-int{background:var(--informacao-suave);color:var(--informacao)}
+.p-neg{background:var(--atencao-suave);color:var(--atencao)}
+.p-cli{background:var(--sucesso-suave);color:var(--sucesso)}
+.p-ina{background:var(--superficie-variante);color:var(--texto-suave)}
+.botao{height:44px;padding:0 16px;border-radius:999px;display:inline-flex;align-items:center;font-weight:600;
+  background:var(--superficie-variante)}
+.botao.cheio{background:var(--primaria);color:var(--sobre-primaria)}
+.botao:disabled{opacity:.45;cursor:default}
+.acoes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+svg text{font-size:11px;fill:var(--texto-suave)}
+
+/* tabela */
+.rolar{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th{text-align:left;font-size:13px;font-weight:600;color:var(--texto-suave);padding:10px 8px;cursor:pointer;
+  user-select:none;white-space:nowrap}
+td{padding:12px 8px;border-top:1px solid var(--contorno);white-space:nowrap}
+td.num,th.num{text-align:right}
+
+/* funil */
+.quadro{display:flex;gap:12px;overflow-x:auto;padding-bottom:12px}
+.coluna{flex:0 0 78%;max-width:300px;background:var(--superficie-variante);border-radius:var(--r-g);padding:12px;
+  display:flex;flex-direction:column;gap:10px;min-height:340px}
+@media (min-width:720px){.coluna{flex:1 0 200px}}
+.negocio{background:var(--superficie);border-radius:var(--r-m);padding:12px;box-shadow:var(--sombra-baixa);
+  cursor:grab;touch-action:none;user-select:none}
+.negocio.saindo{opacity:.35}
+.fantasma{position:fixed;z-index:20;width:220px;pointer-events:none;transform:translate(-50%,-50%) rotate(2deg);
+  background:var(--superficie-elevada);border-radius:var(--r-m);padding:12px;box-shadow:var(--sombra-media);
+  border:1px solid var(--primaria)}
+
+/* formulario */
+.campo{display:block;margin:0 0 14px}
+.campo span{display:block;font-size:13px;font-weight:600;margin-bottom:6px}
+.campo input{width:100%;height:52px;border-radius:var(--r-m);border:1px solid var(--contorno);
+  background:var(--superficie);color:var(--texto);font:inherit;padding:0 14px}
+.campo input:focus{outline:2px solid var(--primaria);border-color:transparent}

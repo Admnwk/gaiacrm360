@@ -1,0 +1,35 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Gera o CSS das cores a partir de `docs/desenho/tokens.json`: a interface nao escreve cor fora desse arquivo.
+
+use std::error::Error;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let raiz = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
+    let origem = raiz.join("../../docs/desenho/tokens.json");
+    println!("cargo:rerun-if-changed={}", origem.display());
+
+    let tokens: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&origem)?)?;
+    let mut css = String::new();
+    for modo in ["claro", "escuro"] {
+        let cores = tokens["cor"][modo]
+            .as_object()
+            .ok_or_else(|| format!("tokens.json sem cor.{modo}"))?;
+        writeln!(css, ".app[data-tema=\"{modo}\"]{{")?;
+        for (nome, valor) in cores {
+            let valor = valor
+                .as_str()
+                .ok_or_else(|| format!("cor.{modo}.{nome} nao e' texto"))?;
+            writeln!(css, "  --{}:{valor};", nome.replace('_', "-"))?;
+        }
+        writeln!(css, "}}")?;
+    }
+
+    let saida = PathBuf::from(std::env::var("OUT_DIR")?).join("tokens.css");
+    std::fs::write(saida, css)?;
+    Ok(())
+}
