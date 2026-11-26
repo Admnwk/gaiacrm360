@@ -1,0 +1,23 @@
+[package]
+name = "crm360-tipos"
+description = "Tipos que trafegam na API do gaiacrm360: usados pelo servidor e pela interface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# descricao OpenAPI dos tipos (o servidor liga; a interface web nao precisa)
+openapi = ["dep:utoipa"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+utoipa = { workspace = true, optional = true }

@@ -7,4 +7,12 @@
 //! Este crate nao conhece transporte: nada de HTTP, de tela nem de linha de comando. Quem expoe as regras e'
 //! outro crate, que so' le a entrada, chama o nucleo e escreve a saida.
 
+pub mod banco;
 pub mod documento;
+pub mod erro;
+pub mod evento;
+pub mod mensagens;
+pub mod pais;
+pub mod pessoa;
+pub mod tempo;
+pub mod texto;

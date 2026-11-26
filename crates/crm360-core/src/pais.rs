@@ -1,0 +1,179 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Regra de pais, num ponto so': documento, telefone, e-mail, CEP e UF.
+//!
+//! O resto do nucleo nao sabe que o documento e' CPF ou que o telefone tem DDD: pergunta a um [`RegrasDoPais`].
+//! A versao para outro pais e' outra implementacao desta trait, sem mexer no cadastro.
+//!
+//! Telefone do Brasil, conforme o plano de numeracao da Anatel: DDD de 2 digitos (a lista em [`DDD_EM_USO`]),
+//! celular com 9 digitos comecando por 9 e fixo com 8 digitos comecando de 2 a 5. O celular antigo, de 8 digitos
+//! comecando de 6 a 9, e' o mesmo numero de hoje sem o nono digito: a chave poe o 9 de volta, para que as duas
+//! grafias sejam o mesmo telefone na busca de duplicidade.
+
+use crate::documento;
+use crate::mensagens::Codigo;
+
+pub use crm360_tipos::pessoa::TipoPessoa;
+
+/// O que muda de um pais para outro no cadastro de uma pessoa.
+///
+/// Toda funcao recebe o texto como a pessoa digitou e devolve a forma gravada (ou a chave de comparacao), ou
+/// `None`/`Err` quando o valor nao serve. Nenhuma "conserta" um valor errado.
+pub trait RegrasDoPais: Send + Sync {
+    /// O documento sem mascara, conferido contra o tipo de pessoa. Vazio continua vazio (o documento nao e'
+    /// obrigatorio); invalido devolve o codigo da mensagem.
+    fn documento_normalizado(&self, tipo: TipoPessoa, texto: &str) -> Result<String, Codigo>;
+
+    /// A chave de comparacao do telefone (a mesma para todas as grafias do mesmo numero), ou `None` se o texto nao
+    /// for um telefone.
+    fn telefone_chave(&self, texto: &str) -> Option<String>;
+
+    /// O e-mail em minuscula e sem espaco nas pontas, ou `None` se nao tiver forma de e-mail.
+    fn email_chave(&self, texto: &str) -> Option<String>;
+
+    /// O codigo postal sem mascara, ou `None` se nao tiver a forma do pais.
+    fn cep_normalizado(&self, texto: &str) -> Option<String>;
+
+    /// A sigla do estado em maiuscula, ou `None` se nao existir.
+    fn uf_normalizada(&self, texto: &str) -> Option<String>;
+}
+
+/// As regras do Brasil.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Brasil;
+
+/// DDDs em uso no Brasil (plano de numeracao da Anatel).
+pub const DDD_EM_USO: &[u8] = &[
+    11, 12, 13, 14, 15, 16, 17, 18, 19, // SP
+    21, 22, 24, // RJ
+    27, 28, // ES
+    31, 32, 33, 34, 35, 37, 38, // MG
+    41, 42, 43, 44, 45, 46, // PR
+    47, 48, 49, // SC
+    51, 53, 54, 55, // RS
+    61, // DF
+    62, 64, // GO
+    63, // TO
+    65, 66, // MT
+    67, // MS
+    68, // AC
+    69, // RO
+    71, 73, 74, 75, 77, // BA
+    79, // SE
+    81, 87, // PE
+    82, // AL
+    83, // PB
+    84, // RN
+    85, 88, // CE
+    86, 89, // PI
+    91, 93, 94, // PA
+    92, 97, // AM
+    95, // RR
+    96, // AP
+    98, 99, // MA
+];
+
+/// As 27 unidades da federacao.
+pub const UFS: &[&str] = &[
+    "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE",
+    "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
+];
+
+impl RegrasDoPais for Brasil {
+    fn documento_normalizado(&self, tipo: TipoPessoa, texto: &str) -> Result<String, Codigo> {
+        let doc = documento::normalizar(texto);
+        if doc.is_empty() {
+            return Ok(doc);
+        }
+        let ok = match tipo {
+            TipoPessoa::Fisica => documento::cpf_valido(&doc),
+            TipoPessoa::Juridica => documento::cnpj_valido(&doc),
+        };
+        match (ok, tipo) {
+            (true, _) => Ok(doc),
+            (false, TipoPessoa::Fisica) => Err("pessoa.cpf_invalido"),
+            (false, TipoPessoa::Juridica) => Err("pessoa.cnpj_invalido"),
+        }
+    }
+
+    fn telefone_chave(&self, texto: &str) -> Option<String> {
+        let texto = texto.trim();
+        if !texto
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+        {
+            return None;
+        }
+        let digitos: String = texto.chars().filter(char::is_ascii_digit).collect();
+        if texto.starts_with('+') && !digitos.starts_with("55") {
+            // fora do Brasil: o numero internacional inteiro (E.164 tem ate 15 digitos)
+            return (8..=15)
+                .contains(&digitos.len())
+                .then(|| format!("+{digitos}"));
+        }
+        nacional(&digitos)
+    }
+
+    fn email_chave(&self, texto: &str) -> Option<String> {
+        let e = texto.trim().to_lowercase();
+        let (local, dominio) = e.split_once('@')?;
+        let partes: Vec<&str> = dominio.split('.').collect();
+        let ok = !local.is_empty()
+            && e.len() <= 254
+            && !e.chars().any(char::is_whitespace)
+            && !dominio.contains('@')
+            && partes.len() >= 2
+            && partes.iter().all(|p| !p.is_empty());
+        ok.then_some(e)
+    }
+
+    fn cep_normalizado(&self, texto: &str) -> Option<String> {
+        let t: String = texto
+            .chars()
+            .filter(|c| !matches!(c, '.' | '-') && !c.is_whitespace())
+            .collect();
+        (t.len() == 8 && t.bytes().all(|b| b.is_ascii_digit()) && t != "00000000").then_some(t)
+    }
+
+    fn uf_normalizada(&self, texto: &str) -> Option<String> {
+        let uf = texto.trim().to_ascii_uppercase();
+        UFS.contains(&uf.as_str()).then_some(uf)
+    }
+}
+
+/// Telefone nacional so' de digitos -> chave com DDD e, no celular, o nono digito.
+fn nacional(digitos: &str) -> Option<String> {
+    let mut d = digitos;
+    // 0800, 0300, 0500 e 0900: sem DDD, 4 + 7 digitos
+    if d.len() == 11
+        && ["0800", "0300", "0500", "0900"]
+            .iter()
+            .any(|p| d.starts_with(p))
+    {
+        return Some(d.to_string());
+    }
+    if d.len() >= 12 && d.starts_with("55") {
+        d = &d[2..];
+    } else if let Some(resto) = d.strip_prefix('0') {
+        // "0 DDD numero" ou "0 operadora DDD numero"
+        d = match resto.len() {
+            10 | 11 => resto,
+            12 | 13 => &resto[2..],
+            _ => return None,
+        };
+    }
+    let ddd: u8 = d.get(..2)?.parse().ok()?;
+    if !DDD_EM_USO.contains(&ddd) {
+        return None;
+    }
+    let numero = &d[2..];
+    let primeiro = numero.bytes().next()?;
+    match numero.len() {
+        9 if primeiro == b'9' => Some(d.to_string()),
+        8 if (b'6'..=b'9').contains(&primeiro) => Some(format!("{ddd}9{numero}")),
+        8 if (b'2'..=b'5').contains(&primeiro) => Some(d.to_string()),
+        _ => None,
+    }
+}

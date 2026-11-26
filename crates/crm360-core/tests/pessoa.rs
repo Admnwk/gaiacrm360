@@ -1,0 +1,962 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Cadastro de pessoa, duplicidade, linha do tempo e ficha 360, cada teste num banco novo em memoria.
+//! Documentos: os ficticios de `higiene_documentos.txt`. Telefones: ficticios.
+
+use crm360_core::banco::Banco;
+use crm360_core::erro::Erro;
+use crm360_core::evento::Autor;
+use crm360_core::pessoa::{self, Visao};
+use crm360_tipos::pessoa::{
+    BuscaPessoas, Contato, Endereco, Estagio, PessoaEntrada, TipoContato, TipoPessoa,
+    VinculoEntrada,
+};
+use time::macros::datetime;
+use time::OffsetDateTime;
+
+const CPF: &str = "529.982.247-25";
+const CPF_2: &str = "123.456.789-09";
+const CNPJ: &str = "11.222.333/0001-81";
+const CNPJ_ALFA: &str = "12.ABC.345/01DE-35";
+
+async fn banco() -> Banco {
+    Banco::em_memoria().await.expect("banco em memoria")
+}
+
+fn eu() -> Autor {
+    Autor::sistema()
+}
+
+fn agora() -> OffsetDateTime {
+    datetime!(2026-11-26 15:00 UTC)
+}
+
+fn tudo() -> Visao {
+    Visao { ver_pii: true }
+}
+
+fn pf(nome: &str) -> PessoaEntrada {
+    PessoaEntrada {
+        nome: nome.into(),
+        ..Default::default()
+    }
+}
+
+fn contato(tipo: TipoContato, valor: &str) -> Contato {
+    Contato {
+        id: None,
+        tipo,
+        valor: valor.into(),
+        rotulo: String::new(),
+        principal: false,
+    }
+}
+
+fn com_fone(nome: &str, fone: &str) -> PessoaEntrada {
+    PessoaEntrada {
+        contatos: vec![contato(TipoContato::Telefone, fone)],
+        ..pf(nome)
+    }
+}
+
+/// Os codigos de campo de um erro de preenchimento.
+fn campos(r: Result<impl std::fmt::Debug, Erro>) -> Vec<(String, &'static str)> {
+    match r {
+        Err(Erro::Campos(v)) => v.into_iter().map(|p| (p.campo, p.codigo)).collect(),
+        outro => panic!("esperava erro de campo, veio {outro:?}"),
+    }
+}
+
+async fn tipos_de_evento(b: &Banco, id: i64) -> Vec<String> {
+    let mut v: Vec<String> = pessoa::eventos(b, id, None, 100)
+        .await
+        .unwrap()
+        .itens
+        .into_iter()
+        .map(|e| e.tipo)
+        .collect();
+    v.reverse();
+    v
+}
+
+// ------------------------------------------------------------------ preenchimento
+
+#[tokio::test]
+async fn nome_vazio_ou_so_espaco_reprova_no_campo_nome() {
+    let b = banco().await;
+    for nome in ["", "   "] {
+        let r = pessoa::salvar(&b, None, pf(nome), &eu()).await;
+        assert_eq!(campos(r), [("nome".into(), "geral.obrigatorio")]);
+    }
+}
+
+#[tokio::test]
+async fn todos_os_erros_vem_juntos() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        documento: "529.982.247-24".into(),
+        contatos: vec![
+            contato(TipoContato::Telefone, "99999-0000"),
+            contato(TipoContato::Email, "helena@"),
+        ],
+        enderecos: vec![Endereco {
+            cep: "3840".into(),
+            uf: "XX".into(),
+            ..Default::default()
+        }],
+        ..pf(" ")
+    };
+    let c = campos(pessoa::salvar(&b, None, e, &eu()).await);
+    assert_eq!(
+        c,
+        [
+            ("nome".into(), "geral.obrigatorio"),
+            ("documento".into(), "pessoa.cpf_invalido"),
+            ("contatos.0.valor".into(), "pessoa.telefone_invalido"),
+            ("contatos.1.valor".into(), "pessoa.email_invalido"),
+            ("enderecos.0.cep".into(), "pessoa.cep_invalido"),
+            ("enderecos.0.uf".into(), "pessoa.uf_invalida"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn documento_com_mascara_grava_sem_mascara() {
+    let b = banco().await;
+    let g = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            documento: CPF.into(),
+            ..pf("Helena Prado")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.pessoa.documento, "52998224725");
+}
+
+#[tokio::test]
+async fn cpf_em_pessoa_juridica_e_cnpj_em_fisica_reprovam() {
+    let b = banco().await;
+    let pj = PessoaEntrada {
+        tipo: TipoPessoa::Juridica,
+        documento: CPF.into(),
+        ..pf("Prado Ltda")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, pj, &eu()).await),
+        [("documento".into(), "pessoa.cnpj_invalido")]
+    );
+    let fisica = PessoaEntrada {
+        documento: CNPJ.into(),
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, fisica, &eu()).await),
+        [("documento".into(), "pessoa.cpf_invalido")]
+    );
+}
+
+#[tokio::test]
+async fn cnpj_alfanumerico_e_aceito() {
+    let b = banco().await;
+    let pj = PessoaEntrada {
+        tipo: TipoPessoa::Juridica,
+        documento: CNPJ_ALFA.into(),
+        ..pf("Prado Ltda")
+    };
+    let g = pessoa::salvar(&b, None, pj, &eu()).await.unwrap();
+    assert_eq!(
+        pessoa::ficha(&b, g.id, tudo(), agora())
+            .await
+            .unwrap()
+            .pessoa
+            .documento,
+        "12ABC34501DE35"
+    );
+}
+
+#[tokio::test]
+async fn nascimento_invalido_ou_no_futuro_reprova() {
+    let b = banco().await;
+    for data in ["2026-02-30", "26/11/1990", "2999-01-01"] {
+        let e = PessoaEntrada {
+            nascimento: data.into(),
+            ..pf("Helena Prado")
+        };
+        assert_eq!(
+            campos(pessoa::salvar(&b, None, e, &eu()).await),
+            [("nascimento".into(), "pessoa.nascimento_invalido")],
+            "{data}"
+        );
+    }
+    let ok = PessoaEntrada {
+        nascimento: "1990-05-17".into(),
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, None, ok, &eu()).await.unwrap();
+}
+
+#[tokio::test]
+async fn texto_longo_demais_reprova() {
+    let b = banco().await;
+    let e = pf(&"a".repeat(201));
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("nome".into(), "geral.muito_longo")]
+    );
+}
+
+// ------------------------------------------------------------------ duplicidade
+
+#[tokio::test]
+async fn documento_duplicado_entre_fichas_vivas_reprova() {
+    let b = banco().await;
+    pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            documento: CPF.into(),
+            ..pf("Helena Prado")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let outra = PessoaEntrada {
+        documento: "52998224725".into(),
+        ..pf("Helena P.")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, outra, &eu()).await),
+        [("documento".into(), "pessoa.documento_duplicado")]
+    );
+}
+
+#[tokio::test]
+async fn excluir_libera_o_documento_e_registra_o_evento() {
+    let b = banco().await;
+    let g = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            documento: CPF.into(),
+            ..pf("Helena Prado")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    pessoa::excluir(&b, g.id, g.rev, &eu()).await.unwrap();
+    assert!(matches!(
+        pessoa::ficha(&b, g.id, tudo(), agora()).await,
+        Err(Erro::NaoEncontrado)
+    ));
+    assert_eq!(
+        tipos_de_evento(&b, g.id).await,
+        ["pessoa.cadastrada", "pessoa.excluida"]
+    );
+    pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            documento: CPF.into(),
+            ..pf("Helena Prado")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn excluir_com_revisao_velha_e_conflito_e_nada_muda() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    let r = pessoa::excluir(&b, g.id, g.rev + 7, &eu()).await;
+    assert!(matches!(r, Err(Erro::Conflito(_))), "{r:?}");
+    pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(tipos_de_evento(&b, g.id).await, ["pessoa.cadastrada"]);
+}
+
+#[tokio::test]
+async fn mesmo_celular_com_e_sem_o_nono_digito_pede_confirmacao() {
+    let b = banco().await;
+    let a = pessoa::salvar(&b, None, com_fone("Helena Prado", "(34) 99999-0000"), &eu())
+        .await
+        .unwrap();
+    match pessoa::salvar(&b, None, com_fone("Helena", "34 9999-0000"), &eu()).await {
+        Err(Erro::Duplicidade(p)) => {
+            assert_eq!(p.len(), 1);
+            assert_eq!(p[0].id, a.id);
+            assert_eq!(p[0].motivo, "duplicidade.telefone");
+        }
+        outro => panic!("esperava duplicidade, veio {outro:?}"),
+    }
+    let confirmado = PessoaEntrada {
+        ignorar_parecidas: true,
+        ..com_fone("Helena", "34 9999-0000")
+    };
+    pessoa::salvar(&b, None, confirmado, &eu()).await.unwrap();
+}
+
+#[tokio::test]
+async fn telefone_e_whatsapp_sao_o_mesmo_numero_e_email_ignora_maiuscula() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        contatos: vec![
+            contato(TipoContato::Whatsapp, "+55 34 99999-0000"),
+            contato(TipoContato::Email, "Helena@Exemplo.com.br"),
+        ],
+        ..pf("Helena Prado")
+    };
+    let a = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let p = pessoa::parecidas(
+        &b,
+        "",
+        &[contato(TipoContato::Telefone, "34999990000")],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p.iter().map(|x| x.id).collect::<Vec<_>>(), [a.id]);
+    let p = pessoa::parecidas(
+        &b,
+        "",
+        &[contato(TipoContato::Email, " helena@exemplo.com.br")],
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p[0].motivo, "duplicidade.email");
+    let p = pessoa::parecidas(
+        &b,
+        "",
+        &[contato(TipoContato::Email, " helena@exemplo.com.br")],
+        Some(a.id),
+    )
+    .await
+    .unwrap();
+    assert!(
+        p.is_empty(),
+        "a propria ficha nao e' parecida com ela mesma"
+    );
+}
+
+#[tokio::test]
+async fn homonimo_sem_documento_nem_contato_nao_e_parecida() {
+    let b = banco().await;
+    pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    assert!(pessoa::parecidas(&b, "", &[], None)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn editar_sem_mudar_o_contato_repetido_nao_pede_confirmacao_de_novo() {
+    let b = banco().await;
+    pessoa::salvar(&b, None, com_fone("Helena Prado", "(34) 99999-0000"), &eu())
+        .await
+        .unwrap();
+    let e = PessoaEntrada {
+        ignorar_parecidas: true,
+        ..com_fone("Helena", "(34) 99999-0000")
+    };
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    let mut e = com_fone("Helena Souza", "(34) 99999-0000");
+    e.contatos[0].id = Some(f.contatos[0].id);
+    e.rev = g.rev;
+    pessoa::salvar(&b, Some(g.id), e, &eu()).await.unwrap();
+}
+
+// ------------------------------------------------------------------ edicao
+
+#[tokio::test]
+async fn edicao_concorrente_e_conflito_e_nada_e_gravado() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    let primeira = PessoaEntrada {
+        rev: g.rev,
+        ..pf("Helena Souza")
+    };
+    pessoa::salvar(&b, Some(g.id), primeira, &eu())
+        .await
+        .unwrap();
+    let segunda = PessoaEntrada {
+        rev: g.rev,
+        ..pf("Helena Lima")
+    };
+    let r = pessoa::salvar(&b, Some(g.id), segunda, &eu()).await;
+    assert!(matches!(r, Err(Erro::Conflito("geral.conflito"))), "{r:?}");
+    assert_eq!(
+        pessoa::ficha(&b, g.id, tudo(), agora())
+            .await
+            .unwrap()
+            .pessoa
+            .nome,
+        "Helena Souza"
+    );
+}
+
+#[tokio::test]
+async fn editar_ficha_que_nao_existe_e_nao_encontrado() {
+    let b = banco().await;
+    let r = pessoa::salvar(&b, Some(999), pf("Helena Prado"), &eu()).await;
+    assert!(matches!(r, Err(Erro::NaoEncontrado)), "{r:?}");
+}
+
+#[tokio::test]
+async fn contato_mascarado_devolvido_pelo_id_mantem_cada_um_o_seu() {
+    // dois telefones com a mesma mascara: o fonte trocava um pelo outro, aqui cada um volta pelo id
+    let b = banco().await;
+    let e = PessoaEntrada {
+        documento: CPF.into(),
+        contatos: vec![
+            contato(TipoContato::Telefone, "(34) 99911-0000"),
+            contato(TipoContato::Telefone, "(34) 99922-0000"),
+        ],
+        ..pf("Helena Prado")
+    };
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let vista = pessoa::ficha(&b, g.id, Visao { ver_pii: false }, agora())
+        .await
+        .unwrap();
+    assert!(vista.mascarado);
+    assert_ne!(vista.pessoa.documento, "52998224725");
+    assert_eq!(
+        vista.contatos[0].valor, vista.contatos[1].valor,
+        "mesma mascara"
+    );
+    // devolve na ordem trocada
+    let devolvidos = vec![
+        Contato {
+            id: Some(vista.contatos[1].id),
+            ..contato(TipoContato::Telefone, &vista.contatos[1].valor)
+        },
+        Contato {
+            id: Some(vista.contatos[0].id),
+            ..contato(TipoContato::Telefone, &vista.contatos[0].valor)
+        },
+    ];
+    let edit = PessoaEntrada {
+        documento: vista.pessoa.documento.clone(),
+        contatos: devolvidos,
+        rev: g.rev,
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, Some(g.id), edit, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.pessoa.documento, "52998224725");
+    let mut valores: Vec<String> = f.contatos.iter().map(|c| c.valor.clone()).collect();
+    valores.sort();
+    assert_eq!(valores, ["(34) 99911-0000", "(34) 99922-0000"]);
+}
+
+#[tokio::test]
+async fn valor_mascarado_sem_origem_reprova() {
+    let b = banco().await;
+    // ficha nova com documento mascarado: o fonte gravava o documento vazio sem avisar
+    let e = PessoaEntrada {
+        documento: "529******25".into(),
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("documento".into(), "pessoa.cpf_invalido")]
+    );
+    let e = PessoaEntrada {
+        contatos: vec![contato(TipoContato::Telefone, "349******00")],
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("contatos.0.valor".into(), "pessoa.telefone_invalido")]
+    );
+}
+
+#[tokio::test]
+async fn etiquetas_ficam_minusculas_sem_repeticao() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        tags: vec![
+            " VIP ".into(),
+            "vip".into(),
+            "".into(),
+            "Feira  2026".into(),
+        ],
+        ..pf("Helena Prado")
+    };
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    assert_eq!(
+        pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap().tags,
+        ["feira 2026", "vip"]
+    );
+}
+
+#[tokio::test]
+async fn um_principal_por_tipo_e_sem_marcar_o_primeiro_vira_o_principal() {
+    let b = banco().await;
+    let mut e = PessoaEntrada {
+        contatos: vec![
+            contato(TipoContato::Telefone, "(34) 99911-0000"),
+            contato(TipoContato::Telefone, "(34) 99922-0000"),
+            contato(TipoContato::Email, "a@exemplo.com.br"),
+            contato(TipoContato::Email, "b@exemplo.com.br"),
+        ],
+        ..pf("Helena Prado")
+    };
+    e.contatos[1].principal = true;
+    e.contatos[2].principal = true;
+    e.contatos[3].principal = true;
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    let principais: Vec<&str> = f
+        .contatos
+        .iter()
+        .filter(|c| c.principal)
+        .map(|c| c.valor.as_str())
+        .collect();
+    assert_eq!(principais.len(), 2);
+    assert!(principais.contains(&"(34) 99922-0000"));
+    assert!(principais.contains(&"a@exemplo.com.br"));
+
+    let g2 = pessoa::salvar(&b, None, com_fone("Ana Lima", "(34) 99933-0000"), &eu())
+        .await
+        .unwrap();
+    let f2 = pessoa::ficha(&b, g2.id, tudo(), agora()).await.unwrap();
+    assert!(
+        f2.contatos[0].principal,
+        "sem marcar, o primeiro vira o principal"
+    );
+}
+
+#[tokio::test]
+async fn endereco_parcial_fica_e_o_principal_enviado_e_respeitado() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        enderecos: vec![
+            Endereco::default(),
+            Endereco {
+                bairro: "Centro".into(),
+                numero: "10".into(),
+                ..Default::default()
+            },
+            Endereco {
+                cep: "38400-100".into(),
+                uf: "mg".into(),
+                principal: true,
+                ..Default::default()
+            },
+        ],
+        ..pf("Helena Prado")
+    };
+    let g = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.enderecos.len(), 2, "so' o totalmente vazio sai");
+    assert!(f.enderecos[0].principal);
+    assert_eq!(f.enderecos[0].cep, "38400100");
+    assert_eq!(f.enderecos[0].uf, "MG");
+    assert_eq!(f.enderecos[1].bairro, "Centro");
+}
+
+#[tokio::test]
+async fn responsavel_tem_de_ser_usuario_ativo() {
+    let b = banco().await;
+    let ativo = b.criar_usuario_para_teste("ana", true).await;
+    let inativo = b.criar_usuario_para_teste("bia", false).await;
+    let e = PessoaEntrada {
+        responsavel_id: Some(inativo),
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("responsavel_id".into(), "pessoa.responsavel_invalido")]
+    );
+    let e = PessoaEntrada {
+        responsavel_id: Some(999),
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("responsavel_id".into(), "pessoa.responsavel_invalido")]
+    );
+    let e = PessoaEntrada {
+        responsavel_id: Some(ativo),
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+}
+
+#[tokio::test]
+async fn vinculo_so_com_empresa_viva_e_aparece_dos_dois_lados() {
+    let b = banco().await;
+    let emp = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            tipo: TipoPessoa::Juridica,
+            documento: CNPJ.into(),
+            ..pf("Prado Ltda")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let outra_pf = pessoa::salvar(&b, None, pf("Ana Lima"), &eu())
+        .await
+        .unwrap();
+    let ruim = PessoaEntrada {
+        vinculos: vec![VinculoEntrada {
+            empresa_id: outra_pf.id,
+            cargo: String::new(),
+        }],
+        ..pf("Helena Prado")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, ruim, &eu()).await),
+        [("vinculos.0.empresa_id".into(), "pessoa.empresa_invalida")]
+    );
+
+    let e = PessoaEntrada {
+        vinculos: vec![VinculoEntrada {
+            empresa_id: emp.id,
+            cargo: "Compras".into(),
+        }],
+        ..pf("Helena Prado")
+    };
+    let p = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    let fp = pessoa::ficha(&b, p.id, tudo(), agora()).await.unwrap();
+    assert_eq!(
+        (fp.vinculos[0].outra_id, fp.vinculos[0].cargo.as_str()),
+        (emp.id, "Compras")
+    );
+    let fe = pessoa::ficha(&b, emp.id, tudo(), agora()).await.unwrap();
+    assert_eq!(fe.vinculos[0].outra_nome, "Helena Prado");
+
+    pessoa::excluir(&b, p.id, p.rev, &eu()).await.unwrap();
+    assert!(
+        pessoa::ficha(&b, emp.id, tudo(), agora())
+            .await
+            .unwrap()
+            .vinculos
+            .is_empty(),
+        "excluida some do outro lado"
+    );
+}
+
+#[tokio::test]
+async fn empresa_nao_tem_vinculo_de_empresa() {
+    let b = banco().await;
+    let emp = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            tipo: TipoPessoa::Juridica,
+            ..pf("Prado Ltda")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let e = PessoaEntrada {
+        tipo: TipoPessoa::Juridica,
+        vinculos: vec![VinculoEntrada {
+            empresa_id: emp.id,
+            cargo: String::new(),
+        }],
+        ..pf("Lima Ltda")
+    };
+    assert_eq!(
+        campos(pessoa::salvar(&b, None, e, &eu()).await),
+        [("vinculos".into(), "pessoa.vinculo_so_pf")]
+    );
+}
+
+// ------------------------------------------------------------------ linha do tempo
+
+#[tokio::test]
+async fn cadastro_alteracao_e_estagio_viram_evento_sem_o_valor_do_dado_pessoal() {
+    let b = banco().await;
+    let g = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            documento: CPF.into(),
+            ..pf("Helena Prado")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let e = PessoaEntrada {
+        documento: CPF_2.into(),
+        estagio: Estagio::Cliente,
+        rev: g.rev,
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, Some(g.id), e, &eu()).await.unwrap();
+    let ev = pessoa::eventos(&b, g.id, None, 10).await.unwrap().itens;
+    let tipos: Vec<&str> = ev.iter().rev().map(|e| e.tipo.as_str()).collect();
+    assert_eq!(
+        tipos,
+        ["pessoa.cadastrada", "pessoa.alterada", "pessoa.estagio"]
+    );
+    let alterada = ev.iter().find(|e| e.tipo == "pessoa.alterada").unwrap();
+    assert_eq!(
+        alterada.dados["campos"],
+        serde_json::json!(["documento", "estagio"])
+    );
+    let texto = alterada.dados.to_string();
+    assert!(
+        !texto.contains("52998224725") && !texto.contains("12345678909"),
+        "{texto}"
+    );
+    let estagio = ev.iter().find(|e| e.tipo == "pessoa.estagio").unwrap();
+    assert_eq!(
+        estagio.dados,
+        serde_json::json!({"de": "interessado", "para": "cliente"})
+    );
+}
+
+#[tokio::test]
+async fn gravar_sem_mudar_nada_nao_cria_evento_nem_revisao() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, com_fone("Helena Prado", "(34) 99999-0000"), &eu())
+        .await
+        .unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    let mut e = com_fone("Helena Prado", "(34) 99999-0000");
+    e.contatos[0].id = Some(f.contatos[0].id);
+    e.rev = g.rev;
+    let g2 = pessoa::salvar(&b, Some(g.id), e, &eu()).await.unwrap();
+    assert_eq!(g2.rev, g.rev);
+    assert_eq!(tipos_de_evento(&b, g.id).await, ["pessoa.cadastrada"]);
+}
+
+#[tokio::test]
+async fn evento_nao_se_altera_nem_se_apaga_no_banco() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    let pool = b.pool();
+    let up = sqlx::query("UPDATE evento SET tipo = 'outro' WHERE pessoa_id = ?")
+        .bind(g.id)
+        .execute(pool)
+        .await;
+    assert!(up.unwrap_err().to_string().contains("evento_nao_se_altera"));
+    let del = sqlx::query("DELETE FROM evento WHERE pessoa_id = ?")
+        .bind(g.id)
+        .execute(pool)
+        .await;
+    assert!(del.unwrap_err().to_string().contains("evento_nao_se_apaga"));
+    // a anonimizacao e' a unica alteracao aceita
+    sqlx::query("UPDATE evento SET dados = '{}', anonimizado = 1 WHERE pessoa_id = ?")
+        .bind(g.id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let de_novo = sqlx::query("UPDATE evento SET dados = '{\"x\":1}' WHERE pessoa_id = ?")
+        .bind(g.id)
+        .execute(pool)
+        .await;
+    assert!(de_novo.is_err(), "anonimizado nao volta");
+}
+
+#[tokio::test]
+async fn nota_vazia_reprova_e_nota_conta_como_contato() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    assert_eq!(
+        campos(pessoa::nota(&b, g.id, "  \n ", &eu()).await),
+        [("texto".into(), "pessoa.nota_vazia")]
+    );
+    assert!(matches!(
+        pessoa::nota(&b, 999, "oi", &eu()).await,
+        Err(Erro::NaoEncontrado)
+    ));
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.resumo.dias_sem_contato, None, "cadastro nao e' contato");
+    pessoa::nota(&b, g.id, "Ligou pedindo proposta", &eu())
+        .await
+        .unwrap();
+    let f = pessoa::ficha(&b, g.id, tudo(), OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    assert_eq!(f.resumo.dias_sem_contato, Some(0));
+    assert_eq!(f.eventos[0].tipo, "pessoa.nota");
+    assert_eq!(f.eventos[0].dados["texto"], "Ligou pedindo proposta");
+}
+
+#[tokio::test]
+async fn dias_sem_contato_contam_na_data_do_fuso_da_organizacao() {
+    let b = banco().await; // fuso padrao: -03:00
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    // 26/11 01:00 UTC = 25/11 22:00 em Brasilia
+    b.registrar_nota_em_para_teste(g.id, "2026-11-26T01:00:00Z")
+        .await;
+    let f = pessoa::ficha(&b, g.id, tudo(), datetime!(2026-11-26 12:00 UTC))
+        .await
+        .unwrap();
+    assert_eq!(f.resumo.dias_sem_contato, Some(1), "em UTC dava 0");
+}
+
+#[tokio::test]
+async fn linha_do_tempo_pagina_por_cursor_do_mais_novo_ao_mais_antigo() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    for i in 0..5 {
+        pessoa::nota(&b, g.id, &format!("nota {i}"), &eu())
+            .await
+            .unwrap();
+    }
+    let p1 = pessoa::eventos(&b, g.id, None, 4).await.unwrap();
+    assert_eq!(p1.itens.len(), 4);
+    assert_eq!(p1.itens[0].dados["texto"], "nota 4");
+    let p2 = pessoa::eventos(&b, g.id, p1.proxima, 4).await.unwrap();
+    assert_eq!(p2.itens.len(), 2);
+    assert_eq!(p2.itens[1].tipo, "pessoa.cadastrada");
+    assert_eq!(p2.proxima, None);
+}
+
+// ------------------------------------------------------------------ lista e busca
+
+#[tokio::test]
+async fn busca_por_nome_sem_acento_por_telefone_em_qualquer_grafia_e_por_documento() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        documento: CPF.into(),
+        ..com_fone("José Antônio Prado", "(34) 99999-0000")
+    };
+    let a = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    pessoa::salvar(&b, None, pf("Maria Lima"), &eu())
+        .await
+        .unwrap();
+    for texto in [
+        "jose antonio",
+        "PRADO",
+        "34 9999-0000",
+        "+55 34 99999 0000",
+        "529.982.247-25",
+    ] {
+        let busca = BuscaPessoas {
+            texto: texto.into(),
+            ..Default::default()
+        };
+        let r = pessoa::listar(&b, &busca, tudo()).await.unwrap();
+        assert_eq!(
+            r.itens.iter().map(|p| p.id).collect::<Vec<_>>(),
+            [a.id],
+            "{texto}"
+        );
+    }
+    let busca = BuscaPessoas {
+        texto: "100%".into(),
+        ..Default::default()
+    };
+    assert!(
+        pessoa::listar(&b, &busca, tudo())
+            .await
+            .unwrap()
+            .itens
+            .is_empty(),
+        "% nao e' curinga"
+    );
+}
+
+#[tokio::test]
+async fn lista_mascara_contato_e_filtra_por_estagio_e_etiqueta() {
+    let b = banco().await;
+    let e = PessoaEntrada {
+        estagio: Estagio::Cliente,
+        tags: vec!["vip".into()],
+        ..com_fone("Helena Prado", "(34) 99999-0000")
+    };
+    let a = pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+    pessoa::salvar(&b, None, pf("Maria Lima"), &eu())
+        .await
+        .unwrap();
+    let r = pessoa::listar(
+        &b,
+        &BuscaPessoas {
+            estagio: Some(Estagio::Cliente),
+            ..Default::default()
+        },
+        Visao { ver_pii: false },
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.itens.len(), 1);
+    assert_eq!(r.itens[0].id, a.id);
+    assert!(r.itens[0].telefone.contains('*'), "{}", r.itens[0].telefone);
+    let r = pessoa::listar(
+        &b,
+        &BuscaPessoas {
+            tag: Some("VIP".into()),
+            ..Default::default()
+        },
+        tudo(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(r.itens[0].telefone, "(34) 99999-0000");
+}
+
+#[tokio::test]
+async fn lista_pagina_por_cursor() {
+    let b = banco().await;
+    for i in 0..5 {
+        pessoa::salvar(&b, None, pf(&format!("Pessoa {i}")), &eu())
+            .await
+            .unwrap();
+    }
+    let p1 = pessoa::listar(
+        &b,
+        &BuscaPessoas {
+            limite: 3,
+            ..Default::default()
+        },
+        tudo(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(p1.itens.len(), 3);
+    let p2 = pessoa::listar(
+        &b,
+        &BuscaPessoas {
+            limite: 3,
+            antes_de: p1.proxima,
+            ..Default::default()
+        },
+        tudo(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2.itens.len(), 2);
+    assert_eq!(p2.proxima, None);
+    let mut todos: Vec<i64> = p1.itens.iter().chain(&p2.itens).map(|p| p.id).collect();
+    todos.dedup();
+    assert_eq!(todos.len(), 5);
+}
