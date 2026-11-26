@@ -1,14 +1,42 @@
 [workspace]
 resolver = "2"
-members = ["crates/crm360-core", "crates/crm360-ui"]
+members = ["crates/crm360-api", "crates/crm360-core", "crates/crm360-tipos", "crates/crm360-ui", "crates/gaiacrm360"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.94"
 license = "MPL-2.0"
 authors = ["Os autores do gaiacrm360"]
 repository = "https://github.com/Admnwk/gaiacrm360"
+
+# Versoes num lugar so'. sqlx 0.9 pede Rust 1.94 (o `rust-version` acima acompanha).
+[workspace.dependencies]
+argon2 = "0.6.0"
+axum = "0.8.9"
+getrandom = "0.4.3"
+sha2 = "0.11"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_path_to_error = "0.1"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros", "derive", "json"] }
+thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
+crm360-tipos = { path = "crates/crm360-tipos" }
+crm360-core = { path = "crates/crm360-core" }
+crm360-api = { path = "crates/crm360-api" }
+
+# O hash de senha e' caro de proposito; sem otimizacao, cada teste de login levaria segundos.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 # Perfil da interface web: o que pesa e' o tamanho do arquivo que o navegador baixa, nao a velocidade de pico.
 [profile.web]

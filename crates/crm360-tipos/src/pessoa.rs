@@ -1,0 +1,475 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Pessoa (fisica ou juridica), contatos, enderecos, etiquetas, vinculos e a linha do tempo.
+
+use serde::{Deserialize, Serialize};
+
+/// Pessoa fisica ou juridica.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum TipoPessoa {
+    /// Pessoa fisica.
+    #[default]
+    #[serde(rename = "pf")]
+    Fisica,
+    /// Pessoa juridica (empresa).
+    #[serde(rename = "pj")]
+    Juridica,
+}
+
+impl TipoPessoa {
+    /// O codigo gravado no banco e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            TipoPessoa::Fisica => "pf",
+            TipoPessoa::Juridica => "pj",
+        }
+    }
+
+    /// O inverso de [`TipoPessoa::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        match codigo {
+            "pf" => Some(TipoPessoa::Fisica),
+            "pj" => Some(TipoPessoa::Juridica),
+            _ => None,
+        }
+    }
+}
+
+/// Em que ponto do relacionamento a pessoa esta. Interessado e cliente sao a mesma ficha em momentos diferentes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Estagio {
+    /// Ainda nao comprou; pode nao ter negocio aberto.
+    #[default]
+    Interessado,
+    /// Tem negocio em andamento.
+    EmNegociacao,
+    /// Ja' comprou.
+    Cliente,
+    /// Parou de se relacionar.
+    Inativo,
+}
+
+impl Estagio {
+    /// Todos, na ordem do relacionamento.
+    pub const TODOS: [Estagio; 4] = [
+        Estagio::Interessado,
+        Estagio::EmNegociacao,
+        Estagio::Cliente,
+        Estagio::Inativo,
+    ];
+
+    /// O codigo gravado no banco e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            Estagio::Interessado => "interessado",
+            Estagio::EmNegociacao => "em_negociacao",
+            Estagio::Cliente => "cliente",
+            Estagio::Inativo => "inativo",
+        }
+    }
+
+    /// O inverso de [`Estagio::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS.into_iter().find(|e| e.codigo() == codigo)
+    }
+}
+
+/// O meio de contato.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TipoContato {
+    /// Telefone de voz.
+    Telefone,
+    /// Numero de WhatsApp (para duplicidade, e' o mesmo numero do telefone).
+    Whatsapp,
+    /// E-mail.
+    Email,
+    /// Pagina na internet.
+    Site,
+    /// Perfil em rede social.
+    Rede,
+}
+
+impl TipoContato {
+    /// Todos.
+    pub const TODOS: [TipoContato; 5] = [
+        TipoContato::Telefone,
+        TipoContato::Whatsapp,
+        TipoContato::Email,
+        TipoContato::Site,
+        TipoContato::Rede,
+    ];
+
+    /// O codigo gravado no banco e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            TipoContato::Telefone => "telefone",
+            TipoContato::Whatsapp => "whatsapp",
+            TipoContato::Email => "email",
+            TipoContato::Site => "site",
+            TipoContato::Rede => "rede",
+        }
+    }
+
+    /// O inverso de [`TipoContato::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS.into_iter().find(|t| t.codigo() == codigo)
+    }
+
+    /// `true` para telefone e WhatsApp.
+    pub fn e_telefone(self) -> bool {
+        matches!(self, TipoContato::Telefone | TipoContato::Whatsapp)
+    }
+}
+
+/// Um contato da pessoa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Contato {
+    /// O id do contato gravado; vazio no contato novo. Com o id, um valor que volta mascarado mantem o gravado.
+    #[serde(default)]
+    pub id: Option<i64>,
+    /// O meio.
+    pub tipo: TipoContato,
+    /// O valor como a pessoa escreveu.
+    pub valor: String,
+    /// Etiqueta livre: "comercial", "casa", "ramal 22".
+    #[serde(default)]
+    pub rotulo: String,
+    /// O principal do seu tipo. Sem nenhum marcado, o primeiro de cada tipo vira o principal.
+    #[serde(default)]
+    pub principal: bool,
+}
+
+/// Um endereco da pessoa.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Endereco {
+    /// Etiqueta livre: "entrega", "cobranca".
+    #[serde(default)]
+    pub rotulo: String,
+    /// CEP.
+    #[serde(default)]
+    pub cep: String,
+    /// Rua, avenida.
+    #[serde(default)]
+    pub logradouro: String,
+    /// Numero.
+    #[serde(default)]
+    pub numero: String,
+    /// Complemento.
+    #[serde(default)]
+    pub complemento: String,
+    /// Bairro.
+    #[serde(default)]
+    pub bairro: String,
+    /// Cidade.
+    #[serde(default)]
+    pub cidade: String,
+    /// UF.
+    #[serde(default)]
+    pub uf: String,
+    /// O principal. Sem nenhum marcado, o primeiro vira o principal.
+    #[serde(default)]
+    pub principal: bool,
+}
+
+/// Pessoa fisica que trabalha numa empresa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VinculoEntrada {
+    /// A empresa (pessoa juridica cadastrada).
+    pub empresa_id: i64,
+    /// Cargo ou funcao.
+    #[serde(default)]
+    pub cargo: String,
+}
+
+/// O que a tela envia para gravar uma pessoa: a ficha e as listas inteiras (a lista que vem e' a lista que fica).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PessoaEntrada {
+    /// Fisica ou juridica.
+    #[serde(default)]
+    pub tipo: TipoPessoa,
+    /// Nome (ou razao social).
+    pub nome: String,
+    /// Nome fantasia ou apelido.
+    #[serde(default)]
+    pub fantasia: String,
+    /// CPF ou CNPJ, com ou sem mascara. Opcional.
+    #[serde(default)]
+    pub documento: String,
+    /// Data de nascimento ou de fundacao, `AAAA-MM-DD`. Opcional.
+    #[serde(default)]
+    pub nascimento: String,
+    /// Estagio do relacionamento.
+    #[serde(default)]
+    pub estagio: Estagio,
+    /// De onde veio: "indicacao", "site", "feira".
+    #[serde(default)]
+    pub origem: String,
+    /// O usuario responsavel pela pessoa.
+    #[serde(default)]
+    pub responsavel_id: Option<i64>,
+    /// Observacao livre.
+    #[serde(default)]
+    pub observacao: String,
+    /// Contatos.
+    #[serde(default)]
+    pub contatos: Vec<Contato>,
+    /// Enderecos.
+    #[serde(default)]
+    pub enderecos: Vec<Endereco>,
+    /// Etiquetas.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Empresas em que a pessoa fisica trabalha.
+    #[serde(default)]
+    pub vinculos: Vec<VinculoEntrada>,
+    /// Na edicao, a revisao que a tela carregou: se outra pessoa gravou no meio, a gravacao e' recusada.
+    #[serde(default)]
+    pub rev: i64,
+    /// `true` grava mesmo com outra ficha de mesmo telefone ou e-mail (a pessoa viu o aviso e confirmou).
+    #[serde(default)]
+    pub ignorar_parecidas: bool,
+}
+
+/// O resultado de gravar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Gravado {
+    /// O id da pessoa.
+    pub id: i64,
+    /// A revisao nova (a proxima edicao manda esta).
+    pub rev: i64,
+}
+
+/// Outra ficha que parece ser a mesma pessoa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Parecida {
+    /// O id da outra ficha.
+    pub id: i64,
+    /// O nome dela.
+    pub nome: String,
+    /// Chave do motivo: `duplicidade.documento`, `duplicidade.telefone`, `duplicidade.email`.
+    pub motivo: String,
+}
+
+/// O vinculo visto de um dos lados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Vinculo {
+    /// A outra ficha (a empresa, vista da pessoa; a pessoa, vista da empresa).
+    pub outra_id: i64,
+    /// O nome da outra ficha.
+    pub outra_nome: String,
+    /// Cargo ou funcao.
+    pub cargo: String,
+}
+
+/// Uma pessoa gravada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Pessoa {
+    /// Id.
+    pub id: i64,
+    /// Fisica ou juridica.
+    pub tipo: TipoPessoa,
+    /// Nome.
+    pub nome: String,
+    /// Fantasia ou apelido.
+    pub fantasia: String,
+    /// Documento (mascarado para quem nao pode ver dado pessoal).
+    pub documento: String,
+    /// Nascimento (mascarado para quem nao pode ver dado pessoal).
+    pub nascimento: String,
+    /// Estagio.
+    pub estagio: Estagio,
+    /// Origem.
+    pub origem: String,
+    /// Responsavel.
+    pub responsavel_id: Option<i64>,
+    /// Observacao.
+    pub observacao: String,
+    /// Revisao.
+    pub rev: i64,
+    /// Quando foi cadastrada (UTC).
+    pub criado_em: String,
+    /// Quando foi alterada pela ultima vez (UTC).
+    pub atualizado_em: String,
+}
+
+/// Contato gravado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContatoGravado {
+    /// Id do contato.
+    pub id: i64,
+    /// O meio.
+    pub tipo: TipoContato,
+    /// O valor (mascarado para quem nao pode ver dado pessoal).
+    pub valor: String,
+    /// Etiqueta.
+    pub rotulo: String,
+    /// O principal do seu tipo.
+    pub principal: bool,
+}
+
+/// Um acontecimento na linha do tempo (ou na trilha de auditoria).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Evento {
+    /// Id (cresce com o tempo: serve de cursor).
+    pub id: i64,
+    /// Quando (UTC).
+    pub em: String,
+    /// Chave do tipo: `pessoa.cadastrada`, `pessoa.nota`. O texto sai do catalogo de mensagens.
+    pub tipo: String,
+    /// A pessoa, quando o evento e' de uma pessoa.
+    pub pessoa_id: Option<i64>,
+    /// O usuario que fez, se foi uma pessoa.
+    pub usuario_id: Option<i64>,
+    /// Os valores do evento (o texto da nota, os campos alterados).
+    pub dados: serde_json::Value,
+    /// `humano`, `sistema`, `importacao` ou `api`.
+    pub origem: String,
+    /// O conteudo foi apagado por pedido do titular.
+    pub anonimizado: bool,
+}
+
+/// O resumo da ficha 360: so' numeros que existem de verdade.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Resumo360 {
+    /// Quantos eventos a pessoa tem.
+    pub eventos: i64,
+    /// O ultimo contato real (nota, conversa, tarefa feita), UTC.
+    pub ultimo_contato: Option<String>,
+    /// Dias desde o ultimo contato real, na data do fuso da organizacao.
+    pub dias_sem_contato: Option<i64>,
+}
+
+/// A ficha 360.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Ficha {
+    /// A pessoa.
+    pub pessoa: Pessoa,
+    /// Contatos, o principal de cada tipo primeiro.
+    pub contatos: Vec<ContatoGravado>,
+    /// Enderecos, o principal primeiro.
+    pub enderecos: Vec<Endereco>,
+    /// Etiquetas, em ordem alfabetica.
+    pub tags: Vec<String>,
+    /// Empresas em que a pessoa trabalha (ou, numa empresa, as pessoas que trabalham nela).
+    pub vinculos: Vec<Vinculo>,
+    /// Numeros da relacao.
+    pub resumo: Resumo360,
+    /// Os eventos mais recentes (a pagina seguinte vem de `/pessoas/{id}/eventos`).
+    pub eventos: Vec<Evento>,
+    /// `true` = documento, nascimento e contatos vieram mascarados.
+    pub mascarado: bool,
+}
+
+/// Uma linha da lista de pessoas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PessoaResumo {
+    /// Id.
+    pub id: i64,
+    /// Fisica ou juridica.
+    pub tipo: TipoPessoa,
+    /// Nome.
+    pub nome: String,
+    /// Fantasia.
+    pub fantasia: String,
+    /// Estagio.
+    pub estagio: Estagio,
+    /// Telefone ou WhatsApp principal (mascarado para quem nao pode ver dado pessoal).
+    pub telefone: String,
+    /// E-mail principal (mascarado para quem nao pode ver dado pessoal).
+    pub email: String,
+    /// Etiquetas.
+    pub tags: Vec<String>,
+    /// Responsavel.
+    pub responsavel_id: Option<i64>,
+    /// Ultima alteracao (UTC).
+    pub atualizado_em: String,
+}
+
+/// Uma pagina da lista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Pagina<T> {
+    /// Os itens.
+    pub itens: Vec<T>,
+    /// O cursor da proxima pagina; vazio na ultima.
+    pub proxima: Option<i64>,
+}
+
+/// O filtro da lista de pessoas.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaPessoas {
+    /// Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.
+    pub texto: String,
+    /// So' deste estagio.
+    pub estagio: Option<Estagio>,
+    /// So' com esta etiqueta.
+    pub tag: Option<String>,
+    /// So' deste responsavel.
+    pub responsavel_id: Option<i64>,
+    /// O cursor devolvido pela pagina anterior.
+    pub antes_de: Option<i64>,
+    /// Quantos por pagina (1 a 200; 0 = 50).
+    pub limite: i64,
+}
+
+/// Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PedidoParecidas {
+    /// CPF ou CNPJ, com ou sem mascara.
+    pub documento: String,
+    /// Os contatos digitados.
+    pub contatos: Vec<Contato>,
+    /// A propria ficha, na edicao.
+    pub excluir: Option<i64>,
+}
+
+/// Uma nota na linha do tempo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovaNota {
+    /// O texto.
+    pub texto: String,
+}
+
+/// O cursor de uma pagina da linha do tempo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaEventos {
+    /// O cursor devolvido pela pagina anterior.
+    pub antes_de: Option<i64>,
+    /// Quantos por pagina (1 a 200; 0 = 50).
+    pub limite: i64,
+}
+
+/// A revisao que a tela carregou, para excluir.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+pub struct Revisao {
+    /// A revisao.
+    pub rev: i64,
+}

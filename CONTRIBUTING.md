@@ -15,9 +15,19 @@ Os testes não dependem de rede nem de porta fixa. Rode só o que a mudança toc
 
 ```
 cargo test -p crm360-core --test documento    # CPF e CNPJ
+cargo test -p crm360-core --test pais         # telefone, e-mail, CEP e UF
+cargo test -p crm360-core --test pessoa       # cadastro, duplicidade, ficha 360, linha do tempo
+cargo test -p crm360-core --test acesso       # usuarios, senha, sessao, bloqueio, perfis
+cargo test -p crm360-core --test catalogo     # todo codigo de mensagem tem texto
+cargo test -p crm360-core --test arquitetura  # o nucleo nao fala de transporte
 cargo test -p crm360-core --test higiene      # o que nao pode entrar no repositorio
+cargo test -p crm360-api --test api           # a API de ponta a ponta e o contrato OpenAPI
 cargo test -p crm360-ui                       # regras das telas (funil, tabela, rascunho)
 ```
+
+Mudou uma rota ou um tipo da API: rode `cargo test -p crm360-api --test api` com a variavel `ATUALIZAR_OPENAPI=1`,
+confira o diff de `crates/crm360-api/openapi.json` e envie o arquivo junto. Sem a variavel, o teste reprova quando o
+arquivo nao bate com o codigo.
 
 A interface (`crates/crm360-ui`) compila para o navegador com o `dx`, a ferramenta de linha de comando do Dioxus,
 na mesma versão do crate `dioxus` do `Cargo.lock`, e com o alvo `wasm32-unknown-unknown` instalado:
@@ -48,6 +58,11 @@ Rode `cargo` com poucos núcleos se a máquina for compartilhada (`CARGO_BUILD_J
 * O núcleo (`crates/crm360-core`) não conhece transporte: nada de HTTP, de tela nem de linha de comando dentro dele.
   Os outros crates só leem a entrada, chamam o núcleo e escrevem a saída.
 * Dado pessoal (documento, telefone, e-mail) nunca vai para mensagem de erro nem para o registro do servidor.
+* Nenhum texto de tela no codigo: o nucleo devolve um codigo (`pessoa.cpf_invalido`) e o texto fica no catalogo
+  (`crates/crm360-core/src/mensagens.rs`). Regra que muda de um pais para outro (documento, telefone, CEP) fica
+  atras da trait `RegrasDoPais`.
+* Toda mudanca de dado grava o seu evento na mesma transacao (`crm360_core::evento::registrar`); o banco recusa
+  alterar ou apagar evento.
 
 ## Contrato para mudar uma regra
 

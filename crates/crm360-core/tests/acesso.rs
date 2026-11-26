@@ -1,0 +1,617 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Usuarios, senha, sessao, bloqueio por tentativas e perfis, cada teste num banco novo em memoria.
+
+use crm360_core::banco::Banco;
+use crm360_core::erro::Erro;
+use crm360_core::evento::Autor;
+use crm360_core::{senha, sessao, usuario};
+use crm360_tipos::acesso::{AlteraUsuario, Entrar, NovoUsuario, Perfil, Permissao, TrocaSenha};
+use time::{Duration, OffsetDateTime};
+
+const SENHA: &str = "cafe com leite toda manha";
+const OUTRA: &str = "pao de queijo quentinho";
+
+async fn banco() -> Banco {
+    Banco::em_memoria().await.expect("banco em memoria")
+}
+
+fn agora() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+fn novo(login: &str, perfil: Perfil) -> NovoUsuario {
+    NovoUsuario {
+        login: login.into(),
+        nome: format!("Usuario {login}"),
+        perfil,
+        senha: SENHA.into(),
+    }
+}
+
+fn entrar(login: &str, senha: &str) -> Entrar {
+    Entrar {
+        login: login.into(),
+        senha: senha.into(),
+    }
+}
+
+/// Cria o usuario e ja' troca a senha provisoria, para o teste partir de um usuario pronto.
+async fn pronto(b: &Banco, login: &str, perfil: Perfil) -> i64 {
+    let id = usuario::criar(b, novo(login, perfil), &Autor::sistema())
+        .await
+        .unwrap();
+    let e = sessao::entrar(b, &entrar(login, SENHA), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(b, &e.token, agora()).await.unwrap();
+    usuario::trocar_senha(
+        b,
+        &s,
+        &TrocaSenha {
+            atual: SENHA.into(),
+            nova: OUTRA.into(),
+        },
+    )
+    .await
+    .unwrap();
+    id
+}
+
+fn codigo_campo(r: Result<impl std::fmt::Debug, Erro>) -> &'static str {
+    match r {
+        Err(Erro::Campos(v)) => v[0].codigo,
+        outro => panic!("esperava erro de campo, veio {outro:?}"),
+    }
+}
+
+async fn tipos_da_trilha(b: &Banco) -> Vec<String> {
+    sqlx::query_scalar("SELECT tipo FROM evento WHERE alvo = 'usuario' ORDER BY id")
+        .fetch_all(b.pool())
+        .await
+        .unwrap()
+}
+
+// ------------------------------------------------------------------ senha
+
+#[test]
+fn politica_de_senha() {
+    assert_eq!(
+        senha::politica("ana", "curta demais"),
+        Err("usuario.senha_curta")
+    );
+    assert_eq!(
+        senha::politica("ana", &"x".repeat(129)),
+        Err("usuario.senha_longa")
+    );
+    assert_eq!(
+        senha::politica("helena.prado", "minha senha helena.prado"),
+        Err("usuario.senha_com_login")
+    );
+    assert_eq!(
+        senha::politica("ana", &"a".repeat(20)),
+        Err("usuario.senha_comum")
+    );
+    assert_eq!(
+        senha::politica("ana", "123456789012345"),
+        Err("usuario.senha_comum")
+    );
+    assert_eq!(senha::politica("ana", SENHA), Ok(()));
+    // conta caractere, nao byte: 15 letras acentuadas passam, 14 nao
+    assert_eq!(
+        senha::politica("ana", &"é".repeat(14)),
+        Err("usuario.senha_curta")
+    );
+}
+
+#[test]
+fn hash_e_argon2id_com_sal_proprio_e_confere_em_qualquer_forma_unicode() {
+    let h1 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga").unwrap();
+    let h2 = senha::hash("caf\u{e9} com p\u{e3}o e manteiga").unwrap();
+    assert!(h1.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{h1}");
+    assert_ne!(h1, h2, "cada hash tem o seu sal");
+    // a mesma senha digitada com o acento separado (forma NFD)
+    assert!(senha::confere("cafe\u{301} com pa\u{303}o e manteiga", &h1));
+    assert!(!senha::confere("cafe com pao e manteiga", &h1));
+    assert!(!senha::confere("x", "nao e' um hash"));
+}
+
+#[test]
+fn senha_sorteada_tem_16_simbolos_sem_os_que_se_confundem() {
+    let s = senha::sortear().unwrap();
+    assert_eq!(s.chars().count(), 16);
+    assert!(!s.chars().any(|c| "0O1lI".contains(c)), "{s}");
+    assert_ne!(senha::sortear().unwrap(), s);
+}
+
+// ------------------------------------------------------------------ usuario
+
+#[tokio::test]
+async fn login_invalido_ou_repetido_sem_diferenciar_maiuscula_reprova() {
+    let b = banco().await;
+    usuario::criar(&b, novo("ana", Perfil::Vendedor), &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(
+        codigo_campo(usuario::criar(&b, novo("ANA", Perfil::Vendedor), &Autor::sistema()).await),
+        "usuario.login_repetido"
+    );
+    for ruim in ["", "a", "ana lima", "ana/lima", &"a".repeat(41)] {
+        assert_eq!(
+            codigo_campo(usuario::criar(&b, novo(ruim, Perfil::Vendedor), &Autor::sistema()).await),
+            "usuario.login_invalido",
+            "{ruim:?}"
+        );
+    }
+    let curta = NovoUsuario {
+        senha: "curta".into(),
+        ..novo("bia", Perfil::Vendedor)
+    };
+    assert_eq!(
+        codigo_campo(usuario::criar(&b, curta, &Autor::sistema()).await),
+        "usuario.senha_curta"
+    );
+}
+
+#[tokio::test]
+async fn semear_administrador_so_no_banco_sem_usuario_e_a_senha_e_provisoria() {
+    let b = banco().await;
+    let s = usuario::semear_administrador(&b)
+        .await
+        .unwrap()
+        .expect("primeira vez cria");
+    assert!(
+        usuario::semear_administrador(&b).await.unwrap().is_none(),
+        "segunda vez nao cria"
+    );
+    let e = sessao::entrar(&b, &entrar("admin", &s), agora())
+        .await
+        .unwrap();
+    assert!(e.eu.trocar_senha);
+    assert_eq!(e.eu.perfil, Perfil::Administrador);
+}
+
+#[tokio::test]
+async fn nao_desativa_nem_rebaixa_o_ultimo_administrador() {
+    let b = banco().await;
+    let a = usuario::criar(&b, novo("chefe", Perfil::Administrador), &Autor::sistema())
+        .await
+        .unwrap();
+    let u = usuario::por_id(&b, a).await.unwrap();
+    for (perfil, ativo) in [(Perfil::Gestor, true), (Perfil::Administrador, false)] {
+        let alt = AlteraUsuario {
+            nome: u.nome.clone(),
+            perfil,
+            ativo,
+            rev: u.rev,
+        };
+        assert_eq!(
+            codigo_campo(usuario::alterar(&b, a, alt, &Autor::sistema()).await),
+            "usuario.ultimo_administrador"
+        );
+    }
+    usuario::criar(&b, novo("vice", Perfil::Administrador), &Autor::sistema())
+        .await
+        .unwrap();
+    let alt = AlteraUsuario {
+        nome: u.nome.clone(),
+        perfil: Perfil::Gestor,
+        ativo: true,
+        rev: u.rev,
+    };
+    usuario::alterar(&b, a, alt, &Autor::sistema())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn alterar_usuario_com_revisao_velha_e_conflito() {
+    let b = banco().await;
+    let id = usuario::criar(&b, novo("ana", Perfil::Vendedor), &Autor::sistema())
+        .await
+        .unwrap();
+    let u = usuario::por_id(&b, id).await.unwrap();
+    let alt = AlteraUsuario {
+        nome: "Ana Lima".into(),
+        perfil: Perfil::Vendedor,
+        ativo: true,
+        rev: u.rev,
+    };
+    usuario::alterar(&b, id, alt.clone(), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(matches!(
+        usuario::alterar(&b, id, alt, &Autor::sistema()).await,
+        Err(Erro::Conflito(_))
+    ));
+}
+
+// ------------------------------------------------------------------ sessao
+
+#[tokio::test]
+async fn entrar_cria_sessao_e_o_banco_guarda_so_o_hash_do_token() {
+    let b = banco().await;
+    pronto(&b, "ana", Perfil::Vendedor).await;
+    let e = sessao::entrar(&b, &entrar("ANA", OUTRA), agora())
+        .await
+        .unwrap();
+    assert_eq!(e.token.len(), 64);
+    let guardados: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM sessao")
+        .fetch_all(b.pool())
+        .await
+        .unwrap();
+    assert!(!guardados.contains(&e.token));
+    assert!(guardados.iter().all(|h| h.len() == 64));
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    assert_eq!(s.eu.login, "ana");
+    sessao::sair(&b, &e.token).await.unwrap();
+    assert!(matches!(
+        sessao::validar(&b, &e.token, agora()).await,
+        Err(Erro::NaoAutenticado(_))
+    ));
+}
+
+#[tokio::test]
+async fn senha_errada_login_inexistente_e_inativo_dao_o_mesmo_erro() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    pronto(&b, "bia", Perfil::Vendedor).await;
+    let u = usuario::por_id(&b, id).await.unwrap();
+    usuario::alterar(
+        &b,
+        id,
+        AlteraUsuario {
+            nome: u.nome,
+            perfil: u.perfil,
+            ativo: false,
+            rev: u.rev,
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    let mut codigos = Vec::new();
+    for (l, s) in [
+        ("bia", "senha errada de verdade"),
+        ("ninguem", OUTRA),
+        ("ana", OUTRA),
+    ] {
+        match sessao::entrar(&b, &entrar(l, s), agora()).await {
+            Err(Erro::NaoAutenticado(c)) => codigos.push(c),
+            outro => panic!("{l}: {outro:?}"),
+        }
+    }
+    assert_eq!(codigos, ["sessao.credenciais"; 3]);
+}
+
+#[tokio::test]
+async fn cinco_erros_bloqueiam_ate_a_senha_certa_e_o_bloqueio_vence() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    for _ in 0..5 {
+        assert!(
+            sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), agora())
+                .await
+                .is_err()
+        );
+    }
+    let u = usuario::por_id(&b, id).await.unwrap();
+    assert!(u.bloqueado_ate.is_some(), "5o erro bloqueia");
+    assert!(
+        matches!(
+            sessao::entrar(&b, &entrar("ana", OUTRA), agora()).await,
+            Err(Erro::NaoAutenticado("sessao.credenciais"))
+        ),
+        "bloqueado nem com a senha certa"
+    );
+    // passado o bloqueio, a senha certa entra e o contador zera
+    let depois = agora() + Duration::minutes(31);
+    sessao::entrar(&b, &entrar("ana", OUTRA), depois)
+        .await
+        .unwrap();
+    let u = usuario::por_id(&b, id).await.unwrap();
+    assert!(u.bloqueado_ate.is_none());
+    let falhas: i64 = sqlx::query_scalar("SELECT falhas FROM usuario WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(falhas, 0);
+}
+
+#[tokio::test]
+async fn o_bloqueio_cresce_a_cada_erro_e_tem_teto() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let mut t = agora().replace_nanosecond(0).unwrap();
+    let mut duracoes = Vec::new();
+    for _ in 0..12 {
+        let _ = sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), t).await;
+        if let Some(ate) = usuario::por_id(&b, id).await.unwrap().bloqueado_ate {
+            let ate = crm360_core::tempo::ler(&ate).unwrap();
+            if ate > t {
+                duracoes.push((ate - t).whole_minutes());
+                t = ate; // tenta de novo quando o bloqueio vence
+            }
+        }
+    }
+    assert_eq!(&duracoes[..6], [1, 2, 4, 8, 16, 30]);
+    assert!(duracoes.iter().all(|m| *m <= 30));
+}
+
+#[tokio::test]
+async fn desbloquear_libera_na_hora() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    for _ in 0..5 {
+        let _ = sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), agora()).await;
+    }
+    usuario::desbloquear(&b, id, &Autor::sistema())
+        .await
+        .unwrap();
+    sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sessao_vence_por_ociosidade_e_por_tempo_total() {
+    let b = banco().await;
+    pronto(&b, "ana", Perfil::Vendedor).await;
+    let t0 = agora();
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), t0).await.unwrap();
+    // usada a cada 50 minutos, nao vence por ociosidade...
+    let mut t = t0;
+    for _ in 0..20 {
+        t += Duration::minutes(50);
+        if t - t0 >= sessao::DURACAO_MAXIMA {
+            break;
+        }
+        sessao::validar(&b, &e.token, t).await.unwrap();
+    }
+    // ...mas vence no tempo total
+    let r = sessao::validar(
+        &b,
+        &e.token,
+        t0 + sessao::DURACAO_MAXIMA + Duration::minutes(1),
+    )
+    .await;
+    assert!(
+        matches!(r, Err(Erro::NaoAutenticado("sessao.expirada"))),
+        "{r:?}"
+    );
+
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), t0).await.unwrap();
+    let r = sessao::validar(
+        &b,
+        &e.token,
+        t0 + sessao::OCIOSIDADE_MAXIMA + Duration::minutes(1),
+    )
+    .await;
+    assert!(
+        matches!(r, Err(Erro::NaoAutenticado("sessao.expirada"))),
+        "{r:?}"
+    );
+    assert!(matches!(
+        sessao::validar(&b, "lixo", t0).await,
+        Err(Erro::NaoAutenticado(_))
+    ));
+}
+
+#[tokio::test]
+async fn usuario_desativado_por_qualquer_caminho_perde_a_sessao_no_proximo_pedido() {
+    // sem passar por `usuario::alterar` (que ja' apaga as sessoes): a conferencia do `validar` e' a que vale
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert!(matches!(
+        sessao::validar(&b, &e.token, agora()).await,
+        Err(Erro::NaoAutenticado(_))
+    ));
+}
+
+#[tokio::test]
+async fn desativar_o_usuario_derruba_a_sessao() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    let u = usuario::por_id(&b, id).await.unwrap();
+    usuario::alterar(
+        &b,
+        id,
+        AlteraUsuario {
+            nome: u.nome,
+            perfil: u.perfil,
+            ativo: false,
+            rev: u.rev,
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        sessao::validar(&b, &e.token, agora()).await,
+        Err(Erro::NaoAutenticado(_))
+    ));
+}
+
+#[tokio::test]
+async fn trocar_a_senha_derruba_as_outras_sessoes_e_mantem_a_atual() {
+    let b = banco().await;
+    pronto(&b, "ana", Perfil::Vendedor).await;
+    let aqui = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    let la = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(&b, &aqui.token, agora()).await.unwrap();
+    let errada = TrocaSenha {
+        atual: "nao e' esta senha".into(),
+        nova: SENHA.into(),
+    };
+    assert_eq!(
+        codigo_campo(usuario::trocar_senha(&b, &s, &errada).await),
+        "usuario.senha_atual_errada"
+    );
+    let igual = TrocaSenha {
+        atual: OUTRA.into(),
+        nova: OUTRA.into(),
+    };
+    assert_eq!(
+        codigo_campo(usuario::trocar_senha(&b, &s, &igual).await),
+        "usuario.senha_igual"
+    );
+    usuario::trocar_senha(
+        &b,
+        &s,
+        &TrocaSenha {
+            atual: OUTRA.into(),
+            nova: SENHA.into(),
+        },
+    )
+    .await
+    .unwrap();
+    sessao::validar(&b, &aqui.token, agora()).await.unwrap();
+    assert!(sessao::validar(&b, &la.token, agora()).await.is_err());
+}
+
+#[tokio::test]
+async fn redefinir_a_senha_derruba_as_sessoes_e_a_nova_e_provisoria() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    let nova = usuario::redefinir_senha(&b, id, &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(sessao::validar(&b, &e.token, agora()).await.is_err());
+    let e = sessao::entrar(&b, &entrar("ana", &nova), agora())
+        .await
+        .unwrap();
+    assert!(e.eu.trocar_senha);
+}
+
+#[tokio::test]
+async fn acesso_e_mudanca_de_usuario_vao_para_a_trilha_sem_a_senha() {
+    let b = banco().await;
+    pronto(&b, "ana", Perfil::Vendedor).await;
+    let _ = sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), agora()).await;
+    let _ = sessao::entrar(&b, &entrar("ninguem", "senha errada de verdade"), agora()).await;
+    let t = tipos_da_trilha(&b).await;
+    assert_eq!(
+        t,
+        [
+            "usuario.criado",
+            "sessao.entrada",
+            "usuario.senha_trocada",
+            "sessao.falha",
+            "sessao.falha"
+        ]
+    );
+    let dados: Vec<String> = sqlx::query_scalar("SELECT dados FROM evento")
+        .fetch_all(b.pool())
+        .await
+        .unwrap();
+    for d in dados {
+        assert!(
+            !d.contains(SENHA) && !d.contains(OUTRA) && !d.contains("senha errada"),
+            "{d}"
+        );
+    }
+}
+
+// ------------------------------------------------------------------ perfil
+
+#[test]
+fn matriz_de_permissao() {
+    use Permissao::*;
+    let todas = [
+        PessoaLer,
+        PessoaEscrever,
+        PessoaExcluir,
+        DadoPessoalVer,
+        UsuarioGerir,
+        TrilhaLer,
+    ];
+    let pode = |p: Perfil| {
+        todas
+            .iter()
+            .copied()
+            .filter(|x| p.pode(*x))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pode(Perfil::Administrador), todas);
+    assert_eq!(
+        pode(Perfil::Gestor),
+        [
+            PessoaLer,
+            PessoaEscrever,
+            PessoaExcluir,
+            DadoPessoalVer,
+            TrilhaLer
+        ]
+    );
+    assert_eq!(
+        pode(Perfil::Vendedor),
+        [PessoaLer, PessoaEscrever, DadoPessoalVer]
+    );
+    assert_eq!(pode(Perfil::Consulta), [PessoaLer]);
+}
+
+#[tokio::test]
+async fn a_sessao_exige_a_permissao_e_decide_a_mascara() {
+    let b = banco().await;
+    pronto(&b, "leitor", Perfil::Consulta).await;
+    let e = sessao::entrar(&b, &entrar("leitor", OUTRA), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    s.exigir(Permissao::PessoaLer).unwrap();
+    assert!(matches!(
+        s.exigir(Permissao::PessoaEscrever),
+        Err(Erro::SemPermissao)
+    ));
+    assert!(!s.visao().ver_pii);
+    assert_eq!(s.autor().usuario_id, Some(s.eu.id));
+}
+
+#[tokio::test]
+async fn senha_provisoria_so_deixa_trocar_a_senha() {
+    let b = banco().await;
+    usuario::criar(&b, novo("ana", Perfil::Administrador), &Autor::sistema())
+        .await
+        .unwrap();
+    let e = sessao::entrar(&b, &entrar("ana", SENHA), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    assert!(matches!(
+        s.exigir(Permissao::PessoaLer),
+        Err(Erro::NaoAutenticado("sessao.senha_provisoria"))
+    ));
+    usuario::trocar_senha(
+        &b,
+        &s,
+        &TrocaSenha {
+            atual: SENHA.into(),
+            nova: OUTRA.into(),
+        },
+    )
+    .await
+    .unwrap();
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    s.exigir(Permissao::PessoaLer).unwrap();
+}

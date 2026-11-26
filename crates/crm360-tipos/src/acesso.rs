@@ -1,0 +1,197 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Usuarios, perfis, permissoes e sessao.
+
+use serde::{Deserialize, Serialize};
+
+/// O perfil de um usuario. As permissoes de cada um estao em [`Perfil::pode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Perfil {
+    /// Tudo, inclusive usuarios.
+    Administrador,
+    /// Tudo do negocio e a trilha de auditoria; nao mexe em usuario.
+    Gestor,
+    /// Cadastra e atende pessoas; ve dado pessoal; nao exclui.
+    Vendedor,
+    /// So' le, com dado pessoal mascarado.
+    Consulta,
+}
+
+/// O que se pode fazer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Permissao {
+    /// Ver a lista, a ficha e a linha do tempo.
+    PessoaLer,
+    /// Cadastrar, alterar e anotar.
+    PessoaEscrever,
+    /// Excluir ficha.
+    PessoaExcluir,
+    /// Ver documento, nascimento e contatos sem mascara.
+    DadoPessoalVer,
+    /// Criar, alterar, desbloquear e redefinir senha de usuario.
+    UsuarioGerir,
+    /// Ler a trilha de auditoria (acessos e mudancas de usuario).
+    TrilhaLer,
+}
+
+impl Perfil {
+    /// Todos.
+    pub const TODOS: [Perfil; 4] = [
+        Perfil::Administrador,
+        Perfil::Gestor,
+        Perfil::Vendedor,
+        Perfil::Consulta,
+    ];
+
+    /// O codigo gravado no banco e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            Perfil::Administrador => "administrador",
+            Perfil::Gestor => "gestor",
+            Perfil::Vendedor => "vendedor",
+            Perfil::Consulta => "consulta",
+        }
+    }
+
+    /// O inverso de [`Perfil::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS.into_iter().find(|p| p.codigo() == codigo)
+    }
+
+    /// A matriz de permissao, num lugar so'. A interface usa a mesma funcao para esconder o que o perfil nao faz.
+    pub fn pode(self, p: Permissao) -> bool {
+        use Permissao::*;
+        match self {
+            Perfil::Administrador => true,
+            Perfil::Gestor => !matches!(p, UsuarioGerir),
+            Perfil::Vendedor => matches!(p, PessoaLer | PessoaEscrever | DadoPessoalVer),
+            Perfil::Consulta => matches!(p, PessoaLer),
+        }
+    }
+}
+
+/// Login e senha.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Entrar {
+    /// Login (sem diferenciar maiuscula).
+    pub login: String,
+    /// Senha.
+    pub senha: String,
+}
+
+/// Quem esta logado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Eu {
+    /// Id do usuario.
+    pub id: i64,
+    /// Login.
+    pub login: String,
+    /// Nome.
+    pub nome: String,
+    /// Perfil.
+    pub perfil: Perfil,
+    /// `true` = a senha e' provisoria: enquanto nao trocar, so' a troca de senha funciona.
+    pub trocar_senha: bool,
+}
+
+/// Troca da propria senha.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TrocaSenha {
+    /// A senha de agora.
+    pub atual: String,
+    /// A nova.
+    pub nova: String,
+}
+
+/// Um usuario, na lista da administracao.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Usuario {
+    /// Id.
+    pub id: i64,
+    /// Login.
+    pub login: String,
+    /// Nome.
+    pub nome: String,
+    /// Perfil.
+    pub perfil: Perfil,
+    /// Ativo.
+    pub ativo: bool,
+    /// A senha e' provisoria.
+    pub trocar_senha: bool,
+    /// Bloqueado por senha errada ate' (UTC); vazio = livre.
+    pub bloqueado_ate: Option<String>,
+    /// Revisao.
+    pub rev: i64,
+}
+
+/// Usuario novo (a senha nasce provisoria: o usuario troca no primeiro acesso).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovoUsuario {
+    /// Login: letras minusculas, digitos, ponto, traco, sublinhado e arroba.
+    pub login: String,
+    /// Nome.
+    pub nome: String,
+    /// Perfil.
+    pub perfil: Perfil,
+    /// Senha provisoria.
+    pub senha: String,
+}
+
+/// Alteracao de usuario pela administracao.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AlteraUsuario {
+    /// Nome.
+    pub nome: String,
+    /// Perfil.
+    pub perfil: Perfil,
+    /// Ativo.
+    pub ativo: bool,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Senha provisoria gerada pelo sistema, mostrada uma vez.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SenhaProvisoria {
+    /// A senha.
+    pub senha: String,
+}
+
+/// O resultado de entrar. O navegador recebe a sessao num cookie `HttpOnly` e nao precisa do token; o token no
+/// corpo e' para o cliente que nao usa cookie (aplicativo, integracao), que o manda em `Authorization: Bearer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SessaoAberta {
+    /// Quem entrou.
+    pub eu: Eu,
+    /// O token da sessao.
+    pub token: String,
+}
+
+/// O filtro da trilha de auditoria.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaTrilha {
+    /// `usuario` (acessos e mudancas de usuario) ou `pessoa` (fichas); vazio = tudo.
+    pub alvo: Option<String>,
+    /// So' o que este usuario fez.
+    pub usuario_id: Option<i64>,
+    /// O cursor devolvido pela pagina anterior.
+    pub antes_de: Option<i64>,
+    /// Quantos por pagina (1 a 200; 0 = 50).
+    pub limite: i64,
+}

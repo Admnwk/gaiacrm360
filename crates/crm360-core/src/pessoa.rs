@@ -1,0 +1,1201 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Pessoa (fisica ou juridica): cadastro, duplicidade, ficha 360, lista e linha do tempo.
+//!
+//! Uma pessoa e' uma ficha so' desde o primeiro contato; interessado e cliente sao estagios da mesma ficha.
+//!
+//! Regras que valem para toda gravacao:
+//! * a lista de contatos, enderecos, etiquetas e vinculos que chega e' a lista que fica;
+//! * todos os erros de preenchimento voltam juntos, cada um com o caminho do campo;
+//! * documento repetido entre fichas vivas e' erro; telefone ou e-mail repetido pede confirmacao
+//!   ([`Erro::Duplicidade`]), porque familia e empresa dividem numero; nome sozinho nunca e' duplicidade;
+//! * edicao concorrente e' conflito: a gravacao leva a revisao que a tela carregou e nada e' gravado se outra
+//!   pessoa gravou antes;
+//! * quem nao pode ver dado pessoal recebe documento e contatos mascarados; devolver o valor mascarado sem mexer
+//!   mantem o gravado (o contato e' achado pelo id, nunca pela mascara);
+//! * toda mudanca grava o seu evento na mesma transacao.
+
+use std::collections::{BTreeMap, HashSet};
+
+use crm360_tipos::pessoa::{
+    BuscaPessoas, Contato, ContatoGravado, Endereco, Estagio, Evento, Ficha, Gravado, Pagina,
+    Parecida, Pessoa, PessoaEntrada, PessoaResumo, Resumo360, TipoContato, TipoPessoa, Vinculo,
+};
+use serde_json::{json, Value};
+use sqlx::{Row, SqliteConnection};
+use time::OffsetDateTime;
+
+use crate::banco::Banco;
+use crate::erro::{Erro, Problema, Resultado};
+use crate::evento::{self, tipo, Autor, Novo};
+use crate::{documento, tempo, texto};
+
+/// O que quem pede pode ver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visao {
+    /// `false` = documento, nascimento e contatos saem mascarados.
+    pub ver_pii: bool,
+}
+
+/// Tamanhos maximos, em caracteres.
+mod limite {
+    pub(super) const NOME: usize = 200;
+    pub(super) const CURTO: usize = 100;
+    pub(super) const ROTULO: usize = 60;
+    pub(super) const TAG: usize = 40;
+    pub(super) const CONTATO: usize = 200;
+    pub(super) const ENDERECO: usize = 200;
+    pub(super) const OBSERVACAO: usize = 4000;
+    pub(super) const NOTA: usize = 10_000;
+}
+
+// ------------------------------------------------------------------ estado gravado
+
+#[derive(sqlx::FromRow)]
+struct LinhaPessoa {
+    id: i64,
+    tipo: String,
+    nome: String,
+    fantasia: String,
+    documento: String,
+    nascimento: String,
+    estagio: String,
+    origem: String,
+    responsavel_id: Option<i64>,
+    observacao: String,
+    rev: i64,
+    criado_em: String,
+    atualizado_em: String,
+}
+
+const COLUNAS_PESSOA: &str =
+    "id, tipo, nome, fantasia, documento, nascimento, estagio, origem, responsavel_id, \
+                              observacao, rev, criado_em, atualizado_em";
+
+impl LinhaPessoa {
+    fn pessoa(self) -> Pessoa {
+        Pessoa {
+            id: self.id,
+            tipo: TipoPessoa::do_codigo(&self.tipo).unwrap_or_default(),
+            nome: self.nome,
+            fantasia: self.fantasia,
+            documento: self.documento,
+            nascimento: self.nascimento,
+            estagio: Estagio::do_codigo(&self.estagio).unwrap_or_default(),
+            origem: self.origem,
+            responsavel_id: self.responsavel_id,
+            observacao: self.observacao,
+            rev: self.rev,
+            criado_em: self.criado_em,
+            atualizado_em: self.atualizado_em,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+struct LinhaContato {
+    id: i64,
+    tipo: String,
+    valor: String,
+    chave: String,
+    rotulo: String,
+    principal: i64,
+}
+
+async fn pessoa_viva(c: &mut SqliteConnection, id: i64) -> Resultado<Option<LinhaPessoa>> {
+    let sql = format!("SELECT {COLUNAS_PESSOA} FROM pessoa WHERE id = ? AND excluido_em IS NULL");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(c)
+        .await?)
+}
+
+async fn contatos_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<LinhaContato>> {
+    Ok(sqlx::query_as(
+        "SELECT id, tipo, valor, chave, rotulo, principal FROM pessoa_contato WHERE pessoa_id = ?
+         ORDER BY principal DESC, id",
+    )
+    .bind(id)
+    .fetch_all(c)
+    .await?)
+}
+
+async fn enderecos_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<Endereco>> {
+    let linhas = sqlx::query(
+        "SELECT rotulo, cep, logradouro, numero, complemento, bairro, cidade, uf, principal FROM pessoa_endereco
+         WHERE pessoa_id = ? ORDER BY principal DESC, id",
+    )
+    .bind(id)
+    .fetch_all(c)
+    .await?;
+    Ok(linhas
+        .into_iter()
+        .map(|r| Endereco {
+            rotulo: r.get(0),
+            cep: r.get(1),
+            logradouro: r.get(2),
+            numero: r.get(3),
+            complemento: r.get(4),
+            bairro: r.get(5),
+            cidade: r.get(6),
+            uf: r.get(7),
+            principal: r.get::<i64, _>(8) == 1,
+        })
+        .collect())
+}
+
+async fn tags_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT tag FROM pessoa_tag WHERE pessoa_id = ? ORDER BY tag")
+            .bind(id)
+            .fetch_all(c)
+            .await?,
+    )
+}
+
+/// (empresa_id, cargo) dos vinculos gravados de uma pessoa fisica.
+async fn vinculos_gravados(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<(i64, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT empresa_id, cargo FROM vinculo WHERE pessoa_id = ? ORDER BY empresa_id",
+    )
+    .bind(id)
+    .fetch_all(c)
+    .await?)
+}
+
+// ------------------------------------------------------------------ entrada limpa
+
+/// A entrada depois de normalizada: o que vai para o banco.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Limpa {
+    tipo: TipoPessoa,
+    nome: String,
+    fantasia: String,
+    documento: String,
+    nascimento: String,
+    estagio: Estagio,
+    origem: String,
+    responsavel_id: Option<i64>,
+    observacao: String,
+    contatos: Vec<ContatoLimpo>,
+    enderecos: Vec<Endereco>,
+    tags: Vec<String>,
+    vinculos: Vec<(i64, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ContatoLimpo {
+    id: Option<i64>,
+    tipo: TipoContato,
+    valor: String,
+    chave: String,
+    rotulo: String,
+    principal: bool,
+}
+
+fn maximo(problemas: &mut Vec<Problema>, campo: &str, valor: &str, max: usize) {
+    if valor.chars().count() > max {
+        problemas.push(Problema::novo(campo, "geral.muito_longo"));
+    }
+}
+
+/// Normaliza e confere o que nao depende do banco. `atuais` = contatos gravados (para restaurar o mascarado).
+fn limpar(
+    b: &Banco,
+    e: PessoaEntrada,
+    atual: Option<&LinhaPessoa>,
+    atuais: &[LinhaContato],
+    hoje: time::Date,
+    problemas: &mut Vec<Problema>,
+) -> Limpa {
+    let pais = b.pais();
+    let nome = texto::espacos_simples(&e.nome);
+    if nome.is_empty() {
+        problemas.push(Problema::novo("nome", "geral.obrigatorio"));
+    }
+    maximo(problemas, "nome", &nome, limite::NOME);
+    let fantasia = texto::espacos_simples(&e.fantasia);
+    maximo(problemas, "fantasia", &fantasia, limite::NOME);
+    let origem = texto::espacos_simples(&e.origem);
+    maximo(problemas, "origem", &origem, limite::CURTO);
+    let observacao = e.observacao.trim().to_string();
+    maximo(problemas, "observacao", &observacao, limite::OBSERVACAO);
+
+    // valor mascarado devolvido sem mexer = o gravado
+    let restaurar = |vindo: &str, gravado: &str| -> Option<String> {
+        (!gravado.is_empty() && vindo == texto::mascarar(gravado)).then(|| gravado.to_string())
+    };
+    let documento = match atual.and_then(|a| restaurar(e.documento.trim(), &a.documento)) {
+        Some(d) => d,
+        None => match pais.documento_normalizado(e.tipo, &e.documento) {
+            Ok(d) => d,
+            Err(codigo) => {
+                problemas.push(Problema::novo("documento", codigo));
+                String::new()
+            }
+        },
+    };
+    let nascimento = match atual.and_then(|a| restaurar(e.nascimento.trim(), &a.nascimento)) {
+        Some(n) => n,
+        None => {
+            let n = e.nascimento.trim().to_string();
+            if !n.is_empty() && tempo::ler_data(&n).is_none_or(|d| d > hoje) {
+                problemas.push(Problema::novo("nascimento", "pessoa.nascimento_invalido"));
+            }
+            n
+        }
+    };
+
+    let mut contatos = Vec::new();
+    for (i, c) in e.contatos.into_iter().enumerate() {
+        let campo = format!("contatos.{i}.valor");
+        let mut valor = c.valor.trim().to_string();
+        if valor.is_empty() {
+            continue;
+        }
+        if let Some(id) = c.id {
+            if let Some(orig) = atuais
+                .iter()
+                .find(|o| o.id == id && o.tipo == c.tipo.codigo())
+            {
+                if let Some(v) = restaurar(&valor, &orig.valor) {
+                    valor = v;
+                }
+            }
+        }
+        maximo(problemas, &campo, &valor, limite::CONTATO);
+        maximo(
+            problemas,
+            &format!("contatos.{i}.rotulo"),
+            c.rotulo.trim(),
+            limite::ROTULO,
+        );
+        let chave = match c.tipo {
+            TipoContato::Telefone | TipoContato::Whatsapp => {
+                pais.telefone_chave(&valor).unwrap_or_else(|| {
+                    problemas.push(Problema::novo(campo.clone(), "pessoa.telefone_invalido"));
+                    String::new()
+                })
+            }
+            TipoContato::Email => pais.email_chave(&valor).unwrap_or_else(|| {
+                problemas.push(Problema::novo(campo.clone(), "pessoa.email_invalido"));
+                String::new()
+            }),
+            TipoContato::Site | TipoContato::Rede => String::new(),
+        };
+        let id = c.id.filter(|id| atuais.iter().any(|o| o.id == *id));
+        contatos.push(ContatoLimpo {
+            id,
+            tipo: c.tipo,
+            valor,
+            chave,
+            rotulo: texto::espacos_simples(&c.rotulo),
+            principal: c.principal,
+        });
+    }
+    // um principal por tipo; sem nenhum marcado, o primeiro do tipo
+    for t in TipoContato::TODOS {
+        let do_tipo: Vec<usize> = (0..contatos.len())
+            .filter(|i| contatos[*i].tipo == t)
+            .collect();
+        let escolhido = do_tipo
+            .iter()
+            .copied()
+            .find(|i| contatos[*i].principal)
+            .or(do_tipo.first().copied());
+        for i in do_tipo {
+            contatos[i].principal = Some(i) == escolhido;
+        }
+    }
+
+    let mut enderecos = Vec::new();
+    for (i, en) in e.enderecos.into_iter().enumerate() {
+        let mut en = Endereco {
+            rotulo: texto::espacos_simples(&en.rotulo),
+            cep: en.cep.trim().to_string(),
+            logradouro: texto::espacos_simples(&en.logradouro),
+            numero: texto::espacos_simples(&en.numero),
+            complemento: texto::espacos_simples(&en.complemento),
+            bairro: texto::espacos_simples(&en.bairro),
+            cidade: texto::espacos_simples(&en.cidade),
+            uf: en.uf.trim().to_string(),
+            principal: en.principal,
+        };
+        let vazio = [
+            &en.cep,
+            &en.logradouro,
+            &en.numero,
+            &en.complemento,
+            &en.bairro,
+            &en.cidade,
+            &en.uf,
+        ]
+        .iter()
+        .all(|s| s.is_empty());
+        if vazio {
+            continue;
+        }
+        if !en.cep.is_empty() {
+            match pais.cep_normalizado(&en.cep) {
+                Some(c) => en.cep = c,
+                None => problemas.push(Problema::novo(
+                    format!("enderecos.{i}.cep"),
+                    "pessoa.cep_invalido",
+                )),
+            }
+        }
+        if !en.uf.is_empty() {
+            match pais.uf_normalizada(&en.uf) {
+                Some(u) => en.uf = u,
+                None => problemas.push(Problema::novo(
+                    format!("enderecos.{i}.uf"),
+                    "pessoa.uf_invalida",
+                )),
+            }
+        }
+        for (nome_campo, v) in [
+            ("logradouro", &en.logradouro),
+            ("complemento", &en.complemento),
+            ("bairro", &en.bairro),
+            ("cidade", &en.cidade),
+        ] {
+            maximo(
+                problemas,
+                &format!("enderecos.{i}.{nome_campo}"),
+                v,
+                limite::ENDERECO,
+            );
+        }
+        maximo(
+            problemas,
+            &format!("enderecos.{i}.numero"),
+            &en.numero,
+            limite::ROTULO,
+        );
+        enderecos.push(en);
+    }
+    let principal = enderecos.iter().position(|en| en.principal).unwrap_or(0);
+    for (i, en) in enderecos.iter_mut().enumerate() {
+        en.principal = i == principal;
+    }
+
+    let mut tags: Vec<String> = e
+        .tags
+        .iter()
+        .map(|t| texto::espacos_simples(t).to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    tags.sort();
+    tags.dedup();
+    for t in &tags {
+        maximo(problemas, "tags", t, limite::TAG);
+    }
+
+    let mut vinculos: Vec<(i64, String)> = Vec::new();
+    if e.tipo == TipoPessoa::Juridica && !e.vinculos.is_empty() {
+        problemas.push(Problema::novo("vinculos", "pessoa.vinculo_so_pf"));
+    } else {
+        for (i, v) in e.vinculos.into_iter().enumerate() {
+            let cargo = texto::espacos_simples(&v.cargo);
+            maximo(
+                problemas,
+                &format!("vinculos.{i}.cargo"),
+                &cargo,
+                limite::CURTO,
+            );
+            if !vinculos.iter().any(|(id, _)| *id == v.empresa_id) {
+                vinculos.push((v.empresa_id, cargo));
+            }
+        }
+        vinculos.sort();
+    }
+
+    Limpa {
+        tipo: e.tipo,
+        nome,
+        fantasia,
+        documento,
+        nascimento,
+        estagio: e.estagio,
+        origem,
+        responsavel_id: e.responsavel_id,
+        observacao,
+        contatos,
+        enderecos,
+        tags,
+        vinculos,
+    }
+}
+
+/// O que depende do banco: responsavel, empresas dos vinculos e documento repetido.
+async fn conferir_no_banco(
+    c: &mut SqliteConnection,
+    id: Option<i64>,
+    l: &Limpa,
+    problemas: &mut Vec<Problema>,
+) -> Resultado<()> {
+    if let Some(u) = l.responsavel_id {
+        let ativo: Option<i64> = sqlx::query_scalar("SELECT ativo FROM usuario WHERE id = ?")
+            .bind(u)
+            .fetch_optional(&mut *c)
+            .await?;
+        if ativo != Some(1) {
+            problemas.push(Problema::novo(
+                "responsavel_id",
+                "pessoa.responsavel_invalido",
+            ));
+        }
+    }
+    for (i, (empresa, _)) in l.vinculos.iter().enumerate() {
+        let ok: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM pessoa WHERE id = ? AND tipo = 'pj' AND excluido_em IS NULL",
+        )
+        .bind(empresa)
+        .fetch_optional(&mut *c)
+        .await?;
+        if ok.is_none() || Some(*empresa) == id {
+            problemas.push(Problema::novo(
+                format!("vinculos.{i}.empresa_id"),
+                "pessoa.empresa_invalida",
+            ));
+        }
+    }
+    if !l.documento.is_empty() {
+        let outro: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL",
+        )
+        .bind(&l.documento)
+        .bind(id.unwrap_or(0))
+        .fetch_optional(&mut *c)
+        .await?;
+        if outro.is_some() {
+            problemas.push(Problema::novo("documento", "pessoa.documento_duplicado"));
+        }
+    }
+    Ok(())
+}
+
+/// Fichas vivas com uma das chaves de contato (telefone/WhatsApp ou e-mail), fora `excluir`.
+async fn com_chaves(
+    c: &mut SqliteConnection,
+    chaves: &[(String, TipoContato)],
+    excluir: Option<i64>,
+    achou: &mut BTreeMap<i64, Parecida>,
+) -> Resultado<()> {
+    for (chave, t) in chaves {
+        let linhas: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT DISTINCT p.id, p.nome FROM pessoa_contato c JOIN pessoa p ON p.id = c.pessoa_id
+             WHERE c.chave = ? AND p.excluido_em IS NULL AND p.id <> ? ORDER BY p.id",
+        )
+        .bind(chave)
+        .bind(excluir.unwrap_or(0))
+        .fetch_all(&mut *c)
+        .await?;
+        let motivo = if *t == TipoContato::Email {
+            "duplicidade.email"
+        } else {
+            "duplicidade.telefone"
+        };
+        for (id, nome) in linhas {
+            achou.entry(id).or_insert(Parecida {
+                id,
+                nome,
+                motivo: motivo.into(),
+            });
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ gravar
+
+/// Os nomes dos campos que mudaram, na ordem da ficha.
+fn campos_alterados(antes: &Limpa, depois: &Limpa) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    let mut se = |mudou: bool, nome: &'static str| {
+        if mudou {
+            v.push(nome);
+        }
+    };
+    se(antes.tipo != depois.tipo, "tipo");
+    se(antes.nome != depois.nome, "nome");
+    se(antes.fantasia != depois.fantasia, "fantasia");
+    se(antes.documento != depois.documento, "documento");
+    se(antes.nascimento != depois.nascimento, "nascimento");
+    se(antes.estagio != depois.estagio, "estagio");
+    se(antes.origem != depois.origem, "origem");
+    se(
+        antes.responsavel_id != depois.responsavel_id,
+        "responsavel_id",
+    );
+    se(antes.observacao != depois.observacao, "observacao");
+    let contatos = |l: &Limpa| -> Vec<(TipoContato, String, String, bool)> {
+        l.contatos
+            .iter()
+            .map(|c| (c.tipo, c.valor.clone(), c.rotulo.clone(), c.principal))
+            .collect()
+    };
+    se(contatos(antes) != contatos(depois), "contatos");
+    se(antes.enderecos != depois.enderecos, "enderecos");
+    se(antes.tags != depois.tags, "tags");
+    se(antes.vinculos != depois.vinculos, "vinculos");
+    v
+}
+
+/// O estado gravado no formato de [`Limpa`], para comparar.
+async fn gravado(
+    c: &mut SqliteConnection,
+    p: &LinhaPessoa,
+    atuais: &[LinhaContato],
+) -> Resultado<Limpa> {
+    Ok(Limpa {
+        tipo: TipoPessoa::do_codigo(&p.tipo).unwrap_or_default(),
+        nome: p.nome.clone(),
+        fantasia: p.fantasia.clone(),
+        documento: p.documento.clone(),
+        nascimento: p.nascimento.clone(),
+        estagio: Estagio::do_codigo(&p.estagio).unwrap_or_default(),
+        origem: p.origem.clone(),
+        responsavel_id: p.responsavel_id,
+        observacao: p.observacao.clone(),
+        contatos: atuais
+            .iter()
+            .map(|c| ContatoLimpo {
+                id: Some(c.id),
+                tipo: TipoContato::do_codigo(&c.tipo).unwrap_or(TipoContato::Telefone),
+                valor: c.valor.clone(),
+                chave: c.chave.clone(),
+                rotulo: c.rotulo.clone(),
+                principal: c.principal == 1,
+            })
+            .collect(),
+        enderecos: enderecos_de(&mut *c, p.id).await?,
+        tags: tags_de(&mut *c, p.id).await?,
+        vinculos: vinculos_gravados(&mut *c, p.id).await?,
+    })
+}
+
+/// Grava uma ficha nova (`id` vazio) ou edita a ficha `id`.
+///
+/// Erros: [`Erro::Campos`] (todos de uma vez), [`Erro::NaoEncontrado`], [`Erro::Conflito`] (revisao velha) e
+/// [`Erro::Duplicidade`] (telefone ou e-mail de outra ficha, sem `ignorar_parecidas`). Gravar sem mudar nada nao
+/// cria evento nem revisao.
+pub async fn salvar(
+    b: &Banco,
+    id: Option<i64>,
+    e: PessoaEntrada,
+    autor: &Autor,
+) -> Resultado<Gravado> {
+    let agora = tempo::agora();
+    let em = tempo::texto(agora);
+    let hoje = tempo::data_local(agora, b.fuso());
+    let ignorar_parecidas = e.ignorar_parecidas;
+    let rev_carregada = e.rev;
+    // le e depois escreve: a trava ja' no inicio, para outra gravacao no meio esperar em vez de falhar
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+
+    let atual = match id {
+        Some(id) => Some(pessoa_viva(&mut tx, id).await?.ok_or(Erro::NaoEncontrado)?),
+        None => None,
+    };
+    if let Some(a) = &atual {
+        if a.rev != rev_carregada {
+            return Err(Erro::Conflito("geral.conflito"));
+        }
+    }
+    let atuais = match &atual {
+        Some(a) => contatos_de(&mut tx, a.id).await?,
+        None => Vec::new(),
+    };
+
+    let mut problemas = Vec::new();
+    let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
+    conferir_no_banco(&mut tx, id, &nova, &mut problemas).await?;
+    if !problemas.is_empty() {
+        return Err(Erro::Campos(problemas));
+    }
+
+    // telefone ou e-mail que esta ficha ainda nao tinha e outra ja' tem
+    if !ignorar_parecidas {
+        let ja_tinha: HashSet<&str> = atuais.iter().map(|c| c.chave.as_str()).collect();
+        let novas: Vec<(String, TipoContato)> = nova
+            .contatos
+            .iter()
+            .filter(|c| !c.chave.is_empty() && !ja_tinha.contains(c.chave.as_str()))
+            .map(|c| (c.chave.clone(), c.tipo))
+            .collect();
+        let mut achou = BTreeMap::new();
+        com_chaves(&mut tx, &novas, id, &mut achou).await?;
+        if !achou.is_empty() {
+            return Err(Erro::Duplicidade(achou.into_values().collect()));
+        }
+    }
+
+    let (id, rev) = match atual {
+        None => {
+            let id = inserir(&mut tx, &nova, &em, autor).await?;
+            gravar_filhas(&mut tx, id, &nova, &[]).await?;
+            let mut dados = json!({ "tipo": nova.tipo.codigo() });
+            if !nova.origem.is_empty() {
+                dados["origem"] = Value::from(nova.origem.clone());
+            }
+            evento::registrar(
+                &mut tx,
+                autor,
+                &em,
+                Novo::de_pessoa(tipo::PESSOA_CADASTRADA, id, dados),
+            )
+            .await?;
+            (id, 1)
+        }
+        Some(a) => {
+            let antes = gravado(&mut tx, &a, &atuais).await?;
+            let campos = campos_alterados(&antes, &nova);
+            if campos.is_empty() {
+                return Ok(Gravado {
+                    id: a.id,
+                    rev: a.rev,
+                });
+            }
+            atualizar(&mut tx, a.id, &nova, &em).await?;
+            gravar_filhas(&mut tx, a.id, &nova, &atuais).await?;
+            evento::registrar(
+                &mut tx,
+                autor,
+                &em,
+                Novo::de_pessoa(tipo::PESSOA_ALTERADA, a.id, json!({ "campos": campos })),
+            )
+            .await?;
+            if antes.estagio != nova.estagio {
+                let dados = json!({ "de": antes.estagio.codigo(), "para": nova.estagio.codigo() });
+                evento::registrar(
+                    &mut tx,
+                    autor,
+                    &em,
+                    Novo::de_pessoa(tipo::PESSOA_ESTAGIO, a.id, dados),
+                )
+                .await?;
+            }
+            (a.id, a.rev + 1)
+        }
+    };
+    tx.commit().await?;
+    Ok(Gravado { id, rev })
+}
+
+fn nome_busca(l: &Limpa) -> String {
+    texto::comparavel(&format!("{} {}", l.nome, l.fantasia))
+}
+
+async fn inserir(c: &mut SqliteConnection, l: &Limpa, em: &str, autor: &Autor) -> Resultado<i64> {
+    Ok(sqlx::query(
+        "INSERT INTO pessoa (tipo, nome, nome_busca, fantasia, documento, nascimento, estagio, origem,
+                             responsavel_id, observacao, rev, criado_em, criado_por, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
+    )
+    .bind(l.tipo.codigo())
+    .bind(&l.nome)
+    .bind(nome_busca(l))
+    .bind(&l.fantasia)
+    .bind(&l.documento)
+    .bind(&l.nascimento)
+    .bind(l.estagio.codigo())
+    .bind(&l.origem)
+    .bind(l.responsavel_id)
+    .bind(&l.observacao)
+    .bind(em)
+    .bind(autor.usuario_id)
+    .bind(em)
+    .execute(c)
+    .await?
+    .last_insert_rowid())
+}
+
+async fn atualizar(c: &mut SqliteConnection, id: i64, l: &Limpa, em: &str) -> Resultado<()> {
+    sqlx::query(
+        "UPDATE pessoa SET tipo = ?, nome = ?, nome_busca = ?, fantasia = ?, documento = ?, nascimento = ?,
+                estagio = ?, origem = ?, responsavel_id = ?, observacao = ?, rev = rev + 1, atualizado_em = ?
+         WHERE id = ?",
+    )
+    .bind(l.tipo.codigo())
+    .bind(&l.nome)
+    .bind(nome_busca(l))
+    .bind(&l.fantasia)
+    .bind(&l.documento)
+    .bind(&l.nascimento)
+    .bind(l.estagio.codigo())
+    .bind(&l.origem)
+    .bind(l.responsavel_id)
+    .bind(&l.observacao)
+    .bind(em)
+    .bind(id)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// Contatos mantem o id (a tela guarda o id para devolver o mascarado); enderecos, etiquetas e vinculos sao
+/// regravados.
+async fn gravar_filhas(
+    c: &mut SqliteConnection,
+    id: i64,
+    l: &Limpa,
+    atuais: &[LinhaContato],
+) -> Resultado<()> {
+    let ficam: HashSet<i64> = l.contatos.iter().filter_map(|x| x.id).collect();
+    for velho in atuais.iter().filter(|x| !ficam.contains(&x.id)) {
+        sqlx::query("DELETE FROM pessoa_contato WHERE id = ?")
+            .bind(velho.id)
+            .execute(&mut *c)
+            .await?;
+    }
+    for x in &l.contatos {
+        match x.id {
+            Some(cid) => {
+                sqlx::query(
+                    "UPDATE pessoa_contato SET tipo = ?, valor = ?, chave = ?, rotulo = ?, principal = ?
+                     WHERE id = ? AND pessoa_id = ?",
+                )
+                .bind(x.tipo.codigo())
+                .bind(&x.valor)
+                .bind(&x.chave)
+                .bind(&x.rotulo)
+                .bind(i64::from(x.principal))
+                .bind(cid)
+                .bind(id)
+                .execute(&mut *c)
+                .await?;
+            }
+            None => {
+                sqlx::query(
+                    "INSERT INTO pessoa_contato (pessoa_id, tipo, valor, chave, rotulo, principal)
+                     VALUES (?, ?, ?, ?, ?, ?)",
+                )
+                .bind(id)
+                .bind(x.tipo.codigo())
+                .bind(&x.valor)
+                .bind(&x.chave)
+                .bind(&x.rotulo)
+                .bind(i64::from(x.principal))
+                .execute(&mut *c)
+                .await?;
+            }
+        }
+    }
+    sqlx::query("DELETE FROM pessoa_endereco WHERE pessoa_id = ?")
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    for en in &l.enderecos {
+        sqlx::query(
+            "INSERT INTO pessoa_endereco (pessoa_id, rotulo, cep, logradouro, numero, complemento, bairro, cidade,
+                                          uf, principal)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(&en.rotulo)
+        .bind(&en.cep)
+        .bind(&en.logradouro)
+        .bind(&en.numero)
+        .bind(&en.complemento)
+        .bind(&en.bairro)
+        .bind(&en.cidade)
+        .bind(&en.uf)
+        .bind(i64::from(en.principal))
+        .execute(&mut *c)
+        .await?;
+    }
+    sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    for t in &l.tags {
+        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+            .bind(id)
+            .bind(t)
+            .execute(&mut *c)
+            .await?;
+    }
+    sqlx::query("DELETE FROM vinculo WHERE pessoa_id = ?")
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    for (empresa, cargo) in &l.vinculos {
+        sqlx::query("INSERT INTO vinculo (pessoa_id, empresa_id, cargo) VALUES (?, ?, ?)")
+            .bind(id)
+            .bind(empresa)
+            .bind(cargo)
+            .execute(&mut *c)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Exclusao logica: a ficha some da lista e da busca, a historia fica, e o documento fica livre para um
+/// cadastro novo. `rev` e' a revisao que a tela carregou.
+pub async fn excluir(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<()> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let atual: Option<i64> =
+        sqlx::query_scalar("SELECT rev FROM pessoa WHERE id = ? AND excluido_em IS NULL")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match atual {
+        None => return Err(Erro::NaoEncontrado),
+        Some(r) if r != rev => return Err(Erro::Conflito("geral.conflito")),
+        Some(_) => {}
+    }
+    sqlx::query("UPDATE pessoa SET excluido_em = ?, rev = rev + 1, atualizado_em = ? WHERE id = ?")
+        .bind(&em)
+        .bind(&em)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo::de_pessoa(tipo::PESSOA_EXCLUIDA, id, json!({})),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Nota na linha do tempo. Devolve o id do evento.
+pub async fn nota(b: &Banco, pessoa_id: i64, texto_nota: &str, autor: &Autor) -> Resultado<i64> {
+    let t = texto_nota.trim();
+    if t.is_empty() {
+        return Err(Erro::campo("texto", "pessoa.nota_vazia"));
+    }
+    if t.chars().count() > limite::NOTA {
+        return Err(Erro::campo("texto", "geral.muito_longo"));
+    }
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    pessoa_viva(&mut tx, pessoa_id)
+        .await?
+        .ok_or(Erro::NaoEncontrado)?;
+    let id = evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, json!({ "texto": t })),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+// ------------------------------------------------------------------ duplicidade
+
+/// Fichas vivas com o mesmo documento, telefone/WhatsApp (em qualquer grafia) ou e-mail; `excluir` = a propria
+/// ficha, na edicao. Nome sozinho nunca entra: homonimo nao e' a mesma pessoa.
+pub async fn parecidas(
+    b: &Banco,
+    documento_texto: &str,
+    contatos: &[Contato],
+    excluir: Option<i64>,
+) -> Resultado<Vec<Parecida>> {
+    let mut c = b.pool().acquire().await?;
+    let mut achou = BTreeMap::new();
+    let doc = documento::normalizar(documento_texto);
+    if !doc.is_empty() {
+        let linhas: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT id, nome FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL ORDER BY id",
+        )
+        .bind(&doc)
+        .bind(excluir.unwrap_or(0))
+        .fetch_all(&mut *c)
+        .await?;
+        for (id, nome) in linhas {
+            achou.insert(
+                id,
+                Parecida {
+                    id,
+                    nome,
+                    motivo: "duplicidade.documento".into(),
+                },
+            );
+        }
+    }
+    let pais = b.pais();
+    let chaves: Vec<(String, TipoContato)> = contatos
+        .iter()
+        .filter_map(|x| {
+            let k = match x.tipo {
+                TipoContato::Telefone | TipoContato::Whatsapp => pais.telefone_chave(&x.valor),
+                TipoContato::Email => pais.email_chave(&x.valor),
+                TipoContato::Site | TipoContato::Rede => None,
+            };
+            k.map(|k| (k, x.tipo))
+        })
+        .collect();
+    com_chaves(&mut c, &chaves, excluir, &mut achou).await?;
+    Ok(achou.into_values().collect())
+}
+
+// ------------------------------------------------------------------ leitura
+
+/// A ficha 360 numa ida. `agora` define o "hoje" de "dias sem contato" (no fuso da organizacao).
+pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> Resultado<Ficha> {
+    let mut c = b.pool().acquire().await?;
+    let p = pessoa_viva(&mut c, id).await?.ok_or(Erro::NaoEncontrado)?;
+    let tipo_pessoa = p.tipo.clone();
+    let contatos = contatos_de(&mut c, id)
+        .await?
+        .into_iter()
+        .map(|x| ContatoGravado {
+            id: x.id,
+            tipo: TipoContato::do_codigo(&x.tipo).unwrap_or(TipoContato::Telefone),
+            valor: x.valor,
+            rotulo: x.rotulo,
+            principal: x.principal == 1,
+        })
+        .collect();
+    let vinculos_sql = if tipo_pessoa == "pj" {
+        "SELECT v.pessoa_id, p.nome, v.cargo FROM vinculo v JOIN pessoa p ON p.id = v.pessoa_id
+         WHERE v.empresa_id = ? AND p.excluido_em IS NULL ORDER BY p.nome_busca, p.id"
+    } else {
+        "SELECT v.empresa_id, p.nome, v.cargo FROM vinculo v JOIN pessoa p ON p.id = v.empresa_id
+         WHERE v.pessoa_id = ? AND p.excluido_em IS NULL ORDER BY p.nome_busca, p.id"
+    };
+    let vinculos = sqlx::query_as::<_, (i64, String, String)>(vinculos_sql)
+        .bind(id)
+        .fetch_all(&mut *c)
+        .await?
+        .into_iter()
+        .map(|(outra_id, outra_nome, cargo)| Vinculo {
+            outra_id,
+            outra_nome,
+            cargo,
+        })
+        .collect();
+    let mut f = Ficha {
+        contatos,
+        enderecos: enderecos_de(&mut c, id).await?,
+        tags: tags_de(&mut c, id).await?,
+        vinculos,
+        resumo: resumo(&mut c, id, b.fuso(), agora).await?,
+        eventos: pagina_de_eventos(&mut c, id, None, 20).await?.itens,
+        mascarado: false,
+        pessoa: p.pessoa(),
+    };
+    if !visao.ver_pii {
+        mascarar_ficha(&mut f);
+    }
+    Ok(f)
+}
+
+fn mascarar_ficha(f: &mut Ficha) {
+    f.pessoa.documento = mascarar_se(&f.pessoa.documento);
+    f.pessoa.nascimento = mascarar_se(&f.pessoa.nascimento);
+    for c in &mut f.contatos {
+        if c.tipo.e_telefone() || c.tipo == TipoContato::Email {
+            c.valor = mascarar_se(&c.valor);
+        }
+    }
+    f.mascarado = true;
+}
+
+fn mascarar_se(v: &str) -> String {
+    if v.is_empty() {
+        String::new()
+    } else {
+        texto::mascarar(v)
+    }
+}
+
+async fn resumo(
+    c: &mut SqliteConnection,
+    id: i64,
+    fuso: time::UtcOffset,
+    agora: OffsetDateTime,
+) -> Resultado<Resumo360> {
+    let marcas = (2..2 + tipo::CONTATO_REAL.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1),
+                (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({marcas}))"
+    );
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id);
+    for t in tipo::CONTATO_REAL {
+        q = q.bind(*t);
+    }
+    let r = q.fetch_one(c).await?;
+    let ultimo: Option<String> = r.get(1);
+    let dias = ultimo
+        .as_deref()
+        .and_then(tempo::ler)
+        .map(|u| (tempo::data_local(agora, fuso) - tempo::data_local(u, fuso)).whole_days());
+    Ok(Resumo360 {
+        eventos: r.get(0),
+        ultimo_contato: ultimo,
+        dias_sem_contato: dias,
+    })
+}
+
+async fn pagina_de_eventos(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    antes_de: Option<i64>,
+    limite: i64,
+) -> Resultado<Pagina<Evento>> {
+    let limite = limite.clamp(1, 200);
+    let sql = format!(
+        "SELECT {} FROM evento WHERE pessoa_id = ? AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+        evento::COLUNAS
+    );
+    let mut linhas: Vec<evento::Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(pessoa_id)
+        .bind(antes_de)
+        .bind(antes_de)
+        .bind(limite + 1)
+        .fetch_all(c)
+        .await?;
+    let mais = linhas.len() as i64 > limite;
+    linhas.truncate(limite as usize);
+    let itens: Vec<Evento> = linhas.into_iter().map(evento::Linha::evento).collect();
+    let proxima = if mais {
+        itens.last().map(|e| e.id)
+    } else {
+        None
+    };
+    Ok(Pagina { itens, proxima })
+}
+
+/// A linha do tempo da pessoa, do mais novo para o mais antigo. `antes_de` = o cursor da pagina anterior. Vale
+/// tambem para ficha excluida (a historia fica).
+pub async fn eventos(
+    b: &Banco,
+    pessoa_id: i64,
+    antes_de: Option<i64>,
+    limite: i64,
+) -> Resultado<Pagina<Evento>> {
+    let mut c = b.pool().acquire().await?;
+    pagina_de_eventos(&mut c, pessoa_id, antes_de, limite).await
+}
+
+/// A lista de pessoas vivas, das mais novas para as mais antigas, com filtro e cursor.
+pub async fn listar(
+    b: &Banco,
+    busca: &BuscaPessoas,
+    visao: Visao,
+) -> Resultado<Pagina<PessoaResumo>> {
+    let limite = if busca.limite <= 0 {
+        50
+    } else {
+        busca.limite.min(200)
+    };
+    let mut onde = vec!["p.excluido_em IS NULL".to_string()];
+    let mut binds: Vec<Valor> = Vec::new();
+    let t = busca.texto.trim();
+    if !t.is_empty() {
+        let mut ou = vec!["p.nome_busca LIKE ? ESCAPE char(92)".to_string()];
+        binds.push(Valor::Texto(format!(
+            "%{}%",
+            texto::escapar_like(&texto::comparavel(t))
+        )));
+        let doc = documento::normalizar(t);
+        if doc.len() >= 11 {
+            ou.push("p.documento = ?".into());
+            binds.push(Valor::Texto(doc));
+        }
+        let pais = b.pais();
+        for chave in [pais.telefone_chave(t), pais.email_chave(t)]
+            .into_iter()
+            .flatten()
+        {
+            ou.push(
+                "EXISTS (SELECT 1 FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.chave = ?)"
+                    .into(),
+            );
+            binds.push(Valor::Texto(chave));
+        }
+        onde.push(format!("({})", ou.join(" OR ")));
+    }
+    if let Some(e) = busca.estagio {
+        onde.push("p.estagio = ?".into());
+        binds.push(Valor::Texto(e.codigo().into()));
+    }
+    if let Some(tag) = &busca.tag {
+        onde.push(
+            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
+        );
+        binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
+    }
+    if let Some(r) = busca.responsavel_id {
+        onde.push("p.responsavel_id = ?".into());
+        binds.push(Valor::Inteiro(r));
+    }
+    if let Some(a) = busca.antes_de {
+        onde.push("p.id < ?".into());
+        binds.push(Valor::Inteiro(a));
+    }
+    let sql = format!(
+        "SELECT p.id, p.tipo, p.nome, p.fantasia, p.estagio, p.responsavel_id, p.atualizado_em,
+            COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id
+                      AND c.tipo IN ('telefone', 'whatsapp') ORDER BY c.principal DESC, c.id LIMIT 1), ''),
+            COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'email'
+                      ORDER BY c.principal DESC, c.id LIMIT 1), ''),
+            COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), '')
+         FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
+        onde.join(" AND ")
+    );
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for v in binds {
+        q = match v {
+            Valor::Texto(s) => q.bind(s),
+            Valor::Inteiro(i) => q.bind(i),
+        };
+    }
+    let linhas = q.bind(limite + 1).fetch_all(b.pool()).await?;
+    let mais = linhas.len() as i64 > limite;
+    let mut itens: Vec<PessoaResumo> = linhas
+        .into_iter()
+        .take(limite as usize)
+        .map(|r| {
+            let tags_txt: String = r.get(9);
+            let mut tags: Vec<String> = tags_txt
+                .split('\u{1f}')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            tags.sort();
+            PessoaResumo {
+                id: r.get(0),
+                tipo: TipoPessoa::do_codigo(&r.get::<String, _>(1)).unwrap_or_default(),
+                nome: r.get(2),
+                fantasia: r.get(3),
+                estagio: Estagio::do_codigo(&r.get::<String, _>(4)).unwrap_or_default(),
+                responsavel_id: r.get(5),
+                atualizado_em: r.get(6),
+                telefone: r.get(7),
+                email: r.get(8),
+                tags,
+            }
+        })
+        .collect();
+    if !visao.ver_pii {
+        for p in &mut itens {
+            p.telefone = mascarar_se(&p.telefone);
+            p.email = mascarar_se(&p.email);
+        }
+    }
+    let proxima = if mais {
+        itens.last().map(|p| p.id)
+    } else {
+        None
+    };
+    Ok(Pagina { itens, proxima })
+}
+
+enum Valor {
+    Texto(String),
+    Inteiro(i64),
+}

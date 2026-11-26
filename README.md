@@ -4,8 +4,10 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
 
 ## Estado
 
-**Início do projeto: ainda não há nada para instalar ou usar.** O que existe hoje é a fundação do repositório
-(licença, testes de higiene, integração contínua) e a validação de CPF e de CNPJ, inclusive o CNPJ alfanumérico.
+**Em construção: ainda não há versão para instalar.** Já existem o núcleo (pessoas e empresas com contatos,
+endereços, etiquetas e vínculos; aviso de duplicidade por documento, telefone e e-mail; linha do tempo; usuários,
+perfis, sessão e trilha de auditoria) e a API `/api/v1` com descrição OpenAPI. A interface ainda é uma prova com
+dados fictícios.
 
 ## O que o projeto pretende ser
 
@@ -19,11 +21,26 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
   exportação e eliminação dos dados).
 * **Um executável, instalado na máquina de quem usa**, com uma API documentada.
 
+## Como rodar
+
+```
+cargo run -p gaiacrm360 -- servir
+```
+
+O servidor sobe em `http://127.0.0.1:8360` com o banco em `dados/gaiacrm360.db`, ao lado do executável. Na primeira
+partida o usuário `admin` nasce com uma senha provisória sorteada, mostrada uma vez no terminal; a primeira entrada
+pede a troca. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
+[crates/crm360-api/openapi.json](crates/crm360-api/openapi.json)). Senha esquecida, com o servidor parado:
+
+```
+cargo run -p gaiacrm360 -- redefinir-senha admin
+```
+
 ## Como rodar os testes
 
 ```
-cargo test -p crm360-core --test documento
-cargo test -p crm360-core --test higiene
+cargo test -p crm360-core --test pessoa
+cargo test -p crm360-api --test api
 ```
 
 Veja o [CONTRIBUTING.md](CONTRIBUTING.md) para o que cada teste cobre e para as regras de contribuição.
