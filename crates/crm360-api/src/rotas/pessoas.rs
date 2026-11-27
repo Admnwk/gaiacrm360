@@ -175,7 +175,8 @@ async fn nota(
 }
 
 /// Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto
-/// a pessoa digita. Nome sozinho nunca entra.
+/// a pessoa digita; depois delas, as de nome parecido pelo som (`duplicidade.nome`), so' como aviso: nome nunca
+/// barra o cadastro.
 #[utoipa::path(post, path = "/pessoas/parecidas", tag = "pessoas", request_body = PedidoParecidas,
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Vec<Parecida>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -185,7 +186,11 @@ async fn parecidas(
     Corpo(p): Corpo<PedidoParecidas>,
 ) -> Res<Json<Vec<Parecida>>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(
-        pessoa::parecidas(&e.banco, &p.documento, &p.contatos, p.excluir).await?,
-    ))
+    let mut v = pessoa::parecidas(&e.banco, &p.documento, &p.contatos, p.excluir).await?;
+    for n in pessoa::nomes_parecidos(&e.banco, &p.nome, p.excluir).await? {
+        if !v.iter().any(|x| x.id == n.id) {
+            v.push(n);
+        }
+    }
+    Ok(Json(v))
 }

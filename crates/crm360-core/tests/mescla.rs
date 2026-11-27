@@ -1,0 +1,591 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Mescla de fichas com desfazer e nome parecido, cada teste num banco novo em memoria.
+
+use crm360_core::banco::Banco;
+use crm360_core::erro::Erro;
+use crm360_core::evento::Autor;
+use crm360_core::pessoa::{self, Visao};
+use crm360_core::texto::{jaro_winkler, semelhanca_de_nomes};
+use crm360_core::{mescla, negocio, tempo};
+use crm360_tipos::mescla::{CampoMescla, Escolha, Lado, PedidoMescla};
+use crm360_tipos::negocio::NovoNegocio;
+use crm360_tipos::pessoa::{
+    Contato, Endereco, Estagio, PessoaEntrada, TipoContato, TipoPessoa, VinculoEntrada,
+};
+
+async fn banco() -> Banco {
+    Banco::em_memoria().await.expect("banco em memoria")
+}
+
+fn contato(t: TipoContato, v: &str) -> Contato {
+    Contato {
+        id: None,
+        tipo: t,
+        valor: v.into(),
+        rotulo: String::new(),
+        principal: false,
+    }
+}
+
+fn entrada(nome: &str) -> PessoaEntrada {
+    PessoaEntrada {
+        nome: nome.into(),
+        ignorar_parecidas: true,
+        ..Default::default()
+    }
+}
+
+async fn salvar(b: &Banco, e: PessoaEntrada) -> i64 {
+    pessoa::salvar(b, None, e, &Autor::sistema())
+        .await
+        .unwrap()
+        .id
+}
+
+fn pedido(f: i64, s: i64) -> PedidoMescla {
+    PedidoMescla {
+        ficou_id: f,
+        saiu_id: s,
+        ..Default::default()
+    }
+}
+
+/// Planeja e mescla com o hash do plano (as escolhas dadas).
+async fn mesclar(b: &Banco, f: i64, s: i64, escolhas: Vec<Escolha>) -> i64 {
+    let mut p = pedido(f, s);
+    p.escolhas = escolhas;
+    p.hash = mescla::planejar(b, &p).await.unwrap().hash;
+    mescla::mesclar(b, &p, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap()
+}
+
+async fn contar(b: &Banco, sql: &str) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()))
+        .fetch_one(b.pool())
+        .await
+        .unwrap()
+}
+
+async fn ficha(b: &Banco, id: i64) -> crm360_tipos::pessoa::Ficha {
+    pessoa::ficha(b, id, Visao { ver_pii: true }, tempo::agora())
+        .await
+        .unwrap()
+}
+
+fn conflito(r: Result<impl std::fmt::Debug, Erro>) -> &'static str {
+    match r {
+        Err(Erro::Conflito(c)) => c,
+        outro => panic!("esperava conflito, veio {outro:?}"),
+    }
+}
+
+const CPF: &str = "52998224725";
+const CPF_2: &str = "12345678909";
+
+// ------------------------------------------------------------------ nome parecido
+
+#[test]
+fn jaro_winkler_bate_com_os_valores_de_referencia() {
+    assert!((jaro_winkler("martha", "marhta") - 0.9611).abs() < 0.001);
+    assert!((jaro_winkler("dwayne", "duane") - 0.84).abs() < 0.001);
+    assert_eq!(jaro_winkler("ana", "ana"), 1.0);
+    assert_eq!(jaro_winkler("abc", "xyz"), 0.0);
+}
+
+#[test]
+fn nome_que_soa_igual_e_parecido_e_nome_de_uma_palavra_nao_se_compara() {
+    for (a, b) in [
+        ("Ana Souza", "Ana Sousa"),
+        ("Felipe Lima", "Phelipe Lima"),
+        ("Thiago Reis", "Tiago Reis"),
+        ("José da Silva", "Jose Silva"),
+        ("Cecília Kuhn", "Secília Kuhn"),
+    ] {
+        assert!(
+            semelhanca_de_nomes(a, b) >= pessoa::NOME_PARECIDO,
+            "{a} x {b}"
+        );
+    }
+    for (a, b) in [("Ana Souza", "Bia Lima"), ("Ana Souza", "Ana Santos Rocha")] {
+        assert!(
+            semelhanca_de_nomes(a, b) < pessoa::NOME_PARECIDO,
+            "{a} x {b}"
+        );
+    }
+    assert_eq!(semelhanca_de_nomes("Ana", "Ana"), 0.0);
+}
+
+#[tokio::test]
+async fn nome_parecido_e_so_aviso_e_nao_barra_o_cadastro() {
+    let b = banco().await;
+    let ana = salvar(&b, entrada("Ana Souza")).await;
+    let excluida = salvar(&b, entrada("Ana Sousa")).await;
+    pessoa::excluir(&b, excluida, 1, &Autor::sistema())
+        .await
+        .unwrap();
+    let v = pessoa::nomes_parecidos(&b, "Ana  Souza", None)
+        .await
+        .unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!((v[0].id, v[0].motivo.as_str()), (ana, "duplicidade.nome"));
+    assert!(pessoa::nomes_parecidos(&b, "Ana Souza", Some(ana))
+        .await
+        .unwrap()
+        .is_empty());
+    // o cadastro com o mesmo nome passa (homonimo nao e' duplicidade)
+    let e = PessoaEntrada {
+        nome: "Ana Souza".into(),
+        ..Default::default()
+    };
+    assert!(pessoa::salvar(&b, None, e, &Autor::sistema()).await.is_ok());
+}
+
+// ------------------------------------------------------------------ plano
+
+#[tokio::test]
+async fn plano_mostra_so_o_que_difere_com_o_sugerido_e_o_que_passa() {
+    let b = banco().await;
+    let u = b.criar_usuario_para_teste("vera", true).await.unwrap();
+    let mut ef = entrada("Ana Souza");
+    ef.contatos = vec![contato(TipoContato::Whatsapp, "34 99999-0000")];
+    ef.tags = vec!["vip".into()];
+    ef.estagio = Estagio::Interessado;
+    let f = salvar(&b, ef).await;
+    let mut es = entrada("Ana S.");
+    es.documento = CPF.into();
+    es.responsavel_id = Some(u);
+    es.estagio = Estagio::Cliente;
+    es.contatos = vec![
+        contato(TipoContato::Telefone, "(34) 9999-0000"),
+        contato(TipoContato::Email, "ana@exemplo.com.br"),
+    ];
+    es.tags = vec!["vip".into(), "antiga".into()];
+    es.enderecos = vec![Endereco {
+        cidade: "Uberaba".into(),
+        uf: "MG".into(),
+        principal: true,
+        ..Default::default()
+    }];
+    let s = salvar(&b, es).await;
+    let p = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    assert_eq!(p.bloqueio, None);
+    let campos: Vec<(CampoMescla, Lado)> = p.campos.iter().map(|v| (v.campo, v.escolha)).collect();
+    assert_eq!(
+        campos,
+        vec![
+            (CampoMescla::Nome, Lado::Ficou),
+            (CampoMescla::Documento, Lado::Saiu),
+            (CampoMescla::Estagio, Lado::Saiu),
+            (CampoMescla::Responsavel, Lado::Saiu),
+        ]
+    );
+    let resp = p
+        .campos
+        .iter()
+        .find(|v| v.campo == CampoMescla::Responsavel)
+        .unwrap();
+    assert_eq!(resp.saiu, "vera");
+    // o telefone e' o mesmo numero sem o nono digito: nao passa; o e-mail passa; "vip" a que fica ja' tem
+    assert_eq!((p.contatos, p.enderecos, p.etiquetas), (1, 1, 1));
+    assert_eq!(p.eventos, 1);
+}
+
+#[tokio::test]
+async fn documentos_ou_tipos_diferentes_nao_se_mesclam() {
+    let b = banco().await;
+    let mut e1 = entrada("Ana");
+    e1.documento = CPF.into();
+    let mut e2 = entrada("Ana");
+    e2.documento = CPF_2.into();
+    let (f, s) = (salvar(&b, e1).await, salvar(&b, e2).await);
+    let p = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    assert_eq!(p.bloqueio.as_deref(), Some("mescla.documentos_diferentes"));
+    let mut pd = pedido(f, s);
+    pd.hash = p.hash;
+    assert_eq!(
+        conflito(mescla::mesclar(&b, &pd, &Autor::sistema(), tempo::agora()).await),
+        "mescla.documentos_diferentes"
+    );
+    let mut pj = entrada("Ana Ltda");
+    pj.tipo = TipoPessoa::Juridica;
+    let pj = salvar(&b, pj).await;
+    let p = mescla::planejar(&b, &pedido(f, pj)).await.unwrap();
+    assert_eq!(p.bloqueio.as_deref(), Some("mescla.tipos_diferentes"));
+    assert!(matches!(
+        mescla::planejar(&b, &pedido(f, f)).await,
+        Err(Erro::Campos(_))
+    ));
+}
+
+#[tokio::test]
+async fn plano_visto_que_mudou_no_meio_nao_mescla() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    let mut p = pedido(f, s);
+    p.hash = mescla::planejar(&b, &p).await.unwrap().hash;
+    pessoa::nota(&b, s, "ligou", &Autor::sistema())
+        .await
+        .unwrap();
+    let mut e = entrada("Ana S. Lima");
+    e.rev = 1;
+    pessoa::salvar(&b, Some(s), e, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(
+        conflito(mescla::mesclar(&b, &p, &Autor::sistema(), tempo::agora()).await),
+        "mescla.plano_mudou"
+    );
+    let mut errado = pedido(f, s);
+    errado.hash = "x".into();
+    assert_eq!(
+        conflito(mescla::mesclar(&b, &errado, &Autor::sistema(), tempo::agora()).await),
+        "mescla.plano_mudou"
+    );
+    assert_eq!(contar(&b, "SELECT count(*) FROM mescla").await, 0);
+}
+
+// ------------------------------------------------------------------ mesclar
+
+#[tokio::test]
+async fn mesclar_passa_tudo_para_a_que_fica_e_a_historia_aparece_nela() {
+    let b = banco().await;
+    let mut ef = entrada("Ana Souza");
+    ef.contatos = vec![contato(TipoContato::Whatsapp, "34 99999-0000")];
+    let f = salvar(&b, ef).await;
+    let mut es = entrada("Ana S.");
+    es.documento = CPF.into();
+    es.contatos = vec![
+        contato(TipoContato::Telefone, "(34) 9999-0000"),
+        contato(TipoContato::Email, "ana@exemplo.com.br"),
+    ];
+    es.tags = vec!["antiga".into()];
+    let s = salvar(&b, es).await;
+    let n = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: s,
+            titulo: "Kit".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap()
+    .id;
+    pessoa::nota(&b, s, "pediu orçamento", &Autor::sistema())
+        .await
+        .unwrap();
+    let id = mesclar(&b, f, s, vec![]).await;
+    assert!(id > 0);
+    let fic = ficha(&b, f).await;
+    assert_eq!(fic.pessoa.nome, "Ana Souza");
+    assert_eq!(fic.pessoa.documento, CPF);
+    // o estagio sugerido e' o mais adiantado: a que saiu tinha negocio aberto
+    assert_eq!(fic.pessoa.estagio, Estagio::EmNegociacao);
+    assert_eq!(fic.contatos.len(), 2);
+    assert_eq!(fic.tags, vec!["antiga"]);
+    assert_eq!(
+        negocio::por_id(&b, n, tempo::agora())
+            .await
+            .unwrap()
+            .pessoa_id,
+        f
+    );
+    // a linha do tempo da que ficou traz a da que saiu (a nota, o negocio) e a mescla
+    let tipos: Vec<&str> = fic.eventos.iter().map(|e| e.tipo.as_str()).collect();
+    assert!(tipos.contains(&"pessoa.nota"));
+    assert!(tipos.contains(&"negocio.aberto"));
+    assert!(tipos.contains(&"pessoa.mesclada"));
+    assert_eq!(fic.resumo.dias_sem_contato, Some(0));
+    let lista = pessoa::listar(
+        &b,
+        &Default::default(),
+        Visao { ver_pii: true },
+        tempo::agora(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lista.itens.len(), 1);
+    assert_eq!(lista.itens[0].dias_sem_contato, Some(0));
+    assert!(matches!(
+        pessoa::ficha(&b, s, Visao { ver_pii: true }, tempo::agora()).await,
+        Err(Erro::NaoEncontrado)
+    ));
+    assert_eq!(
+        contar(
+            &b,
+            &format!("SELECT mesclada_em FROM pessoa WHERE id = {s}")
+        )
+        .await,
+        f
+    );
+    assert_eq!(
+        contar(
+            &b,
+            "SELECT count(*) FROM evento WHERE tipo = 'pessoa.absorvida'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn escolha_da_pessoa_vale_no_lugar_do_sugerido() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana S.")).await;
+    let s = salvar(&b, entrada("Ana Souza Lima")).await;
+    mesclar(
+        &b,
+        f,
+        s,
+        vec![Escolha {
+            campo: CampoMescla::Nome,
+            lado: Lado::Saiu,
+        }],
+    )
+    .await;
+    assert_eq!(ficha(&b, f).await.pessoa.nome, "Ana Souza Lima");
+    let achou = pessoa::listar(
+        &b,
+        &crm360_tipos::pessoa::BuscaPessoas {
+            texto: "lima".into(),
+            ..Default::default()
+        },
+        Visao { ver_pii: true },
+        tempo::agora(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(achou.itens.len(), 1, "a busca acha pelo nome novo");
+}
+
+#[tokio::test]
+async fn vinculo_que_a_que_fica_ja_tem_nao_duplica() {
+    let b = banco().await;
+    let mut empresa = entrada("Padaria");
+    empresa.tipo = TipoPessoa::Juridica;
+    let e = salvar(&b, empresa).await;
+    let mut ef = entrada("Ana");
+    ef.vinculos = vec![VinculoEntrada {
+        empresa_id: e,
+        cargo: "dona".into(),
+    }];
+    let f = salvar(&b, ef).await;
+    let mut es = entrada("Ana S.");
+    es.vinculos = vec![VinculoEntrada {
+        empresa_id: e,
+        cargo: "socia".into(),
+    }];
+    let s = salvar(&b, es).await;
+    let p = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    assert_eq!(p.vinculos, 0);
+    mesclar(&b, f, s, vec![]).await;
+    assert_eq!(
+        contar(
+            &b,
+            &format!("SELECT count(*) FROM vinculo WHERE pessoa_id = {f}")
+        )
+        .await,
+        1
+    );
+}
+
+// ------------------------------------------------------------------ desfazer
+
+#[tokio::test]
+async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_depois() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.documento = CPF.into();
+    es.contatos = vec![contato(TipoContato::Email, "ana@exemplo.com.br")];
+    es.tags = vec!["antiga".into()];
+    let s = salvar(&b, es).await;
+    let n = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: s,
+            titulo: "Kit".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap()
+    .id;
+    let id = mesclar(&b, f, s, vec![]).await;
+    // depois da mescla: o nome da que ficou muda e ela ganha um negocio novo
+    let mut e = entrada("Ana Souza Lima");
+    e.documento = CPF.into();
+    e.rev = ficha(&b, f).await.pessoa.rev;
+    e.contatos = ficha(&b, f)
+        .await
+        .contatos
+        .iter()
+        .map(|c| Contato {
+            id: Some(c.id),
+            tipo: c.tipo,
+            valor: c.valor.clone(),
+            rotulo: c.rotulo.clone(),
+            principal: c.principal,
+        })
+        .collect();
+    e.tags = vec!["antiga".into()];
+    pessoa::salvar(&b, Some(f), e, &Autor::sistema())
+        .await
+        .unwrap();
+    let novo = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: f,
+            titulo: "Outro".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap()
+    .id;
+    let lista = mescla::da_ficha(&b, f).await.unwrap();
+    assert_eq!(lista[0].saiu_nome, "Ana S.");
+    let r = mescla::desfazer(&b, id, lista[0].rev + 1, &Autor::sistema(), tempo::agora()).await;
+    assert_eq!(conflito(r), "geral.conflito");
+    let d = mescla::desfazer(&b, id, lista[0].rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(d.saiu_id, s);
+    // o nome nao veio da mescla (era o da que ficou): mudar depois nao e' conflito; o documento volta
+    assert!(d.campos_mantidos.is_empty());
+    let fs = ficha(&b, s).await;
+    assert_eq!(fs.pessoa.documento, CPF);
+    assert_eq!(fs.contatos.len(), 1);
+    let ff = ficha(&b, f).await;
+    assert_eq!(
+        ff.pessoa.nome, "Ana Souza Lima",
+        "o nome mudou depois: fica"
+    );
+    assert_eq!(
+        ff.pessoa.documento, "",
+        "o documento nao mudou depois: volta"
+    );
+    assert!(ff.contatos.is_empty());
+    assert!(ff.tags.is_empty());
+    assert_eq!(
+        negocio::por_id(&b, n, tempo::agora())
+            .await
+            .unwrap()
+            .pessoa_id,
+        s
+    );
+    assert_eq!(
+        negocio::por_id(&b, novo, tempo::agora())
+            .await
+            .unwrap()
+            .pessoa_id,
+        f
+    );
+    let lista = mescla::da_ficha(&b, f).await.unwrap();
+    assert!(lista[0].desfeita_em.is_some());
+    let r = mescla::desfazer(&b, id, lista[0].rev, &Autor::sistema(), tempo::agora()).await;
+    assert_eq!(conflito(r), "mescla.ja_desfeita");
+}
+
+#[tokio::test]
+async fn campo_que_mudou_depois_da_mescla_fica_e_e_avisado() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana S.")).await;
+    let s = salvar(&b, entrada("Ana Souza")).await;
+    let id = mesclar(
+        &b,
+        f,
+        s,
+        vec![Escolha {
+            campo: CampoMescla::Nome,
+            lado: Lado::Saiu,
+        }],
+    )
+    .await;
+    let mut e = entrada("Ana Souza Rocha");
+    e.rev = ficha(&b, f).await.pessoa.rev;
+    pessoa::salvar(&b, Some(f), e, &Autor::sistema())
+        .await
+        .unwrap();
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    let d = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(d.campos_mantidos, vec![CampoMescla::Nome]);
+    assert_eq!(ficha(&b, f).await.pessoa.nome, "Ana Souza Rocha");
+}
+
+#[tokio::test]
+async fn em_cadeia_desfaz_a_mais_nova_primeiro_e_a_historia_segue_a_cadeia() {
+    let b = banco().await;
+    let a = salvar(&b, entrada("Ana")).await;
+    let bb = salvar(&b, entrada("Ana B")).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    pessoa::nota(&b, bb, "nota da B", &Autor::sistema())
+        .await
+        .unwrap();
+    let m1 = mesclar(&b, a, bb, vec![]).await;
+    let m2 = mesclar(&b, c, a, vec![]).await;
+    let tipos: Vec<String> = ficha(&b, c)
+        .await
+        .eventos
+        .iter()
+        .map(|e| e.tipo.clone())
+        .collect();
+    assert!(
+        tipos.contains(&"pessoa.nota".to_string()),
+        "a nota da B chega a C pela cadeia"
+    );
+    let rev1 = mescla::da_ficha(&b, a).await.unwrap()[0].rev;
+    let r = mescla::desfazer(&b, m1, rev1, &Autor::sistema(), tempo::agora()).await;
+    assert_eq!(conflito(r), "mescla.desfazer_a_mais_nova");
+    let rev2 = mescla::da_ficha(&b, c).await.unwrap()[0].rev;
+    mescla::desfazer(&b, m2, rev2, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    mescla::desfazer(&b, m1, rev1, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(
+        contar(&b, "SELECT count(*) FROM pessoa WHERE excluido_em IS NULL").await,
+        3
+    );
+}
+
+#[tokio::test]
+async fn desfazer_recusa_quando_o_documento_que_voltaria_esta_em_outra_ficha() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.documento = CPF.into();
+    let s = salvar(&b, es).await;
+    // a que fica nao leva o documento; ele fica livre e outra ficha o pega
+    let id = mesclar(
+        &b,
+        f,
+        s,
+        vec![Escolha {
+            campo: CampoMescla::Documento,
+            lado: Lado::Ficou,
+        }],
+    )
+    .await;
+    let mut outra = entrada("Outra");
+    outra.documento = CPF.into();
+    salvar(&b, outra).await;
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    let r = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora()).await;
+    assert_eq!(conflito(r), "mescla.documento_em_uso");
+    assert_eq!(
+        contar(&b, "SELECT count(*) FROM mescla WHERE desfeita_em IS NULL").await,
+        1
+    );
+}

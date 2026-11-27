@@ -497,6 +497,20 @@
         ],
         "type": "object"
       },
+      "CampoMescla": {
+        "description": "Um campo da ficha que a mescla escolhe.",
+        "enum": [
+          "nome",
+          "fantasia",
+          "documento",
+          "nascimento",
+          "estagio",
+          "origem",
+          "responsavel",
+          "observacao"
+        ],
+        "type": "string"
+      },
       "CampoPlanilha": {
         "description": "O campo da ficha que uma coluna da planilha preenche.",
         "enum": [
@@ -1248,6 +1262,24 @@
         ],
         "type": "object"
       },
+      "Escolha": {
+        "description": "Uma escolha de campo.",
+        "properties": {
+          "campo": {
+            "$ref": "#/components/schemas/CampoMescla",
+            "description": "O campo."
+          },
+          "lado": {
+            "$ref": "#/components/schemas/Lado",
+            "description": "De qual ficha."
+          }
+        },
+        "required": [
+          "campo",
+          "lado"
+        ],
+        "type": "object"
+      },
       "EstadoEntrada": {
         "description": "Em que pe' esta a entrada.",
         "enum": [
@@ -1805,6 +1837,14 @@
         },
         "type": "object"
       },
+      "Lado": {
+        "description": "De qual ficha vem o valor.",
+        "enum": [
+          "ficou",
+          "saiu"
+        ],
+        "type": "string"
+      },
       "LinhaSimulada": {
         "description": "Uma linha da planilha e o que acontece com ela.",
         "properties": {
@@ -1876,6 +1916,82 @@
         },
         "required": [
           "itens"
+        ],
+        "type": "object"
+      },
+      "Mescla": {
+        "description": "Uma mescla feita.",
+        "properties": {
+          "desfeita_em": {
+            "description": "Quando foi desfeita (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feita_em": {
+            "description": "Quando (UTC).",
+            "type": "string"
+          },
+          "feita_por": {
+            "description": "Quem mesclou.",
+            "type": "string"
+          },
+          "ficou_id": {
+            "description": "A ficha que ficou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "saiu_id": {
+            "description": "A que saiu.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "saiu_nome": {
+            "description": "O nome da que saiu.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ficou_id",
+          "saiu_id",
+          "saiu_nome",
+          "feita_em",
+          "feita_por",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "MesclaDesfeita": {
+        "description": "O resultado de desfazer.",
+        "properties": {
+          "campos_mantidos": {
+            "description": "Campos da ficha que ficou que mudaram depois da mescla e por isso ficaram como estao.",
+            "items": {
+              "$ref": "#/components/schemas/CampoMescla"
+            },
+            "type": "array"
+          },
+          "saiu_id": {
+            "description": "A ficha que volta.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "saiu_id",
+          "campos_mantidos"
         ],
         "type": "object"
       },
@@ -2845,6 +2961,37 @@
         },
         "type": "object"
       },
+      "PedidoMescla": {
+        "description": "O pedido de plano (ou de mescla, com as escolhas e o hash do plano visto).",
+        "properties": {
+          "escolhas": {
+            "default": [],
+            "description": "As escolhas (o campo sem escolha fica com o sugerido).",
+            "items": {
+              "$ref": "#/components/schemas/Escolha"
+            },
+            "type": "array"
+          },
+          "ficou_id": {
+            "default": 0,
+            "description": "A ficha que fica.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hash": {
+            "default": "",
+            "description": "O hash do plano que a tela mostrou (so' na mescla).",
+            "type": "string"
+          },
+          "saiu_id": {
+            "default": 0,
+            "description": "A ficha que sai.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "PedidoParecidas": {
         "description": "Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.",
         "properties": {
@@ -2869,6 +3016,11 @@
               "integer",
               "null"
             ]
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome digitado: nome parecido (pelo som) volta como aviso (`duplicidade.nome`), nunca como duplicidade.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -3148,6 +3300,104 @@
           "email",
           "tags",
           "atualizado_em"
+        ],
+        "type": "object"
+      },
+      "PlanoMescla": {
+        "description": "O plano da mescla.",
+        "properties": {
+          "bloqueio": {
+            "description": "Por que nao da' para mesclar (`mescla.documentos_diferentes`, `mescla.tipos_diferentes`); vazio = da'.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "campos": {
+            "description": "Os campos que diferem (os iguais nao aparecem).",
+            "items": {
+              "$ref": "#/components/schemas/ValorMescla"
+            },
+            "type": "array"
+          },
+          "contatos": {
+            "description": "Contatos que passam (os iguais ficam de fora).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enderecos": {
+            "description": "Enderecos que passam.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entradas": {
+            "description": "Entradas que passam.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "etiquetas": {
+            "description": "Etiquetas que a ficha que fica ganha.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "eventos": {
+            "description": "Eventos da linha do tempo da que sai (aparecem na da que fica).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ficou_id": {
+            "description": "A ficha que fica.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ficou_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "hash": {
+            "description": "O que a tela viu: vai junto na mescla.",
+            "type": "string"
+          },
+          "negocios": {
+            "description": "Negocios que passam.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "saiu_id": {
+            "description": "A ficha que sai (excluida, aponta para a que fica).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "saiu_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "tarefas": {
+            "description": "Tarefas que passam.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "vinculos": {
+            "description": "Vinculos que passam.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ficou_id",
+          "ficou_nome",
+          "saiu_id",
+          "saiu_nome",
+          "campos",
+          "contatos",
+          "enderecos",
+          "etiquetas",
+          "vinculos",
+          "negocios",
+          "tarefas",
+          "entradas",
+          "eventos",
+          "hash"
         ],
         "type": "object"
       },
@@ -3717,6 +3967,34 @@
           "ativo",
           "trocar_senha",
           "rev"
+        ],
+        "type": "object"
+      },
+      "ValorMescla": {
+        "description": "O valor de um campo nas duas fichas e a escolha.",
+        "properties": {
+          "campo": {
+            "$ref": "#/components/schemas/CampoMescla",
+            "description": "O campo."
+          },
+          "escolha": {
+            "$ref": "#/components/schemas/Lado",
+            "description": "O que fica (o sugerido, ou o pedido)."
+          },
+          "ficou": {
+            "description": "O valor na ficha que fica (o responsavel, pelo nome).",
+            "type": "string"
+          },
+          "saiu": {
+            "description": "O valor na ficha que sai.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "campo",
+          "ficou",
+          "saiu",
+          "escolha"
         ],
         "type": "object"
       },
@@ -6147,6 +6425,249 @@
         ]
       }
     },
+    "/mescla": {
+      "post": {
+        "operationId": "mesclar_fichas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoMescla"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Mescla conforme o plano visto (`hash`): a ficha que sai e' excluida e o que era dela passa para a que fica.\nFichas que mudaram no meio = 409 `mescla.plano_mudou`; documentos ou tipos diferentes = 409.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/mescla/plano": {
+      "post": {
+        "operationId": "plano_da_mescla",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoMescla"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanoMescla"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O plano: os campos que diferem (com o sugerido ou a escolha enviada), o que passa de uma ficha para a outra e,\nse nao da' para mesclar, por que. O `hash` vai junto na mescla.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/mescla/{id}/desfazer": {
+      "post": {
+        "operationId": "desfazer_mescla",
+        "parameters": [
+          {
+            "description": "Id da mescla",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MesclaDesfeita"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Desfaz a mescla: a ficha que saiu volta com o que ainda esta na que ficou; campos que mudaram depois ficam e\nvoltam na resposta.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
     "/motivos-perda": {
       "get": {
         "operationId": "listar_motivos",
@@ -7457,7 +7978,7 @@
             "token": []
           }
         ],
-        "summary": "Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto\na pessoa digita. Nome sozinho nunca entra.",
+        "summary": "Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto\na pessoa digita; depois delas, as de nome parecido pelo som (`duplicidade.nome`), so' como aviso: nome nunca\nbarra o cadastro.",
         "tags": [
           "pessoas"
         ]
@@ -7792,6 +8313,67 @@
           }
         ],
         "summary": "A linha do tempo, do mais novo para o mais antigo, por cursor.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/pessoas/{id}/mesclas": {
+      "get": {
+        "operationId": "mesclas_da_ficha",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Mescla"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "As mesclas em que a ficha ficou, da mais recente (as desfeitas tambem).",
         "tags": [
           "pessoas"
         ]

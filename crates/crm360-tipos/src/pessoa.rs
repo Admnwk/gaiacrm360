@@ -503,6 +503,8 @@ pub struct PedidoParecidas {
     pub documento: String,
     /// Os contatos digitados.
     pub contatos: Vec<Contato>,
+    /// O nome digitado: nome parecido (pelo som) volta como aviso (`duplicidade.nome`), nunca como duplicidade.
+    pub nome: String,
     /// A propria ficha, na edicao.
     pub excluir: Option<i64>,
 }

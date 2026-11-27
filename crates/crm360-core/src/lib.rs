@@ -21,6 +21,7 @@ pub mod evento;
 pub mod funil;
 pub mod importacao;
 pub mod mensagens;
+pub mod mescla;
 pub mod negocio;
 pub mod pais;
 pub mod pessoa;

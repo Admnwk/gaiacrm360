@@ -119,6 +119,14 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("entrada.teste_ok", "Tudo certo: um envio agora entraria na fila."),
     ("entrada.canal_desligado", "A conferência passou, mas o canal está desligado: ligue para receber."),
     ("entrada.corpo_grande", "Envio grande demais (até 64 KB)."),
+    // mescla
+    ("mescla.mesma_ficha", "Escolha outra ficha: esta é a própria."),
+    ("mescla.tipos_diferentes", "Uma é pessoa física e a outra é empresa: não são a mesma pessoa."),
+    ("mescla.documentos_diferentes", "As duas fichas têm documentos diferentes: são pessoas diferentes e não se mesclam."),
+    ("mescla.plano_mudou", "Uma das fichas mudou enquanto você conferia. Confira o plano de novo."),
+    ("mescla.ja_desfeita", "Esta mescla já foi desfeita."),
+    ("mescla.desfazer_a_mais_nova", "A ficha que ficou foi mesclada depois em outra: desfaça a mescla mais nova primeiro."),
+    ("mescla.documento_em_uso", "O documento da ficha que voltaria já está em outra ficha. Ajuste essa ficha e tente de novo."),
     // importacao
     ("importacao.vazio", "O arquivo está vazio."),
     ("importacao.grande", "Arquivo grande demais (até 10 MB). Divida a planilha em partes."),
@@ -181,6 +189,9 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("evento.entrada.descartada", "Entrada descartada"),
     ("evento.entrada.reaberta", "Entrada reaberta"),
     ("evento.entrada.canal", "Canal de entrada configurado"),
+    ("evento.pessoa.mesclada", "Outra ficha da mesma pessoa foi mesclada aqui"),
+    ("evento.pessoa.absorvida", "Ficha mesclada em outra"),
+    ("evento.mescla.desfeita", "Mescla desfeita"),
     ("evento.importacao.feita", "Planilha importada"),
     ("evento.importacao.desfeita", "Importação desfeita"),
     ("evento.pessoas.exportadas", "Pessoas exportadas em planilha"),
@@ -216,4 +227,5 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("duplicidade.documento", "mesmo documento"),
     ("duplicidade.telefone", "mesmo telefone"),
     ("duplicidade.email", "mesmo e-mail"),
+    ("duplicidade.nome", "nome parecido"),
 ];

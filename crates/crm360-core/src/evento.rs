@@ -129,6 +129,12 @@ pub mod tipo {
     /// Canal de entrada criado ou alterado, ou segredo girado (trilha); `dados.acao` diz o que foi feito.
     pub const ENTRADA_CANAL: Codigo = "entrada.canal";
 
+    /// Outra ficha foi mesclada nesta; `dados`: `saiu_id`, `saiu_nome`, `campos` (os que vieram da outra).
+    pub const PESSOA_MESCLADA: Codigo = "pessoa.mesclada";
+    /// Esta ficha foi mesclada noutra (e excluida); `dados`: `ficou_id`, `ficou_nome`.
+    pub const PESSOA_ABSORVIDA: Codigo = "pessoa.absorvida";
+    /// Mescla desfeita (nas duas fichas); `dados`: `mescla_id`, `ficou_id`, `saiu_id`.
+    pub const MESCLA_DESFEITA: Codigo = "mescla.desfeita";
     /// Planilha importada (trilha); `dados`: `arquivo`, `criadas`, `duplicadas`, `erros`.
     pub const IMPORTACAO_FEITA: Codigo = "importacao.feita";
     /// Importacao desfeita (trilha); `dados`: `arquivo`, `excluidas`, `mantidas`.
@@ -152,6 +158,9 @@ pub mod tipo {
         PESSOA_EXCLUIDA,
         ENTRADA_ACEITA,
         ENTRADA_JUNTADA,
+        PESSOA_MESCLADA,
+        PESSOA_ABSORVIDA,
+        MESCLA_DESFEITA,
     ];
 
     /// O grupo "negocios" da linha do tempo.
@@ -225,6 +234,9 @@ pub mod tipo {
         IMPORTACAO_FEITA,
         IMPORTACAO_DESFEITA,
         PESSOAS_EXPORTADAS,
+        PESSOA_MESCLADA,
+        PESSOA_ABSORVIDA,
+        MESCLA_DESFEITA,
         crate::sessao::tipo::ENTRADA,
         crate::sessao::tipo::FALHA,
         crate::sessao::tipo::SAIDA,

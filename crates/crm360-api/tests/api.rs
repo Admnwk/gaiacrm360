@@ -1877,3 +1877,135 @@ async fn exportar_entrega_o_csv_para_baixar_e_fica_na_trilha() {
         .iter()
         .any(|e| e["tipo"] == "pessoas.exportadas"));
 }
+
+// ------------------------------------------------------------------ mescla e nome parecido
+
+#[tokio::test]
+async fn mescla_pela_api_planeja_mescla_lista_e_desfaz() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    let f = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({"nome": "Ana Souza", "ignorar_parecidas": true}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let s = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({"nome": "Ana S.", "documento": CPF, "ignorar_parecidas": true}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/mescla/plano",
+            Some(&t),
+            json!({"ficou_id": f, "saiu_id": s}),
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::OK, "{:?}", p.corpo);
+    assert_eq!(p.corpo["bloqueio"], Value::Null);
+    let hash = p.corpo["hash"].clone();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/mescla",
+            Some(&t),
+            json!({"ficou_id": f, "saiu_id": s, "hash": "velho"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "mescla.plano_mudou");
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/mescla",
+            Some(&t),
+            json!({"ficou_id": f, "saiu_id": s, "hash": hash}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    assert_eq!(
+        api.get(&format!("/api/v1/pessoas/{s}"), Some(&t))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let l = api
+        .get(&format!("/api/v1/pessoas/{f}/mesclas"), Some(&t))
+        .await;
+    assert_eq!(l.corpo[0]["saiu_nome"], "Ana S.");
+    let rev = l.corpo[0]["rev"].as_i64().unwrap();
+    let d = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/mescla/{id}/desfazer"),
+            Some(&t),
+            json!({"rev": rev}),
+        )
+        .await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.corpo);
+    assert_eq!(d.corpo["saiu_id"], s);
+    assert_eq!(
+        api.get(&format!("/api/v1/pessoas/{s}"), Some(&t))
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn mesclar_so_quem_pode_e_nome_parecido_volta_como_aviso() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vera", Perfil::Vendedor).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/mescla/plano",
+            Some(&vendedor),
+            json!({"ficou_id": 1, "saiu_id": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Ana Souza"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/parecidas",
+            Some(&vendedor),
+            json!({"nome": "Ana Sousa"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo[0]["motivo"], "duplicidade.nome");
+    // nome parecido nao barra o cadastro
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Ana Sousa"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+}

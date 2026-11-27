@@ -58,6 +58,8 @@ pub enum Permissao {
     PessoaImportar,
     /// Exportar as pessoas em planilha (com o dado pessoal sem mascara).
     PessoaExportar,
+    /// Mesclar duas fichas da mesma pessoa e desfazer a mescla.
+    PessoaMesclar,
 }
 
 impl Perfil {

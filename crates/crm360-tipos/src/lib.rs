@@ -12,6 +12,7 @@ pub mod acesso;
 pub mod entrada;
 pub mod erro;
 pub mod importacao;
+pub mod mescla;
 pub mod negocio;
 pub mod pessoa;
 pub mod tarefa;
