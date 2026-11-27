@@ -8,6 +8,28 @@
 //! Este crate so' tem dados: nenhuma regra, nenhum banco, nenhum transporte. A feature `openapi` acrescenta a
 //! descricao dos tipos para o contrato da API.
 
+/// Gera `TODOS`, `codigo` e `do_codigo` de um enum de codigos.
+macro_rules! codigos {
+    ($tipo:ident { $($v:ident => $c:literal),+ $(,)? }) => {
+        impl $tipo {
+            /// Todos, na ordem da tela.
+            pub const TODOS: &'static [$tipo] = &[$($tipo::$v),+];
+
+            /// O codigo gravado no banco e usado na API.
+            pub fn codigo(self) -> &'static str {
+                match self {
+                    $($tipo::$v => $c),+
+                }
+            }
+
+            /// O inverso de `codigo`.
+            pub fn do_codigo(codigo: &str) -> Option<Self> {
+                Self::TODOS.iter().copied().find(|v| v.codigo() == codigo)
+            }
+        }
+    };
+}
+
 pub mod acesso;
 pub mod backup;
 pub mod consentimento;
@@ -18,3 +40,4 @@ pub mod mescla;
 pub mod negocio;
 pub mod pessoa;
 pub mod tarefa;
+pub mod titular;

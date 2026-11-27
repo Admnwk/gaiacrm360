@@ -137,6 +137,7 @@ pub(crate) fn Hoje() -> Element {
                 {t("hoje.todas")}
             }
         }
+        crate::titular::AvisoDePedidos {}
         {corpo}
     }
 }

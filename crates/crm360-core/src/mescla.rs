@@ -556,6 +556,10 @@ pub async fn desfazer(
     if rev_atual != rev {
         return Err(Erro::Conflito("geral.conflito"));
     }
+    // a pessoa foi anonimizada: o registro do que passou foi apagado e nao ha' o que devolver
+    if registro.get("antes").is_none() {
+        return Err(Erro::Conflito("mescla.anonimizada"));
+    }
     // a que ficou saiu depois numa outra mescla (ou foi excluida): desfaz-se a mais nova primeiro
     let f = match viva(&mut tx, ficou).await {
         Ok(f) => f,

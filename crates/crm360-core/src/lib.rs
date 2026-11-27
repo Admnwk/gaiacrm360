@@ -9,8 +9,9 @@
 //!
 //! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360; [`sessao`] e
 //! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`funil`] e [`negocio`] sao o funil de
-//! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem; [`pais`] guarda a regra de pais e [`mensagens`], todo texto
-//! que a pessoa le.
+//! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem;
+//! [`consentimento`] e [`titular`] sao a LGPD (finalidades, consentimento, pedidos do titular, exportar e
+//! anonimizar); [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le.
 
 mod acaso;
 pub mod backup;
@@ -33,4 +34,5 @@ pub mod sessao;
 pub mod tarefa;
 pub mod tempo;
 pub mod texto;
+pub mod titular;
 pub mod usuario;

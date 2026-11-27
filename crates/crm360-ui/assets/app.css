@@ -285,6 +285,11 @@ nav a{position:relative;gap:6px}
   white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .aviso.pequeno{margin:0;padding:6px 10px;font-size:12px}
 .aviso.ok{background:var(--sucesso-suave);color:var(--sucesso);align-items:center;flex-wrap:wrap}
+/* direitos do titular: o aviso do Hoje e' um link; a previa da eliminacao lista o que acontece */
+a.aviso{text-decoration:none;font-weight:600}
+.aviso.perigo{background:var(--perigo-suave);color:var(--perigo)}
+.lista-previa{margin:4px 0 10px;padding-left:20px;font-size:14px}
+.lista-previa li{margin:2px 0}
 .quebra{overflow-wrap:anywhere}
 .parecidas{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--r-m);
   background:var(--informacao-suave);color:var(--informacao);font-size:13px}

@@ -371,7 +371,12 @@ pub(crate) fn Finalidades() -> Element {
                 h1 { {t("finalidades.titulo")} }
                 p { class: "suave", {t("finalidades.explica")} }
             }
-            button { class: "botao contorno pequeno nao-imprime", id: "imprimir", onclick: move |_| imprimir(), {t("finalidades.imprimir")} }
+            div { class: "acoes nao-imprime",
+                if eu.perfil.pode(Permissao::TitularAtender) {
+                    Link { class: "botao contorno pequeno", id: "ir-titular", to: crate::Rota::Titular {}, {t("titular.titulo")} }
+                }
+                button { class: "botao contorno pequeno", id: "imprimir", onclick: move |_| imprimir(), {t("finalidades.imprimir")} }
+            }
         }
         if gerir {
             NovaFinalidadeForm { recarga }

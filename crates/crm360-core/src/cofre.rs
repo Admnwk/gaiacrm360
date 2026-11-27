@@ -159,6 +159,12 @@ impl Chave {
         Self(self.0)
     }
 
+    /// Uma chave de outro uso, derivada desta por HMAC-SHA256 com o `rotulo` (cada uso o seu): quem tem so' a
+    /// derivada nao chega a chave do banco.
+    pub(crate) fn derivar(&self, rotulo: &str) -> [u8; BYTES] {
+        crate::acaso::hmac(&self.0, rotulo.as_bytes())
+    }
+
     /// O valor do `PRAGMA key` do SQLCipher: chave crua em hexadecimal, sem derivacao (ela ja' e' aleatoria).
     pub(crate) fn pragma(&self) -> String {
         format!("\"x'{}'\"", hex(&self.0))

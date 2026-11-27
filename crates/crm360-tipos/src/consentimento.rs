@@ -10,28 +10,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Gera `TODOS`, `codigo` e `do_codigo` de um enum de codigos.
-macro_rules! codigos {
-    ($tipo:ident { $($v:ident => $c:literal),+ $(,)? }) => {
-        impl $tipo {
-            /// Todos, na ordem da tela.
-            pub const TODOS: &'static [$tipo] = &[$($tipo::$v),+];
-
-            /// O codigo gravado no banco e usado na API.
-            pub fn codigo(self) -> &'static str {
-                match self {
-                    $($tipo::$v => $c),+
-                }
-            }
-
-            /// O inverso de `codigo`.
-            pub fn do_codigo(codigo: &str) -> Option<Self> {
-                Self::TODOS.iter().copied().find(|v| v.codigo() == codigo)
-            }
-        }
-    };
-}
-
 /// A base legal do tratamento (LGPD art. 7, incisos I a X).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
