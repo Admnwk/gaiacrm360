@@ -130,6 +130,25 @@ a.item span:first-child{color:var(--primaria);font-weight:600}
   background:var(--superficie);border:3px solid var(--primaria)}
 .evento.nota::before{border-color:var(--destaque)}
 .nota{margin-bottom:8px}
+.abas{padding-top:0}
+.dia+.dia{margin-top:4px}
+.nome-dia{margin:4px 0 6px;font-size:12px;line-height:16px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;
+  color:var(--texto-suave)}
+button.pilula{cursor:pointer}
+.chip.etiqueta{height:32px;font-size:12px}
+
+/* edicao: rotulo em cima, campo embaixo; dois lado a lado a partir de 480 px */
+.lado-a-lado{display:grid;gap:0 12px;align-items:end}
+@media (min-width:480px){.lado-a-lado{grid-template-columns:1fr 1fr}.lado-a-lado.cidade-uf{grid-template-columns:1fr 96px}}
+.linha-ed{padding:12px 0;border-top:1px solid var(--contorno)}
+h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
+.linha-ed .acoes{margin-bottom:4px}
+.linha-ed .rotulo{margin-bottom:8px}
+.pilula.tira{height:32px}
+.barra-salvar{position:sticky;bottom:76px;z-index:4;display:flex;gap:8px;flex-wrap:wrap;align-items:center;
+  justify-content:flex-end;margin-top:16px;padding:12px;border-radius:var(--r-g);background:var(--superficie-elevada);
+  border:1px solid var(--contorno);box-shadow:var(--sombra-media)}
+@media (min-width:1040px){.barra-salvar{bottom:16px}}
 
 /* formularios */
 .campo{display:block;margin:0 0 14px}

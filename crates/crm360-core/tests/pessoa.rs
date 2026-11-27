@@ -10,8 +10,8 @@ use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
 use crm360_core::pessoa::{self, Visao};
 use crm360_tipos::pessoa::{
-    BuscaPessoas, Contato, Endereco, Estagio, GrupoEvento, PessoaEntrada, TipoContato,
-    TipoPessoa, VinculoEntrada,
+    BuscaPessoas, Contato, Endereco, Estagio, GrupoEvento, PessoaEntrada, TipoContato, TipoPessoa,
+    VinculoEntrada,
 };
 use time::macros::datetime;
 use time::OffsetDateTime;
@@ -601,6 +601,62 @@ async fn responsavel_tem_de_ser_usuario_ativo() {
         ..pf("Helena Prado")
     };
     pessoa::salvar(&b, None, e, &eu()).await.unwrap();
+}
+
+#[tokio::test]
+async fn responsavel_que_saiu_nao_trava_a_edicao_do_resto_da_ficha() {
+    let b = banco().await;
+    let marina = usuario(&b, "marina", "Marina Souza").await;
+    let outra = b.criar_usuario_para_teste("bia", false).await.unwrap();
+    let e = PessoaEntrada {
+        responsavel_id: Some(marina),
+        ..pf("Helena Prado")
+    };
+    let g = pessoa::salvar(&b, None, e.clone(), &eu()).await.unwrap();
+    crm360_core::usuario::alterar(
+        &b,
+        marina,
+        crm360_tipos::acesso::AlteraUsuario {
+            nome: "Marina Souza".into(),
+            perfil: crm360_tipos::acesso::Perfil::Vendedor,
+            ativo: false,
+            rev: 1,
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    // mexer so' no nome: o responsavel gravado continua, mesmo inativo
+    let g = pessoa::salvar(
+        &b,
+        Some(g.id),
+        PessoaEntrada {
+            nome: "Helena Prado Lima".into(),
+            rev: g.rev,
+            ..e.clone()
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(g.rev, 2);
+    // trocar para outro inativo continua reprovado
+    let r = pessoa::salvar(
+        &b,
+        Some(g.id),
+        PessoaEntrada {
+            nome: "Helena Prado Lima".into(),
+            responsavel_id: Some(outra),
+            rev: g.rev,
+            ..e
+        },
+        &eu(),
+    )
+    .await;
+    assert_eq!(
+        campos(r),
+        [("responsavel_id".into(), "pessoa.responsavel_invalido")]
+    );
 }
 
 #[tokio::test]

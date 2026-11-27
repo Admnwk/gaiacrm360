@@ -9,7 +9,7 @@
 //! o mesmo de quando ela foi pedida.
 
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::pessoa::{Estagio, Pagina, PessoaResumo, TipoPessoa};
+use crm360_tipos::pessoa::{Estagio, Etiqueta, Pagina, PessoaResumo, TipoPessoa};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi};
@@ -25,6 +25,33 @@ use crate::{use_eu, FolhaAberta, Rota};
 pub(crate) struct Filtro {
     pub(crate) texto: String,
     pub(crate) estagio: Option<Estagio>,
+    pub(crate) tag: Option<String>,
+}
+
+impl Filtro {
+    /// Algum filtro ligado (para o vazio dizer "ninguem com este filtro" e oferecer limpar).
+    pub(crate) fn filtrando(&self) -> bool {
+        !self.texto.trim().is_empty() || self.estagio.is_some() || self.tag.is_some()
+    }
+}
+
+/// Quantas etiquetas aparecem como atalho de filtro.
+const ETIQUETAS_NA_LISTA: usize = 12;
+
+/// As etiquetas oferecidas como filtro: as mais usadas e, se a escolhida nao estiver entre elas, ela tambem
+/// (escolhida pela ficha, ela pode ser pouco usada).
+pub(crate) fn etiquetas_do_filtro(todas: &[Etiqueta], escolhida: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = todas
+        .iter()
+        .take(ETIQUETAS_NA_LISTA)
+        .map(|e| e.nome.clone())
+        .collect();
+    if let Some(e) = escolhida {
+        if !v.iter().any(|x| x == e) {
+            v.insert(0, e.to_string());
+        }
+    }
+    v
 }
 
 /// Quantas linhas por pedido.
@@ -39,6 +66,9 @@ pub(crate) fn caminho(f: &Filtro, antes_de: Option<i64>) -> String {
     }
     if let Some(e) = f.estagio {
         c.push_str(&format!("&estagio={}", e.codigo()));
+    }
+    if let Some(tag) = &f.tag {
+        c.push_str(&format!("&tag={}", codificar(tag)));
     }
     if let Some(a) = antes_de {
         c.push_str(&format!("&antes_de={a}"));
@@ -97,8 +127,17 @@ pub(crate) fn Pessoas() -> Element {
     let api = use_api();
     let eu = use_eu();
     let mut folha = use_context::<Signal<FolhaAberta>>();
-    let mut filtro = use_signal(Filtro::default);
+    let mut filtro = use_context::<Signal<Filtro>>();
     let mut seguintes = use_signal(Seguintes::default);
+    let etiquetas = use_resource(move || async move {
+        api.ler::<Vec<Etiqueta>>("/etiquetas")
+            .await
+            .unwrap_or_default()
+    });
+    let mut limpar = move || {
+        filtro.set(Filtro::default());
+        seguintes.write().recomecar();
+    };
     let mut carregando_mais = use_signal(|| false);
     let mut erro_mais = use_signal(|| None::<ErroApi>);
 
@@ -136,6 +175,10 @@ pub(crate) fn Pessoas() -> Element {
         (Some(Estagio::Inativo), t("estagio.inativos")),
     ];
     let pode_criar = eu.perfil.pode(Permissao::PessoaEscrever);
+    let etiquetas_da_lista = etiquetas_do_filtro(
+        &etiquetas.read().clone().unwrap_or_default(),
+        f.tag.as_deref(),
+    );
 
     rsx! {
         div { class: "cabeca", h1 { {t("pessoas.titulo")} } }
@@ -166,6 +209,29 @@ pub(crate) fn Pessoas() -> Element {
                 }
             }
         }
+        if !etiquetas_da_lista.is_empty() {
+            div { class: "chips", role: "group", id: "filtro-etiquetas",
+                for tag in etiquetas_da_lista {
+                    button {
+                        class: if f.tag.as_deref() == Some(tag.as_str()) { "chip etiqueta ativo" } else { "chip etiqueta" },
+                        "aria-pressed": if f.tag.as_deref() == Some(tag.as_str()) { "true" } else { "false" },
+                        onclick: move |_| {
+                            let mut w = filtro.write();
+                            // a mesma etiqueta de novo desliga o filtro
+                            w.tag = if w.tag.as_deref() == Some(tag.as_str()) { None } else { Some(tag.clone()) };
+                            drop(w);
+                            seguintes.write().recomecar();
+                        },
+                        "{tag}"
+                    }
+                }
+            }
+        }
+        if f.filtrando() {
+            div { class: "acoes",
+                button { class: "link", id: "limpar-filtros", onclick: move |_| limpar(), {t("pessoas.limpar_filtros")} }
+            }
+        }
         match &*primeira.read() {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) => rsx! {
@@ -176,12 +242,13 @@ pub(crate) fn Pessoas() -> Element {
             },
             Some(Ok(p)) => {
                 let (linhas, proxima) = seguintes.read().com_a_primeira(p);
-                let filtrando = !f.texto.trim().is_empty() || f.estagio.is_some();
+                let filtrando = f.filtrando();
                 rsx! {
                     if linhas.is_empty() {
                         div { class: "cartao vazio", id: "vazio",
                             if filtrando {
                                 p { {t("pessoas.nada_encontrado")} }
+                                button { class: "botao", id: "vazio-limpar", onclick: move |_| limpar(), {t("pessoas.limpar_filtros")} }
                             } else {
                                 h2 { {t("pessoas.vazia")} }
                                 p { class: "suave", {t("pessoas.vazia_detalhe")} }
@@ -290,11 +357,56 @@ mod testes {
         let f = Filtro {
             texto: "  são paulo ".into(),
             estagio: Some(Estagio::EmNegociacao),
+            tag: Some("cliente antigo".into()),
         };
         assert_eq!(
             caminho(&f, Some(41)),
-            "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&antes_de=41"
+            "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&tag=cliente%20antigo&antes_de=41"
         );
+    }
+
+    #[test]
+    fn qualquer_filtro_ligado_conta_como_filtrando() {
+        assert!(!Filtro::default().filtrando());
+        assert!(!Filtro {
+            texto: "   ".into(),
+            ..Default::default()
+        }
+        .filtrando());
+        assert!(Filtro {
+            texto: "a".into(),
+            ..Default::default()
+        }
+        .filtrando());
+        assert!(Filtro {
+            estagio: Some(Estagio::Cliente),
+            ..Default::default()
+        }
+        .filtrando());
+        assert!(Filtro {
+            tag: Some("vip".into()),
+            ..Default::default()
+        }
+        .filtrando());
+    }
+
+    #[test]
+    fn as_etiquetas_do_filtro_sao_as_mais_usadas_e_a_escolhida() {
+        let todas: Vec<Etiqueta> = (0..20)
+            .map(|i| Etiqueta {
+                nome: format!("t{i}"),
+                pessoas: 20 - i,
+            })
+            .collect();
+        let v = etiquetas_do_filtro(&todas, None);
+        assert_eq!(v.len(), 12);
+        assert_eq!(v[0], "t0");
+        let v = etiquetas_do_filtro(&todas, Some("t3"));
+        assert_eq!(v.len(), 12, "ja' esta entre as mais usadas");
+        let v = etiquetas_do_filtro(&todas, Some("rara"));
+        assert_eq!(v.len(), 13);
+        assert_eq!(v[0], "rara");
+        assert!(etiquetas_do_filtro(&[], None).is_empty());
     }
 
     #[test]

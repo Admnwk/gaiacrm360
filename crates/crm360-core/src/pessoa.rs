@@ -430,14 +430,16 @@ fn limpar(
     }
 }
 
-/// O que depende do banco: responsavel, empresas dos vinculos e documento repetido.
+/// O que depende do banco: responsavel, empresas dos vinculos e documento repetido. O responsavel so' e' conferido
+/// quando muda: o usuario que saiu continua nas fichas dele ate' alguem trocar, sem travar a edicao do resto.
 async fn conferir_no_banco(
     c: &mut SqliteConnection,
     id: Option<i64>,
+    responsavel_gravado: Option<i64>,
     l: &Limpa,
     problemas: &mut Vec<Problema>,
 ) -> Resultado<()> {
-    if let Some(u) = l.responsavel_id {
+    if let Some(u) = l.responsavel_id.filter(|u| Some(*u) != responsavel_gravado) {
         let ativo: Option<i64> = sqlx::query_scalar("SELECT ativo FROM usuario WHERE id = ?")
             .bind(u)
             .fetch_optional(&mut *c)
@@ -613,7 +615,8 @@ pub async fn salvar(
 
     let mut problemas = Vec::new();
     let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
-    conferir_no_banco(&mut tx, id, &nova, &mut problemas).await?;
+    let responsavel_gravado = atual.as_ref().and_then(|a| a.responsavel_id);
+    conferir_no_banco(&mut tx, id, responsavel_gravado, &nova, &mut problemas).await?;
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }

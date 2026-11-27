@@ -6,28 +6,13 @@
 
 use crm360_tipos::pessoa::{Estagio, TipoContato};
 use time::format_description::well_known::Rfc3339;
-use time::{OffsetDateTime, UtcOffset};
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::textos::t;
 
 /// O fuso de `minutos` a partir do UTC; fora da faixa valida, UTC.
 pub(crate) fn fuso(minutos: i32) -> UtcOffset {
     UtcOffset::from_whole_seconds(minutos.saturating_mul(60)).unwrap_or(UtcOffset::UTC)
-}
-
-/// O instante gravado (`2026-11-24T19:12:00Z`) no fuso da organizacao: `24/11, 16h12`, com o ano quando nao e' o
-/// `ano_atual`. Texto que nao e' data volta como veio.
-pub(crate) fn data_hora(iso: &str, fuso_minutos: i32, ano_atual: i32) -> String {
-    let Ok(t) = OffsetDateTime::parse(iso, &Rfc3339) else {
-        return iso.to_string();
-    };
-    let t = t.to_offset(fuso(fuso_minutos));
-    let dia = if t.year() == ano_atual {
-        format!("{:02}/{:02}", t.day(), u8::from(t.month()))
-    } else {
-        format!("{:02}/{:02}/{}", t.day(), u8::from(t.month()), t.year())
-    };
-    format!("{dia}, {}h{:02}", t.hour(), t.minute())
 }
 
 /// So' a data, no fuso da organizacao: `24/11/2026`.
@@ -39,6 +24,65 @@ pub(crate) fn data(iso: &str, fuso_minutos: i32) -> String {
         }
         Err(_) => iso.to_string(),
     }
+}
+
+/// O dia do instante gravado, no fuso da organizacao; texto que nao e' data, nenhum.
+pub(crate) fn dia_local(iso: &str, fuso_minutos: i32) -> Option<Date> {
+    OffsetDateTime::parse(iso, &Rfc3339)
+        .ok()
+        .map(|t| t.to_offset(fuso(fuso_minutos)).date())
+}
+
+/// So' a hora, no fuso da organizacao: `16h12`.
+pub(crate) fn hora(iso: &str, fuso_minutos: i32) -> String {
+    match OffsetDateTime::parse(iso, &Rfc3339) {
+        Ok(t) => {
+            let t = t.to_offset(fuso(fuso_minutos));
+            format!("{}h{:02}", t.hour(), t.minute())
+        }
+        Err(_) => iso.to_string(),
+    }
+}
+
+/// O titulo de um dia na linha do tempo: `Hoje`, `Ontem`, `24 de novembro`, `24 de novembro de 2025`.
+pub(crate) fn nome_do_dia(dia: Option<Date>, hoje: Date) -> String {
+    let Some(d) = dia else {
+        return t("dia.sem_data").into();
+    };
+    if d == hoje {
+        return t("dia.hoje").into();
+    }
+    if hoje.previous_day() == Some(d) {
+        return t("dia.ontem").into();
+    }
+    let mes = t(MESES[usize::from(u8::from(d.month())) - 1]);
+    if d.year() == hoje.year() {
+        format!("{} de {mes}", d.day())
+    } else {
+        format!("{} de {mes} de {}", d.day(), d.year())
+    }
+}
+
+const MESES: [&str; 12] = [
+    "mes.1", "mes.2", "mes.3", "mes.4", "mes.5", "mes.6", "mes.7", "mes.8", "mes.9", "mes.10",
+    "mes.11", "mes.12",
+];
+
+/// Junta os itens (ja' do mais novo para o mais antigo) em dias seguidos, na ordem em que vieram.
+pub(crate) fn por_dia<T>(
+    itens: Vec<T>,
+    em: impl Fn(&T) -> &str,
+    fuso_minutos: i32,
+) -> Vec<(Option<Date>, Vec<T>)> {
+    let mut grupos: Vec<(Option<Date>, Vec<T>)> = Vec::new();
+    for item in itens {
+        let dia = dia_local(em(&item), fuso_minutos);
+        match grupos.last_mut() {
+            Some((d, v)) if *d == dia => v.push(item),
+            _ => grupos.push((dia, vec![item])),
+        }
+    }
+    grupos
 }
 
 /// "Dias sem contato" para ler: `hoje`, `ontem`, `ha 12 dias`, `sem contato`.
@@ -156,24 +200,69 @@ mod testes {
     use super::*;
 
     #[test]
-    fn a_data_sai_no_fuso_da_organizacao_e_o_ano_so_quando_e_outro() {
-        // 19:12 UTC = 16:12 em Brasilia
-        assert_eq!(
-            data_hora("2026-11-24T19:12:00Z", -180, 2026),
-            "24/11, 16h12"
-        );
-        assert_eq!(
-            data_hora("2025-11-24T19:12:00Z", -180, 2026),
-            "24/11/2025, 16h12"
-        );
-        // 01:30 UTC do dia 26 ainda e' dia 25 em Brasilia: em UTC a tela diria o dia errado
-        assert_eq!(
-            data_hora("2026-11-26T01:30:00Z", -180, 2026),
-            "25/11, 22h30"
-        );
-        assert_eq!(data_hora("2026-11-26T01:30:00Z", 0, 2026), "26/11, 1h30");
+    fn a_data_sai_no_fuso_da_organizacao() {
+        // 02:00 UTC do dia 1o ainda e' 31/12 em Brasilia: em UTC a tela diria o dia (e o ano) errado
         assert_eq!(data("2026-01-01T02:00:00Z", -180), "31/12/2025");
-        assert_eq!(data_hora("nao e' data", -180, 2026), "nao e' data");
+        assert_eq!(data("2026-01-01T02:00:00Z", 0), "01/01/2026");
+        assert_eq!(hora("2026-11-26T01:30:00Z", 0), "1h30");
+        assert_eq!(data("nao e' data", -180), "nao e' data");
+        assert_eq!(hora("nao e' data", -180), "nao e' data");
+    }
+
+    #[test]
+    fn o_dia_e_a_hora_saem_no_fuso_da_organizacao() {
+        use time::macros::date;
+        // 01:30 UTC do dia 26 ainda e' dia 25 em Brasilia
+        assert_eq!(
+            dia_local("2026-11-26T01:30:00Z", -180),
+            Some(date!(2026 - 11 - 25))
+        );
+        assert_eq!(dia_local("nao e' data", -180), None);
+        assert_eq!(hora("2026-11-26T01:30:00Z", -180), "22h30");
+        assert_eq!(hora("2026-11-26T13:05:00Z", -180), "10h05");
+    }
+
+    #[test]
+    fn o_dia_se_chama_hoje_ontem_ou_pela_data() {
+        use time::macros::date;
+        let hoje = date!(2026 - 11 - 26);
+        assert_eq!(nome_do_dia(Some(hoje), hoje), "Hoje");
+        assert_eq!(nome_do_dia(Some(date!(2026 - 11 - 25)), hoje), "Ontem");
+        assert_eq!(
+            nome_do_dia(Some(date!(2026 - 11 - 24)), hoje),
+            "24 de novembro"
+        );
+        assert_eq!(
+            nome_do_dia(Some(date!(2026 - 01 - 03)), hoje),
+            "3 de janeiro"
+        );
+        assert_eq!(
+            nome_do_dia(Some(date!(2025 - 12 - 31)), hoje),
+            "31 de dezembro de 2025"
+        );
+        assert_eq!(
+            nome_do_dia(Some(date!(2025 - 12 - 31)), date!(2026 - 01 - 01)),
+            "Ontem",
+            "virada do ano"
+        );
+        assert_eq!(nome_do_dia(None, hoje), "Sem data");
+    }
+
+    #[test]
+    fn por_dia_junta_os_seguidos_do_mesmo_dia_no_fuso() {
+        let itens = vec![
+            "2026-11-26T15:00:00Z",
+            "2026-11-26T04:00:00Z",
+            // 02:00 UTC = 23h do dia 25 em Brasilia: vai para o 25
+            "2026-11-26T02:00:00Z",
+            "2026-11-25T12:00:00Z",
+            "2026-11-20T12:00:00Z",
+        ];
+        let g = por_dia(itens, |s| s, -180);
+        let tamanhos: Vec<usize> = g.iter().map(|(_, v)| v.len()).collect();
+        assert_eq!(tamanhos, [2, 2, 1]);
+        assert_eq!(g[1].1, ["2026-11-26T02:00:00Z", "2026-11-25T12:00:00Z"]);
+        assert!(por_dia(Vec::<&str>::new(), |s| s, -180).is_empty());
     }
 
     #[test]

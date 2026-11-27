@@ -47,10 +47,7 @@ async fn etiquetas(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Vec<E
 #[utoipa::path(get, path = "/responsaveis", tag = "pessoas",
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Vec<Responsavel>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
-async fn responsaveis(
-    State(e): State<Estado>,
-    Logado(s): Logado,
-) -> Res<Json<Vec<Responsavel>>> {
+async fn responsaveis(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Vec<Responsavel>>> {
     s.exigir(Permissao::PessoaLer)?;
     Ok(Json(usuario::responsaveis(&e.banco).await?))
 }

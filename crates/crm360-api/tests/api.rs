@@ -560,38 +560,64 @@ async fn edicao_pede_etiquetas_responsaveis_empresas_e_o_recorte_da_linha_do_tem
 
     let r = api.get("/api/v1/responsaveis", Some(&vendedor)).await;
     assert_eq!(r.status, StatusCode::OK);
-    let nomes: Vec<&str> = r.corpo.as_array().unwrap().iter().map(|u| u["nome"].as_str().unwrap()).collect();
+    let nomes: Vec<&str> = r
+        .corpo
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["nome"].as_str().unwrap())
+        .collect();
     assert_eq!(nomes, ["leitor", "vendedor"]);
     assert!(r.corpo[0].get("login").is_none(), "so' id e nome");
 
     let r = api
         .get("/api/v1/pessoas?tipo=pj&texto=prado", Some(&vendedor))
         .await;
-    let ids: Vec<i64> = r.corpo["itens"].as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect();
+    let ids: Vec<i64> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_i64().unwrap())
+        .collect();
     assert_eq!(ids, [empresa]);
 
     let r = api
-        .get(&format!("/api/v1/pessoas/{helena}/eventos?grupo=notas"), Some(&vendedor))
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=notas"),
+            Some(&vendedor),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.corpo["itens"].as_array().unwrap().len(), 1);
     assert_eq!(r.corpo["itens"][0]["tipo"], "pessoa.nota");
     let r = api
-        .get(&format!("/api/v1/pessoas/{helena}/eventos?grupo=mudancas"), Some(&vendedor))
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=mudancas"),
+            Some(&vendedor),
+        )
         .await;
     assert_eq!(r.corpo["itens"][0]["tipo"], "pessoa.cadastrada");
     let r = api
-        .get(&format!("/api/v1/pessoas/{helena}/eventos?grupo=outro"), Some(&vendedor))
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=outro"),
+            Some(&vendedor),
+        )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "grupo");
 
-    let r = api.get(&format!("/api/v1/pessoas/{helena}"), Some(&leitor)).await;
+    let r = api
+        .get(&format!("/api/v1/pessoas/{helena}"), Some(&leitor))
+        .await;
     assert_eq!(r.corpo["resumo"]["notas"], 1);
     assert_eq!(r.corpo["resumo"]["mudancas"], 1);
 
     for caminho in ["/api/v1/etiquetas", "/api/v1/responsaveis"] {
-        assert_eq!(api.get(caminho, None).await.status, StatusCode::UNAUTHORIZED, "{caminho}");
+        assert_eq!(
+            api.get(caminho, None).await.status,
+            StatusCode::UNAUTHORIZED,
+            "{caminho}"
+        );
     }
 }
 

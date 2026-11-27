@@ -9,7 +9,8 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::pessoa::{
-    Estagio, Evento, Ficha as DadosFicha, NovaNota, Pagina, TipoContato, TipoPessoa,
+    Estagio, Evento, Ficha as DadosFicha, GrupoEvento, NovaNota, Pagina, Resumo360, TipoContato,
+    TipoPessoa,
 };
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -17,11 +18,12 @@ use serde_json::Value;
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{
-    classe_do_estagio, data, data_hora, dias_sem_contato, iniciais, nome_da_origem,
-    nome_do_contato, nome_do_estagio, tom_dos_dias,
+    classe_do_estagio, data, dias_sem_contato, hora, iniciais, nome_da_origem, nome_do_contato,
+    nome_do_dia, nome_do_estagio, por_dia, tom_dos_dias,
 };
+use crate::pessoas::Filtro;
 use crate::textos::t;
-use crate::{ano_atual, use_eu, Catalogo, Rota};
+use crate::{hoje_no_fuso, use_eu, Catalogo, Rota};
 
 #[component]
 pub(crate) fn Ficha(id: i64) -> Element {
@@ -96,6 +98,8 @@ fn FichaDe(id: i64) -> Element {
     let mut ficha =
         use_resource(move || async move { api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await });
     let mut antigos = use_signal(Antigos::default);
+    // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
+    let grupo = use_signal(|| None::<GrupoEvento>);
 
     let recarregar = move |_: ()| {
         let geracao = antigos.peek().geracao.wrapping_add(1);
@@ -124,14 +128,21 @@ fn FichaDe(id: i64) -> Element {
             }
         },
         Some(Ok(f)) => rsx! {
-            Conteudo { f, antigos, recarregar }
+            Conteudo { f, antigos, grupo, recarregar }
         },
     }
 }
 
 #[component]
-fn Conteudo(f: DadosFicha, antigos: Signal<Antigos>, recarregar: Callback<()>) -> Element {
+fn Conteudo(
+    f: DadosFicha,
+    antigos: Signal<Antigos>,
+    grupo: Signal<Option<GrupoEvento>>,
+    recarregar: Callback<()>,
+) -> Element {
     let eu = use_eu();
+    let navegador = use_navigator();
+    let mut filtro = use_context::<Signal<Filtro>>();
     let p = &f.pessoa;
     let id = p.id;
     let pode_anotar = eu.perfil.pode(Permissao::PessoaEscrever);
@@ -179,8 +190,17 @@ fn Conteudo(f: DadosFicha, antigos: Signal<Antigos>, recarregar: Callback<()>) -
                         if !p.origem.is_empty() {
                             span { class: "pilula p-ina", {nome_da_origem(&p.origem)} }
                         }
-                        for tag in f.tags.iter() {
-                            span { class: "pilula p-tag", "{tag}" }
+                        // a etiqueta leva a lista filtrada por ela
+                        for tag in f.tags.iter().cloned() {
+                            button {
+                                class: "pilula p-tag",
+                                title: t("ficha.ver_etiqueta"),
+                                onclick: move |_| {
+                                    filtro.set(Filtro { tag: Some(tag.clone()), ..Default::default() });
+                                    navegador.push(Rota::Pessoas {});
+                                },
+                                "{tag}"
+                            }
                         }
                     }
                 }
@@ -193,6 +213,7 @@ fn Conteudo(f: DadosFicha, antigos: Signal<Antigos>, recarregar: Callback<()>) -
                         onclick: move |_| crate::focar("texto-nota"),
                         {t("ficha.anotar")}
                     }
+                    Link { class: "botao", id: "editar", to: Rota::Editar { id }, {t("ficha.editar")} }
                 }
                 if let Some(fone) = telefone {
                     a { class: "botao", href: "tel:{fone}", {t("ficha.ligar")} }
@@ -227,7 +248,18 @@ fn Conteudo(f: DadosFicha, antigos: Signal<Antigos>, recarregar: Callback<()>) -
                 if pode_anotar {
                     Nota { id, recarregar }
                 }
-                LinhaDoTempo { id, primeiros: f.eventos.clone(), proxima: f.eventos_proxima, antigos }
+                Abas { resumo: f.resumo.clone(), grupo }
+                match grupo() {
+                    None => rsx! {
+                        LinhaDoTempo { id, primeiros: f.eventos.clone(), proxima: f.eventos_proxima, antigos }
+                    },
+                    // o total na chave: a nota nova remonta o recorte e ele pede a primeira pagina de novo
+                    Some(g) => rsx! {
+                        for g in [g] {
+                            Recorte { key: "{g:?}-{f.resumo.eventos}", id, grupo: g }
+                        }
+                    },
+                }
             }
         }
 
@@ -325,17 +357,17 @@ pub(crate) fn linha_do_endereco(e: &crm360_tipos::pessoa::Endereco) -> String {
         (true, false) => e.uf.clone(),
         _ => String::new(),
     };
-    [
-        rua,
-        e.complemento.clone(),
-        e.bairro.clone(),
-        cidade,
-        e.cep.clone(),
-    ]
-    .into_iter()
-    .filter(|x| !x.is_empty())
-    .collect::<Vec<_>>()
-    .join(" - ")
+    // o servidor grava o CEP so' com digitos; 8 digitos aparecem como 38400-000
+    let cep = if e.cep.len() == 8 && e.cep.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{}-{}", &e.cep[..5], &e.cep[5..])
+    } else {
+        e.cep.clone()
+    };
+    [rua, e.complemento.clone(), e.bairro.clone(), cidade, cep]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" - ")
 }
 
 #[component]
@@ -433,7 +465,6 @@ fn LinhaDoTempo(
         None => proxima,
     };
     let todos: Vec<Evento> = primeiros.into_iter().chain(a.itens).collect();
-    let ano = ano_atual();
 
     let mais = move |c: i64| async move {
         if carregando() {
@@ -460,11 +491,7 @@ fn LinhaDoTempo(
     };
 
     rsx! {
-        div { class: "tempo", id: "eventos",
-            for ev in todos {
-                Acontecimento { key: "{ev.id}", ev, fuso: eu.fuso_minutos, ano, catalogo: catalogo() }
-            }
-        }
+        PorDia { eventos: todos, fuso: eu.fuso_minutos, catalogo: catalogo() }
         if let Some(c) = cursor {
             div { class: "acoes centro-h",
                 button {
@@ -482,15 +509,132 @@ fn LinhaDoTempo(
     }
 }
 
+/// As abas da linha do tempo, com quantos eventos cada uma tem.
 #[component]
-fn Acontecimento(ev: Evento, fuso: i32, ano: i32, catalogo: Catalogo) -> Element {
+fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
+    let abas = [
+        (None, t("ficha.aba_tudo"), resumo.eventos),
+        (Some(GrupoEvento::Notas), t("ficha.aba_notas"), resumo.notas),
+        (
+            Some(GrupoEvento::Mudancas),
+            t("ficha.aba_mudancas"),
+            resumo.mudancas,
+        ),
+    ];
+    let atual = grupo();
+    rsx! {
+        div { class: "chips abas", role: "tablist", id: "abas",
+            for (g, nome, n) in abas {
+                button {
+                    class: if atual == g { "chip ativo" } else { "chip" },
+                    role: "tab",
+                    "aria-selected": if atual == g { "true" } else { "false" },
+                    onclick: move |_| grupo.set(g),
+                    "{nome} ({n})"
+                }
+            }
+        }
+    }
+}
+
+/// Um recorte da linha do tempo (so' notas, so' mudancas), com a sua propria paginacao. Trocar de aba monta um
+/// recorte novo: pagina pedida numa aba nunca entra em outra.
+#[component]
+fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let catalogo = use_context::<Signal<Catalogo>>();
+    let codigo = match grupo {
+        GrupoEvento::Notas => "notas",
+        GrupoEvento::Mudancas => "mudancas",
+    };
+    let primeira = use_resource(move || async move {
+        api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?grupo={codigo}&limite=20"))
+            .await
+    });
+    let mut seguintes = use_signal(|| (Vec::<Evento>::new(), None::<Option<i64>>));
+    let mut carregando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    let mais = move |c: i64| async move {
+        if carregando() {
+            return;
+        }
+        carregando.set(true);
+        erro.set(None);
+        match api
+            .ler::<Pagina<Evento>>(&format!(
+                "/pessoas/{id}/eventos?grupo={codigo}&antes_de={c}&limite=30"
+            ))
+            .await
+        {
+            Ok(p) => {
+                let mut w = seguintes.write();
+                w.0.extend(p.itens);
+                w.1 = Some(p.proxima);
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        carregando.set(false);
+    };
+
+    let estado = primeira.read().clone();
+    match estado {
+        None => rsx! { p { class: "suave", {t("geral.carregando")} } },
+        Some(Err(e)) => rsx! { Falha { erro: e } },
+        Some(Ok(p)) => {
+            let (resto, cursor_seguinte) = seguintes();
+            let cursor = cursor_seguinte.unwrap_or(p.proxima);
+            let todos: Vec<Evento> = p.itens.into_iter().chain(resto).collect();
+            rsx! {
+                if todos.is_empty() {
+                    p { class: "suave", id: "recorte-vazio", {t("ficha.recorte_vazio")} }
+                }
+                PorDia { eventos: todos, fuso: eu.fuso_minutos, catalogo: catalogo() }
+                if let Some(c) = cursor {
+                    div { class: "acoes centro-h",
+                        button { class: "botao", id: "mais-antigos", disabled: carregando(),
+                            onclick: move |_| mais(c), {t("ficha.mais_antigos")} }
+                    }
+                }
+                if let Some(e) = erro() {
+                    Falha { erro: e }
+                }
+            }
+        }
+    }
+}
+
+/// Os eventos em dias: `Hoje`, `Ontem`, `24 de novembro`; em cada evento, so' a hora.
+#[component]
+fn PorDia(eventos: Vec<Evento>, fuso: i32, catalogo: Catalogo) -> Element {
+    let hoje = hoje_no_fuso(fuso);
+    let dias = por_dia(eventos, |e| e.em.as_str(), fuso);
+    rsx! {
+        div { id: "eventos",
+            for (dia, evs) in dias {
+                div { class: "dia", key: "{evs[0].id}",
+                    h3 { class: "nome-dia", {nome_do_dia(dia, hoje)} }
+                    div { class: "tempo",
+                        for ev in evs {
+                            Acontecimento { key: "{ev.id}", ev, fuso, catalogo: catalogo.clone() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Acontecimento(ev: Evento, fuso: i32, catalogo: Catalogo) -> Element {
     let (titulo, detalhe) = descrever(&ev, &catalogo);
     let classe = if ev.tipo == "pessoa.nota" {
         "evento nota"
     } else {
         "evento"
     };
-    let mut rodape = data_hora(&ev.em, fuso, ano);
+    let mut rodape = hora(&ev.em, fuso);
     if !ev.autor.is_empty() {
         rodape = format!("{rodape} · {}", ev.autor);
     }
@@ -653,5 +797,18 @@ mod testes {
             "Rua das Flores, 10 - Centro - Uberlândia/MG - 38400-000"
         );
         assert_eq!(linha_do_endereco(&Default::default()), "");
+    }
+
+    #[test]
+    fn o_cep_gravado_so_com_digitos_aparece_com_o_traco() {
+        let e = |cep: &str| crm360_tipos::pessoa::Endereco {
+            cep: cep.into(),
+            ..Default::default()
+        };
+        assert_eq!(linha_do_endereco(&e("38400000")), "38400-000");
+        assert_eq!(linha_do_endereco(&e("38400-000")), "38400-000");
+        // fora do formato de 8 digitos, como veio (mascarado, de outro pais)
+        assert_eq!(linha_do_endereco(&e("384*****")), "384*****");
+        assert_eq!(linha_do_endereco(&e("1234")), "1234");
     }
 }

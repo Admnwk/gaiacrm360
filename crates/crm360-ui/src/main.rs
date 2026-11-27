@@ -8,6 +8,7 @@
 //! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
 mod api;
+mod edicao;
 mod entrar;
 mod ficha;
 mod formato;
@@ -21,6 +22,7 @@ use crm360_tipos::acesso::{Eu, Permissao};
 use dioxus::prelude::*;
 
 use api::{use_api, Api, Metodo, Situacao};
+use edicao::Editar;
 use ficha::Ficha;
 use pessoas::Pessoas;
 use textos::t;
@@ -34,7 +36,7 @@ pub(crate) use rota::Rota;
 /// do endereco, e o aviso so' se cala no modulo inteiro.
 #[allow(unreachable_code)]
 mod rota {
-    use super::{Casca, Ficha, NaoEncontrado, Pessoas};
+    use super::{Casca, Editar, Ficha, NaoEncontrado, Pessoas};
     use dioxus::prelude::*;
 
     #[derive(Routable, Clone, PartialEq)]
@@ -44,6 +46,8 @@ mod rota {
         Pessoas {},
         #[route("/pessoas/:id")]
         Ficha { id: i64 },
+        #[route("/pessoas/:id/editar")]
+        Editar { id: i64 },
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -74,6 +78,9 @@ fn App() -> Element {
     let mut catalogo = use_context_provider(|| Signal::new(Catalogo::default()));
     let api = use_context_provider(|| Api::nova(situacao));
     use_context_provider(|| Signal::new(novo::Rascunho::default()));
+    use_context_provider(|| Signal::new(edicao::Rascunhos::default()));
+    // o filtro da lista mora acima das telas: voltar da ficha encontra a lista como estava
+    use_context_provider(|| Signal::new(pessoas::Filtro::default()));
     use_context_provider(|| Signal::new(FolhaAberta(false)));
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
@@ -149,7 +156,13 @@ fn Casca() -> Element {
     let pode_criar = eu.perfil.pode(Permissao::PessoaEscrever);
     let perfil = textos::nome_do_perfil(eu.perfil);
     // a ficha e' parte de Pessoas: o item continua marcado dentro dela
-    let em_pessoas = matches!(use_route::<Rota>(), Rota::Pessoas {} | Rota::Ficha { .. });
+    let rota = use_route::<Rota>();
+    let em_pessoas = matches!(
+        rota,
+        Rota::Pessoas {} | Rota::Ficha { .. } | Rota::Editar { .. }
+    );
+    // na edicao, o botao de criar ficaria em cima do Salvar e chamaria para outra tarefa no meio desta
+    let pode_criar = pode_criar && !matches!(rota, Rota::Editar { .. });
     rsx! {
         header { class: "topo",
             Link { class: "marca", to: Rota::Pessoas {}, b { "360" } }
@@ -273,14 +286,19 @@ pub(crate) fn focar(id: &str) {
     let _ = id;
 }
 
-/// O ano de hoje no relogio de quem usa (para escrever a data sem o ano quando e' este ano).
-pub(crate) fn ano_atual() -> i32 {
+/// A data de hoje no fuso da organizacao (para "Hoje" e "Ontem" na linha do tempo).
+pub(crate) fn hoje_no_fuso(fuso_minutos: i32) -> time::Date {
     #[cfg(target_arch = "wasm32")]
     {
-        js_sys::Date::new_0().get_full_year() as i32
+        let segundos = (js_sys::Date::now() / 1000.0) as i64;
+        time::OffsetDateTime::from_unix_timestamp(segundos)
+            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
+            .to_offset(formato::fuso(fuso_minutos))
+            .date()
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        2026
+        let _ = fuso_minutos;
+        time::macros::date!(2026 - 11 - 26)
     }
 }
