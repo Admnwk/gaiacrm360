@@ -14,9 +14,11 @@ mod entrar;
 mod ficha;
 mod formato;
 mod funil;
+mod hoje;
 mod negocio;
 mod novo;
 mod pessoas;
+mod tarefa;
 mod textos;
 
 use std::collections::BTreeMap;
@@ -29,6 +31,7 @@ use configurar::Configurar;
 use edicao::Editar;
 use ficha::Ficha;
 use funil::Funil;
+use hoje::Hoje;
 use negocio::Negocio;
 use pessoas::Pessoas;
 use textos::t;
@@ -42,13 +45,15 @@ pub(crate) use rota::Rota;
 /// do endereco, e o aviso so' se cala no modulo inteiro.
 #[allow(unreachable_code)]
 mod rota {
-    use super::{Casca, Configurar, Editar, Ficha, Funil, NaoEncontrado, Negocio, Pessoas};
+    use super::{Casca, Configurar, Editar, Ficha, Funil, Hoje, NaoEncontrado, Negocio, Pessoas};
     use dioxus::prelude::*;
 
     #[derive(Routable, Clone, PartialEq)]
     pub(crate) enum Rota {
         #[layout(Casca)]
         #[route("/")]
+        Hoje {},
+        #[route("/pessoas")]
         Pessoas {},
         #[route("/pessoas/:id")]
         Ficha { id: i64 },
@@ -99,6 +104,10 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(negocio::RecargaNegocios::default()));
     use_context_provider(|| Signal::new(negocio::FolhaNegocio::default()));
     use_context_provider(|| Signal::new(negocio::RascunhoNegocio::default()));
+    use_context_provider(|| Signal::new(tarefa::RecargaTarefas::default()));
+    use_context_provider(|| Signal::new(tarefa::FolhaTarefa::default()));
+    use_context_provider(|| Signal::new(tarefa::RascunhoTarefa::default()));
+    use_context_provider(|| Signal::new(hoje::SoMinhas::default()));
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
@@ -182,9 +191,41 @@ fn Casca() -> Element {
         rota,
         Rota::Funil {} | Rota::Negocio { .. } | Rota::Configurar {}
     );
-    // no funil, o botao de criar abre um negocio; nas pessoas, uma ficha
+    let em_hoje = matches!(rota, Rota::Hoje {});
+    let mut folha_tarefa = use_context::<Signal<tarefa::FolhaTarefa>>();
+    let mut rascunho_tarefa = use_context::<Signal<tarefa::RascunhoTarefa>>();
+    let recarga_tarefas = use_context::<Signal<tarefa::RecargaTarefas>>();
+    // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
+    let mut minuto = use_signal(|| 0_u32);
+    use_future(move || async move {
+        // fora do navegador `esperar` nao espera: o laco so' giraria
+        if cfg!(not(target_arch = "wasm32")) {
+            return;
+        }
+        loop {
+            api::esperar(60_000).await;
+            minuto += 1;
+        }
+    });
+    let contagem = use_resource(move || async move {
+        let _ = (minuto(), recarga_tarefas());
+        api.ler::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem")
+            .await
+            .ok()
+    });
+    let (atrasadas, para_hoje) = match *contagem.read() {
+        Some(Some(c)) => (c.atrasadas, c.hoje),
+        _ => (0, 0),
+    };
+    let no_menu = atrasadas + para_hoje;
+    let rotulo_menu = t("casca.hoje_contagem")
+        .replace("{n}", &no_menu.to_string())
+        .replace("{a}", &atrasadas.to_string());
+    // no funil, o botao de criar abre um negocio; no Hoje, uma tarefa; nas pessoas, uma ficha
     let pode_criar = if em_funil {
         eu.perfil.pode(Permissao::NegocioEscrever)
+    } else if em_hoje {
+        eu.perfil.pode(Permissao::TarefaEscrever)
     } else {
         eu.perfil.pode(Permissao::PessoaEscrever)
     };
@@ -197,7 +238,7 @@ fn Casca() -> Element {
         );
     rsx! {
         header { class: "topo",
-            Link { class: "marca", to: Rota::Pessoas {}, b { "360" } }
+            Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
             div { class: "espaco" }
             div { class: "quem", id: "quem",
                 span { class: "rotulo", "{eu.nome}" }
@@ -228,7 +269,23 @@ fn Casca() -> Element {
         main { Outlet::<Rota> {} }
         nav {
             Link {
+                class: if em_hoje { "ativa" } else { "" },
+                id: "ir-hoje",
+                to: Rota::Hoje {},
+                "aria-label": if no_menu > 0 { rotulo_menu.clone() } else { t("casca.hoje").to_string() },
+                {t("casca.hoje")}
+                if no_menu > 0 {
+                    span {
+                        class: if atrasadas > 0 { "contador atrasado" } else { "contador" },
+                        id: "contador-hoje",
+                        "aria-hidden": "true",
+                        "{no_menu}"
+                    }
+                }
+            }
+            Link {
                 class: if em_pessoas { "ativa" } else { "" },
+                id: "ir-pessoas",
                 to: Rota::Pessoas {},
                 {t("casca.pessoas")}
             }
@@ -248,6 +305,12 @@ fn Casca() -> Element {
                 onclick: move |_| {
                     if em_funil {
                         folha_negocio.set(negocio::FolhaNegocio(true));
+                    } else if em_hoje {
+                        // a folha nova comeca hoje; um rascunho de tarefa nova fica como estava
+                        if rascunho_tarefa.peek().editando.is_some() || rascunho_tarefa.peek().dia.is_empty() {
+                            rascunho_tarefa.set(tarefa::RascunhoTarefa::para(None, None, hoje_no_fuso(eu.fuso_minutos)));
+                        }
+                        folha_tarefa.set(tarefa::FolhaTarefa(true));
                     } else {
                         folha.set(FolhaAberta(true));
                     }
@@ -260,6 +323,9 @@ fn Casca() -> Element {
         }
         if folha_negocio().0 {
             negocio::Folha {}
+        }
+        if folha_tarefa().0 {
+            tarefa::Folha {}
         }
     }
 }
@@ -333,6 +399,23 @@ pub(crate) fn focar(id: &str) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = id;
+}
+
+/// A hora (0 a 23) agora, no fuso da organizacao (para a saudacao).
+pub(crate) fn hora_no_fuso(fuso_minutos: i32) -> u8 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let segundos = (js_sys::Date::now() / 1000.0) as i64;
+        time::OffsetDateTime::from_unix_timestamp(segundos)
+            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
+            .to_offset(formato::fuso(fuso_minutos))
+            .hour()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = fuso_minutos;
+        9
+    }
 }
 
 /// A data de hoje no fuso da organizacao (para "Hoje" e "Ontem" na linha do tempo).

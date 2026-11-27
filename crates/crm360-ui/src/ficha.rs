@@ -18,8 +18,8 @@ use serde_json::Value;
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{
-    classe_do_estagio, data, dias_sem_contato, hora, iniciais, nome_da_origem, nome_do_contato,
-    nome_do_dia, nome_do_estagio, por_dia, reais, tom_dos_dias,
+    classe_do_estagio, data, data_do_dia, dias_sem_contato, hora, iniciais, nome_da_origem,
+    nome_do_contato, nome_do_dia, nome_do_estagio, por_dia, reais, tom_dos_dias,
 };
 use crate::pessoas::Filtro;
 use crate::textos::t;
@@ -77,9 +77,57 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
         }
         "pessoa.cadastrada" => ev.dados["origem"].as_str().map(nome_da_origem),
         tipo if tipo.starts_with("negocio.") => detalhe_do_negocio(ev),
+        tipo if tipo.starts_with("tarefa.") => detalhe_da_tarefa(ev),
         _ => None,
     };
     (titulo, detalhe.filter(|d| !d.is_empty()))
+}
+
+/// O detalhe de um evento de tarefa: o que fazer e o que aconteceu (o dia, a mudanca de dia, o resultado).
+fn detalhe_da_tarefa(ev: &Evento) -> Option<String> {
+    let d = &ev.dados;
+    let texto = |chave: &str| d[chave].as_str().unwrap_or("").to_string();
+    let titulo = texto("titulo");
+    let mais = match ev.tipo.as_str() {
+        "tarefa.criada" => {
+            let hora = texto("hora");
+            let quando = data_do_dia(&texto("dia"));
+            Some(if hora.is_empty() {
+                quando
+            } else {
+                format!("{quando}, {}", crate::tarefa::hora_curta(&hora))
+            })
+        }
+        "tarefa.reprogramada" => Some(
+            t("ficha.de_para")
+                .replace("{de}", &data_do_dia(&texto("de")))
+                .replace("{para}", &data_do_dia(&texto("para"))),
+        ),
+        "tarefa.feita" | "tarefa.concluida" => {
+            let r = texto("resultado");
+            return Some(if r.is_empty() {
+                titulo
+            } else {
+                format!("{titulo}\n{r}")
+            });
+        }
+        "tarefa.alterada" => d["campos"].as_array().map(|cs| {
+            cs.iter()
+                .filter_map(Value::as_str)
+                .map(nome_do_campo)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        _ => None,
+    };
+    Some(
+        [Some(titulo), mais]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
+    )
 }
 
 /// O detalhe de um evento de negocio: o titulo e o que aconteceu com ele.
@@ -611,6 +659,7 @@ fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
         GrupoEvento::Notas => "notas",
         GrupoEvento::Mudancas => "mudancas",
         GrupoEvento::Negocios => "negocios",
+        GrupoEvento::Tarefas => "tarefas",
     };
     let primeira = use_resource(move || async move {
         api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?grupo={codigo}&limite=20"))
@@ -889,6 +938,59 @@ mod testes {
         assert_eq!(
             d("negocio.excluido", json!({"titulo": "Kit"})).as_deref(),
             Some("Kit")
+        );
+    }
+
+    #[test]
+    fn evento_de_tarefa_diz_o_titulo_o_dia_e_o_resultado() {
+        let d = |tipo: &str, dados: Value| descrever(&evento(tipo, dados), &catalogo()).1;
+        assert_eq!(
+            d(
+                "tarefa.criada",
+                json!({"titulo": "Ligar", "dia": "2026-11-27", "hora": "09:30"})
+            )
+            .as_deref(),
+            Some("Ligar · 27/11/2026, 9h30")
+        );
+        assert_eq!(
+            d(
+                "tarefa.criada",
+                json!({"titulo": "Ligar", "dia": "2026-11-27", "hora": ""})
+            )
+            .as_deref(),
+            Some("Ligar · 27/11/2026")
+        );
+        assert_eq!(
+            d(
+                "tarefa.reprogramada",
+                json!({"titulo": "Ligar", "de": "2026-11-20", "para": "2026-11-27"})
+            )
+            .as_deref(),
+            Some("Ligar · de 20/11/2026 para 27/11/2026")
+        );
+        assert_eq!(
+            d(
+                "tarefa.feita",
+                json!({"titulo": "Ligar", "resultado": "Atendeu"})
+            )
+            .as_deref(),
+            Some("Ligar\nAtendeu")
+        );
+        assert_eq!(
+            d(
+                "tarefa.concluida",
+                json!({"titulo": "Preparar", "resultado": ""})
+            )
+            .as_deref(),
+            Some("Preparar")
+        );
+        assert_eq!(
+            d(
+                "tarefa.alterada",
+                json!({"titulo": "Ligar", "campos": ["dia", "hora"]})
+            )
+            .as_deref(),
+            Some("Ligar · Dia, Hora")
         );
     }
 

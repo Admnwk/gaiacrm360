@@ -377,6 +377,8 @@ pub enum GrupoEvento {
     Mudancas,
     /// O que aconteceu nos negocios da pessoa: abertura, etapa, ganho, perda, reabertura.
     Negocios,
+    /// Tarefas: criadas, reprogramadas, feitas, reabertas.
+    Tarefas,
 }
 
 /// Uma etiqueta em uso e em quantas fichas vivas ela esta.

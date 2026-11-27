@@ -10,6 +10,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Tarefas e a tela "Hoje", que passa a ser a tela inicial (Pessoas vai para `/pessoas`): tarefa com tipo
+  (ligação, WhatsApp, e-mail, reunião, visita, outra), dia obrigatório e hora opcional no fuso da organização,
+  pessoa e negócio opcionais e responsável; concluir com o que aconteceu e "concluir e agendar a próxima";
+  desfazer; levar várias tarefas para outro dia de uma vez (tudo ou nada, nunca para o passado); blocos de
+  atrasadas, de hoje, dos próximos 7 dias, feitas hoje, negócios parados, negócios sem próxima tarefa e
+  interessados novos, filtro "Minhas" e "Da equipe"; número de tarefas atrasadas e de hoje no menu. A tarefa de
+  conversa concluída conta como contato com a pessoa; cada mudança vai para a linha do tempo.
 * Executavel `gaiacrm360` (`servir`, `redefinir-senha`, `versao`); o primeiro administrador nasce com senha
   provisoria sorteada.
 * `crm360-api`: API `/api/v1` (sessao, pessoas, usuarios, trilha, saude e catalogo de mensagens), erro em formato

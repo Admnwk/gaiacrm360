@@ -866,6 +866,148 @@ async fn so_quem_configura_mexe_no_funil_e_consulta_so_le() {
     );
 }
 
+// ------------------------------------------------------------------ tarefas
+
+#[tokio::test]
+async fn tarefa_do_agendar_ao_concluir_e_o_hoje_pela_api() {
+    let api = Api::nova().await;
+    let v = api.logado("vera", Perfil::Vendedor).await;
+    let c = api.logado("cora", Perfil::Consulta).await;
+    let g = api.logado("gil", Perfil::Gestor).await;
+    let hoje = crm360_core::tempo::data_local(crm360_core::tempo::agora(), api.banco.fuso());
+    let dia = |n: i64| (hoje + time::Duration::days(n)).to_string();
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&v),
+            json!({"nome": "Helena"}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let nova = json!({"titulo": "Ligar", "dia": dia(0), "hora": "9:30", "pessoa_id": p});
+    assert_eq!(
+        api.enviar("POST", "/api/v1/tarefas", Some(&c), nova.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let r = api.enviar("POST", "/api/v1/tarefas", Some(&v), nova).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    // dia no passado: 422 com o campo
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/tarefas",
+            Some(&v),
+            json!({"titulo": "Ligar", "dia": dia(-1)}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "tarefa.dia_passado");
+    // a vendedora nao da' tarefa a outro; o gestor da'
+    let gil_id = api.get("/api/v1/eu", Some(&g)).await.corpo["id"].clone();
+    let para_gil = json!({"titulo": "Visitar", "dia": dia(1), "responsavel_id": gil_id});
+    assert_eq!(
+        api.enviar("POST", "/api/v1/tarefas", Some(&v), para_gil.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    // a consulta le o Hoje; o menu conta as de hoje da vendedora
+    let h = api.get("/api/v1/hoje", Some(&c)).await;
+    assert_eq!(h.status, StatusCode::OK);
+    assert_eq!(h.corpo["para_hoje"]["total"], 1);
+    assert_eq!(h.corpo["para_hoje"]["itens"][0]["hora"], "09:30");
+    assert_eq!(h.corpo["interessados_novos"]["total"], 0);
+    let n = api.get("/api/v1/tarefas/contagem", Some(&v)).await;
+    assert_eq!(n.corpo, json!({"atrasadas": 0, "hoje": 1}));
+    // concluir, concluir de novo (409), desfazer
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/tarefas/{id}/concluir"),
+            Some(&v),
+            json!({"rev": 1, "resultado": "Atendeu"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["rev"], 2);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/tarefas/{id}/concluir"),
+            Some(&v),
+            json!({"rev": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "tarefa.feita");
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/tarefas/{id}/reabrir"),
+            Some(&v),
+            json!({"rev": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    // reprogramar em lote para amanha
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/tarefas/reprogramar",
+            Some(&v),
+            json!({"itens": [{"id": id, "rev": 3}], "dia": dia(1)}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["itens"][0]["rev"], 4);
+    let t = api.get(&format!("/api/v1/tarefas/{id}"), Some(&c)).await;
+    assert_eq!(t.corpo["dia"], dia(1));
+    let lista = api
+        .get(&format!("/api/v1/pessoas/{p}/tarefas"), Some(&c))
+        .await;
+    assert_eq!(lista.corpo.as_array().unwrap().len(), 1);
+    // a linha do tempo da pessoa tem o grupo das tarefas
+    let ev = api
+        .get(
+            &format!("/api/v1/pessoas/{p}/eventos?grupo=tarefas"),
+            Some(&c),
+        )
+        .await;
+    assert_eq!(ev.status, StatusCode::OK);
+    assert_eq!(ev.corpo["itens"][0]["tipo"], "tarefa.reprogramada");
+    // excluir com revisao velha = 409; com a certa = 204
+    let r = api
+        .pedir(
+            Request::delete(format!("/api/v1/tarefas/{id}?rev=3"))
+                .header(header::AUTHORIZATION, format!("Bearer {v}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let r = api
+        .pedir(
+            Request::delete(format!("/api/v1/tarefas/{id}?rev=4"))
+                .header(header::AUTHORIZATION, format!("Bearer {v}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.enviar("POST", "/api/v1/tarefas", Some(&g), para_gil)
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+}
+
 // ------------------------------------------------------------------ contrato
 
 #[tokio::test]

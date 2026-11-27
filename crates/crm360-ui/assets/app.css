@@ -16,6 +16,7 @@ p{margin:0 0 12px}
 .rotulo{font-size:13px;line-height:18px;font-weight:600}
 .t-atencao{color:var(--atencao)}
 .t-perigo{color:var(--perigo)}
+.t-informacao{color:var(--informacao)}
 .so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .texto-livre{white-space:pre-wrap;overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--primaria);outline-offset:2px}
@@ -231,3 +232,39 @@ button.item{width:100%;text-align:left}
 .motivo-config.inativo .nome-motivo{color:var(--texto-suave)}
 .destino-etapa{margin-top:8px}
 .achada{padding:10px 4px}
+
+/* hoje e tarefas */
+.g4{grid-template-columns:repeat(2,1fr)}
+@media (min-width:900px){.g4{grid-template-columns:repeat(4,1fr)}}
+.numero-do-dia{text-align:left;cursor:pointer;width:100%}
+.numero-do-dia:focus-visible{outline:2px solid var(--primaria);outline-offset:2px}
+nav a{position:relative;gap:6px}
+.contador{min-width:22px;height:22px;padding:0 6px;border-radius:999px;display:inline-flex;align-items:center;
+  justify-content:center;font-size:12px;font-weight:700;background:var(--primaria);color:var(--sobre-primaria)}
+.contador.atrasado{background:var(--perigo)}
+.bloco-dia{margin-top:12px}
+.bloco-dia:first-of-type{margin-top:4px}
+.bloco-dia .nome-dia .legenda{font-weight:400}
+.linha.tarefa{min-height:56px}
+.concluir{flex:none;width:28px;height:28px;border-radius:999px;border:2px solid var(--contorno);
+  position:relative;cursor:pointer}
+.concluir::after{content:"";position:absolute;inset:-8px}
+.concluir:hover,.concluir[aria-expanded="true"]{border-color:var(--primaria);background:var(--primaria-suave)}
+.concluir.feito{border-color:var(--sucesso);background:var(--sucesso);cursor:default}
+.concluir.feito::before{content:"";position:absolute;left:8px;top:4px;width:6px;height:11px;
+  border:solid var(--sobre-primaria);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.texto-tarefa{text-align:left;padding:4px 0;min-height:44px}
+.texto-tarefa:disabled{cursor:default;opacity:1}
+.linha.feita .texto-tarefa b{text-decoration:line-through;color:var(--texto-suave)}
+.resultado{white-space:normal !important}
+.concluindo{padding:4px 0 12px 40px}
+.concluindo{scroll-margin-top:84px}
+.concluindo textarea{width:100%;scroll-margin-top:120px}
+.folha .chips{flex-wrap:wrap;overflow-x:visible}
+.mais-no-bloco{padding:4px 0 0 40px}
+.barra-lote{position:fixed;left:8px;right:8px;bottom:76px;z-index:8;background:var(--superficie-elevada);
+  border:1px solid var(--contorno);border-radius:var(--r-g);box-shadow:var(--sombra-media);padding:12px;
+  max-width:760px;margin:0 auto}
+.barra-lote .acoes{flex-wrap:wrap;align-items:center}
+.barra-lote input[type=date]{min-height:36px}
+@media (min-width:1040px){.barra-lote{left:124px;bottom:24px}}

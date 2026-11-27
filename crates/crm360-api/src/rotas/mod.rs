@@ -18,6 +18,7 @@ pub(crate) mod negocios;
 pub(crate) mod pessoas;
 pub(crate) mod sessao;
 pub(crate) mod sistema;
+pub(crate) mod tarefas;
 pub(crate) mod trilha;
 pub(crate) mod usuarios;
 
