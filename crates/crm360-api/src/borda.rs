@@ -46,6 +46,12 @@ fn novo_id() -> String {
 pub(crate) async fn borda(req: Request, next: Next) -> Response {
     let id = novo_id();
     let mut resp = ID_DO_PEDIDO.scope(id.clone(), next.run(req)).await;
+    // so' o formulario publico com sites na lista pode aparecer dentro de outra pagina (o `frame-ancestors` dele diz
+    // onde); todo o resto, em lugar nenhum
+    let embutivel = resp
+        .extensions()
+        .get::<crate::formulario::Embutivel>()
+        .is_some();
     let h = resp.headers_mut();
     if let Ok(v) = HeaderValue::from_str(&id) {
         h.insert(CABECALHO_ID, v);
@@ -54,7 +60,9 @@ pub(crate) async fn borda(req: Request, next: Next) -> Response {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if !embutivel {
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
     h.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),

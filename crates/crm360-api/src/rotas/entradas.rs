@@ -19,7 +19,7 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::entrada::{
     Aceitar, AlteraOrigem, BuscaEntradas, ContagemEntradas, Decidida, Descartar, DescartarLote,
     Entrada, Envio, ItemEntrada, Juntar, NovaOrigem, Origem, OrigemCriada, Recebida, SegredoGirado,
-    TipoOrigem,
+    TesteCanal, TipoOrigem,
 };
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{Gravado, Pagina, Revisao};
@@ -44,6 +44,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(canais, criar_canal))
         .routes(routes!(alterar_canal))
         .routes(routes!(girar_segredo_do_canal))
+        .routes(routes!(testar_canal))
         .routes(routes!(receber_webhook))
 }
 
@@ -237,6 +238,21 @@ async fn girar_segredo_do_canal(
     Ok(Json(
         entrada::girar_segredo(&e.banco, id, r.rev, &s.autor(), tempo::agora()).await?,
     ))
+}
+
+/// O botao Testar: um envio de exemplo pelo mesmo caminho de um de verdade (assinatura do webhook, carimbo do
+/// formulario), sem gravar nada. `ok` = um envio agora entraria; `codigo` explica.
+#[utoipa::path(post, path = "/canais/{id}/testar", tag = "entradas",
+    params(("id" = i64, Path, description = "Id do canal")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = TesteCanal), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn testar_canal(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+) -> Res<Json<TesteCanal>> {
+    s.exigir(Permissao::EntradaConfigurar)?;
+    Ok(Json(entrada::testar(&e.banco, id, tempo::agora()).await?))
 }
 
 fn cabecalho<'a>(h: &'a HeaderMap, nome: &str) -> &'a str {

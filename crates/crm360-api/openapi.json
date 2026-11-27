@@ -121,6 +121,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "sites": {
+            "default": [],
+            "description": "Formulario: os sites que podem mostra-lo dentro da pagina deles.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "texto_termo": {
             "default": "",
             "description": "Texto do consentimento de marketing; mudar o texto sobe a versao.",
@@ -1909,6 +1917,14 @@
             "description": "Nome.",
             "type": "string"
           },
+          "sites": {
+            "default": [],
+            "description": "Formulario: os sites que podem mostra-lo dentro da pagina deles.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "texto_termo": {
             "default": "",
             "description": "Texto do consentimento de marketing (opcional).",
@@ -2132,6 +2148,13 @@
               "null"
             ]
           },
+          "sites": {
+            "description": "Formulario: os sites que podem mostra-lo dentro da pagina deles (`https://www.exemplo.com.br`); vazio = so'\no link direto.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "texto_termo": {
             "description": "O texto do consentimento de marketing que a pessoa ve; vazio = o formulario nao oferece marketing.",
             "type": "string"
@@ -2154,6 +2177,7 @@
           "ativo",
           "texto_termo",
           "versao_termo",
+          "sites",
           "novas",
           "rev",
           "criado_em"
@@ -3235,6 +3259,24 @@
         ],
         "type": "object"
       },
+      "TesteCanal": {
+        "description": "O resultado do botao Testar de um canal: o mesmo caminho de um envio de verdade, sem gravar nada.",
+        "properties": {
+          "codigo": {
+            "description": "O codigo do catalogo que explica o resultado.",
+            "type": "string"
+          },
+          "ok": {
+            "description": "`true` = um envio agora entraria.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "codigo"
+        ],
+        "type": "object"
+      },
       "TipoContato": {
         "description": "O meio de contato.",
         "enum": [
@@ -3701,6 +3743,73 @@
           }
         ],
         "summary": "Gira o segredo do webhook: o novo vem nesta resposta; o anterior ainda vale 24 horas.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/canais/{id}/testar": {
+      "post": {
+        "operationId": "testar_canal",
+        "parameters": [
+          {
+            "description": "Id do canal",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TesteCanal"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O botao Testar: um envio de exemplo pelo mesmo caminho de um de verdade (assinatura do webhook, carimbo do\nformulario), sem gravar nada. `ok` = um envio agora entraria; `codigo` explica.",
         "tags": [
           "entradas"
         ]

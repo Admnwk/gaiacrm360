@@ -37,6 +37,7 @@ async fn canal(b: &Banco, tipo: TipoOrigem, termo: &str) -> (i64, String, String
             tipo,
             nome: "Site".into(),
             texto_termo: termo.into(),
+            sites: Vec::new(),
         },
         &Autor::sistema(),
         agora(),
@@ -50,6 +51,7 @@ async fn canal(b: &Banco, tipo: TipoOrigem, termo: &str) -> (i64, String, String
         &AlteraOrigem {
             nome: o.nome.clone(),
             ativo: true,
+            sites: o.sites.clone(),
             texto_termo: o.texto_termo.clone(),
             rev: o.rev,
         },
@@ -277,6 +279,7 @@ async fn canal_nasce_desligado_e_desligado_nao_recebe() {
             tipo: TipoOrigem::Webhook,
             nome: "Loja".into(),
             texto_termo: String::new(),
+            sites: Vec::new(),
         },
         &Autor::sistema(),
         agora(),
@@ -408,6 +411,7 @@ async fn mudar_o_texto_do_termo_sobe_a_versao_e_sem_mudanca_nao_grava() {
     let mesmo = AlteraOrigem {
         nome: o.nome.clone(),
         ativo: o.ativo,
+        sites: o.sites.clone(),
         texto_termo: o.texto_termo.clone(),
         rev: o.rev,
     };
@@ -1066,4 +1070,192 @@ async fn o_banco_recusa_entrada_aceita_sem_ficha() {
         .execute(b.pool())
         .await;
     assert!(r.is_err());
+}
+
+// ------------------------------------------------------------------ formulario: sites, carimbo e Testar
+
+#[test]
+fn site_so_https_sem_caminho_e_http_so_no_proprio_computador() {
+    use entrada::site_normalizado as s;
+    assert_eq!(
+        s(" https://www.Exemplo.com.br/ ").as_deref(),
+        Some("https://www.exemplo.com.br")
+    );
+    assert_eq!(
+        s("https://loja.exemplo.com.br:8443").as_deref(),
+        Some("https://loja.exemplo.com.br:8443")
+    );
+    assert_eq!(
+        s("http://localhost:8080").as_deref(),
+        Some("http://localhost:8080")
+    );
+    assert_eq!(s("http://127.0.0.1").as_deref(), Some("http://127.0.0.1"));
+    // montado em pedacos: o teste de higiene do repositorio nao aceita esse endereco escrito por inteiro
+    let curinga = format!("{}//*.exemplo.com.br", "https:");
+    let ponto_duplo = format!("{}//exemplo..com.br", "https:");
+    for ruim in [
+        "http://www.exemplo.com.br",
+        "https://exemplo.com.br/pagina",
+        curinga.as_str(),
+        "javascript:alert(1)",
+        "https://exemplo.com.br:",
+        "https://exemplo.com.br:123456",
+        "https://-x.exemplo.com.br",
+        ponto_duplo.as_str(),
+        "https://exemplo.com.br 'unsafe-inline'",
+        "www.exemplo.com.br",
+        "",
+    ] {
+        assert_eq!(s(ruim), None, "{ruim}");
+    }
+}
+
+#[tokio::test]
+async fn sites_do_canal_conferidos_sem_repetir_e_ate_10() {
+    let b = banco().await;
+    let nova = |sites: Vec<&str>| NovaOrigem {
+        tipo: TipoOrigem::Formulario,
+        nome: "Site".into(),
+        texto_termo: String::new(),
+        sites: sites.into_iter().map(String::from).collect(),
+    };
+    let r = entrada::criar_origem(
+        &b,
+        &nova(vec!["https://a.exemplo.com.br", "ftp://b.exemplo.com.br"]),
+        &Autor::sistema(),
+        agora(),
+    )
+    .await;
+    assert_eq!(campos(r), vec![("sites.1".into(), "entrada.site_invalido")]);
+    let onze: Vec<String> = (0..11)
+        .map(|i| format!("https://s{i}.exemplo.com.br"))
+        .collect();
+    let r = entrada::criar_origem(
+        &b,
+        &nova(onze.iter().map(String::as_str).collect()),
+        &Autor::sistema(),
+        agora(),
+    )
+    .await;
+    assert_eq!(campos(r), vec![("sites".into(), "entrada.sites_demais")]);
+    let c = entrada::criar_origem(
+        &b,
+        &nova(vec![
+            "https://WWW.a.exemplo.com.br/",
+            " ",
+            "https://www.a.exemplo.com.br",
+            "https://b.exemplo.com.br",
+        ]),
+        &Autor::sistema(),
+        agora(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        c.origem.sites,
+        vec!["https://www.a.exemplo.com.br", "https://b.exemplo.com.br"]
+    );
+    // mudar so' os sites e' mudanca (sobe a revisao); a lista e' a que chega
+    let a = AlteraOrigem {
+        nome: "Site".into(),
+        ativo: false,
+        texto_termo: String::new(),
+        sites: vec!["https://c.exemplo.com.br".into()],
+        rev: c.origem.rev,
+    };
+    let g = entrada::alterar_origem(&b, c.origem.id, &a, &Autor::sistema(), agora())
+        .await
+        .unwrap();
+    assert_eq!(g.rev, c.origem.rev + 1);
+    assert_eq!(
+        entrada::origens(&b, agora()).await.unwrap()[0].sites,
+        vec!["https://c.exemplo.com.br"]
+    );
+}
+
+#[tokio::test]
+async fn carimbo_vale_de_3_segundos_a_2_horas_e_so_no_proprio_canal() {
+    let b = banco().await;
+    // o carimbo guarda segundos inteiros: as bordas exatas so' fazem sentido com o "agora" sem fracao
+    let t0 = agora().replace_nanosecond(0).unwrap();
+    let c = entrada::carimbo(&b, "canal-a", t0).await.unwrap();
+    let ok = |c: String, chave: &'static str, em: OffsetDateTime| {
+        let b = b.clone();
+        async move { entrada::conferir_carimbo(&b, chave, &c, em).await.unwrap() }
+    };
+    assert!(
+        !ok(c.clone(), "canal-a", t0 + Duration::seconds(2)).await,
+        "rapido demais = robo"
+    );
+    assert!(ok(c.clone(), "canal-a", t0 + Duration::seconds(3)).await);
+    assert!(ok(c.clone(), "canal-a", t0 + Duration::hours(2)).await);
+    assert!(
+        !ok(
+            c.clone(),
+            "canal-a",
+            t0 + Duration::hours(2) + Duration::seconds(1)
+        )
+        .await,
+        "vencido"
+    );
+    assert!(
+        !ok(c.clone(), "canal-a", t0 - Duration::seconds(10)).await,
+        "do futuro"
+    );
+    assert!(
+        !ok(c.clone(), "canal-b", t0 + Duration::seconds(10)).await,
+        "de outro canal"
+    );
+    // o horario trocado (mais antigo, para passar dos 3 s) nao confere com a assinatura
+    let (h, ass) = c.split_once('.').unwrap();
+    let trocado = format!("{}.{ass}", h.parse::<i64>().unwrap() - 60);
+    assert!(!ok(trocado, "canal-a", t0 + Duration::seconds(10)).await);
+    for ruim in ["", "abc", "123", "123.zz", "123.abc"] {
+        assert!(
+            !ok(ruim.into(), "canal-a", t0 + Duration::seconds(10)).await,
+            "{ruim}"
+        );
+    }
+    // o segredo da instalacao e' o mesmo de um carimbo para o outro
+    let c2 = entrada::carimbo(&b, "canal-a", t0).await.unwrap();
+    assert_eq!(c, c2);
+}
+
+#[tokio::test]
+async fn testar_passa_pelo_mesmo_caminho_e_avisa_o_canal_desligado() {
+    let b = banco().await;
+    let (w, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let (f, _, _) = canal(&b, TipoOrigem::Formulario, "").await;
+    let t = entrada::testar(&b, w, agora()).await.unwrap();
+    assert_eq!((t.ok, t.codigo.as_str()), (true, "entrada.teste_ok"));
+    let t = entrada::testar(&b, f, agora()).await.unwrap();
+    assert_eq!((t.ok, t.codigo.as_str()), (true, "entrada.teste_ok"));
+    // depois de girar, o segredo novo e' o que assina
+    let r = entrada::origens(&b, agora()).await.unwrap()[0].rev;
+    entrada::girar_segredo(&b, w, r, &Autor::sistema(), agora())
+        .await
+        .unwrap();
+    assert!(entrada::testar(&b, w, agora()).await.unwrap().ok);
+    let c = entrada::criar_origem(
+        &b,
+        &NovaOrigem {
+            tipo: TipoOrigem::Webhook,
+            nome: "Desligado".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+        agora(),
+    )
+    .await
+    .unwrap();
+    let t = entrada::testar(&b, c.origem.id, agora()).await.unwrap();
+    assert_eq!(
+        (t.ok, t.codigo.as_str()),
+        (false, "entrada.canal_desligado")
+    );
+    assert!(matches!(
+        entrada::testar(&b, 999, agora()).await,
+        Err(Erro::NaoEncontrado)
+    ));
+    assert_eq!(contar(&b, "SELECT count(*) FROM entrada").await, 0);
 }

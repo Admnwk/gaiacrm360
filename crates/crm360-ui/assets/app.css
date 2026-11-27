@@ -292,3 +292,13 @@ nav a{position:relative;gap:6px}
 .barra-lote .chips{flex-wrap:wrap;overflow-x:visible;padding:4px 0}
 .barra-lote input{width:100%;margin-bottom:8px}
 @media (min-width:900px){#fila{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));align-items:start}}
+/* canais */
+.cartao.canal{display:flex;flex-direction:column;gap:10px}
+.cartao.canal .secao{margin:0}
+.cartao.canal .secao .meio{flex:1;min-width:0}
+.nome-canal{font-size:16px;overflow-wrap:anywhere}
+.copiar{display:block;padding:8px 10px;border-radius:var(--r-m);background:var(--superficie-variante);font-size:13px;overflow-wrap:anywhere;user-select:all}
+textarea.codigo{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.aviso.segredo{background:var(--informacao-suave);color:var(--informacao)}
+.aviso.segredo .copiar{margin:6px 0;color:var(--texto)}
+@media (min-width:900px){#canais{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));align-items:start}}

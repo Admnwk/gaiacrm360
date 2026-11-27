@@ -22,6 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 mod borda;
 mod erro;
 mod face;
+pub mod formulario;
 mod limite;
 mod logado;
 mod rotas;
@@ -37,8 +38,12 @@ pub struct Estado {
     pub(crate) config: Arc<Config>,
     pub(crate) limite_de_entrada: Arc<limite::Janela>,
     pub(crate) limite_de_envio: Arc<limite::Janela>,
+    pub(crate) limite_de_formulario: Arc<limite::Janela>,
     pub(crate) face: &'static [Arquivo],
 }
+
+/// Envios do formulario publico por endereco IP por hora (conta toda tentativa, ate' a recusada).
+pub const FORMULARIOS_POR_HORA: usize = 20;
 
 /// Envios de fora (webhook) por endereco IP por minuto. Folgado para a integracao que manda em rajada; segura quem
 /// testa chaves ou enche a fila.
@@ -76,6 +81,10 @@ impl Estado {
             limite_de_envio: Arc::new(limite::Janela::nova(
                 ENVIOS_POR_MINUTO,
                 std::time::Duration::from_secs(60),
+            )),
+            limite_de_formulario: Arc::new(limite::Janela::nova(
+                FORMULARIOS_POR_HORA,
+                std::time::Duration::from_secs(3600),
             )),
             face: &[],
         }
@@ -150,6 +159,10 @@ pub fn roteador(estado: Estado) -> Router {
     );
     Router::new()
         .nest("/api/v1", api)
+        .route(
+            "/f/{chave}",
+            axum::routing::get(formulario::mostrar).post(formulario::receber),
+        )
         .fallback(borda::nao_encontrado)
         .layer(axum::middleware::from_fn(borda::borda))
         .with_state(estado)

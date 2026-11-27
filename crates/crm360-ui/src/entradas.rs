@@ -158,10 +158,13 @@ pub(crate) fn Entradas() -> Element {
     };
 
     rsx! {
-        div { class: "cabeca",
+        div { class: "cabeca quebra",
             div {
                 h1 { {t("entradas.titulo")} }
                 p { class: "suave", {t("entradas.explica")} }
+            }
+            if eu.perfil.pode(Permissao::EntradaConfigurar) {
+                Link { class: "botao contorno pequeno", id: "ir-canais", to: Rota::Canais {}, {t("entradas.canais")} }
             }
         }
         div { class: "chips", role: "radiogroup", "aria-label": t("entradas.quais"),

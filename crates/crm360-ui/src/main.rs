@@ -8,6 +8,7 @@
 //! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
 mod api;
+mod canais;
 mod configurar;
 mod edicao;
 mod entradas;
@@ -28,6 +29,7 @@ use crm360_tipos::acesso::{Eu, Permissao};
 use dioxus::prelude::*;
 
 use api::{use_api, Api, Metodo, Situacao};
+use canais::Canais;
 use configurar::Configurar;
 use edicao::Editar;
 use entradas::Entradas;
@@ -48,7 +50,8 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, NaoEncontrado, Negocio, Pessoas,
+        Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, NaoEncontrado, Negocio,
+        Pessoas,
     };
     use dioxus::prelude::*;
 
@@ -71,6 +74,8 @@ mod rota {
         Negocio { id: i64 },
         #[route("/entradas")]
         Entradas {},
+        #[route("/entradas/canais")]
+        Canais {},
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -239,7 +244,7 @@ fn Casca() -> Element {
             .unwrap_or(0)
     });
     let novas = entradas_novas.read().unwrap_or(0);
-    let em_entradas = matches!(rota, Rota::Entradas {});
+    let em_entradas = matches!(rota, Rota::Entradas {} | Rota::Canais {});
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
         .replace("{a}", &atrasadas.to_string());
@@ -256,7 +261,11 @@ fn Casca() -> Element {
     let pode_criar = pode_criar
         && !matches!(
             rota,
-            Rota::Editar { .. } | Rota::Funil {} | Rota::Configurar {} | Rota::Entradas {}
+            Rota::Editar { .. }
+                | Rota::Funil {}
+                | Rota::Configurar {}
+                | Rota::Entradas {}
+                | Rota::Canais {}
         );
     rsx! {
         header { class: "topo",

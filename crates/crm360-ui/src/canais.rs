@@ -1,0 +1,437 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Os canais de entrada: o formulario do site e a integracao com outro sistema.
+//!
+//! Todo canal nasce desligado. O formulario mostra o link e o trecho para colar no site (e a lista de sites que
+//! podem mostra-lo dentro da pagina); o outro sistema mostra o endereco, o formato da assinatura e o segredo, que
+//! aparece uma vez so' (ao criar e ao girar). O botao Testar passa um envio de exemplo pelo mesmo caminho de um de
+//! verdade, sem gravar nada.
+
+use crm360_tipos::acesso::Permissao;
+use crm360_tipos::entrada::{
+    AlteraOrigem, NovaOrigem, Origem, OrigemCriada, SegredoGirado, TesteCanal, TipoOrigem,
+};
+use crm360_tipos::pessoa::{Gravado, Revisao};
+use dioxus::prelude::*;
+
+use crate::api::{use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::formato::{data, hora};
+use crate::textos::t;
+use crate::{use_eu, Catalogo, Rota};
+
+/// O endereco deste servidor, como o navegador o ve (`https://crm.exemplo.com.br`).
+pub(crate) fn base() -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|j| j.location().origin().ok())
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        "http://127.0.0.1:8360".into()
+    }
+}
+
+/// O link do formulario.
+pub(crate) fn endereco_do_formulario(base: &str, chave: &str) -> String {
+    format!("{}/f/{chave}", base.trim_end_matches('/'))
+}
+
+/// O endereco que o outro sistema chama.
+pub(crate) fn endereco_do_webhook(base: &str, chave: &str) -> String {
+    format!(
+        "{}/api/v1/entrada/webhook/{chave}",
+        base.trim_end_matches('/')
+    )
+}
+
+/// O trecho para colar na pagina do site: o formulario dentro de um quadro.
+pub(crate) fn trecho_para_colar(base: &str, chave: &str, nome: &str) -> String {
+    let titulo: String = nome
+        .chars()
+        .map(|c| match c {
+            '"' => '\'',
+            '<' | '>' => ' ',
+            c => c,
+        })
+        .collect();
+    format!(
+        "<iframe src=\"{}\" title=\"{titulo}\" style=\"width:100%;min-height:860px;border:0\" loading=\"lazy\"></iframe>",
+        endereco_do_formulario(base, chave)
+    )
+}
+
+/// Os sites digitados (um por linha) como lista.
+pub(crate) fn sites_do_texto(texto: &str) -> Vec<String> {
+    texto
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// O nome do tipo de canal.
+pub(crate) fn nome_do_tipo(t_: TipoOrigem) -> &'static str {
+    match t_ {
+        TipoOrigem::Formulario => t("canais.tipo.formulario"),
+        TipoOrigem::Webhook => t("canais.tipo.webhook"),
+    }
+}
+
+/// Muda a cada canal criado ou gravado: a lista rele.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Recarga(u32);
+
+#[component]
+pub(crate) fn Canais() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let recarga = use_signal(Recarga::default);
+    let lista = use_resource(move || async move {
+        let _ = recarga();
+        api.ler::<Vec<Origem>>("/canais").await
+    });
+    if !eu.perfil.pode(Permissao::EntradaConfigurar) {
+        return rsx! {
+            div { class: "cartao estreito", style: "margin-top:24px",
+                p { class: "suave", {t("canais.sem_acesso")} }
+            }
+        };
+    }
+    let estado = lista.read().clone();
+    rsx! {
+        div { class: "cabeca quebra",
+            div {
+                h1 { {t("canais.titulo")} }
+                p { class: "suave", {t("canais.explica")} }
+            }
+            Link { class: "botao contorno pequeno", id: "voltar-entradas", to: Rota::Entradas {}, {t("canais.voltar")} }
+        }
+        NovoCanal { recarga }
+        match estado {
+            None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
+            Some(Ok(v)) => rsx! {
+                if v.is_empty() {
+                    div { class: "cartao vazio", id: "sem-canais", p { class: "suave", {t("canais.nenhum")} } }
+                }
+                div { class: "grade", id: "canais",
+                    for o in v {
+                        EditorCanal { key: "{o.id}-{o.rev}", o, recarga }
+                    }
+                }
+            },
+        }
+    }
+}
+
+#[component]
+fn NovoCanal(recarga: Signal<Recarga>) -> Element {
+    let api = use_api();
+    let mut tipo = use_signal(|| TipoOrigem::Formulario);
+    let mut nome = use_signal(String::new);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut segredo = use_signal(|| None::<(String, String)>);
+    let mut enviando = use_signal(|| false);
+    let criar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let n = NovaOrigem {
+            tipo: tipo(),
+            nome: nome().trim().to_string(),
+            ..NovaOrigem::default()
+        };
+        match api
+            .enviar::<OrigemCriada, _>(Metodo::Post, "/canais", &n)
+            .await
+        {
+            Ok(c) => {
+                if !c.segredo.is_empty() {
+                    segredo.set(Some((c.origem.nome.clone(), c.segredo)));
+                }
+                nome.set(String::new());
+                recarga.write().0 += 1;
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let e = erro();
+    let erro_nome = e
+        .as_ref()
+        .and_then(|x| x.do_campo("nome").map(str::to_string));
+    rsx! {
+        div { class: "cartao", id: "novo-canal", style: "margin-bottom:12px",
+            h2 { {t("canais.novo")} }
+            div { class: "chips", role: "radiogroup", "aria-label": t("canais.tipo"),
+                for x in [TipoOrigem::Formulario, TipoOrigem::Webhook] {
+                    button {
+                        class: if tipo() == x { "chip ativo" } else { "chip" },
+                        role: "radio",
+                        "data-tipo-canal": "{x.codigo()}",
+                        "aria-checked": if tipo() == x { "true" } else { "false" },
+                        onclick: move |_| tipo.set(x),
+                        {nome_do_tipo(x)}
+                    }
+                }
+            }
+            div { class: "linha-campo",
+                label { class: "campo",
+                    span { {t("canais.nome")} }
+                    input {
+                        id: "novo-canal-nome",
+                        placeholder: t("canais.nome_dica"),
+                        value: "{nome}",
+                        oninput: move |ev| nome.set(ev.value()),
+                    }
+                    if let Some(m) = erro_nome { small { class: "erro-campo", "{m}" } }
+                }
+                button {
+                    class: "botao cheio",
+                    id: "criar-canal",
+                    disabled: enviando() || nome().trim().is_empty(),
+                    onclick: criar,
+                    {t("canais.criar")}
+                }
+            }
+            p { class: "legenda", {t("canais.nasce_desligado")} }
+            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some((n, s)) = segredo() {
+                Segredo { nome: n, segredo: s, ate: None }
+            }
+        }
+    }
+}
+
+/// O segredo, mostrado uma vez so'.
+#[component]
+fn Segredo(nome: String, segredo: String, ate: Option<String>) -> Element {
+    let eu = use_eu();
+    rsx! {
+        div { class: "aviso segredo", id: "segredo-mostrado", role: "status",
+            div {
+                b { {t("canais.segredo_de").replace("{nome}", &nome)} }
+                code { class: "copiar", "data-segredo": "1", "{segredo}" }
+                div { {t("canais.segredo_uma_vez")} }
+                if let Some(a) = ate {
+                    div { {t("canais.anterior_ate").replace("{quando}", &format!("{} {}", data(&a, eu.fuso_minutos), hora(&a, eu.fuso_minutos)))} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
+    let api = use_api();
+    let catalogo = use_context::<Signal<Catalogo>>();
+    let id = o.id;
+    let rev = o.rev;
+    let mut nome = use_signal(|| o.nome.clone());
+    let mut ativo = use_signal(|| o.ativo);
+    let mut termo = use_signal(|| o.texto_termo.clone());
+    let mut sites = use_signal(|| o.sites.join("\n"));
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut teste = use_signal(|| None::<TesteCanal>);
+    let mut girado = use_signal(|| None::<SegredoGirado>);
+    let mut enviando = use_signal(|| false);
+    let original = (
+        o.nome.clone(),
+        o.ativo,
+        o.texto_termo.clone(),
+        o.sites.join("\n"),
+    );
+    let mudou = (nome(), ativo(), termo(), sites()) != original;
+
+    let salvar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let a = AlteraOrigem {
+            nome: nome().trim().to_string(),
+            ativo: ativo(),
+            texto_termo: termo().trim().to_string(),
+            sites: sites_do_texto(&sites()),
+            rev,
+        };
+        match api
+            .enviar::<Gravado, _>(Metodo::Put, &format!("/canais/{id}"), &a)
+            .await
+        {
+            Ok(_) => recarga.write().0 += 1,
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let testar = move |_| async move {
+        teste.set(None);
+        match api
+            .enviar::<TesteCanal, _>(Metodo::Post, &format!("/canais/{id}/testar"), &())
+            .await
+        {
+            Ok(r) => teste.set(Some(r)),
+            Err(e) => erro.set(Some(e)),
+        }
+    };
+    let girar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        match api
+            .enviar::<SegredoGirado, _>(
+                Metodo::Post,
+                &format!("/canais/{id}/segredo"),
+                &Revisao { rev },
+            )
+            .await
+        {
+            // o segredo fica na tela; a lista nao rele agora (relida, o cartao novo perderia o segredo mostrado)
+            Ok(g) => girado.set(Some(g)),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
+    let b = base();
+    let e = erro();
+    let erro_de = |campo: &str| {
+        e.as_ref()
+            .and_then(|x| x.do_campo(campo).map(str::to_string))
+    };
+    // o erro de um site aponta a linha (`sites.2`)
+    let erro_sites = e.as_ref().and_then(|x| {
+        x.campos
+            .iter()
+            .find(|c| c.campo.starts_with("sites"))
+            .map(|c| c.mensagem.clone())
+    });
+    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let cat = catalogo.read().clone();
+    let formulario = o.tipo == TipoOrigem::Formulario;
+    rsx! {
+        article { class: "cartao canal", id: "canal-{id}", "data-canal": "{id}",
+            div { class: "secao",
+                div { class: "meio",
+                    b { class: "nome-canal", "{o.nome}" }
+                    div { class: "legenda", {nome_do_tipo(o.tipo)} " · " {t("canais.novas").replace("{n}", &o.novas.to_string())} }
+                }
+                span { class: if o.ativo { "pilula p-cli" } else { "pilula p-ina" }, "data-situacao": "{id}",
+                    if o.ativo { {t("canais.recebendo")} } else { {t("canais.desligado")} }
+                }
+            }
+            if formulario {
+                div { class: "campo",
+                    span { {t("canais.link")} }
+                    a { class: "link quebra", href: "{endereco_do_formulario(&b, &o.chave)}", target: "_blank", rel: "noopener", "data-endereco": "{id}",
+                        {endereco_do_formulario(&b, &o.chave)}
+                    }
+                }
+                label { class: "campo",
+                    span { {t("canais.trecho")} }
+                    textarea { class: "codigo", readonly: true, rows: "3", "data-trecho": "{id}",
+                        value: "{trecho_para_colar(&b, &o.chave, &o.nome)}",
+                    }
+                }
+            } else {
+                div { class: "campo",
+                    span { {t("canais.endereco_webhook")} }
+                    code { class: "copiar", "data-endereco": "{id}", {endereco_do_webhook(&b, &o.chave)} }
+                    p { class: "legenda", {t("canais.como_assinar")} }
+                }
+            }
+            label { class: "marcar",
+                input { r#type: "checkbox", "data-ligado": "{id}", checked: ativo(), onchange: move |ev| ativo.set(ev.checked()) }
+                {t("canais.ligado")}
+            }
+            label { class: "campo",
+                span { {t("canais.nome")} }
+                input { "data-nome-canal": "{id}", value: "{nome}", oninput: move |ev| nome.set(ev.value()) }
+                if let Some(m) = erro_de("nome") { small { class: "erro-campo", "{m}" } }
+            }
+            if formulario {
+                label { class: "campo",
+                    span { {t("canais.termo")} }
+                    textarea { "data-termo": "{id}", rows: "2", placeholder: t("canais.termo_dica"), value: "{termo}", oninput: move |ev| termo.set(ev.value()) }
+                    small { class: "legenda", {t("canais.termo_versao").replace("{v}", &o.versao_termo.to_string())} }
+                    if let Some(m) = erro_de("texto_termo") { small { class: "erro-campo", "{m}" } }
+                }
+                label { class: "campo",
+                    span { {t("canais.sites")} }
+                    textarea { "data-sites": "{id}", rows: "2", placeholder: "https://www.exemplo.com.br", value: "{sites}", oninput: move |ev| sites.set(ev.value()) }
+                    small { class: "legenda", {t("canais.sites_explica")} }
+                    if let Some(m) = erro_sites { small { class: "erro-campo", "data-erro-sites": "{id}", "{m}" } }
+                }
+            }
+            if let Some(x) = geral { Falha { erro: x } }
+            if let Some(r) = teste() {
+                div { class: if r.ok { "aviso ok" } else { "aviso" }, "data-resultado-teste": "{id}", role: "status", {cat.texto(&r.codigo)} }
+            }
+            if let Some(g) = girado() {
+                Segredo { nome: o.nome.clone(), segredo: g.segredo.clone(), ate: Some(g.anterior_ate.clone()) }
+            }
+            div { class: "acoes",
+                button { class: "botao cheio", "data-salvar-canal": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("canais.salvar")} }
+                button { class: "botao", "data-testar-canal": "{id}", onclick: testar, {t("canais.testar")} }
+                if !formulario {
+                    button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado().is_some(), onclick: girar, {t("canais.girar")} }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn enderecos_do_canal_saem_da_base_sem_barra_dupla() {
+        assert_eq!(
+            endereco_do_formulario("https://crm.exemplo.com.br/", "ab12"),
+            "https://crm.exemplo.com.br/f/ab12"
+        );
+        assert_eq!(
+            endereco_do_webhook("https://crm.exemplo.com.br", "ab12"),
+            "https://crm.exemplo.com.br/api/v1/entrada/webhook/ab12"
+        );
+    }
+
+    #[test]
+    fn o_trecho_para_colar_nao_quebra_com_aspas_no_nome() {
+        let t = trecho_para_colar("https://crm.exemplo.com.br", "ab12", "Loja \"Boa\" <x>");
+        assert!(
+            t.starts_with(
+                "<iframe src=\"https://crm.exemplo.com.br/f/ab12\" title=\"Loja 'Boa'  x \""
+            ),
+            "{t}"
+        );
+        assert!(t.ends_with("></iframe>"));
+    }
+
+    #[test]
+    fn sites_um_por_linha_sem_linha_vazia() {
+        assert_eq!(
+            sites_do_texto(" https://a.exemplo.com.br \n\n https://b.exemplo.com.br\r\n"),
+            vec!["https://a.exemplo.com.br", "https://b.exemplo.com.br"]
+        );
+        assert!(sites_do_texto("  \n").is_empty());
+    }
+
+    #[test]
+    fn todo_tipo_tem_nome() {
+        for x in [TipoOrigem::Formulario, TipoOrigem::Webhook] {
+            assert!(!nome_do_tipo(x).starts_with("canais."));
+        }
+    }
+}
