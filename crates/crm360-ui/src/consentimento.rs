@@ -733,28 +733,39 @@ fn Versoes(finalidade_id: i64) -> Element {
             .await
     });
     let estado = lista.read().clone();
+    let fuso = eu.fuso_minutos;
+    match estado {
+        None => rsx! { p { class: "suave", {t("geral.carregando")} } },
+        Some(Err(e)) => rsx! { Falha { erro: e } },
+        // na tela, fechadas; na impressao, todas abertas (o registro impresso leva cada versao)
+        Some(Ok(v)) => rsx! {
+            details { class: "nao-imprime", "data-versoes": "{finalidade_id}",
+                summary { class: "legenda", {t("finalidades.versoes")} }
+                ListaVersoes { v: v.clone(), fuso }
+            }
+            div { class: "so-imprime",
+                div { class: "legenda", {t("finalidades.versoes")} }
+                ListaVersoes { v, fuso }
+            }
+        },
+    }
+}
+
+#[component]
+fn ListaVersoes(v: Vec<Termo>, fuso: i32) -> Element {
     rsx! {
-        details { "data-versoes": "{finalidade_id}",
-            summary { class: "legenda", {t("finalidades.versoes")} }
-            match estado {
-                None => rsx! { p { class: "suave", {t("geral.carregando")} } },
-                Some(Err(e)) => rsx! { Falha { erro: e } },
-                Some(Ok(v)) => rsx! {
-                    for tm in v.into_iter().skip(1) {
-                        div { class: "campo-lido", key: "{tm.id}",
-                            div { class: "legenda",
-                                {t("finalidades.versao_de")
-                                    .replace("{v}", &tm.versao.to_string())
-                                    .replace("{quando}", &data(&tm.publicado_em, eu.fuso_minutos))}
-                                if tm.pede_renovar { " · " {t("finalidades.pediu_renovar")} }
-                            }
-                            blockquote { class: "termo", "{tm.texto}" }
-                            div { class: "legenda", title: "{tm.impressao}",
-                                {t("finalidades.impressao").replace("{h}", &impressao_curta(&tm.impressao))}
-                            }
-                        }
-                    }
-                },
+        for tm in v.into_iter().skip(1) {
+            div { class: "campo-lido", key: "{tm.id}",
+                div { class: "legenda",
+                    {t("finalidades.versao_de")
+                        .replace("{v}", &tm.versao.to_string())
+                        .replace("{quando}", &data(&tm.publicado_em, fuso))}
+                    if tm.pede_renovar { " · " {t("finalidades.pediu_renovar")} }
+                }
+                blockquote { class: "termo", "{tm.texto}" }
+                div { class: "legenda", title: "{tm.impressao}",
+                    {t("finalidades.impressao").replace("{h}", &impressao_curta(&tm.impressao))}
+                }
             }
         }
     }

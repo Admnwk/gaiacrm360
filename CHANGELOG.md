@@ -6,10 +6,19 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Mudado
 
+* O texto da caixa de ofertas sai do canal de entrada e passa a ser o da finalidade Marketing: o canal só diz se
+  pede o consentimento. A migração leva os textos que os canais já mostraram para as versões do Marketing.
 * `rust-version` do workspace passa a 1.94 (exigido pelo sqlx 0.9).
 
 ### Adicionado
 
+* Consentimento por finalidade (LGPD arts. 7, 8 e 37): página "Finalidades e bases" com a base legal e o registro
+  de cada operação (que dados, por quanto tempo, quem acessa, com quem se compartilha), para imprimir; Atendimento e
+  Marketing vêm com a instalação. O texto que a pessoa lê fica em versões que não mudam, com a impressão SHA-256; a
+  versão que muda a finalidade pede o aceite de novo. Na ficha, um cartão por finalidade com o estado, o histórico e
+  os botões de registrar o aceite (lendo o texto vigente) e a revogação (com o motivo). A entrada aceita ou juntada
+  leva o aceite do formulário com o texto que a pessoa viu; a planilha nunca traz aceite; a mescla não leva o aceite
+  para a ficha que fica.
 * Banco cifrado por inteiro (SQLCipher) e cofre da chave: segredo do operador em arquivo, frase de recuperação
   mostrada uma vez, troca de segredo e frase nova sem mexer no banco, recuperação pela frase, cópia conferida de um
   banco em claro para um cifrado (`cofre frase`, `cofre trocar-segredo`, `cofre recuperar`, `cifrar-banco`).

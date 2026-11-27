@@ -329,3 +329,5 @@ details summary{cursor:pointer;padding:6px 0}
   .cartao{break-inside:avoid;box-shadow:none;border:1px solid #999}
   details{display:block}
 }
+/* topo do administrador no celular: cinco botoes cabem em 390 px */
+@media (max-width:479px){.topo{gap:6px;padding:12px}.redondo{padding:0 10px}.quem .legenda{display:none}}

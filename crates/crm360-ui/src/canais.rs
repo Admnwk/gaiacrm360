@@ -98,6 +98,8 @@ pub(crate) fn Canais() -> Element {
     });
     // a versao vigente do texto de marketing (o canal so' diz se pede; o texto e' o da finalidade)
     let finalidades = use_resource(move || async move {
+        // rele junto com a lista: o texto pode ter sido publicado depois que a tela abriu
+        let _ = recarga();
         api.ler::<Vec<crm360_tipos::consentimento::Finalidade>>("/finalidades")
             .await
     });

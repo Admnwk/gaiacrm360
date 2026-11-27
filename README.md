@@ -50,7 +50,9 @@ cargo run -p gaiacrm360 -- restaurar --de dados/backup/gaiacrm360_AAAAMMDD-HHMMS
 ```
 
 O banco de antes fica guardado em `dados/antes_da_restauracao_<data>`. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
-[crates/crm360-api/openapi.json](crates/crm360-api/openapi.json)). Senha esquecida, com o servidor parado:
+[crates/crm360-api/openapi.json](crates/crm360-api/openapi.json)). Antes de pôr um formulário no ar, publique o texto do consentimento de marketing em **Finalidades e bases** (botão no
+topo, para gestor e administrador): é ali que ficam a base legal e o registro de cada finalidade, para imprimir. Senha
+esquecida, com o servidor parado:
 
 ```
 cargo run -p gaiacrm360 -- redefinir-senha admin
