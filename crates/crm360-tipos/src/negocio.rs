@@ -236,6 +236,9 @@ pub struct Cartao {
     pub dias_na_etapa: i64,
     /// Parado alem do limite da etapa.
     pub parado: bool,
+    /// Sem tarefa aberta (nenhum proximo passo agendado).
+    #[serde(default)]
+    pub sem_tarefa: bool,
     /// Revisao.
     pub rev: i64,
 }

@@ -497,6 +497,15 @@ const PT_BR: &[(&str, &str)] = &[
     ("hoje.levar_para", "Levar para"),
     ("hoje.outro_dia", "Outro dia"),
     ("hoje.levar", "Levar"),
+    ("ficha.aba_tarefas", "Tarefas"),
+    ("ficha.tarefa", "Tarefa"),
+    ("tarefa.da_lista", "Tarefas"),
+    ("tarefa.nenhuma", "Nenhuma tarefa ainda."),
+    ("tarefa.feitas", "Feitas"),
+    ("tarefa.proxima", "Próxima tarefa"),
+    ("tarefa.nenhuma_agendada", "Nenhuma agendada"),
+    ("funil.sem_tarefa", "sem próxima tarefa"),
+    ("funil.sem_tarefa_explica", "Nenhuma tarefa aberta neste negócio: agende o próximo passo."),
 ];
 
 #[cfg(test)]

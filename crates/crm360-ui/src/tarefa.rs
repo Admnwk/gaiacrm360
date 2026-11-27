@@ -795,6 +795,128 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
     }
 }
 
+// ------------------------------------------------------------------ lista na ficha e no negocio
+
+/// Quantas feitas a lista mostra (as mais recentes; o resto fica na linha do tempo).
+const FEITAS_NA_LISTA: usize = 5;
+
+/// As abertas (na ordem que vieram) e as feitas mais recentes.
+pub(crate) fn separar(itens: Vec<Tarefa>) -> (Vec<Tarefa>, Vec<Tarefa>) {
+    let (abertas, feitas): (Vec<Tarefa>, Vec<Tarefa>) = itens
+        .into_iter()
+        .partition(|t| t.estado == EstadoTarefa::Aberta);
+    (abertas, feitas.into_iter().take(FEITAS_NA_LISTA).collect())
+}
+
+/// As tarefas de uma pessoa ou de um negocio: as abertas, depois as feitas (as 5 mais recentes), com "Agendar".
+/// `caminho` = o endereco da API da lista; `pessoa` e `negocio` = o que a tarefa nova leva.
+#[component]
+pub(crate) fn ListaTarefas(
+    id: String,
+    caminho: String,
+    pessoa: Option<(i64, String)>,
+    negocio: Option<(i64, String)>,
+) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let recarga = use_context::<Signal<RecargaTarefas>>();
+    let folha = use_context::<Signal<FolhaTarefa>>();
+    let rascunho = use_context::<Signal<RascunhoTarefa>>();
+    // a tela que mostra a lista e' montada de novo para outra pessoa ou outro negocio: o caminho e' fixo aqui
+    let lista = use_resource(move || {
+        let c = caminho.clone();
+        async move {
+            let _ = recarga();
+            api.ler::<Vec<Tarefa>>(&c).await
+        }
+    });
+    let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
+    let pode = eu.perfil.pode(Permissao::TarefaEscrever);
+    let itens = match &*lista.read() {
+        Some(Ok(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let (abertas, feitas) = separar(itens);
+
+    rsx! {
+        div { class: "cartao", id: "{id}",
+            div { class: "secao",
+                h2 { {t("tarefa.da_lista")} }
+                if pode {
+                    button {
+                        class: "botao contorno pequeno",
+                        id: "{id}-agendar",
+                        onclick: move |_| abrir_folha(folha, rascunho, RascunhoTarefa::para(pessoa.clone(), negocio.clone(), hoje)),
+                        {t("hoje.agendar")}
+                    }
+                }
+            }
+            if abertas.is_empty() && feitas.is_empty() {
+                p { class: "suave", {t("tarefa.nenhuma")} }
+            }
+            for tarefa in abertas {
+                LinhaTarefa { key: "{tarefa.id}-{tarefa.rev}", tarefa, hoje, selecao: None, mostrar_quem: true }
+            }
+            if !feitas.is_empty() {
+                h3 { class: "nome-dia", {t("tarefa.feitas")} }
+                for tarefa in feitas {
+                    LinhaTarefa { key: "{tarefa.id}-{tarefa.rev}", tarefa, hoje, selecao: None, mostrar_quem: true }
+                }
+            }
+        }
+    }
+}
+
+/// O cartao "Proxima tarefa" da ficha: o que fazer e quando (em vermelho e com texto quando atrasou); sem
+/// nenhuma, "Agendar".
+#[component]
+pub(crate) fn ProximaTarefa(proxima: Option<Tarefa>, pessoa: (i64, String)) -> Element {
+    let eu = use_eu();
+    let folha = use_context::<Signal<FolhaTarefa>>();
+    let rascunho = use_context::<Signal<RascunhoTarefa>>();
+    let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
+    let pode = eu.perfil.pode(Permissao::TarefaEscrever);
+    rsx! {
+        div { class: "cartao", id: "proxima-tarefa",
+            div { class: "legenda", {t("tarefa.proxima")} }
+            match proxima {
+                Some(p) => {
+                    let tom = if p.atrasada { "legenda t-perigo" } else { "legenda" };
+                    let quando_txt = quando(&p, hoje, eu.fuso_minutos);
+                    let para_editar = p.clone();
+                    let pode_esta = pode
+                        && (eu.perfil.pode(Permissao::TarefaDeTodos)
+                            || p.responsavel_id == eu.id
+                            || p.criado_por == Some(eu.id));
+                    rsx! {
+                        button {
+                            class: "texto-tarefa",
+                            disabled: !pode_esta,
+                            onclick: move |_| abrir_folha(folha, rascunho, RascunhoTarefa::de(&para_editar)),
+                            div { class: "rotulo", style: "margin-top:6px", "{p.titulo}" }
+                            div { class: "{tom}",
+                                if p.atrasada { span { class: "so-leitor", {t("tarefa.atrasada")} } }
+                                "{quando_txt} · {nome_do_tipo(p.tipo)}"
+                            }
+                        }
+                    }
+                }
+                None => rsx! {
+                    div { class: "rotulo suave", style: "margin-top:6px", {t("tarefa.nenhuma_agendada")} }
+                    if pode {
+                        button {
+                            class: "link",
+                            id: "agendar-proxima",
+                            onclick: move |_| abrir_folha(folha, rascunho, RascunhoTarefa::para(Some(pessoa.clone()), None, hoje)),
+                            {t("hoje.agendar")}
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -940,6 +1062,26 @@ mod testes {
         assert_eq!(
             (id, a.rev, a.responsavel_id, a.hora.as_str()),
             (1, 4, 5, "10:00")
+        );
+    }
+
+    #[test]
+    fn a_lista_mostra_as_abertas_e_as_cinco_feitas_mais_recentes() {
+        let mut v = vec![tarefa("2026-11-27", "", false)];
+        for i in 0..7 {
+            let mut f = tarefa("2026-11-20", "", false);
+            f.id = 10 + i;
+            f.estado = EstadoTarefa::Feita;
+            v.push(f);
+        }
+        let mut aberta2 = tarefa("2026-11-28", "", false);
+        aberta2.id = 2;
+        v.push(aberta2);
+        let (abertas, feitas) = separar(v);
+        assert_eq!(abertas.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(
+            feitas.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [10, 11, 12, 13, 14]
         );
     }
 

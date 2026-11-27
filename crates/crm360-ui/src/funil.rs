@@ -550,6 +550,9 @@ fn Vista(
                                 }
                             }
                             div { class: "legenda", "{n.pessoa_nome}" }
+                            if n.sem_tarefa {
+                                div { class: "sem-tarefa", title: t("funil.sem_tarefa_explica"), {t("funil.sem_tarefa")} }
+                            }
                             div { class: "pe-cartao",
                                 span { class: "rotulo", {reais(n.valor_centavos)} }
                                 if n.parado {
@@ -759,6 +762,7 @@ mod testes {
             responsavel_nome: String::new(),
             dias_na_etapa: if parado { 9 } else { 1 },
             parado,
+            sem_tarefa: false,
             rev: 1,
         }
     }

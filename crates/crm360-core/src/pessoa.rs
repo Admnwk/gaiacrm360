@@ -1036,15 +1036,17 @@ async fn resumo(
                 (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
                 (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
                 (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
                 (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({}))",
         tipo::literais(tipo::CONTATO_REAL),
         tipo::literais(tipo::NOTAS),
         tipo::literais(tipo::MUDANCAS),
         tipo::literais(tipo::NEGOCIOS),
+        tipo::literais(tipo::TAREFAS),
     );
     let r = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
-        .fetch_one(c)
+        .fetch_one(&mut *c)
         .await?;
     let ultimo: Option<String> = r.get(1);
     let dias = ultimo
@@ -1058,6 +1060,8 @@ async fn resumo(
         notas: r.get(2),
         mudancas: r.get(3),
         negocios: r.get(4),
+        tarefas: r.get(5),
+        proxima_tarefa: crate::tarefa::proxima_da_pessoa(c, id, agora, fuso).await?,
     })
 }
 

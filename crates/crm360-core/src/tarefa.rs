@@ -286,6 +286,26 @@ async fn do_registro(
     Ok(linhas.into_iter().map(|l| l.tarefa(hoje, hora)).collect())
 }
 
+/// A proxima tarefa aberta da pessoa: a mais atrasada, ou a de dia e hora mais perto (as do dia todo depois das
+/// com hora do mesmo dia).
+pub(crate) async fn proxima_da_pessoa(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    agora: OffsetDateTime,
+    fuso: UtcOffset,
+) -> Resultado<Option<Tarefa>> {
+    let sql = format!(
+        "{SELECAO} WHERE t.pessoa_id = ? AND t.estado = 'aberta' AND {VIVA}
+         ORDER BY t.dia, t.hora = '', t.hora, t.id LIMIT 1"
+    );
+    let linha: Option<Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(pessoa_id)
+        .fetch_optional(c)
+        .await?;
+    let (hoje, hora) = local(agora, fuso);
+    Ok(linha.map(|l| l.tarefa(hoje, hora)))
+}
+
 /// As tarefas da pessoa (ate' 100).
 pub async fn da_pessoa(b: &Banco, pessoa_id: i64, agora: OffsetDateTime) -> Resultado<Vec<Tarefa>> {
     do_registro(b, "pessoa_id", pessoa_id, agora).await

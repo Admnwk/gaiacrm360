@@ -268,3 +268,6 @@ nav a{position:relative;gap:6px}
 .barra-lote .acoes{flex-wrap:wrap;align-items:center}
 .barra-lote input[type=date]{min-height:36px}
 @media (min-width:1040px){.barra-lote{left:124px;bottom:24px}}
+.sem-tarefa{margin-top:4px;font-size:12px;font-weight:600;color:var(--atencao)}
+#proxima-tarefa .texto-tarefa{width:100%;min-height:0;padding:0}
+#tarefas-do-negocio{align-self:start}

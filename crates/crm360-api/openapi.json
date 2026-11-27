@@ -445,6 +445,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "sem_tarefa": {
+            "description": "Sem tarefa aberta (nenhum proximo passo agendado).",
+            "type": "boolean"
+          },
           "titulo": {
             "description": "O que se negocia.",
             "type": "string"
@@ -2196,6 +2200,22 @@
           },
           "notas": {
             "description": "Quantas notas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "proxima_tarefa": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tarefa",
+                "description": "A proxima tarefa aberta (a mais atrasada, ou a de dia e hora mais perto)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tarefas": {
+            "description": "Quantos eventos de tarefa.",
             "format": "int64",
             "type": "integer"
           },

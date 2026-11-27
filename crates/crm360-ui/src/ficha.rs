@@ -200,8 +200,12 @@ fn nome_do_campo(campo: &str) -> String {
 #[component]
 fn FichaDe(id: i64) -> Element {
     let api = use_api();
-    let mut ficha =
-        use_resource(move || async move { api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await });
+    let recarga_tarefas = use_context::<Signal<crate::tarefa::RecargaTarefas>>();
+    // tarefa gravada muda a ficha (proxima tarefa, dias sem contato, linha do tempo)
+    let mut ficha = use_resource(move || async move {
+        let _ = recarga_tarefas();
+        api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await
+    });
     let mut antigos = use_signal(Antigos::default);
     // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
     let grupo = use_signal(|| None::<GrupoEvento>);
@@ -252,6 +256,9 @@ fn Conteudo(
     let id = p.id;
     let pode_anotar = eu.perfil.pode(Permissao::PessoaEscrever);
     let pode_excluir = eu.perfil.pode(Permissao::PessoaExcluir);
+    let folha_tarefa = use_context::<Signal<crate::tarefa::FolhaTarefa>>();
+    let rascunho_tarefa = use_context::<Signal<crate::tarefa::RascunhoTarefa>>();
+    let nome_para_tarefa = p.nome.clone();
 
     let mut subtitulo: Vec<String> = Vec::new();
     if !p.fantasia.is_empty() {
@@ -320,6 +327,18 @@ fn Conteudo(
                     }
                     Link { class: "botao", id: "editar", to: Rota::Editar { id }, {t("ficha.editar")} }
                 }
+                if eu.perfil.pode(Permissao::TarefaEscrever) {
+                    button {
+                        class: "botao",
+                        id: "agendar-ficha",
+                        onclick: move |_| crate::tarefa::abrir_folha(
+                            folha_tarefa,
+                            rascunho_tarefa,
+                            crate::tarefa::RascunhoTarefa::para(Some((id, nome_para_tarefa.clone())), None, crate::hoje_no_fuso(eu.fuso_minutos)),
+                        ),
+                        {t("ficha.tarefa")}
+                    }
+                }
                 if let Some(fone) = telefone {
                     a { class: "botao", href: "tel:{fone}", {t("ficha.ligar")} }
                 }
@@ -334,10 +353,7 @@ fn Conteudo(
                 div { class: "legenda", {t("ficha.sem_contato_ha")} }
                 div { class: "numero {tom_dos_dias(f.resumo.dias_sem_contato)}", {dias_sem_contato(f.resumo.dias_sem_contato)} }
             }
-            div { class: "cartao",
-                div { class: "legenda", {t("ficha.eventos")} }
-                div { class: "numero", "{f.resumo.eventos}" }
-            }
+            crate::tarefa::ProximaTarefa { proxima: f.resumo.proxima_tarefa.clone(), pessoa: (id, p.nome.clone()) }
             div { class: "cartao",
                 div { class: "legenda", {t("ficha.cadastrada_em")} }
                 div { class: "rotulo", style: "margin-top:6px", {data(&p.criado_em, eu.fuso_minutos)} }
@@ -346,6 +362,12 @@ fn Conteudo(
 
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
+                crate::tarefa::ListaTarefas {
+                    id: "tarefas-da-pessoa",
+                    caminho: format!("/pessoas/{id}/tarefas"),
+                    pessoa: Some((id, p.nome.clone())),
+                    negocio: None,
+                }
                 crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
             }
@@ -630,6 +652,11 @@ fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
             Some(GrupoEvento::Negocios),
             t("ficha.aba_negocios"),
             resumo.negocios,
+        ),
+        (
+            Some(GrupoEvento::Tarefas),
+            t("ficha.aba_tarefas"),
+            resumo.tarefas,
         ),
     ];
     let atual = grupo();
