@@ -8,6 +8,7 @@
 //! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
 mod api;
+mod configurar;
 mod edicao;
 mod entrar;
 mod ficha;
@@ -24,6 +25,7 @@ use crm360_tipos::acesso::{Eu, Permissao};
 use dioxus::prelude::*;
 
 use api::{use_api, Api, Metodo, Situacao};
+use configurar::Configurar;
 use edicao::Editar;
 use ficha::Ficha;
 use funil::Funil;
@@ -40,7 +42,7 @@ pub(crate) use rota::Rota;
 /// do endereco, e o aviso so' se cala no modulo inteiro.
 #[allow(unreachable_code)]
 mod rota {
-    use super::{Casca, Editar, Ficha, Funil, NaoEncontrado, Negocio, Pessoas};
+    use super::{Casca, Configurar, Editar, Ficha, Funil, NaoEncontrado, Negocio, Pessoas};
     use dioxus::prelude::*;
 
     #[derive(Routable, Clone, PartialEq)]
@@ -54,6 +56,8 @@ mod rota {
         Editar { id: i64 },
         #[route("/funil")]
         Funil {},
+        #[route("/funil/configurar")]
+        Configurar {},
         #[route("/negocios/:id")]
         Negocio { id: i64 },
         #[route("/:..resto")]
@@ -91,6 +95,7 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(pessoas::Filtro::default()));
     use_context_provider(|| Signal::new(FolhaAberta(false)));
     use_context_provider(|| Signal::new(funil::SoMeus::default()));
+    use_context_provider(|| Signal::new(funil::FunilEscolhido::default()));
     use_context_provider(|| Signal::new(negocio::RecargaNegocios::default()));
     use_context_provider(|| Signal::new(negocio::FolhaNegocio::default()));
     use_context_provider(|| Signal::new(negocio::RascunhoNegocio::default()));
@@ -173,7 +178,10 @@ fn Casca() -> Element {
         rota,
         Rota::Pessoas {} | Rota::Ficha { .. } | Rota::Editar { .. }
     );
-    let em_funil = matches!(rota, Rota::Funil {} | Rota::Negocio { .. });
+    let em_funil = matches!(
+        rota,
+        Rota::Funil {} | Rota::Negocio { .. } | Rota::Configurar {}
+    );
     // no funil, o botao de criar abre um negocio; nas pessoas, uma ficha
     let pode_criar = if em_funil {
         eu.perfil.pode(Permissao::NegocioEscrever)
@@ -182,7 +190,11 @@ fn Casca() -> Element {
     };
     // na edicao, o botao de criar ficaria em cima do Salvar e chamaria para outra tarefa no meio desta; no quadro,
     // o cabecalho ja tem "Novo negocio"
-    let pode_criar = pode_criar && !matches!(rota, Rota::Editar { .. } | Rota::Funil {});
+    let pode_criar = pode_criar
+        && !matches!(
+            rota,
+            Rota::Editar { .. } | Rota::Funil {} | Rota::Configurar {}
+        );
     rsx! {
         header { class: "topo",
             Link { class: "marca", to: Rota::Pessoas {}, b { "360" } }
