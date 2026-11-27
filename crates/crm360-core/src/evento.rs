@@ -163,6 +163,12 @@ pub mod tipo {
         MESCLA_DESFEITA,
         crate::consentimento::tipo::CONCEDIDO,
         crate::consentimento::tipo::REVOGADO,
+        crate::titular::tipo::PEDIDO_ABERTO,
+        crate::titular::tipo::PEDIDO_ATENDIDO,
+        crate::titular::tipo::PEDIDO_RECUSADO,
+        crate::titular::tipo::EXPORTADO,
+        crate::titular::tipo::ANONIMIZADA,
+        crate::titular::tipo::REAPLICADA,
     ];
 
     /// O grupo "negocios" da linha do tempo.
@@ -242,6 +248,13 @@ pub mod tipo {
         crate::consentimento::tipo::CONCEDIDO,
         crate::consentimento::tipo::REVOGADO,
         crate::consentimento::tipo::FINALIDADE,
+        crate::titular::tipo::PEDIDO_ABERTO,
+        crate::titular::tipo::PEDIDO_ATENDIDO,
+        crate::titular::tipo::PEDIDO_RECUSADO,
+        crate::titular::tipo::EXPORTADO,
+        crate::titular::tipo::ANONIMIZADA,
+        crate::titular::tipo::REAPLICADA,
+        crate::titular::tipo::PRAZO,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,

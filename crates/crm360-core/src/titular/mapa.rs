@@ -1,0 +1,525 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! O mapa: o destino de toda coluna de toda tabela na anonimizacao, e as linhas do titular em cada uma.
+
+use serde_json::Value;
+use sqlx::SqliteConnection;
+
+use super::{Grupo, MARCADOR};
+use crate::erro::{Erro, Resultado};
+
+// ------------------------------------------------------------------ o mapa
+
+/// O que a anonimizacao faz com uma coluna.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destino {
+    /// A linha some com a ficha.
+    Apaga,
+    /// O valor passa a ser este (o marcador, vazio ou `{}`).
+    Vira(&'static str),
+    /// Fica como esta: nao identifica a pessoa (id, data, codigo, valor) ou e' a prova de uma obrigacao.
+    Fica,
+    /// Muda pela regra da anonimizacao (revisao, data, estado de quem saiu da fila ou do funil).
+    Muda,
+    /// A tabela nao tem dado do titular (equipe, configuracao, segredo da instalacao, a propria lista de supressao).
+    Fora,
+}
+
+use Destino::{Apaga, Fica, Fora, Muda, Vira};
+
+/// Uma tabela no mapa.
+#[derive(Debug, Clone, Copy)]
+pub struct Tabela {
+    /// O nome.
+    pub nome: &'static str,
+    /// As linhas do titular: condicao SQL com `{P}` (as fichas), `{E}` (os envios) e `{M}` (as mesclas). Vazia =
+    /// tabela fora do titular.
+    pub ancora: &'static str,
+    /// A ordem das linhas (a chave primaria: tres tabelas nao tem `rowid`).
+    pub ordem: &'static str,
+    /// Todas as colunas, cada uma com o destino.
+    pub colunas: &'static [(&'static str, Destino)],
+}
+
+/// O destino de toda coluna de toda tabela do banco (fora a das migracoes). O teste `titular` confere contra o banco
+/// vivo e contra o que a anonimizacao faz de verdade.
+pub const MAPA: &[Tabela] = &[
+    Tabela {
+        nome: "pessoa",
+        ancora: "id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("tipo", Fica),
+            ("nome", Vira(MARCADOR)),
+            ("nome_busca", Vira("")),
+            ("fantasia", Vira("")),
+            ("documento", Vira("")),
+            ("nascimento", Vira("")),
+            ("estagio", Fica),
+            ("origem", Vira("")),
+            ("responsavel_id", Fica),
+            ("observacao", Vira("")),
+            ("rev", Muda),
+            ("criado_em", Fica),
+            ("criado_por", Fica),
+            ("atualizado_em", Muda),
+            ("excluido_em", Muda),
+            ("importacao_id", Fica),
+            ("mesclada_em", Fica),
+            ("anonimizada_em", Muda),
+        ],
+    },
+    Tabela {
+        nome: "pessoa_contato",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Apaga),
+            ("pessoa_id", Apaga),
+            ("tipo", Apaga),
+            ("valor", Apaga),
+            ("chave", Apaga),
+            ("rotulo", Apaga),
+            ("principal", Apaga),
+        ],
+    },
+    Tabela {
+        nome: "pessoa_endereco",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Apaga),
+            ("pessoa_id", Apaga),
+            ("rotulo", Apaga),
+            ("cep", Apaga),
+            ("logradouro", Apaga),
+            ("numero", Apaga),
+            ("complemento", Apaga),
+            ("bairro", Apaga),
+            ("cidade", Apaga),
+            ("uf", Apaga),
+            ("principal", Apaga),
+        ],
+    },
+    Tabela {
+        nome: "pessoa_tag",
+        ancora: "pessoa_id IN {P}",
+        ordem: "pessoa_id, tag",
+        colunas: &[("pessoa_id", Apaga), ("tag", Apaga)],
+    },
+    Tabela {
+        nome: "vinculo",
+        ancora: "pessoa_id IN {P} OR empresa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Apaga),
+            ("pessoa_id", Apaga),
+            ("empresa_id", Apaga),
+            ("cargo", Apaga),
+        ],
+    },
+    Tabela {
+        nome: "evento",
+        ancora:
+            "pessoa_id IN {P} OR (alvo = 'entrada' AND alvo_id IN {E}) OR (alvo = 'mescla' AND alvo_id IN {M})",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("em", Fica),
+            ("tipo", Fica),
+            ("pessoa_id", Fica),
+            ("usuario_id", Fica),
+            ("alvo", Fica),
+            ("alvo_id", Fica),
+            ("dados", Vira("{}")),
+            ("origem", Fica),
+            ("anonimizado", Muda),
+        ],
+    },
+    Tabela {
+        nome: "negocio",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("pessoa_id", Fica),
+            ("etapa_id", Fica),
+            ("titulo", Vira(MARCADOR)),
+            ("valor_centavos", Fica),
+            ("previsao", Fica),
+            ("responsavel_id", Fica),
+            ("estado", Fica),
+            ("motivo_perda_id", Fica),
+            ("motivo_texto", Vira("")),
+            ("fechado_em", Fica),
+            ("etapa_desde", Fica),
+            ("rev", Muda),
+            ("criado_em", Fica),
+            ("criado_por", Fica),
+            ("atualizado_em", Muda),
+            ("excluido_em", Muda),
+        ],
+    },
+    Tabela {
+        nome: "tarefa",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("titulo", Vira(MARCADOR)),
+            ("tipo", Fica),
+            ("dia", Fica),
+            ("hora", Fica),
+            ("pessoa_id", Fica),
+            ("negocio_id", Fica),
+            ("responsavel_id", Fica),
+            ("estado", Fica),
+            ("resultado", Vira("")),
+            ("concluida_em", Fica),
+            ("concluida_por", Fica),
+            ("rev", Muda),
+            ("criado_em", Fica),
+            ("criado_por", Fica),
+            ("atualizado_em", Muda),
+            ("excluido_em", Muda),
+        ],
+    },
+    Tabela {
+        nome: "entrada",
+        ancora: "id IN {E}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("origem_id", Fica),
+            ("ref_externa", Fica),
+            ("recebida_em", Fica),
+            ("nome", Vira(MARCADOR)),
+            ("documento", Vira("")),
+            ("telefone", Vira("")),
+            ("telefone_chave", Vira("")),
+            ("email", Vira("")),
+            ("email_chave", Vira("")),
+            ("empresa", Vira("")),
+            ("mensagem", Vira("")),
+            ("utm_source", Vira("")),
+            ("utm_medium", Vira("")),
+            ("utm_campaign", Vira("")),
+            ("utm_term", Vira("")),
+            ("utm_content", Vira("")),
+            ("pagina", Vira("")),
+            ("referencia", Vira("")),
+            ("marketing", Fica),
+            ("avisos", Fica),
+            ("estado", Muda),
+            ("pessoa_id", Fica),
+            ("negocio_id", Fica),
+            ("motivo", Muda),
+            ("motivo_texto", Vira("")),
+            ("decidida_em", Muda),
+            ("decidida_por", Muda),
+            ("rev", Muda),
+            ("termo_id", Fica),
+            ("anonimizada_em", Muda),
+        ],
+    },
+    Tabela {
+        nome: "importacao",
+        ancora: "id IN (SELECT importacao_id FROM pessoa WHERE id IN {P})",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("arquivo", Fica),
+            ("arquivo_hash", Fica),
+            ("linhas", Fica),
+            ("criadas", Fica),
+            ("duplicadas", Fica),
+            ("erros", Fica),
+            ("mapa", Fica),
+            ("feita_em", Fica),
+            ("feita_por", Fica),
+            ("desfeita_em", Fica),
+            ("desfeita_por", Fica),
+            ("rev", Fica),
+        ],
+    },
+    Tabela {
+        nome: "mescla",
+        ancora: "id IN {M}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("ficou_id", Fica),
+            ("saiu_id", Fica),
+            ("registro", Vira("{}")),
+            ("feita_em", Fica),
+            ("feita_por", Fica),
+            ("desfeita_em", Fica),
+            ("desfeita_por", Fica),
+            ("rev", Fica),
+        ],
+    },
+    Tabela {
+        nome: "termo",
+        ancora: "id IN (SELECT termo_id FROM consentimento WHERE pessoa_id IN {P}) \
+                 OR id IN (SELECT termo_id FROM entrada WHERE id IN {E})",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("finalidade_id", Fica),
+            ("versao", Fica),
+            ("texto", Fica),
+            ("pede_renovar", Fica),
+            ("publicado_em", Fica),
+            ("publicado_por", Fica),
+        ],
+    },
+    Tabela {
+        nome: "consentimento",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("pessoa_id", Fica),
+            ("finalidade_id", Fica),
+            ("acao", Fica),
+            ("termo_id", Fica),
+            ("canal", Fica),
+            ("motivo", Fica),
+            ("entrada_id", Fica),
+            ("em", Fica),
+            ("usuario_id", Fica),
+        ],
+    },
+    Tabela {
+        nome: "pedido_titular",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Fica),
+            ("pessoa_id", Fica),
+            ("tipo", Fica),
+            ("canal", Fica),
+            ("recebido_em", Fica),
+            ("prazo", Fica),
+            ("estado", Muda),
+            ("motivo_recusa", Fica),
+            ("resolvido_em", Muda),
+            ("resolvido_por", Muda),
+            ("rev", Muda),
+            ("criado_em", Fica),
+            ("criado_por", Fica),
+        ],
+    },
+    Tabela {
+        nome: "usuario",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("login", Fora),
+            ("nome", Fora),
+            ("perfil", Fora),
+            ("senha_hash", Fora),
+            ("trocar_senha", Fora),
+            ("ativo", Fora),
+            ("falhas", Fora),
+            ("bloqueado_ate", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+        ],
+    },
+    Tabela {
+        nome: "sessao",
+        ancora: "",
+        ordem: "token_hash",
+        colunas: &[
+            ("token_hash", Fora),
+            ("usuario_id", Fora),
+            ("criada_em", Fora),
+            ("usada_em", Fora),
+            ("expira_em", Fora),
+        ],
+    },
+    Tabela {
+        nome: "funil",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("nome", Fora),
+            ("posicao", Fora),
+            ("arquivado_em", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+        ],
+    },
+    Tabela {
+        nome: "etapa",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("funil_id", Fora),
+            ("nome", Fora),
+            ("posicao", Fora),
+            ("dias_parado", Fora),
+            ("arquivada_em", Fora),
+            ("rev", Fora),
+        ],
+    },
+    Tabela {
+        nome: "motivo_perda",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("nome", Fora),
+            ("posicao", Fora),
+            ("pede_texto", Fora),
+            ("ativo", Fora),
+        ],
+    },
+    Tabela {
+        nome: "origem_entrada",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("tipo", Fora),
+            ("nome", Fora),
+            ("chave", Fora),
+            ("ativo", Fora),
+            ("segredo", Fora),
+            ("segredo_anterior", Fora),
+            ("segredo_anterior_ate", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+            ("excluido_em", Fora),
+            ("sites", Fora),
+            ("pede_marketing", Fora),
+        ],
+    },
+    Tabela {
+        nome: "instalacao",
+        ancora: "",
+        ordem: "chave",
+        colunas: &[("chave", Fora), ("valor", Fora)],
+    },
+    Tabela {
+        nome: "configuracao",
+        ancora: "",
+        ordem: "chave",
+        colunas: &[
+            ("chave", Fora),
+            ("valor", Fora),
+            ("atualizado_em", Fora),
+            ("atualizado_por", Fora),
+        ],
+    },
+    Tabela {
+        nome: "finalidade",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("sistema", Fora),
+            ("nome", Fora),
+            ("descricao", Fora),
+            ("dados", Fora),
+            ("base_legal", Fora),
+            ("retencao", Fora),
+            ("acesso", Fora),
+            ("compartilhamento", Fora),
+            ("ativo", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+        ],
+    },
+    Tabela {
+        nome: "supressao",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("marca", Fora),
+            ("em", Fora),
+            ("pessoas", Fora),
+        ],
+    },
+    Tabela {
+        nome: "supressao_chave",
+        ancora: "",
+        ordem: "impressao, supressao_id",
+        colunas: &[("impressao", Fora), ("supressao_id", Fora)],
+    },
+];
+
+/// Colunas guardadas como JSON: vao para a exportacao como JSON, nao como texto.
+const COLUNAS_JSON: &[(&str, &str)] = &[
+    ("evento", "dados"),
+    ("mescla", "registro"),
+    ("entrada", "avisos"),
+    ("importacao", "mapa"),
+];
+
+/// A lista de ids como literal SQL (`(1, 2)`; vazia = `(NULL)`, que nao casa com nada). So' ids do proprio banco.
+pub(super) fn lista(ids: &[i64]) -> String {
+    if ids.is_empty() {
+        return "(NULL)".into();
+    }
+    let v: Vec<String> = ids.iter().map(i64::to_string).collect();
+    format!("({})", v.join(", "))
+}
+
+impl Tabela {
+    /// A condicao das linhas do titular, com as listas no lugar (`None` = tabela fora do titular).
+    pub fn condicao(&self, g: &Grupo) -> Option<String> {
+        if self.ancora.is_empty() {
+            return None;
+        }
+        Some(
+            self.ancora
+                .replace("{P}", &lista(&g.pessoas))
+                .replace("{E}", &lista(&g.entradas))
+                .replace("{M}", &lista(&g.mesclas)),
+        )
+    }
+
+    /// As linhas do titular como JSON (um objeto por linha, todas as colunas), na ordem da chave primaria.
+    pub async fn linhas(&self, c: &mut SqliteConnection, g: &Grupo) -> Resultado<Vec<Value>> {
+        let Some(condicao) = self.condicao(g) else {
+            return Ok(Vec::new());
+        };
+        let campos: Vec<String> = self
+            .colunas
+            .iter()
+            .map(|(col, _)| {
+                if COLUNAS_JSON.contains(&(self.nome, col)) {
+                    format!("'{col}', json({col})")
+                } else {
+                    format!("'{col}', {col}")
+                }
+            })
+            .collect();
+        let sql = format!(
+            "SELECT json_object({}) FROM {} WHERE {condicao} ORDER BY {}",
+            campos.join(", "),
+            self.nome,
+            self.ordem
+        );
+        let linhas: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .fetch_all(c)
+            .await?;
+        linhas
+            .iter()
+            .map(|l| serde_json::from_str(l).map_err(Erro::from))
+            .collect()
+    }
+}

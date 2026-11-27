@@ -31,6 +31,9 @@ pub struct Banco {
     fuso: UtcOffset,
     /// O arquivo e a chave, quando o banco e' um arquivo cifrado (o backup precisa dos dois para conferir a copia).
     arquivo: Option<Arc<(PathBuf, Chave)>>,
+    /// A chave das impressoes da lista de supressao: derivada da chave do banco (o backup restaurado tem a mesma);
+    /// sorteada no banco em memoria.
+    chave_supressao: Arc<[u8; 32]>,
 }
 
 impl std::fmt::Debug for Banco {
@@ -40,6 +43,9 @@ impl std::fmt::Debug for Banco {
             .finish_non_exhaustive()
     }
 }
+
+/// O uso da chave derivada para a lista de supressao.
+const ROTULO_SUPRESSAO: &str = "gaiacrm360 supressao v1";
 
 /// O fuso padrao: horario de Brasilia, sem horario de verao desde 2019.
 pub const FUSO_PADRAO: UtcOffset = match UtcOffset::from_hms(-3, 0, 0) {
@@ -88,6 +94,13 @@ impl Banco {
             return Err(ErroCofre::SemCifra);
         }
         banco.arquivo = Some(Arc::new((caminho.to_path_buf(), chave.duplicar())));
+        banco.chave_supressao = Arc::new(chave.derivar(ROTULO_SUPRESSAO));
+        // a lista de supressao do arquivo ao lado entra no banco e quem voltou com um backup de antes e' anonimizado
+        // de novo, antes de qualquer pedido chegar
+        if let Err(e) = crate::titular::sincronizar(&banco).await {
+            banco.fechar().await;
+            return Err(ErroCofre::Banco(e.to_string()));
+        }
         Ok(banco)
     }
 
@@ -134,17 +147,25 @@ impl Banco {
         MIGRACOES.run(&pool).await?;
         crate::funil::semear(&pool).await?;
         crate::consentimento::semear(&pool).await?;
+        let mut chave_supressao = [0u8; 32];
+        crate::acaso::encher(&mut chave_supressao)?;
         Ok(Self {
             pool,
             pais: Arc::new(Brasil),
             fuso: FUSO_PADRAO,
             arquivo: None,
+            chave_supressao: Arc::new(chave_supressao),
         })
     }
 
     /// O arquivo do banco e a chave dele; `None` no banco em memoria.
     pub(crate) fn arquivo(&self) -> Option<(&Path, &Chave)> {
         self.arquivo.as_deref().map(|(p, c)| (p.as_path(), c))
+    }
+
+    /// A chave das impressoes da lista de supressao.
+    pub(crate) fn chave_supressao(&self) -> &[u8; 32] {
+        &self.chave_supressao
     }
 
     /// Troca o fuso da organizacao (o que define "hoje" e "dias sem contato").

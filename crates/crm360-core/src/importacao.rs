@@ -40,7 +40,7 @@ use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo, Origem};
 use crate::mensagens::{texto as mensagem, Codigo, Idioma};
-use crate::{acaso, documento, pessoa, tempo, texto};
+use crate::{acaso, documento, pessoa, tempo, texto, titular};
 
 /// O maior arquivo, em bytes.
 pub const BYTES_MAX: usize = 10 * 1024 * 1024;
@@ -566,6 +566,15 @@ async fn rodar(
             linha.acao = AcaoLinha::Duplicada;
             linha.motivo = "importacao.repetida_no_arquivo".into();
             linha.repete_a_linha = Some(*acima);
+            contas[1] += 1;
+            linhas.push(linha);
+            continue;
+        }
+        // quem pediu a eliminacao nao volta pela planilha
+        let chaves_contato: Vec<&str> = contatos.iter().map(|(k, _)| k.as_str()).collect();
+        if titular::suprimida(&mut *c, b, &doc, &chaves_contato).await? {
+            linha.acao = AcaoLinha::Duplicada;
+            linha.motivo = "importacao.titular_suprimido".into();
             contas[1] += 1;
             linhas.push(linha);
             continue;

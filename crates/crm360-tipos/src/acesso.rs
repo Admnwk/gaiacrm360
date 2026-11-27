@@ -64,6 +64,10 @@ pub enum Permissao {
     BackupGerir,
     /// Criar e mudar as finalidades (base legal, registro da operacao) e publicar o texto do consentimento.
     FinalidadeGerir,
+    /// Registrar e responder os pedidos do titular (LGPD art. 18) e exportar tudo o que o sistema tem da pessoa.
+    TitularAtender,
+    /// Anonimizar a pessoa a pedido dela (eliminacao). So' o administrador: nao tem volta.
+    TitularAnonimizar,
 }
 
 impl Perfil {
@@ -95,7 +99,7 @@ impl Perfil {
         use Permissao::*;
         match self {
             Perfil::Administrador => true,
-            Perfil::Gestor => !matches!(p, UsuarioGerir | BackupGerir),
+            Perfil::Gestor => !matches!(p, UsuarioGerir | BackupGerir | TitularAnonimizar),
             Perfil::Vendedor => matches!(
                 p,
                 PessoaLer

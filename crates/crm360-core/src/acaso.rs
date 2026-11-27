@@ -36,3 +36,14 @@ pub(crate) fn token() -> Resultado<String> {
 pub(crate) fn hash_do_token(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
 }
+
+/// HMAC-SHA256 de `dado` com `chave`.
+pub(crate) fn hmac(chave: &[u8], dado: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, KeyInit, Mac};
+    // o HMAC aceita chave de qualquer tamanho: o erro do construtor nao acontece
+    let Ok(mut m) = <Hmac<Sha256> as KeyInit>::new_from_slice(chave) else {
+        unreachable!("HMAC aceita chave de qualquer tamanho")
+    };
+    m.update(dado);
+    m.finalize().into_bytes().into()
+}

@@ -1,0 +1,1142 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Direitos do titular (LGPD arts. 16, 18 e 19).
+//!
+//! Regras:
+//! * o pedido do titular e' registrado com o dia em que chegou e o prazo (15 dias corridos, art. 19 II; a organizacao
+//!   muda de 1 a 30). Nao tem texto livre (quem identifica a pessoa e' a ficha) e nunca se apaga; atender ou recusar
+//!   (com o motivo) e' uma vez so'. A eliminacao so' se atende anonimizando;
+//! * a pessoa e' o GRUPO da mescla: a ficha pedida e as mescladas com ela nos dois sentidos (as que ela absorveu e a
+//!   que a absorveu, em cadeia), porque o dado pode ter passado de uma para a outra. Os envios dela sao os das fichas
+//!   e os sem ficha com o mesmo documento, telefone ou e-mail;
+//! * exportar leva tudo o que o sistema tem do grupo, tabela por tabela, com as colunas do [`MAPA`];
+//! * anonimizar e' em dois passos: a previa diz o que some, o que fica sem identificar a pessoa e o que fica guardado
+//!   (art. 16); a confirmacao leva o hash da previa e o pedido de eliminacao aberto. Tudo numa transacao. Contatos,
+//!   enderecos, etiquetas e vinculos somem; nome, documento e texto livre viram o marcador ou vazio; os eventos perdem
+//!   o conteudo (o fato e a data ficam); negocio fechado fica com valor e datas, o aberto sai do funil; a mescla perde
+//!   o registro e nao se desfaz mais; consentimentos e pedidos ficam (sao a prova e nao tem dado pessoal);
+//! * o [`MAPA`] declara o destino de TODA coluna de TODA tabela: coluna nova sem destino reprova o teste `titular`;
+//! * a lista de supressao guarda impressoes (HMAC) do documento e dos contatos e as fichas anonimizadas: a planilha
+//!   nao traz a pessoa de volta, o envio novo dela chega com aviso, e o banco aberto depois de restaurar um backup de
+//!   antes refaz a anonimizacao (a lista tambem fica no arquivo `<banco>.supressao`, que a restauracao nao troca).
+
+use std::collections::BTreeSet;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use crm360_tipos::titular::{
+    AcaoPedido, Anonimizacao, CanalPedido, EstadoPedido, FichaDoTitular, FormatoExportacao,
+    MotivoRecusa, NovoPedido, Pedido, PedidoAnonimizacao, Pedidos, PrazoTitular,
+    PreviaAnonimizacao, RespostaPedido, TipoPedido,
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::{Row, SqliteConnection};
+use time::{Date, Duration, OffsetDateTime};
+
+use crate::banco::Banco;
+use crate::erro::{Erro, Resultado};
+use crate::evento::{self, Autor, Novo};
+use crate::mensagens::{texto as msg, Idioma};
+use crate::{acaso, importacao, tempo};
+
+/// Tipos de evento.
+pub mod tipo {
+    use crate::mensagens::Codigo;
+
+    /// Pedido registrado; `dados`: `pedido_id`, `tipo`, `canal`, `prazo`.
+    pub const PEDIDO_ABERTO: Codigo = "titular.pedido_aberto";
+    /// Pedido atendido; `dados`: `pedido_id`, `tipo`.
+    pub const PEDIDO_ATENDIDO: Codigo = "titular.pedido_atendido";
+    /// Pedido recusado; `dados`: `pedido_id`, `tipo`, `motivo`.
+    pub const PEDIDO_RECUSADO: Codigo = "titular.pedido_recusado";
+    /// Tudo o que o sistema tem da pessoa foi exportado (trilha); `dados`: `formato`, `fichas`.
+    pub const EXPORTADO: Codigo = "titular.exportado";
+    /// A ficha foi anonimizada a pedido da pessoa; `dados`: `pedido_id`, `fichas`.
+    pub const ANONIMIZADA: Codigo = "titular.anonimizada";
+    /// A ficha voltou com um backup de antes da eliminacao e foi anonimizada de novo; `dados`: `fichas`.
+    pub const REAPLICADA: Codigo = "titular.reaplicada";
+    /// O prazo para responder mudou (trilha); `dados.dias`.
+    pub const PRAZO: Codigo = "titular.prazo";
+}
+
+/// O que fica no lugar do nome (e dos titulos) da ficha anonimizada.
+pub const MARCADOR: &str = "[anonimizado]";
+
+/// Chave da configuracao do prazo.
+const CHAVE_PRAZO: &str = "titular.prazo";
+
+mod mapa;
+use mapa::lista;
+pub use mapa::{Destino, Tabela, MAPA};
+
+// ------------------------------------------------------------------ o grupo da pessoa
+
+/// A pessoa por inteiro: as fichas (a pedida e as mescladas com ela), os envios e as mesclas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Grupo {
+    /// As fichas.
+    pub pessoas: Vec<i64>,
+    /// Os envios: os das fichas e os sem ficha com o mesmo documento, telefone ou e-mail.
+    pub entradas: Vec<i64>,
+    /// As mesclas de que alguma das fichas participou (valendo ou desfeitas).
+    pub mesclas: Vec<i64>,
+    /// Os valores que identificam a pessoa e vao para a lista de supressao (`doc:`, `contato:`).
+    pub chaves: BTreeSet<String>,
+}
+
+/// As fichas mescladas com `id` nos dois sentidos, em cadeia, so' pelas mesclas que valem.
+async fn fichas(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE f(id) AS (
+             SELECT ?1
+             UNION SELECT m.saiu_id FROM mescla m JOIN f ON m.ficou_id = f.id WHERE m.desfeita_em IS NULL
+             UNION SELECT m.ficou_id FROM mescla m JOIN f ON m.saiu_id = f.id WHERE m.desfeita_em IS NULL
+         ) SELECT id FROM f ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(c)
+    .await?)
+}
+
+/// O grupo da ficha `id` (que pode estar excluida ou anonimizada).
+pub async fn grupo(c: &mut SqliteConnection, id: i64) -> Resultado<Grupo> {
+    let existe: Option<i64> = sqlx::query_scalar("SELECT id FROM pessoa WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await?;
+    if existe.is_none() {
+        return Err(Erro::NaoEncontrado);
+    }
+    let pessoas = fichas(&mut *c, id).await?;
+    let p = lista(&pessoas);
+    let docs: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT documento FROM pessoa WHERE id IN {p} AND documento <> '' ORDER BY 1"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    let contatos: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT chave FROM pessoa_contato WHERE pessoa_id IN {p} AND chave <> '' ORDER BY 1"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    let sql = format!(
+        "SELECT id FROM entrada
+         WHERE pessoa_id IN {p}
+            OR (pessoa_id IS NULL AND (
+                   (telefone_chave <> '' AND telefone_chave IN (SELECT value FROM json_each(?1)))
+                OR (email_chave <> '' AND email_chave IN (SELECT value FROM json_each(?1)))
+                OR (documento <> '' AND documento IN (SELECT value FROM json_each(?2)))))
+         ORDER BY id"
+    );
+    let entradas: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(serde_json::to_string(&contatos)?)
+        .bind(serde_json::to_string(&docs)?)
+        .fetch_all(&mut *c)
+        .await?;
+    let mesclas: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM mescla WHERE ficou_id IN {p} OR saiu_id IN {p} ORDER BY id"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    let mut chaves: BTreeSet<String> = docs.iter().map(|d| format!("doc:{d}")).collect();
+    chaves.extend(contatos.iter().map(|k| format!("contato:{k}")));
+    let dos_envios = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT documento, telefone_chave, email_chave FROM entrada WHERE id IN {}",
+        lista(&entradas)
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    for r in dos_envios {
+        let (d, t, e): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        if !d.is_empty() {
+            chaves.insert(format!("doc:{d}"));
+        }
+        for k in [t, e].into_iter().filter(|k| !k.is_empty()) {
+            chaves.insert(format!("contato:{k}"));
+        }
+    }
+    Ok(Grupo {
+        pessoas,
+        entradas,
+        mesclas,
+        chaves,
+    })
+}
+
+// ------------------------------------------------------------------ prazo
+
+/// Os dias para responder (15 se ninguem mudou).
+pub async fn prazo(b: &Banco) -> Resultado<PrazoTitular> {
+    let valor: Option<String> =
+        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
+            .bind(CHAVE_PRAZO)
+            .fetch_optional(b.pool())
+            .await?;
+    Ok(valor
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        .and_then(|v| v["dias"].as_i64())
+        .filter(|d| (1..=30).contains(d))
+        .map_or_else(PrazoTitular::default, |dias| PrazoTitular { dias }))
+}
+
+/// Muda os dias para responder (1 a 30), com o registro na trilha.
+pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultado<()> {
+    if !(1..=30).contains(&p.dias) {
+        return Err(Erro::campo("dias", "titular.prazo_invalido"));
+    }
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
+         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
+             atualizado_por = excluded.atualizado_por",
+    )
+    .bind(CHAVE_PRAZO)
+    .bind(json!({ "dias": p.dias }).to_string())
+    .bind(&em)
+    .bind(autor.usuario_id)
+    .execute(&mut *tx)
+    .await?;
+    evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo {
+            tipo: tipo::PRAZO,
+            pessoa_id: None,
+            alvo: "",
+            alvo_id: None,
+            dados: json!({ "dias": p.dias }),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ pedidos
+
+#[derive(sqlx::FromRow)]
+struct LinhaPedido {
+    id: i64,
+    pessoa_id: i64,
+    pessoa_nome: String,
+    tipo: String,
+    canal: String,
+    recebido_em: String,
+    prazo: String,
+    estado: String,
+    motivo_recusa: Option<String>,
+    resolvido_em: Option<String>,
+    resolvido_por: String,
+    criado_em: String,
+    criado_por: String,
+    rev: i64,
+}
+
+const SELECAO_PEDIDO: &str = "SELECT d.id, d.pessoa_id, p.nome AS pessoa_nome, d.tipo, d.canal, d.recebido_em,
+        d.prazo, d.estado, d.motivo_recusa, d.resolvido_em, COALESCE(r.nome, '') AS resolvido_por, d.criado_em,
+        COALESCE(c.nome, '') AS criado_por, d.rev
+    FROM pedido_titular d
+    JOIN pessoa p ON p.id = d.pessoa_id
+    LEFT JOIN usuario r ON r.id = d.resolvido_por
+    LEFT JOIN usuario c ON c.id = d.criado_por";
+
+impl LinhaPedido {
+    fn tipo(&self) -> TipoPedido {
+        TipoPedido::do_codigo(&self.tipo).unwrap_or_default()
+    }
+
+    fn estado(&self) -> EstadoPedido {
+        EstadoPedido::do_codigo(&self.estado).unwrap_or_default()
+    }
+
+    fn pedido(self, hoje: Date) -> Pedido {
+        let estado = self.estado();
+        let dias_restantes = if estado == EstadoPedido::Aberto {
+            tempo::ler_data(&self.prazo).map(|p| (p - hoje).whole_days())
+        } else {
+            None
+        };
+        Pedido {
+            tipo: self.tipo(),
+            id: self.id,
+            pessoa_id: self.pessoa_id,
+            pessoa_nome: self.pessoa_nome,
+            canal: CanalPedido::do_codigo(&self.canal).unwrap_or_default(),
+            recebido_em: self.recebido_em,
+            prazo: self.prazo,
+            dias_restantes,
+            estado,
+            motivo_recusa: self
+                .motivo_recusa
+                .as_deref()
+                .and_then(MotivoRecusa::do_codigo),
+            resolvido_em: self.resolvido_em,
+            resolvido_por: self.resolvido_por,
+            criado_em: self.criado_em,
+            criado_por: self.criado_por,
+            rev: self.rev,
+        }
+    }
+}
+
+fn hoje(b: &Banco, agora: OffsetDateTime) -> Date {
+    tempo::data_local(agora, b.fuso())
+}
+
+async fn linha_pedido(c: &mut SqliteConnection, id: i64) -> Resultado<LinhaPedido> {
+    let sql = format!("{SELECAO_PEDIDO} WHERE d.id = ?");
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(c)
+        .await?
+        .ok_or(Erro::NaoEncontrado)
+}
+
+/// Todas as fichas do grupo ja' anonimizadas.
+async fn tudo_anonimizado(c: &mut SqliteConnection, g: &Grupo) -> Resultado<bool> {
+    let sql = format!(
+        "SELECT count(*) FROM pessoa WHERE id IN {} AND anonimizada_em IS NULL",
+        lista(&g.pessoas)
+    );
+    let vivas: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_one(c)
+        .await?;
+    Ok(vivas == 0)
+}
+
+/// Registra um pedido do titular na ficha (excluida tambem: o dado dela ainda esta' aqui). O prazo conta do dia em
+/// que o pedido chegou.
+pub async fn abrir_pedido(
+    b: &Banco,
+    pessoa_id: i64,
+    n: &NovoPedido,
+    autor: &Autor,
+    agora: OffsetDateTime,
+) -> Resultado<Pedido> {
+    let em = tempo::texto(agora);
+    let hoje = hoje(b, agora);
+    let recebido = if n.recebido_em.trim().is_empty() {
+        hoje
+    } else {
+        let d = tempo::ler_data(n.recebido_em.trim())
+            .ok_or_else(|| Erro::campo("recebido_em", "titular.data_invalida"))?;
+        if d > hoje {
+            return Err(Erro::campo("recebido_em", "titular.data_futura"));
+        }
+        d
+    };
+    let dias = prazo(b).await?.dias;
+    let limite = recebido + Duration::days(dias);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let g = grupo(&mut tx, pessoa_id).await?;
+    if n.tipo == TipoPedido::Eliminacao && tudo_anonimizado(&mut tx, &g).await? {
+        return Err(Erro::Conflito("titular.ja_anonimizada"));
+    }
+    let id = sqlx::query(
+        "INSERT INTO pedido_titular (pessoa_id, tipo, canal, recebido_em, prazo, criado_em, criado_por)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(pessoa_id)
+    .bind(n.tipo.codigo())
+    .bind(n.canal.codigo())
+    .bind(tempo::data_texto(recebido))
+    .bind(tempo::data_texto(limite))
+    .bind(&em)
+    .bind(autor.usuario_id)
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo {
+            tipo: tipo::PEDIDO_ABERTO,
+            pessoa_id: Some(pessoa_id),
+            alvo: "pedido_titular",
+            alvo_id: Some(id),
+            dados: json!({ "pedido_id": id, "tipo": n.tipo.codigo(), "canal": n.canal.codigo(),
+                           "prazo": tempo::data_texto(limite) }),
+        },
+    )
+    .await?;
+    let l = linha_pedido(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(l.pedido(hoje))
+}
+
+/// Marca o pedido aberto como atendido ou recusado, dentro da transacao de quem chama.
+async fn resolver(
+    c: &mut SqliteConnection,
+    l: &LinhaPedido,
+    acao: AcaoPedido,
+    motivo: Option<MotivoRecusa>,
+    autor: &Autor,
+    em: &str,
+) -> Resultado<()> {
+    let estado = match acao {
+        AcaoPedido::Atender => EstadoPedido::Atendido,
+        AcaoPedido::Recusar => EstadoPedido::Recusado,
+    };
+    let r = sqlx::query(
+        "UPDATE pedido_titular SET estado = ?, motivo_recusa = ?, resolvido_em = ?, resolvido_por = ?, rev = rev + 1
+         WHERE id = ? AND rev = ? AND estado = 'aberto'",
+    )
+    .bind(estado.codigo())
+    .bind(motivo.map(MotivoRecusa::codigo))
+    .bind(em)
+    .bind(autor.usuario_id)
+    .bind(l.id)
+    .bind(l.rev)
+    .execute(&mut *c)
+    .await?;
+    if r.rows_affected() != 1 {
+        return Err(Erro::Conflito("geral.conflito"));
+    }
+    let mut dados = json!({ "pedido_id": l.id, "tipo": l.tipo().codigo() });
+    if let Some(m) = motivo {
+        dados["motivo"] = Value::from(m.codigo());
+    }
+    evento::registrar(
+        c,
+        autor,
+        em,
+        Novo {
+            tipo: match acao {
+                AcaoPedido::Atender => tipo::PEDIDO_ATENDIDO,
+                AcaoPedido::Recusar => tipo::PEDIDO_RECUSADO,
+            },
+            pessoa_id: Some(l.pessoa_id),
+            alvo: "pedido_titular",
+            alvo_id: Some(l.id),
+            dados,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Atende ou recusa (com o motivo) o pedido aberto. O de eliminacao so' se atende anonimizando.
+pub async fn responder(
+    b: &Banco,
+    id: i64,
+    r: &RespostaPedido,
+    autor: &Autor,
+    agora: OffsetDateTime,
+) -> Resultado<Pedido> {
+    let em = tempo::texto(agora);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let l = linha_pedido(&mut tx, id).await?;
+    if l.estado() != EstadoPedido::Aberto {
+        return Err(Erro::Conflito("titular.pedido_respondido"));
+    }
+    if l.rev != r.rev {
+        return Err(Erro::Conflito("geral.conflito"));
+    }
+    let motivo = match r.acao {
+        AcaoPedido::Atender => {
+            if l.tipo() == TipoPedido::Eliminacao {
+                return Err(Erro::Conflito("titular.eliminacao_pela_anonimizacao"));
+            }
+            None
+        }
+        AcaoPedido::Recusar => Some(
+            r.motivo
+                .ok_or_else(|| Erro::campo("motivo", "geral.obrigatorio"))?,
+        ),
+    };
+    resolver(&mut tx, &l, r.acao, motivo, autor, &em).await?;
+    let l = linha_pedido(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(l.pedido(hoje(b, agora)))
+}
+
+/// Um pedido.
+pub async fn pedido(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<Pedido> {
+    let mut c = b.pool().acquire().await?;
+    Ok(linha_pedido(&mut c, id).await?.pedido(hoje(b, agora)))
+}
+
+/// Os pedidos no estado pedido (os abertos do prazo mais curto ao mais longo; os outros do mais novo ao mais velho,
+/// os ultimos 200) e as contas dos abertos.
+pub async fn pedidos(b: &Banco, estado: EstadoPedido, agora: OffsetDateTime) -> Resultado<Pedidos> {
+    let hoje = hoje(b, agora);
+    let ordem = if estado == EstadoPedido::Aberto {
+        "d.prazo, d.id"
+    } else {
+        "d.id DESC"
+    };
+    let sql = format!("{SELECAO_PEDIDO} WHERE d.estado = ? ORDER BY {ordem} LIMIT 200");
+    // antes de pegar a conexao: o prazo pede outra
+    let prazo_dias = prazo(b).await?.dias;
+    let mut c = b.pool().acquire().await?;
+    let linhas: Vec<LinhaPedido> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(estado.codigo())
+        .fetch_all(&mut *c)
+        .await?;
+    let r = sqlx::query(
+        "SELECT count(*), COALESCE(sum(prazo < ?), 0) FROM pedido_titular WHERE estado = 'aberto'",
+    )
+    .bind(tempo::data_texto(hoje))
+    .fetch_one(&mut *c)
+    .await?;
+    Ok(Pedidos {
+        itens: linhas.into_iter().map(|l| l.pedido(hoje)).collect(),
+        abertos: r.get(0),
+        atrasados: r.get(1),
+        prazo_dias,
+    })
+}
+
+/// Os pedidos da pessoa (de todas as fichas do grupo), do mais novo ao mais velho.
+pub async fn da_pessoa(b: &Banco, pessoa_id: i64, agora: OffsetDateTime) -> Resultado<Vec<Pedido>> {
+    let mut c = b.pool().acquire().await?;
+    let g = grupo(&mut c, pessoa_id).await?;
+    let sql = format!(
+        "{SELECAO_PEDIDO} WHERE d.pessoa_id IN {} ORDER BY d.id DESC",
+        lista(&g.pessoas)
+    );
+    let linhas: Vec<LinhaPedido> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .fetch_all(&mut *c)
+        .await?;
+    let hoje = hoje(b, agora);
+    Ok(linhas.into_iter().map(|l| l.pedido(hoje)).collect())
+}
+
+// ------------------------------------------------------------------ exportar
+
+/// Tudo o que o sistema tem da pessoa (o grupo inteiro), tabela por tabela, e o registro das finalidades (para que,
+/// com que base, por quanto tempo, com quem: art. 19 II). Grava o evento na trilha.
+pub async fn exportar(
+    b: &Banco,
+    pessoa_id: i64,
+    formato: FormatoExportacao,
+    autor: &Autor,
+    agora: OffsetDateTime,
+) -> Resultado<String> {
+    let em = tempo::texto(agora);
+    let mut c = b.pool().acquire().await?;
+    let g = grupo(&mut c, pessoa_id).await?;
+    let mut tabelas = serde_json::Map::new();
+    for t in MAPA {
+        let linhas = t.linhas(&mut c, &g).await?;
+        if !linhas.is_empty() {
+            tabelas.insert(t.nome.into(), Value::Array(linhas));
+        }
+    }
+    let finalidades: Vec<String> = sqlx::query_scalar(
+        "SELECT json_object('nome', nome, 'descricao', descricao, 'dados', dados, 'base_legal', base_legal,
+                'retencao', retencao, 'acesso', acesso, 'compartilhamento', compartilhamento, 'ativo', ativo)
+         FROM finalidade ORDER BY sistema IS NULL, id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    let finalidades: Vec<Value> = finalidades
+        .iter()
+        .map(|f| serde_json::from_str(f))
+        .collect::<Result<_, _>>()?;
+    let doc = json!({
+        "formato": "gaiacrm360.titular.v1",
+        "gerado_em": em,
+        "fichas": g.pessoas,
+        "tabelas": tabelas,
+        "finalidades": finalidades,
+    });
+    let saida = match formato {
+        FormatoExportacao::Json => serde_json::to_string_pretty(&doc)?,
+        FormatoExportacao::Csv => csv(&doc),
+    };
+    evento::registrar(
+        &mut c,
+        autor,
+        &em,
+        Novo {
+            tipo: tipo::EXPORTADO,
+            pessoa_id: Some(pessoa_id),
+            alvo: "",
+            alvo_id: None,
+            dados: json!({ "formato": formato.codigo(), "fichas": g.pessoas.len() }),
+        },
+    )
+    .await?;
+    Ok(saida)
+}
+
+/// A planilha: uma linha por campo (`tabela;linha;campo;valor`), `;` e UTF-8 com BOM como o Excel no Brasil abre, e
+/// celula com cara de formula neutralizada.
+fn csv(doc: &Value) -> String {
+    let mut s = String::from("\u{FEFF}");
+    s.push_str(msg("titular.csv_cabecalho", Idioma::PtBr));
+    s.push_str("\r\n");
+    let mut linha = |tabela: &str, n: usize, campo: &str, v: &Value| {
+        let valor = match v {
+            Value::Null => String::new(),
+            Value::String(t) => t.clone(),
+            outro => outro.to_string(),
+        };
+        let partes = [
+            importacao::celula(tabela),
+            n.to_string(),
+            importacao::celula(campo),
+            importacao::celula(&valor),
+        ];
+        s.push_str(&partes.join(";"));
+        s.push_str("\r\n");
+    };
+    if let Some(tabelas) = doc["tabelas"].as_object() {
+        for (nome, linhas) in tabelas {
+            for (n, l) in linhas.as_array().into_iter().flatten().enumerate() {
+                for (campo, v) in l.as_object().into_iter().flatten() {
+                    linha(nome, n + 1, campo, v);
+                }
+            }
+        }
+    }
+    for (n, f) in doc["finalidades"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        for (campo, v) in f.as_object().into_iter().flatten() {
+            linha("finalidade", n + 1, campo, v);
+        }
+    }
+    s
+}
+
+// ------------------------------------------------------------------ previa e anonimizacao
+
+async fn contar(c: &mut SqliteConnection, sql: String) -> Resultado<i64> {
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .fetch_one(c)
+        .await?)
+}
+
+/// A previa dentro da conexao de quem chama.
+async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnonimizacao> {
+    let p = lista(&g.pessoas);
+    let e = lista(&g.entradas);
+    let m = lista(&g.mesclas);
+    let linhas = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id, nome, excluido_em IS NOT NULL, anonimizada_em IS NOT NULL, rev FROM pessoa WHERE id IN {p}
+         ORDER BY id"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    let fichas: Vec<FichaDoTitular> = linhas
+        .iter()
+        .map(|r| FichaDoTitular {
+            id: r.get(0),
+            nome: r.get(1),
+            excluida: r.get(2),
+            anonimizada: r.get(3),
+        })
+        .collect();
+    let revs: Vec<(i64, i64)> = linhas.iter().map(|r| (r.get(0), r.get(4))).collect();
+    let eventos = format!(
+        "SELECT count(*) FROM evento WHERE anonimizado = 0 AND (pessoa_id IN {p} OR (alvo = 'entrada' AND alvo_id IN \
+         {e}) OR (alvo = 'mescla' AND alvo_id IN {m}))"
+    );
+    let mut v = PreviaAnonimizacao {
+        contatos: contar(c, format!("SELECT count(*) FROM pessoa_contato WHERE pessoa_id IN {p}")).await?,
+        enderecos: contar(c, format!("SELECT count(*) FROM pessoa_endereco WHERE pessoa_id IN {p}")).await?,
+        etiquetas: contar(c, format!("SELECT count(*) FROM pessoa_tag WHERE pessoa_id IN {p}")).await?,
+        vinculos: contar(
+            c,
+            format!("SELECT count(*) FROM vinculo WHERE pessoa_id IN {p} OR empresa_id IN {p}"),
+        )
+        .await?,
+        eventos: contar(c, eventos).await?,
+        negocios_fechados: contar(
+            c,
+            format!("SELECT count(*) FROM negocio WHERE pessoa_id IN {p} AND estado <> 'aberto'"),
+        )
+        .await?,
+        negocios_abertos: contar(
+            c,
+            format!(
+                "SELECT count(*) FROM negocio WHERE pessoa_id IN {p} AND estado = 'aberto' AND excluido_em IS NULL"
+            ),
+        )
+        .await?,
+        tarefas_feitas: contar(
+            c,
+            format!("SELECT count(*) FROM tarefa WHERE pessoa_id IN {p} AND estado = 'feita'"),
+        )
+        .await?,
+        tarefas_abertas: contar(
+            c,
+            format!(
+                "SELECT count(*) FROM tarefa WHERE pessoa_id IN {p} AND estado = 'aberta' AND excluido_em IS NULL"
+            ),
+        )
+        .await?,
+        entradas: g.entradas.len() as i64,
+        mesclas: contar(
+            c,
+            format!("SELECT count(*) FROM mescla WHERE id IN {m} AND registro <> '{{}}'"),
+        )
+        .await?,
+        consentimentos: contar(c, format!("SELECT count(*) FROM consentimento WHERE pessoa_id IN {p}")).await?,
+        pedidos: contar(c, format!("SELECT count(*) FROM pedido_titular WHERE pessoa_id IN {p}")).await?,
+        impressoes: g.chaves.len() as i64,
+        bloqueio: None,
+        hash: String::new(),
+        fichas,
+    };
+    if v.fichas.iter().all(|f| f.anonimizada) {
+        v.bloqueio = Some("titular.ja_anonimizada".into());
+    }
+    // o hash cobre as fichas (com a revisao), os envios, as mesclas, as chaves e cada conta: mudou no meio, muda o
+    // hash
+    let base = json!({
+        "fichas": revs,
+        "entradas": g.entradas,
+        "mesclas": g.mesclas,
+        "chaves": g.chaves,
+        "contas": [v.contatos, v.enderecos, v.etiquetas, v.vinculos, v.eventos, v.negocios_fechados,
+                   v.negocios_abertos, v.tarefas_feitas, v.tarefas_abertas, v.entradas, v.mesclas,
+                   v.consentimentos, v.pedidos],
+    });
+    v.hash = acaso::hex(&Sha256::digest(base.to_string().as_bytes()));
+    Ok(v)
+}
+
+/// O que a anonimizacao da ficha `pessoa_id` vai fazer. Nada e' gravado.
+pub async fn previa(b: &Banco, pessoa_id: i64) -> Resultado<PreviaAnonimizacao> {
+    let mut c = b.pool().acquire().await?;
+    let g = grupo(&mut c, pessoa_id).await?;
+    previa_em(&mut c, &g).await
+}
+
+/// Anonimiza o grupo dentro da transacao de quem chama e poe na lista de supressao (no banco e no arquivo ao lado,
+/// antes do commit: se o arquivo nao grava, nada e' feito). Devolve a marca da lista.
+async fn anonimizar_em(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    g: &Grupo,
+    autor: &Autor,
+    em: &str,
+) -> Resultado<String> {
+    let p = lista(&g.pessoas);
+    let e = lista(&g.entradas);
+    let m = lista(&g.mesclas);
+    // cada comando usa os primeiros N parametros: ?1 o marcador, ?2 a data, ?3 o usuario
+    let comandos: [(usize, String); 10] = [
+        // os eventos primeiro: os desta anonimizacao vem depois e ficam
+        (
+            0,
+            format!(
+                "UPDATE evento SET dados = '{{}}', anonimizado = 1 WHERE anonimizado = 0 AND (pessoa_id IN {p} OR \
+                 (alvo = 'entrada' AND alvo_id IN {e}) OR (alvo = 'mescla' AND alvo_id IN {m}))"
+            ),
+        ),
+        (0, format!("DELETE FROM pessoa_contato WHERE pessoa_id IN {p}")),
+        (0, format!("DELETE FROM pessoa_endereco WHERE pessoa_id IN {p}")),
+        (0, format!("DELETE FROM pessoa_tag WHERE pessoa_id IN {p}")),
+        (
+            0,
+            format!("DELETE FROM vinculo WHERE pessoa_id IN {p} OR empresa_id IN {p}"),
+        ),
+        (
+            2,
+            format!(
+                "UPDATE negocio SET titulo = ?1, motivo_texto = '',
+                     excluido_em = CASE WHEN estado = 'aberto' THEN COALESCE(excluido_em, ?2) ELSE excluido_em END,
+                     rev = rev + 1, atualizado_em = ?2
+                 WHERE pessoa_id IN {p}"
+            ),
+        ),
+        (
+            2,
+            format!(
+                "UPDATE tarefa SET titulo = ?1, resultado = '',
+                     excluido_em = CASE WHEN estado = 'aberta' THEN COALESCE(excluido_em, ?2) ELSE excluido_em END,
+                     rev = rev + 1, atualizado_em = ?2
+                 WHERE pessoa_id IN {p}"
+            ),
+        ),
+        // o envio novo sai da fila como descartado; os outros guardam a decisao
+        (
+            3,
+            format!(
+                "UPDATE entrada SET nome = ?1, documento = '', telefone = '', telefone_chave = '', email = '',
+                     email_chave = '', empresa = '', mensagem = '', utm_source = '', utm_medium = '',
+                     utm_campaign = '', utm_term = '', utm_content = '', pagina = '', referencia = '',
+                     motivo_texto = '',
+                     motivo = CASE WHEN estado = 'nova' THEN 'outro' ELSE motivo END,
+                     decidida_em = CASE WHEN estado = 'nova' THEN ?2 ELSE decidida_em END,
+                     decidida_por = CASE WHEN estado = 'nova' THEN ?3 ELSE decidida_por END,
+                     estado = CASE WHEN estado = 'nova' THEN 'descartada' ELSE estado END,
+                     rev = rev + 1, anonimizada_em = ?2
+                 WHERE id IN {e}"
+            ),
+        ),
+        (0, format!("UPDATE mescla SET registro = '{{}}' WHERE id IN {m}")),
+        (
+            2,
+            format!(
+                "UPDATE pessoa SET nome = ?1, nome_busca = '', fantasia = '', documento = '', nascimento = '',
+                     origem = '', observacao = '', excluido_em = COALESCE(excluido_em, ?2), anonimizada_em = ?2,
+                     rev = rev + 1, atualizado_em = ?2
+                 WHERE id IN {p}"
+            ),
+        ),
+    ];
+    for (n, sql) in comandos {
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        if n >= 1 {
+            q = q.bind(MARCADOR);
+        }
+        if n >= 2 {
+            q = q.bind(em);
+        }
+        if n >= 3 {
+            q = q.bind(autor.usuario_id);
+        }
+        q.execute(&mut *c).await?;
+    }
+    let mut marca = [0u8; 16];
+    acaso::encher(&mut marca)?;
+    let marca = acaso::hex(&marca);
+    let impressoes: Vec<String> = g.chaves.iter().map(|k| impressao(b, k)).collect();
+    let r = Supressao {
+        marca: marca.clone(),
+        em: em.to_string(),
+        pessoas: g.pessoas.clone(),
+        impressoes,
+    };
+    gravar_supressao(c, &r).await?;
+    if let Some((banco, _)) = b.arquivo() {
+        acrescentar_no_arquivo(&caminho_da_supressao(banco), &impressao_do_banco(b), &r)?;
+    }
+    Ok(marca)
+}
+
+/// Anonimiza a pessoa (o grupo inteiro da ficha `pessoa_id`) para atender o pedido de eliminacao aberto, conforme a
+/// previa vista (`p.hash`). Nao tem volta.
+pub async fn anonimizar(
+    b: &Banco,
+    pessoa_id: i64,
+    p: &PedidoAnonimizacao,
+    autor: &Autor,
+    agora: OffsetDateTime,
+) -> Resultado<Anonimizacao> {
+    let em = tempo::texto(agora);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let g = grupo(&mut tx, pessoa_id).await?;
+    let pedido = match linha_pedido(&mut tx, p.pedido_id).await {
+        Ok(l) => l,
+        Err(Erro::NaoEncontrado) => return Err(Erro::Conflito("titular.pedido_invalido")),
+        Err(e) => return Err(e),
+    };
+    if pedido.tipo() != TipoPedido::Eliminacao
+        || pedido.estado() != EstadoPedido::Aberto
+        || !g.pessoas.contains(&pedido.pessoa_id)
+    {
+        return Err(Erro::Conflito("titular.pedido_invalido"));
+    }
+    let v = previa_em(&mut tx, &g).await?;
+    if v.bloqueio.is_some() {
+        return Err(Erro::Conflito("titular.ja_anonimizada"));
+    }
+    if v.hash != p.hash {
+        return Err(Erro::Conflito("titular.previa_mudou"));
+    }
+    anonimizar_em(&mut tx, b, &g, autor, &em).await?;
+    for ficha in &g.pessoas {
+        evento::registrar(
+            &mut tx,
+            autor,
+            &em,
+            Novo {
+                tipo: tipo::ANONIMIZADA,
+                pessoa_id: Some(*ficha),
+                alvo: "pedido_titular",
+                alvo_id: Some(pedido.id),
+                dados: json!({ "pedido_id": pedido.id, "fichas": g.pessoas.len() }),
+            },
+        )
+        .await?;
+    }
+    resolver(&mut tx, &pedido, AcaoPedido::Atender, None, autor, &em).await?;
+    tx.commit().await?;
+    Ok(Anonimizacao {
+        fichas: g.pessoas,
+        em,
+    })
+}
+
+// ------------------------------------------------------------------ lista de supressao
+
+/// Um registro da lista.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Supressao {
+    marca: String,
+    em: String,
+    pessoas: Vec<i64>,
+    impressoes: Vec<String>,
+}
+
+/// Uma linha do arquivo: o registro e a impressao do banco (o arquivo de outro banco nao vale aqui).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct LinhaDoArquivo {
+    v: u32,
+    banco: String,
+    #[serde(flatten)]
+    registro: Supressao,
+}
+
+/// A impressao (HMAC com a chave da lista, em hexadecimal) de um valor que identifica a pessoa (`doc:...`,
+/// `contato:...`).
+fn impressao(b: &Banco, valor: &str) -> String {
+    acaso::hex(&acaso::hmac(b.chave_supressao(), valor.as_bytes()))
+}
+
+/// O que diz que o arquivo e' deste banco: a impressao de um texto fixo com a chave da lista.
+fn impressao_do_banco(b: &Banco) -> String {
+    impressao(b, "banco")[..16].to_string()
+}
+
+/// O arquivo da lista, ao lado do banco.
+pub fn caminho_da_supressao(banco: &Path) -> PathBuf {
+    let mut p = banco.as_os_str().to_owned();
+    p.push(".supressao");
+    PathBuf::from(p)
+}
+
+async fn gravar_supressao(c: &mut SqliteConnection, r: &Supressao) -> Resultado<()> {
+    let id = sqlx::query("INSERT INTO supressao (marca, em, pessoas) VALUES (?, ?, ?)")
+        .bind(&r.marca)
+        .bind(&r.em)
+        .bind(serde_json::to_string(&r.pessoas)?)
+        .execute(&mut *c)
+        .await?
+        .last_insert_rowid();
+    for i in &r.impressoes {
+        sqlx::query(
+            "INSERT OR IGNORE INTO supressao_chave (impressao, supressao_id) VALUES (?, ?)",
+        )
+        .bind(i)
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
+}
+
+fn acrescentar_no_arquivo(arquivo: &Path, banco: &str, r: &Supressao) -> Resultado<()> {
+    let linha = serde_json::to_string(&LinhaDoArquivo {
+        v: 1,
+        banco: banco.to_string(),
+        registro: r.clone(),
+    })?;
+    let disco = |e: std::io::Error| Erro::Interno(format!("lista de supressao: {e}"));
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(arquivo)
+        .map_err(disco)?;
+    f.write_all(format!("{linha}\n").as_bytes())
+        .map_err(disco)?;
+    f.sync_all().map_err(disco)?;
+    Ok(())
+}
+
+/// Os registros do arquivo que sao deste banco (linha ilegivel ou de outro banco fica de fora).
+fn ler_arquivo(arquivo: &Path, banco: &str) -> Resultado<Vec<Supressao>> {
+    let texto = match std::fs::read_to_string(arquivo) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Erro::Interno(format!("lista de supressao: {e}"))),
+    };
+    Ok(texto
+        .lines()
+        .filter_map(|l| serde_json::from_str::<LinhaDoArquivo>(l).ok())
+        .filter(|l| l.v == 1 && l.banco == banco)
+        .map(|l| l.registro)
+        .collect())
+}
+
+async fn registros(c: &mut SqliteConnection) -> Resultado<Vec<Supressao>> {
+    let linhas = sqlx::query(
+        "SELECT s.id, s.marca, s.em, s.pessoas,
+                COALESCE((SELECT json_group_array(impressao) FROM supressao_chave WHERE supressao_id = s.id), '[]')
+         FROM supressao s ORDER BY s.id",
+    )
+    .fetch_all(c)
+    .await?;
+    linhas
+        .iter()
+        .map(|r| {
+            Ok(Supressao {
+                marca: r.get(1),
+                em: r.get(2),
+                pessoas: serde_json::from_str(r.get::<&str, _>(3))?,
+                impressoes: serde_json::from_str(r.get::<&str, _>(4))?,
+            })
+        })
+        .collect()
+}
+
+/// A pessoa com este documento (normalizado; vazio = nao procura) ou um destes contatos (as chaves de comparacao)
+/// pediu a eliminacao.
+pub(crate) async fn suprimida(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    documento: &str,
+    contatos: &[&str],
+) -> Resultado<bool> {
+    let mut v = Vec::new();
+    if !documento.is_empty() {
+        v.push(impressao(b, &format!("doc:{documento}")));
+    }
+    for k in contatos.iter().filter(|k| !k.is_empty()) {
+        v.push(impressao(b, &format!("contato:{k}")));
+    }
+    if v.is_empty() {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM supressao_chave WHERE impressao IN (SELECT value FROM json_each(?)))",
+    )
+    .bind(serde_json::to_string(&v)?)
+    .fetch_one(c)
+    .await?)
+}
+
+/// Junta a lista do arquivo ao lado com a do banco, nos dois sentidos. O registro que o banco nao tinha e' de uma
+/// eliminacao feita depois deste banco (um backup de antes foi restaurado): as fichas dele que estao aqui com o nome
+/// de volta sao anonimizadas de novo, na mesma transacao em que o registro entra. A ficha listada que nao existe
+/// aqui fica de fora para sempre: o id dela pode ir, depois, para uma pessoa nova. Roda sozinho ao abrir o banco.
+/// Devolve quantas fichas foram anonimizadas de novo.
+pub async fn sincronizar(b: &Banco) -> Resultado<usize> {
+    let Some((banco, _)) = b.arquivo() else {
+        return Ok(0);
+    };
+    let arquivo = caminho_da_supressao(banco);
+    let marca_banco = impressao_do_banco(b);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let no_banco = registros(&mut tx).await?;
+    let do_arquivo = ler_arquivo(&arquivo, &marca_banco)?;
+    let marcas: BTreeSet<String> = do_arquivo.iter().map(|r| r.marca.clone()).collect();
+    for r in no_banco.iter().filter(|r| !marcas.contains(&r.marca)) {
+        acrescentar_no_arquivo(&arquivo, &marca_banco, r)?;
+    }
+    let ja: BTreeSet<String> = no_banco.iter().map(|r| r.marca.clone()).collect();
+    let novos: Vec<Supressao> = do_arquivo
+        .into_iter()
+        .filter(|r| !ja.contains(&r.marca))
+        .collect();
+    let mut refeitas = 0;
+    for r in &novos {
+        gravar_supressao(&mut tx, r).await?;
+        for id in &r.pessoas {
+            let volta: Option<i64> =
+                sqlx::query_scalar("SELECT id FROM pessoa WHERE id = ? AND anonimizada_em IS NULL")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            if volta.is_none() {
+                continue;
+            }
+            let em = tempo::agora_texto();
+            let g = grupo(&mut tx, *id).await?;
+            let autor = Autor::sistema();
+            // a lista ja' tem este registro: o novo so' acrescenta o que mudou no grupo
+            anonimizar_em(&mut tx, b, &g, &autor, &em).await?;
+            for ficha in &g.pessoas {
+                evento::registrar(
+                    &mut tx,
+                    &autor,
+                    &em,
+                    Novo {
+                        tipo: tipo::REAPLICADA,
+                        pessoa_id: Some(*ficha),
+                        alvo: "",
+                        alvo_id: None,
+                        dados: json!({ "fichas": g.pessoas.len() }),
+                    },
+                )
+                .await?;
+            }
+            refeitas += g.pessoas.len();
+        }
+    }
+    tx.commit().await?;
+    Ok(refeitas)
+}
+
+// ------------------------------------------------------------------ varredura
+
+/// Onde o texto aparece no banco inteiro: `(tabela, coluna, linhas)` de toda coluna de texto de toda tabela (fora a
+/// das migracoes). E' a prova da anonimizacao: depois dela, o documento e os contatos da pessoa nao aparecem.
+pub async fn varrer(b: &Banco, agulha: &str) -> Resultado<Vec<(String, String, i64)>> {
+    if agulha.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut c = b.pool().acquire().await?;
+    let colunas: Vec<(String, String)> = sqlx::query_as(
+        "SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p
+         WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' AND m.name <> '_sqlx_migrations'
+           AND upper(p.type) = 'TEXT'
+         ORDER BY m.name, p.cid",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    let mut achou = Vec::new();
+    for (t, col) in colunas {
+        let sql = format!("SELECT count(*) FROM \"{t}\" WHERE instr(\"{col}\", ?) > 0");
+        let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(agulha)
+            .fetch_one(&mut *c)
+            .await?;
+        if n > 0 {
+            achou.push((t, col, n));
+        }
+    }
+    Ok(achou)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::Destino::{Apaga, Fora};
+    use super::*;
+
+    #[test]
+    fn lista_vazia_nao_casa_com_nada() {
+        assert_eq!(lista(&[]), "(NULL)");
+        assert_eq!(lista(&[3, 1]), "(3, 1)");
+    }
+
+    #[test]
+    fn toda_tabela_do_titular_tem_ordem_e_ancora_com_marcador() {
+        for t in MAPA {
+            assert!(!t.ordem.is_empty(), "{}", t.nome);
+            let fora = t.colunas.iter().all(|(_, d)| *d == Fora);
+            assert_eq!(
+                fora,
+                t.ancora.is_empty(),
+                "{}: ancora x destino Fora",
+                t.nome
+            );
+            if !fora {
+                assert!(t.ancora.contains('{'), "{}", t.nome);
+            }
+        }
+    }
+
+    #[test]
+    fn tabela_que_apaga_apaga_tudo() {
+        for t in MAPA {
+            let apaga = t.colunas.iter().filter(|(_, d)| *d == Apaga).count();
+            assert!(apaga == 0 || apaga == t.colunas.len(), "{}", t.nome);
+        }
+    }
+}

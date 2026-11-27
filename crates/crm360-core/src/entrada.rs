@@ -46,7 +46,7 @@ use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::mensagens::Codigo;
-use crate::{acaso, consentimento, documento, negocio, pessoa, tempo, texto};
+use crate::{acaso, consentimento, documento, negocio, pessoa, tempo, texto, titular};
 
 /// Quanto o horario do envio assinado pode estar longe do relogio do servidor, para tras ou para frente.
 pub const JANELA_ASSINATURA: Duration = Duration::minutes(5);
@@ -517,7 +517,18 @@ pub async fn receber(
             return Ok(Recebida { id, repetida: true });
         }
     }
-    let l = limpar(b, e)?;
+    let mut l = limpar(b, e)?;
+    // quem pediu a eliminacao e manda de novo: o envio e' dele e entra, com aviso para quem decide
+    if titular::suprimida(
+        &mut tx,
+        b,
+        &l.documento,
+        &[l.telefone_chave.as_str(), l.email_chave.as_str()],
+    )
+    .await?
+    {
+        l.avisos.push("entrada.titular_suprimido");
+    }
     let pede: i64 = origem.get(0);
     // sem texto que a pessoa viu nao ha o que aceitar: a caixa marcada sozinha nao e' consentimento
     let termo_id = if e.marketing && pede == 1 {
@@ -1525,6 +1536,14 @@ pub async fn reabrir(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<D
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let l = para_decidir(&mut tx, id, rev, EstadoEntrada::Descartada).await?;
+    let anonimizada: Option<String> =
+        sqlx::query_scalar("SELECT anonimizada_em FROM entrada WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if anonimizada.is_some() {
+        return Err(Erro::Conflito("entrada.anonimizada"));
+    }
     uma_linha(
         sqlx::query(
             "UPDATE entrada SET estado = 'nova', motivo = NULL, motivo_texto = '', decidida_em = NULL,

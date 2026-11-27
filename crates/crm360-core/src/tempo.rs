@@ -41,3 +41,9 @@ pub fn data_local(t: OffsetDateTime, fuso: UtcOffset) -> Date {
 pub fn ler_data(texto: &str) -> Option<Date> {
     Date::parse(texto, format_description!("[year]-[month]-[day]")).ok()
 }
+
+/// A data como `AAAA-MM-DD`.
+pub fn data_texto(d: Date) -> String {
+    d.format(format_description!("[year]-[month]-[day]"))
+        .unwrap_or_default()
+}
