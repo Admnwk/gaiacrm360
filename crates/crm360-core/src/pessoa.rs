@@ -1035,10 +1035,12 @@ async fn resumo(
         "SELECT (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1),
                 (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
                 (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
                 (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({}))",
         tipo::literais(tipo::CONTATO_REAL),
         tipo::literais(tipo::NOTAS),
         tipo::literais(tipo::MUDANCAS),
+        tipo::literais(tipo::NEGOCIOS),
     );
     let r = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(id)
@@ -1055,6 +1057,7 @@ async fn resumo(
         dias_sem_contato: dias,
         notas: r.get(2),
         mudancas: r.get(3),
+        negocios: r.get(4),
     })
 }
 

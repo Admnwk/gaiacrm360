@@ -361,6 +361,9 @@ pub struct Resumo360 {
     pub notas: i64,
     /// Quantas mudancas da ficha (cadastro, alteracao, estagio, exclusao).
     pub mudancas: i64,
+    /// Quantos eventos de negocio.
+    #[serde(default)]
+    pub negocios: i64,
 }
 
 /// Um recorte da linha do tempo. Sem grupo, vem tudo.
@@ -372,6 +375,8 @@ pub enum GrupoEvento {
     Notas,
     /// Cadastro, alteracao da ficha, mudanca de estagio e exclusao.
     Mudancas,
+    /// O que aconteceu nos negocios da pessoa: abertura, etapa, ganho, perda, reabertura.
+    Negocios,
 }
 
 /// Uma etiqueta em uso e em quantas fichas vivas ela esta.

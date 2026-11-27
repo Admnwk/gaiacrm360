@@ -10,4 +10,5 @@
 
 pub mod acesso;
 pub mod erro;
+pub mod negocio;
 pub mod pessoa;

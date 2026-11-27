@@ -1,0 +1,365 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Funil de vendas: funis, etapas, motivos de perda, negocios e o quadro.
+//!
+//! Ganho e perdido sao o ESTADO do negocio, nao etapas: o negocio fechado sai do quadro e guarda a etapa em que
+//! estava, para onde volta se for reaberto.
+
+use serde::{Deserialize, Serialize};
+
+/// Em que pe' esta o negocio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoNegocio {
+    /// Em andamento, no quadro.
+    #[default]
+    Aberto,
+    /// Fechado com venda.
+    Ganho,
+    /// Fechado sem venda, com motivo.
+    Perdido,
+}
+
+impl EstadoNegocio {
+    /// Todos.
+    pub const TODOS: [EstadoNegocio; 3] = [
+        EstadoNegocio::Aberto,
+        EstadoNegocio::Ganho,
+        EstadoNegocio::Perdido,
+    ];
+
+    /// O codigo gravado no banco e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            EstadoNegocio::Aberto => "aberto",
+            EstadoNegocio::Ganho => "ganho",
+            EstadoNegocio::Perdido => "perdido",
+        }
+    }
+
+    /// O inverso de [`EstadoNegocio::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS.into_iter().find(|e| e.codigo() == codigo)
+    }
+}
+
+/// Uma etapa do funil.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Etapa {
+    /// Id.
+    pub id: i64,
+    /// O funil.
+    pub funil_id: i64,
+    /// Nome.
+    pub nome: String,
+    /// Posicao no funil (0 = a primeira).
+    pub posicao: i64,
+    /// Dias na etapa ate' o negocio contar como parado; 0 = nunca.
+    pub dias_parado: i64,
+    /// Arquivada: sai do quadro; os negocios fechados nela guardam a referencia.
+    pub arquivada: bool,
+    /// Revisao.
+    pub rev: i64,
+}
+
+/// Um funil com as etapas, na ordem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Funil {
+    /// Id.
+    pub id: i64,
+    /// Nome.
+    pub nome: String,
+    /// Posicao na lista de funis.
+    pub posicao: i64,
+    /// Arquivado.
+    pub arquivado: bool,
+    /// Revisao.
+    pub rev: i64,
+    /// As etapas ativas, na ordem (as arquivadas vem so' quando pedidas).
+    pub etapas: Vec<Etapa>,
+}
+
+/// Um motivo de perda da lista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MotivoPerda {
+    /// Id.
+    pub id: i64,
+    /// Nome.
+    pub nome: String,
+    /// `true` = quem escolhe este motivo escreve o porque (o "Outro").
+    pub pede_texto: bool,
+    /// Inativo nao aparece para escolher; quem ja' perdeu por ele continua com ele.
+    pub ativo: bool,
+}
+
+/// Um negocio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Negocio {
+    /// Id.
+    pub id: i64,
+    /// A pessoa (ou empresa) com quem se negocia.
+    pub pessoa_id: i64,
+    /// O nome dela.
+    pub pessoa_nome: String,
+    /// O funil da etapa.
+    pub funil_id: i64,
+    /// O nome do funil.
+    pub funil_nome: String,
+    /// A etapa (a ultima, no negocio fechado).
+    pub etapa_id: i64,
+    /// O nome da etapa.
+    pub etapa_nome: String,
+    /// O que se negocia.
+    pub titulo: String,
+    /// Valor, em centavos.
+    pub valor_centavos: i64,
+    /// Previsao de fechamento, `AAAA-MM-DD`; vazio = sem previsao.
+    pub previsao: String,
+    /// O usuario responsavel.
+    pub responsavel_id: Option<i64>,
+    /// O nome do responsavel; vazio sem responsavel.
+    pub responsavel_nome: String,
+    /// Aberto, ganho ou perdido.
+    pub estado: EstadoNegocio,
+    /// O motivo da perda (so' no perdido).
+    pub motivo_perda_id: Option<i64>,
+    /// O nome do motivo.
+    pub motivo_perda: String,
+    /// O que a pessoa escreveu sobre a perda.
+    pub motivo_texto: String,
+    /// Quando fechou (UTC); vazio no aberto.
+    pub fechado_em: Option<String>,
+    /// Desde quando esta na etapa (UTC).
+    pub etapa_desde: String,
+    /// Dias na etapa, na data do fuso da organizacao.
+    pub dias_na_etapa: i64,
+    /// Aberto e na etapa ha' mais dias que o limite dela.
+    pub parado: bool,
+    /// Revisao.
+    pub rev: i64,
+    /// Quando foi aberto (UTC).
+    pub criado_em: String,
+}
+
+/// Negocio novo.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovoNegocio {
+    /// A pessoa.
+    pub pessoa_id: i64,
+    /// O que se negocia.
+    pub titulo: String,
+    /// Valor, em centavos.
+    #[serde(default)]
+    pub valor_centavos: i64,
+    /// Previsao de fechamento, `AAAA-MM-DD`.
+    #[serde(default)]
+    pub previsao: String,
+    /// O usuario responsavel.
+    #[serde(default)]
+    pub responsavel_id: Option<i64>,
+    /// A etapa em que nasce; vazio = a primeira do primeiro funil.
+    #[serde(default)]
+    pub etapa_id: Option<i64>,
+}
+
+/// Alteracao dos dados do negocio (a etapa e o estado tem acao propria).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AlteraNegocio {
+    /// O que se negocia.
+    pub titulo: String,
+    /// Valor, em centavos.
+    #[serde(default)]
+    pub valor_centavos: i64,
+    /// Previsao de fechamento.
+    #[serde(default)]
+    pub previsao: String,
+    /// O usuario responsavel.
+    #[serde(default)]
+    pub responsavel_id: Option<i64>,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Mudar de etapa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Mover {
+    /// A etapa de destino (pode ser de outro funil).
+    pub etapa_id: i64,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Perder o negocio.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Perder {
+    /// O motivo (ativo).
+    pub motivo_id: i64,
+    /// O porque, com as palavras da pessoa (obrigatorio no motivo que pede texto).
+    #[serde(default)]
+    pub texto: String,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Um cartao do quadro.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Cartao {
+    /// Id do negocio.
+    pub id: i64,
+    /// O que se negocia.
+    pub titulo: String,
+    /// A pessoa.
+    pub pessoa_id: i64,
+    /// O nome dela.
+    pub pessoa_nome: String,
+    /// Valor, em centavos.
+    pub valor_centavos: i64,
+    /// Previsao de fechamento.
+    pub previsao: String,
+    /// O responsavel.
+    pub responsavel_id: Option<i64>,
+    /// O nome do responsavel.
+    pub responsavel_nome: String,
+    /// Dias na etapa.
+    pub dias_na_etapa: i64,
+    /// Parado alem do limite da etapa.
+    pub parado: bool,
+    /// Revisao.
+    pub rev: i64,
+}
+
+/// Uma coluna do quadro. Os numeros contam TODOS os negocios abertos da etapa, nao so' os cartoes que vieram.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Coluna {
+    /// A etapa.
+    pub etapa: Etapa,
+    /// Quantos negocios abertos.
+    pub quantidade: i64,
+    /// A soma dos valores, em centavos.
+    pub total_centavos: i64,
+    /// Quantos estao parados.
+    pub parados: i64,
+    /// Os cartoes, do que esta ha' mais tempo na etapa para o mais novo (ate' 100).
+    pub cartoes: Vec<Cartao>,
+}
+
+/// O quadro de um funil.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Quadro {
+    /// O funil.
+    pub funil_id: i64,
+    /// O nome do funil.
+    pub funil_nome: String,
+    /// As colunas, na ordem das etapas.
+    pub colunas: Vec<Coluna>,
+    /// Quantos negocios abertos no funil.
+    pub quantidade: i64,
+    /// A soma dos abertos, em centavos.
+    pub total_centavos: i64,
+}
+
+/// O filtro do quadro.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaQuadro {
+    /// So' deste responsavel.
+    pub responsavel_id: Option<i64>,
+}
+
+/// Funil novo, com as etapas na ordem.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovoFunil {
+    /// Nome.
+    pub nome: String,
+    /// Os nomes das etapas, na ordem (pelo menos uma).
+    pub etapas: Vec<String>,
+}
+
+/// Renomear o funil.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AlteraFunil {
+    /// Nome.
+    pub nome: String,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Etapa nova, no fim do funil.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NovaEtapa {
+    /// Nome.
+    pub nome: String,
+    /// Dias ate' contar como parado; 0 = nunca.
+    #[serde(default)]
+    pub dias_parado: i64,
+}
+
+/// Alteracao de etapa.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AlteraEtapa {
+    /// Nome.
+    pub nome: String,
+    /// Dias ate' contar como parado; 0 = nunca.
+    #[serde(default)]
+    pub dias_parado: i64,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// A ordem nova das etapas ativas: todas, cada uma uma vez.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OrdemEtapas {
+    /// Os ids, na ordem.
+    pub etapas: Vec<i64>,
+    /// A revisao do funil que a tela carregou.
+    pub rev: i64,
+}
+
+/// Arquivar uma etapa.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct ArquivarEtapa {
+    /// Para onde vao os negocios abertos dela (obrigatorio se houver algum).
+    pub destino: Option<i64>,
+    /// A revisao que a tela carregou.
+    pub rev: i64,
+}
+
+/// Motivo novo ou alterado.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct MotivoEntrada {
+    /// Nome.
+    pub nome: String,
+    /// Quem escolhe escreve o porque.
+    #[serde(default)]
+    pub pede_texto: bool,
+    /// Ativo (na criacao, sempre).
+    #[serde(default = "verdadeiro")]
+    pub ativo: bool,
+}
+
+fn verdadeiro() -> bool {
+    true
+}
