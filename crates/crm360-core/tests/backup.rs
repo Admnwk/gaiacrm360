@@ -1,0 +1,754 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Backup e restauracao: a copia sai cifrada, conferida e com o cofre junto; a rotacao guarda o mais novo de cada
+//! dia, semana e mes; a restauracao confere tudo antes de trocar e guarda o banco de antes.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crm360_core::backup::{self, ErroBackup, Politica, Trava};
+use crm360_core::banco::Banco;
+use crm360_core::cofre::{self, Segredo};
+use crm360_core::evento::Autor;
+use time::macros::datetime;
+use time::{Duration, OffsetDateTime};
+
+// ------------------------------------------------------------------ apoio
+
+struct Pasta(PathBuf);
+
+impl Pasta {
+    fn nova(nome: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("crm360-backup-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+    fn arq(&self, nome: &str) -> PathBuf {
+        self.0.join(nome)
+    }
+}
+
+impl Drop for Pasta {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const CLARO: &[u8; 16] = b"SQLite format 3\0";
+const AGORA: OffsetDateTime = datetime!(2026-11-27 15:00:00 UTC);
+
+/// Banco cifrado novo, com o segredo ao lado.
+async fn banco_novo(p: &Pasta) -> (Banco, PathBuf, Segredo) {
+    let db = p.arq("dados").join("crm.db");
+    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
+    let s = Segredo::novo_em_arquivo(&p.arq("crm.segredo")).unwrap();
+    let (chave, _) = cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    (b, db, s)
+}
+
+async fn marcar(b: &Banco, texto: &str) {
+    sqlx::query("INSERT INTO evento (em, tipo, dados) VALUES ('2026-11-27T10:00:00Z', 'teste.marca', json_object('t', ?))")
+        .bind(texto)
+        .execute(b.pool())
+        .await
+        .unwrap();
+}
+
+async fn marcas(b: &Banco) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT json_extract(dados, '$.t') FROM evento WHERE tipo = 'teste.marca' ORDER BY id",
+    )
+    .fetch_all(b.pool())
+    .await
+    .unwrap()
+}
+
+fn nomes(pasta: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(pasta)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+// ------------------------------------------------------------------ fazer
+
+#[tokio::test]
+async fn o_backup_sai_cifrado_conferido_e_com_o_cofre() {
+    let p = Pasta::nova("fazer");
+    let (b, db, s) = banco_novo(&p).await;
+    marcar(&b, "Helena Prado").await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(c.nome, "gaiacrm360_20261127-150000Z.db");
+    assert!(c.tabelas > 10, "{c:?}");
+    assert!(c.linhas > 0 && c.bytes > 0 && c.versao > 0, "{c:?}");
+    let arquivo = pasta.join(&c.nome);
+    let bruto = std::fs::read(&arquivo).unwrap();
+    assert_ne!(&bruto[..16], CLARO, "o backup saiu em claro");
+    assert!(!bruto.windows(12).any(|w| w == b"Helena Prado"));
+    // o cofre vai junto e e' o mesmo
+    assert_eq!(
+        std::fs::read(cofre::caminho_do_cofre(&arquivo)).unwrap(),
+        std::fs::read(cofre::caminho_do_cofre(&db)).unwrap()
+    );
+    b.fechar().await;
+    // a copia abre sozinha, com o cofre dela e o mesmo segredo
+    let chave = cofre::abrir(&arquivo, &s).unwrap();
+    let laudo = backup::conferir(&arquivo, &chave).await.unwrap();
+    assert_eq!(laudo.tabelas, c.tabelas);
+    assert_eq!(laudo.linhas, c.linhas);
+}
+
+#[tokio::test]
+async fn o_backup_le_o_que_foi_gravado_ate_o_momento() {
+    let p = Pasta::nova("momento");
+    let (b, _db, s) = banco_novo(&p).await;
+    marcar(&b, "antes").await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    marcar(&b, "depois").await;
+    b.fechar().await;
+    let copia = pasta.join(&c.nome);
+    let chave = cofre::abrir(&copia, &s).unwrap();
+    let r = Banco::abrir_cifrado(&copia, &chave).await.unwrap();
+    assert_eq!(marcas(&r).await, ["antes"]);
+    r.fechar().await;
+}
+
+#[tokio::test]
+async fn dois_backups_no_mesmo_segundo_nao_se_sobrescrevem() {
+    let p = Pasta::nova("segundo");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let a = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_ne!(a.nome, c.nome);
+    assert!(pasta.join(&a.nome).exists() && pasta.join(&c.nome).exists());
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn banco_em_memoria_nao_tem_backup() {
+    let b = Banco::em_memoria().await.unwrap();
+    let p = Pasta::nova("memoria");
+    let erro = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap_err();
+    assert!(matches!(erro, ErroBackup::SemArquivo), "{erro:?}");
+}
+
+#[tokio::test]
+async fn copia_estragada_nao_passa_na_conferencia() {
+    let p = Pasta::nova("estragada");
+    let (b, _db, s) = banco_novo(&p).await;
+    marcar(&b, "x").await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = pasta.join(&c.nome);
+    // um byte trocado no meio do arquivo: o HMAC da pagina do SQLCipher nao confere
+    let mut bruto = std::fs::read(&arquivo).unwrap();
+    let meio = bruto.len() / 2;
+    bruto[meio] ^= 0xff;
+    std::fs::write(&arquivo, bruto).unwrap();
+    let chave = cofre::abrir(&arquivo, &s).unwrap();
+    let erro = backup::conferir(&arquivo, &chave).await.unwrap_err();
+    assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+}
+
+// ------------------------------------------------------------------ listar e rotacao
+
+fn criar_falso(pasta: &Path, em: OffsetDateTime) -> String {
+    let nome = backup::nome_do_arquivo(em);
+    std::fs::write(pasta.join(&nome), b"x").unwrap();
+    std::fs::write(pasta.join(format!("{nome}.cofre")), b"{}").unwrap();
+    nome
+}
+
+#[test]
+fn lista_so_os_backups_do_sistema_do_mais_novo_ao_mais_velho() {
+    let p = Pasta::nova("lista");
+    let a = criar_falso(&p.0, AGORA - Duration::days(2));
+    let b = criar_falso(&p.0, AGORA);
+    std::fs::write(p.arq("outra-coisa.db"), b"x").unwrap();
+    std::fs::write(p.arq("gaiacrm360_lixo.db"), b"x").unwrap();
+    let l = backup::listar(&p.0).unwrap();
+    assert_eq!(
+        l.iter().map(|i| i.nome.as_str()).collect::<Vec<_>>(),
+        [b.as_str(), a.as_str()]
+    );
+    assert!(l.iter().all(|i| i.com_cofre));
+    // pasta que ainda nao existe = lista vazia
+    assert!(backup::listar(&p.arq("nao-existe")).unwrap().is_empty());
+}
+
+#[test]
+fn rotacao_guarda_o_mais_novo_de_cada_dia_semana_e_mes() {
+    let p = Pasta::nova("rotacao");
+    let fuso = time::UtcOffset::from_hms(-3, 0, 0).unwrap();
+    // dois por dia nos ultimos 40 dias (10h e 6h no horario de Brasilia, o mesmo dia local), e um por mes ha 2 anos
+    let mut todos = Vec::new();
+    for d in 0..40 {
+        for h in [2, 6] {
+            todos.push(criar_falso(
+                &p.0,
+                AGORA - Duration::days(d) - Duration::hours(h),
+            ));
+        }
+    }
+    for m in 2..24 {
+        todos.push(criar_falso(&p.0, AGORA - Duration::days(30 * m)));
+    }
+    let politica = Politica {
+        diarios: 7,
+        semanais: 4,
+        mensais: 12,
+    };
+    let removidos = backup::expurgar(&p.0, &politica, fuso).unwrap();
+    let ficaram: Vec<String> = backup::listar(&p.0)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.nome)
+        .collect();
+    assert_eq!(removidos.len() + ficaram.len(), todos.len());
+    // o mais novo de todos fica
+    assert_eq!(
+        ficaram[0],
+        backup::nome_do_arquivo(AGORA - Duration::hours(2))
+    );
+    // as das ultimas 24 horas ficam todas (as duas de hoje); depois, 1 por dia (a mais nova), e nunca mais que
+    // 1 + 7 + 4 + 12
+    assert_eq!(
+        ficaram[1],
+        backup::nome_do_arquivo(AGORA - Duration::hours(6))
+    );
+    assert!(ficaram.len() <= 24, "{}", ficaram.len());
+    for d in 1..7 {
+        assert_eq!(
+            ficaram[d + 1],
+            backup::nome_do_arquivo(AGORA - Duration::days(d as i64) - Duration::hours(2))
+        );
+    }
+    // o que saiu leva o cofre junto; o que ficou mantem
+    let arquivos = nomes(&p.0);
+    for r in &removidos {
+        assert!(!arquivos.contains(r) && !arquivos.contains(&format!("{r}.cofre")));
+    }
+    for f in &ficaram {
+        assert!(arquivos.contains(&format!("{f}.cofre")));
+    }
+    // 12 meses DISTINTOS que tem backup (o passo de 30 dias pula um mes): o mais velho fica a menos de 13 meses, e
+    // os mais velhos que isso sairam todos
+    let velho = backup::listar(&p.0).unwrap().last().unwrap().em;
+    assert!(AGORA - velho < Duration::days(31 * 13), "{velho}");
+    let meses: HashSet<(i32, u8)> = backup::listar(&p.0)
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let d = i.em.to_offset(fuso);
+            (d.year(), u8::from(d.month()))
+        })
+        .collect();
+    assert_eq!(meses.len(), 12, "{meses:?}");
+}
+
+#[test]
+fn o_dia_da_rotacao_e_o_do_fuso_da_organizacao() {
+    let p = Pasta::nova("fuso");
+    // tudo a mais de 24 horas do mais novo, para so' a regra do dia contar
+    let hoje = criar_falso(&p.0, datetime!(2026-11-28 14:00:00 UTC));
+    // 01h UTC de 27/11 ainda e' 22h de 26/11 em Brasilia: e' o mais novo do dia 26, nao um dia 27
+    let noite_do_26 = criar_falso(&p.0, datetime!(2026-11-27 01:00:00 UTC));
+    let manha_do_26 = criar_falso(&p.0, datetime!(2026-11-26 13:00:00 UTC));
+    let dia_25 = criar_falso(&p.0, datetime!(2026-11-25 13:00:00 UTC));
+    let politica = Politica {
+        diarios: 3,
+        semanais: 0,
+        mensais: 0,
+    };
+    let fuso = time::UtcOffset::from_hms(-3, 0, 0).unwrap();
+    let removidos = backup::expurgar(&p.0, &politica, fuso).unwrap();
+    // no fuso: dias 28, 26 e 25; em UTC seriam 28, 27 e 26 (e sairia o do dia 25)
+    assert_eq!(removidos, [manha_do_26]);
+    let ficaram: Vec<String> = backup::listar(&p.0)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.nome)
+        .collect();
+    assert_eq!(ficaram, [hoje, noite_do_26, dia_25]);
+}
+
+#[test]
+fn as_copias_das_ultimas_24_horas_ficam_todas() {
+    let p = Pasta::nova("recentes");
+    let tarde = criar_falso(&p.0, AGORA);
+    let manha = criar_falso(&p.0, AGORA - Duration::hours(6));
+    let ontem_cedo = criar_falso(&p.0, AGORA - Duration::hours(23));
+    let anteontem = criar_falso(&p.0, AGORA - Duration::hours(30));
+    let politica = Politica {
+        diarios: 1,
+        semanais: 0,
+        mensais: 0,
+    };
+    let removidos = backup::expurgar(&p.0, &politica, time::UtcOffset::UTC).unwrap();
+    assert_eq!(removidos, [anteontem]);
+    let ficaram: Vec<String> = backup::listar(&p.0)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.nome)
+        .collect();
+    assert_eq!(ficaram, [tarde, manha, ontem_cedo]);
+}
+
+#[test]
+fn rotacao_nunca_apaga_o_unico_backup() {
+    let p = Pasta::nova("unico");
+    let n = criar_falso(&p.0, AGORA - Duration::days(400));
+    let politica = Politica {
+        diarios: 0,
+        semanais: 0,
+        mensais: 0,
+    };
+    let removidos = backup::expurgar(&p.0, &politica, time::UtcOffset::UTC).unwrap();
+    assert!(removidos.is_empty());
+    assert_eq!(backup::listar(&p.0).unwrap()[0].nome, n);
+}
+
+#[test]
+fn politica_fora_da_faixa_e_recusada() {
+    assert!(Politica {
+        diarios: 7,
+        semanais: 4,
+        mensais: 12
+    }
+    .conferir()
+    .is_ok());
+    assert!(Politica {
+        diarios: 0,
+        semanais: 0,
+        mensais: 0
+    }
+    .conferir()
+    .is_err());
+    assert!(Politica {
+        diarios: 400,
+        semanais: 4,
+        mensais: 12
+    }
+    .conferir()
+    .is_err());
+    assert!(Politica {
+        diarios: 7,
+        semanais: 60,
+        mensais: 12
+    }
+    .conferir()
+    .is_err());
+    assert!(Politica {
+        diarios: 7,
+        semanais: 4,
+        mensais: 130
+    }
+    .conferir()
+    .is_err());
+}
+
+#[tokio::test]
+async fn espelho_recebe_a_copia_e_o_cofre_conferidos() {
+    let p = Pasta::nova("espelho");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let espelho = p.arq("pendrive").join("crm");
+    backup::espelhar(&pasta.join(&c.nome), &espelho).unwrap();
+    assert_eq!(
+        std::fs::read(espelho.join(&c.nome)).unwrap(),
+        std::fs::read(pasta.join(&c.nome)).unwrap()
+    );
+    assert!(cofre::caminho_do_cofre(&espelho.join(&c.nome)).exists());
+}
+
+// ------------------------------------------------------------------ restaurar
+
+#[tokio::test]
+async fn restaurar_volta_o_banco_e_guarda_o_de_antes() {
+    let p = Pasta::nova("restaurar");
+    let (b, db, s) = banco_novo(&p).await;
+    marcar(&b, "do backup").await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    marcar(&b, "depois do backup").await;
+    b.fechar().await;
+
+    let r = backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap();
+    // o de antes ficou guardado inteiro, com o cofre
+    assert!(r.guardado_em.join("crm.db").exists());
+    assert!(r.guardado_em.join("crm.db.cofre").exists());
+    let chave = cofre::abrir(&db, &s).unwrap();
+    let banco = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(marcas(&banco).await, ["do backup"]);
+    banco.fechar().await;
+    // e o guardado abre com o que tinha
+    let guardado = r.guardado_em.join("crm.db");
+    let chave = cofre::abrir(&guardado, &s).unwrap();
+    let antes = Banco::abrir_cifrado(&guardado, &chave).await.unwrap();
+    assert_eq!(marcas(&antes).await, ["do backup", "depois do backup"]);
+    antes.fechar().await;
+}
+
+#[tokio::test]
+async fn restaurar_com_o_sistema_no_ar_e_recusado_sem_tocar_em_nada() {
+    let p = Pasta::nova("no-ar");
+    let (b, db, s) = banco_novo(&p).await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    let trava = Trava::tomar(&db).unwrap();
+    let erro = backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap_err();
+    assert!(matches!(erro, ErroBackup::EmUso), "{erro:?}");
+    assert!(!nomes(db.parent().unwrap())
+        .iter()
+        .any(|n| n.starts_with("antes_da_restauracao")));
+    drop(trava);
+    b.fechar().await;
+    // a segunda trava sobre o mesmo banco tambem e' recusada (dois servidores no mesmo arquivo)
+    let t1 = Trava::tomar(&db).unwrap();
+    assert!(matches!(Trava::tomar(&db), Err(ErroBackup::EmUso)));
+    drop(t1);
+    assert!(Trava::tomar(&db).is_ok());
+}
+
+#[tokio::test]
+async fn restaurar_backup_estragado_nao_toca_no_banco() {
+    let p = Pasta::nova("restaurar-estragado");
+    let (b, db, s) = banco_novo(&p).await;
+    marcar(&b, "atual").await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = p.arq("backup").join(&c.nome);
+    let mut bruto = std::fs::read(&arquivo).unwrap();
+    let meio = bruto.len() / 2;
+    bruto[meio] ^= 0xff;
+    std::fs::write(&arquivo, bruto).unwrap();
+    let antes = std::fs::read(&db).unwrap();
+    let erro = backup::restaurar(&arquivo, &db, &s, AGORA)
+        .await
+        .unwrap_err();
+    assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+    assert_eq!(std::fs::read(&db).unwrap(), antes);
+}
+
+#[tokio::test]
+async fn restaurar_sem_o_cofre_do_backup_ou_com_outro_segredo_e_recusado() {
+    let p = Pasta::nova("restaurar-cofre");
+    let (b, db, s) = banco_novo(&p).await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = p.arq("backup").join(&c.nome);
+    let outro = Segredo::novo_em_arquivo(&p.arq("outro.segredo")).unwrap();
+    let erro = backup::restaurar(&arquivo, &db, &outro, AGORA)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(erro, ErroBackup::Cofre(cofre::ErroCofre::SegredoInvalido)),
+        "{erro:?}"
+    );
+    std::fs::remove_file(cofre::caminho_do_cofre(&arquivo)).unwrap();
+    let erro = backup::restaurar(&arquivo, &db, &s, AGORA)
+        .await
+        .unwrap_err();
+    assert!(matches!(erro, ErroBackup::SemCofre), "{erro:?}");
+}
+
+#[tokio::test]
+async fn restaurar_backup_de_versao_mais_nova_e_recusado_antes_da_troca() {
+    let p = Pasta::nova("restaurar-novo");
+    let (b, db, s) = banco_novo(&p).await;
+    // o backup "vem do futuro": uma migracao que este programa nao conhece
+    sqlx::query("INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) VALUES (99990101000000, 'do futuro', '2027-01-01', 1, x'00', 0)")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 99990101000000")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let antes = std::fs::read(&db).unwrap();
+    let erro = backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(erro, ErroBackup::VersaoMaisNova { .. }),
+        "{erro:?}"
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), antes);
+    assert!(!nomes(db.parent().unwrap())
+        .iter()
+        .any(|n| n.starts_with("antes_da_restauracao")));
+}
+
+#[tokio::test]
+async fn duas_restauracoes_seguidas_guardam_cada_banco_de_antes() {
+    let p = Pasta::nova("duas");
+    let (b, db, s) = banco_novo(&p).await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = p.arq("backup").join(&c.nome);
+    let r1 = backup::restaurar(&arquivo, &db, &s, AGORA).await.unwrap();
+    let r2 = backup::restaurar(&arquivo, &db, &s, AGORA).await.unwrap();
+    assert_ne!(r1.guardado_em, r2.guardado_em);
+    assert!(r1.guardado_em.join("crm.db").exists() && r2.guardado_em.join("crm.db").exists());
+}
+
+// ------------------------------------------------------------------ regra guardada e rotina
+
+#[tokio::test]
+async fn a_regra_nasce_padrao_e_a_mudanca_fica_gravada_e_na_trilha() {
+    let b = Banco::em_memoria().await.unwrap();
+    assert_eq!(backup::politica(&b).await.unwrap(), Politica::default());
+    let admin = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    let nova = Politica {
+        diarios: 3,
+        semanais: 2,
+        mensais: 6,
+    };
+    backup::salvar_politica(&b, &nova, admin).await.unwrap();
+    assert_eq!(backup::politica(&b).await.unwrap(), nova);
+    let quem: Option<i64> =
+        sqlx::query_scalar("SELECT usuario_id FROM evento WHERE tipo = 'backup.politica'")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+    assert_eq!(quem, Some(admin));
+    // fora da faixa: recusa e nada muda
+    let erro = backup::salvar_politica(
+        &b,
+        &Politica {
+            diarios: 0,
+            semanais: 0,
+            mensais: 0,
+        },
+        admin,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(erro.codigo(), "geral.campos");
+    assert_eq!(backup::politica(&b).await.unwrap(), nova);
+}
+
+#[tokio::test]
+async fn o_backup_feito_vai_para_a_trilha() {
+    let p = Pasta::nova("trilha");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    let arquivo: String = sqlx::query_scalar(
+        "SELECT json_extract(dados, '$.arquivo') FROM evento WHERE tipo = 'backup.feito'",
+    )
+    .fetch_one(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(arquivo, c.nome);
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn a_rotina_faz_espelha_e_aplica_a_regra_nas_duas_pastas() {
+    let p = Pasta::nova("rotina");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let espelho = p.arq("espelho");
+    let admin = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    backup::salvar_politica(
+        &b,
+        &Politica {
+            diarios: 1,
+            semanais: 0,
+            mensais: 0,
+        },
+        admin,
+    )
+    .await
+    .unwrap();
+    let agenda = backup::Agenda::nova(pasta.clone(), Some(espelho.clone()));
+    assert!(agenda.vencida(AGORA, Duration::hours(24)));
+    let r1 = agenda
+        .rodar(&b, AGORA - Duration::days(1), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(!agenda.vencida(AGORA - Duration::hours(1), Duration::hours(24)));
+    let r2 = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
+    assert!(r1.erro.is_none() && r2.aviso.is_none(), "{r2:?}");
+    // um por dia, 1 dia: so' o mais novo fica, nas duas pastas
+    assert_eq!(r2.removidos, 2);
+    let nome = r2.copia.as_ref().unwrap().nome.clone();
+    assert_eq!(
+        backup::listar(&pasta)
+            .unwrap()
+            .iter()
+            .map(|i| i.nome.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&nome)
+    );
+    assert_eq!(
+        backup::listar(&espelho)
+            .unwrap()
+            .iter()
+            .map(|i| i.nome.clone())
+            .collect::<Vec<_>>(),
+        [nome]
+    );
+    assert_eq!(agenda.ultima(), Some(r2));
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn espelho_que_falha_vira_aviso_e_o_backup_fica() {
+    let p = Pasta::nova("espelho-falha");
+    let (b, _db, _s) = banco_novo(&p).await;
+    // o "espelho" e' um arquivo: nao vira pasta
+    let espelho = p.arq("nao-e-pasta");
+    std::fs::write(&espelho, b"x").unwrap();
+    let agenda = backup::Agenda::nova(p.arq("backup"), Some(espelho));
+    let r = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
+    assert_eq!(r.aviso, Some("backup.espelho_falhou"));
+    assert!(r.copia.is_some());
+    assert_eq!(backup::listar(&p.arq("backup")).unwrap().len(), 1);
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn a_rodada_que_falha_fica_registrada_com_o_motivo() {
+    let b = Banco::em_memoria().await.unwrap();
+    let p = Pasta::nova("rodada-falha");
+    let agenda = backup::Agenda::nova(p.arq("backup"), None);
+    let erro = agenda
+        .rodar(&b, AGORA, &Autor::sistema())
+        .await
+        .unwrap_err();
+    assert!(matches!(erro, ErroBackup::SemArquivo));
+    let u = agenda.ultima().unwrap();
+    assert_eq!(u.erro, Some("backup.sem_arquivo"));
+    assert!(u.copia.is_none());
+    // a proxima rodada nao fica presa em "em andamento"
+    assert!(matches!(
+        agenda.rodar(&b, AGORA, &Autor::sistema()).await,
+        Err(ErroBackup::SemArquivo)
+    ));
+}
+
+#[tokio::test]
+async fn copia_com_regra_do_banco_quebrada_nao_passa_na_conferencia() {
+    let p = Pasta::nova("check");
+    let (b, _db, s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    // o arquivo e' legivel e a cifra confere, mas o `integrity_check` acusa
+    let arquivo = pasta.join(&c.nome);
+    let chave = cofre::abrir(&arquivo, &s).unwrap();
+    let copia = Banco::abrir_cifrado(&arquivo, &chave).await.unwrap();
+    let mut con = copia.pool().acquire().await.unwrap();
+    // um indice que aponta para a raiz de outro indice, vazio: as linhas "somem" do indice
+    for sql in [
+        "CREATE TABLE z (a TEXT)",
+        "CREATE INDEX zi ON z (a)",
+        "CREATE TABLE y (a TEXT)",
+        "CREATE INDEX yi ON y (a)",
+        "INSERT INTO z VALUES ('um'), ('dois'), ('tres')",
+        "PRAGMA writable_schema = ON",
+        "UPDATE sqlite_schema SET rootpage = (SELECT rootpage FROM sqlite_schema WHERE name = 'yi') WHERE name = 'zi'",
+        "PRAGMA writable_schema = OFF",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&mut *con).await.unwrap();
+    }
+    drop(con);
+    copia.fechar().await;
+    let erro = backup::conferir(&arquivo, &chave).await.unwrap_err();
+    assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+}
+
+#[tokio::test]
+async fn pagina_estranha_no_fim_da_copia_nao_passa_na_conferencia() {
+    let p = Pasta::nova("pagina-extra");
+    let (b, _db, s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    // uma pagina a mais no fim do arquivo: o SQLite nao a le (o cabecalho diz quantas paginas ha), so' a conferencia
+    // da cifra ve que ela nao tem a assinatura certa
+    let arquivo = pasta.join(&c.nome);
+    let mut bruto = std::fs::read(&arquivo).unwrap();
+    bruto.extend(std::iter::repeat_n(0x5a_u8, 4096));
+    std::fs::write(&arquivo, bruto).unwrap();
+    let chave = cofre::abrir(&arquivo, &s).unwrap();
+    let erro = backup::conferir(&arquivo, &chave).await.unwrap_err();
+    assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+}
+
+#[tokio::test]
+async fn copia_com_referencia_quebrada_nao_passa_na_conferencia() {
+    let p = Pasta::nova("referencia");
+    let (b, _db, s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = pasta.join(&c.nome);
+    let chave = cofre::abrir(&arquivo, &s).unwrap();
+    let copia = Banco::abrir_cifrado(&arquivo, &chave).await.unwrap();
+    let mut con = copia.pool().acquire().await.unwrap();
+    // etiqueta de uma pessoa que nao existe, gravada com as referencias desligadas nesta conexao
+    sqlx::query("PRAGMA foreign_keys = OFF")
+        .execute(&mut *con)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (999, 'orfa')")
+        .execute(&mut *con)
+        .await
+        .unwrap();
+    drop(con);
+    copia.fechar().await;
+    let erro = backup::conferir(&arquivo, &chave).await.unwrap_err();
+    assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+}

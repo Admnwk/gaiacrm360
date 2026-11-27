@@ -13,6 +13,7 @@
 //! que a pessoa le.
 
 mod acaso;
+pub mod backup;
 pub mod banco;
 pub mod cofre;
 pub mod documento;

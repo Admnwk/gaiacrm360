@@ -41,6 +41,20 @@ medida que entrarem no código.
 * Limites: com o segredo no mesmo disco do banco, a cifra protege as cópias do banco e do cofre levadas sem o
   segredo, mas não o roubo do disco inteiro. A chave fica na memória do processo enquanto ele roda.
 
+### Backup e restauração
+
+* O backup é um `VACUUM INTO` no banco vivo: sai cifrado com a mesma chave, é aberto e conferido
+  (`integrity_check`, `cipher_integrity_check`, `foreign_key_check`, contagem por tabela) e leva o cofre ao lado.
+  Cópia que não passa é apagada. O segredo e a frase nunca vão junto.
+* A tela de backup é só do administrador e mostra só o nome do arquivo, nunca a pasta do servidor; o registro do
+  servidor também leva só o nome.
+* Restaurar é pela console, com o servidor parado: o servidor segura uma trava do sistema operacional sobre o banco
+  enquanto roda, e a restauração (como um segundo servidor no mesmo banco) é recusada com ela. Antes de trocar, o
+  backup é conferido e a versão do banco dele não pode ser mais nova que a do programa; o banco de antes fica
+  guardado inteiro, com o cofre, e a troca vai para a trilha.
+* Um backup antigo traz de volta o que foi apagado depois dele. O tratamento disso para os pedidos de eliminação
+  dos titulares entra com os direitos do titular.
+
 ## Material de teste
 
 O arquivo `.gitignore` bloqueia `*.pfx`, `*.p12`, `*.pem`, `*.key` e `.env` para que material real não entre por

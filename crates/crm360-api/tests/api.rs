@@ -2009,3 +2009,122 @@ async fn mesclar_so_quem_pode_e_nome_parecido_volta_como_aviso() {
         .await;
     assert_eq!(r.status, StatusCode::CREATED);
 }
+
+// ------------------------------------------------------------------ backup
+
+#[tokio::test]
+async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
+    use crm360_core::backup::Agenda;
+    use crm360_core::cofre::{self, Segredo};
+    let pasta = std::env::temp_dir().join(format!("crm360-api-backup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let s = Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = cofre::criar(&db, &s).unwrap();
+    let banco = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let agenda = std::sync::Arc::new(Agenda::nova(pasta.join("backup"), None));
+    let app = roteador(
+        Estado::novo(
+            banco.clone(),
+            Config {
+                cookie_seguro: true,
+                entradas_por_minuto: 10,
+            },
+        )
+        .com_backup(agenda, 24),
+    );
+    let api = Api {
+        app,
+        banco: banco.clone(),
+    };
+    let admin = api.logado("ana", Perfil::Administrador).await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+
+    assert_eq!(
+        api.get("/api/v1/backups", Some(&gestor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let r = api
+        .enviar("POST", "/api/v1/backups", Some(&gestor), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "gestor nao faz backup");
+
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["itens"], json!([]));
+    assert_eq!(r.corpo["ultima"], Value::Null);
+    assert_eq!(r.corpo["intervalo_horas"], 24);
+    assert_eq!(
+        r.corpo["politica"],
+        json!({"diarios": 7, "semanais": 4, "mensais": 12})
+    );
+
+    let r = api
+        .enviar("POST", "/api/v1/backups", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let nome = r.corpo["copia"]["nome"].as_str().unwrap().to_string();
+    assert!(nome.starts_with("gaiacrm360_") && r.corpo["copia"]["tabelas"].as_u64().unwrap() > 10);
+
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.corpo["itens"][0]["nome"], nome.as_str());
+    assert_eq!(r.corpo["itens"][0]["com_cofre"], true);
+    assert_eq!(r.corpo["ultima"]["copia"]["nome"], nome.as_str());
+    // a pasta do servidor nao sai na resposta
+    assert!(
+        !r.corpo.to_string().contains("crm360-api-backup"),
+        "{}",
+        r.corpo
+    );
+
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/backups/politica",
+            Some(&admin),
+            json!({"diarios": 0, "semanais": 0, "mensais": 0}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"], "backup.politica_invalida",
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/backups/politica",
+            Some(&admin),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(
+        r.corpo["politica"],
+        json!({"diarios": 3, "semanais": 2, "mensais": 1})
+    );
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/backups/politica",
+            Some(&gestor),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    banco.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+}
+
+#[tokio::test]
+async fn sem_pasta_de_backup_a_rota_avisa() {
+    let api = Api::nova().await;
+    let admin = api.logado("ana", Perfil::Administrador).await;
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "backup.sem_pasta");
+}

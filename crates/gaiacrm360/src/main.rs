@@ -11,8 +11,14 @@
 //! gaiacrm360 cofre trocar-segredo --novo ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
 //! gaiacrm360 cofre recuperar --novo ARQUIVO [--banco ARQUIVO]
 //! gaiacrm360 cifrar-banco --de ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
+//! gaiacrm360 backup [--banco ARQUIVO] [--segredo ARQUIVO] [--backup-pasta PASTA]
+//! gaiacrm360 restaurar --de ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
 //! gaiacrm360 versao
 //! ```
+//!
+//! O `servir` faz backup sozinho (`--backup-horas`, padrao 24; 0 desliga) em `<pasta do banco>/backup`
+//! (`--backup-pasta`), com copia opcional para outra pasta (`--backup-espelho`). Ele segura a trava do banco: com ele
+//! no ar, `restaurar` (e um segundo `servir` no mesmo banco) e' recusado.
 //!
 //! Sem `--banco`, o banco fica em `dados/gaiacrm360.db`, ao lado do executavel. O banco e' cifrado; a chave fica no
 //! cofre `<banco>.cofre`, aberto pelo SEGREDO (`--segredo`, ou a variavel `GAIACRM360_SEGREDO`, ou
@@ -24,10 +30,13 @@ use std::io::BufRead as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use crm360_api::{roteador, Config, Estado};
+use crm360_core::backup::{self, Agenda, ErroBackup, Trava};
 use crm360_core::banco::Banco;
 use crm360_core::cofre::{self, ErroCofre, Segredo};
+use crm360_core::evento::Autor;
 use crm360_core::mensagens::{self, Idioma};
 use crm360_core::usuario;
 
@@ -40,7 +49,16 @@ const AJUDA: &str = "uso:
   gaiacrm360 cofre trocar-segredo --novo ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
   gaiacrm360 cofre recuperar --novo ARQUIVO [--banco ARQUIVO]
   gaiacrm360 cifrar-banco --de ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
+  gaiacrm360 backup [--banco ARQUIVO] [--segredo ARQUIVO] [--backup-pasta PASTA]
+  gaiacrm360 restaurar --de ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
   gaiacrm360 versao
+
+servir, backup automatico: [--backup-pasta PASTA] [--backup-espelho PASTA] [--backup-horas N]
+  PASTA padrao: <pasta do banco>/backup. N padrao: 24 (0 desliga o automatico; a tela continua fazendo).
+  O espelho recebe cada copia (outro disco, pendrive, pasta de rede). Quantos guardar muda na tela de backup.
+  restaurar             com o servidor PARADO: confere o backup (--de) e a versao dele, guarda o banco atual em
+                        antes_da_restauracao_<data> e troca. O --segredo e' o que abria o banco quando o backup
+                        foi feito.
 
 O endereco padrao e' 127.0.0.1:8360. O cookie da sessao sai com Secure, menos quando o endereco e' local
 (127.0.0.1 ou ::1) e nenhuma das duas opcoes foi dada.
@@ -64,6 +82,9 @@ struct Opcoes {
     de: Option<PathBuf>,
     endereco: SocketAddr,
     cookie_seguro: Option<bool>,
+    backup_pasta: Option<PathBuf>,
+    backup_espelho: Option<PathBuf>,
+    backup_horas: u32,
 }
 
 fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
@@ -77,6 +98,9 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         de: None,
         endereco: SocketAddr::from(([127, 0, 0, 1], 8360)),
         cookie_seguro: None,
+        backup_pasta: None,
+        backup_espelho: None,
+        backup_horas: 24,
     };
     let mut i = 1;
     while i < args.len() {
@@ -100,6 +124,22 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
             }
             "--de" => {
                 o.de = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
+            "--backup-pasta" => {
+                o.backup_pasta = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
+            "--backup-espelho" => {
+                o.backup_espelho = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
+            "--backup-horas" => {
+                o.backup_horas = valor(i)?
+                    .parse()
+                    .ok()
+                    .filter(|h| *h <= 24 * 31)
+                    .ok_or_else(|| "--backup-horas: de 0 a 744".to_string())?;
                 i += 1;
             }
             "--endereco" => {
@@ -199,8 +239,71 @@ async fn abrir(
     Banco::abrir_cifrado(&caminho, &chave).await.map_err(erro)
 }
 
+fn texto_do_backup(e: &ErroBackup) -> String {
+    match e {
+        ErroBackup::Cofre(c) => texto_do_erro(c),
+        ErroBackup::Invalido(d) | ErroBackup::Disco(d) => {
+            format!("{} ({d})", mensagens::texto(e.codigo(), Idioma::PtBr))
+        }
+        ErroBackup::VersaoMaisNova { backup, programa } => format!(
+            "{} (backup {backup}, programa {programa})",
+            mensagens::texto(e.codigo(), Idioma::PtBr)
+        ),
+        _ => mensagens::texto(e.codigo(), Idioma::PtBr).to_string(),
+    }
+}
+
+fn pasta_de_backup(opcao: Option<PathBuf>, banco: &Path) -> PathBuf {
+    opcao.unwrap_or_else(|| {
+        banco
+            .parent()
+            .map_or_else(|| PathBuf::from("backup"), |p| p.join("backup"))
+    })
+}
+
+/// A rotina automatica: confere a cada 10 minutos se o backup mais novo passou do intervalo. O registro leva so' o
+/// nome do arquivo (nunca a pasta).
+fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
+    if horas == 0 {
+        return;
+    }
+    let intervalo = time::Duration::hours(i64::from(horas));
+    tokio::spawn(async move {
+        let mut relogio = tokio::time::interval(std::time::Duration::from_secs(600));
+        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            relogio.tick().await;
+            let agora = crm360_core::tempo::agora();
+            if !agenda.vencida(agora, intervalo) {
+                continue;
+            }
+            match agenda.rodar(&banco, agora, &Autor::sistema()).await {
+                Ok(r) => tracing::info!(
+                    arquivo = r.copia.as_ref().map_or("", |c| c.nome.as_str()),
+                    removidos = r.removidos,
+                    aviso = r.aviso.unwrap_or(""),
+                    "backup automatico feito"
+                ),
+                Err(e) => tracing::error!(codigo = e.codigo(), "backup automatico falhou"),
+            }
+        }
+    });
+}
+
 async fn servir(o: Opcoes) -> Result<(), String> {
-    let banco = abrir(o.banco, o.segredo, true).await?;
+    let caminho = o.banco.clone().unwrap_or_else(banco_padrao);
+    if let Some(pasta) = caminho.parent() {
+        std::fs::create_dir_all(pasta)
+            .map_err(|e| format!("nao consegui criar a pasta do banco: {e}"))?;
+    }
+    // segurada ate' o servidor sair: sem ela, uma restauracao trocaria o banco por baixo do servidor
+    let _trava = Trava::tomar(&caminho).map_err(|e| texto_do_backup(&e))?;
+    let banco = abrir(Some(caminho.clone()), o.segredo, true).await?;
+    let agenda = Arc::new(Agenda::nova(
+        pasta_de_backup(o.backup_pasta, &caminho),
+        o.backup_espelho,
+    ));
+    rotina_de_backup(banco.clone(), agenda.clone(), o.backup_horas);
     if let Some(senha) = usuario::semear_administrador(&banco)
         .await
         .map_err(|e| e.to_string())?
@@ -216,7 +319,8 @@ async fn servir(o: Opcoes) -> Result<(), String> {
             ..Config::default()
         },
     )
-    .com_face(FACE);
+    .com_face(FACE)
+    .com_backup(agenda, o.backup_horas);
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await
@@ -377,6 +481,46 @@ async fn cifrar(o: Opcoes) -> Result<(), String> {
     Ok(())
 }
 
+/// Um backup pela console (funciona com o servidor no ar: a copia e' uma leitura consistente).
+async fn comando_backup(o: Opcoes) -> Result<(), String> {
+    let caminho = o.banco.clone().unwrap_or_else(banco_padrao);
+    let pasta = pasta_de_backup(o.backup_pasta, &caminho);
+    let banco = abrir(Some(caminho), o.segredo, false).await?;
+    let r = backup::fazer(
+        &banco,
+        &pasta,
+        crm360_core::tempo::agora(),
+        &Autor::sistema(),
+    )
+    .await;
+    banco.fechar().await;
+    let c = r.map_err(|e| texto_do_backup(&e))?;
+    eprintln!(
+        "Backup {} conferido: {} tabelas, {} linhas, {} bytes, com o cofre ao lado.",
+        c.nome, c.tabelas, c.linhas, c.bytes
+    );
+    Ok(())
+}
+
+/// Restaura com o servidor parado.
+async fn comando_restaurar(o: Opcoes) -> Result<(), String> {
+    let de = o.de.ok_or("falta --de ARQUIVO (o backup)")?;
+    let caminho = o.banco.unwrap_or_else(banco_padrao);
+    let seg = caminho_do_segredo(o.segredo, &caminho);
+    let s = Segredo::de_arquivo(&seg).map_err(|e| texto_do_erro(&e))?;
+    let r = backup::restaurar(&de, &caminho, &s, crm360_core::tempo::agora())
+        .await
+        .map_err(|e| texto_do_backup(&e))?;
+    eprintln!(
+        "Banco restaurado de {}. O banco de antes (com o cofre) ficou em {}.",
+        de.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().to_string()),
+        r.guardado_em.display()
+    );
+    eprintln!("Confira o sistema; quando estiver tudo certo, a pasta guardada pode ser apagada.");
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -399,6 +543,8 @@ async fn main() -> ExitCode {
         "redefinir-senha" => redefinir(o).await,
         "cofre" => comando_cofre(o),
         "cifrar-banco" => cifrar(o).await,
+        "backup" => comando_backup(o).await,
+        "restaurar" => comando_restaurar(o).await,
         "versao" => {
             println!("gaiacrm360 {}", env!("CARGO_PKG_VERSION"));
             Ok(())

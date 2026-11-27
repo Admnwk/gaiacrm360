@@ -568,6 +568,7 @@ fn matriz_de_permissao() {
         PessoaImportar,
         PessoaExportar,
         PessoaMesclar,
+        BackupGerir,
     ];
     let pode = |p: Perfil| {
         todas
@@ -598,6 +599,7 @@ fn matriz_de_permissao() {
             PessoaMesclar
         ]
     );
+    // o backup leva o banco inteiro: so' o administrador (o gestor tambem nao gere usuario)
     // o vendedor toca o negocio do comeco ao fim (inclusive a fila de entrada), mas nao exclui nem muda o funil de
     // todos nem os canais de entrada
     assert_eq!(

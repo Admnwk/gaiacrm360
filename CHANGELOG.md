@@ -13,6 +13,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Banco cifrado por inteiro (SQLCipher) e cofre da chave: segredo do operador em arquivo, frase de recuperação
   mostrada uma vez, troca de segredo e frase nova sem mexer no banco, recuperação pela frase, cópia conferida de um
   banco em claro para um cifrado (`cofre frase`, `cofre trocar-segredo`, `cofre recuperar`, `cifrar-banco`).
+* Backup automático conferido, com o cofre junto, pasta espelho e rotação (todas as cópias das últimas 24 horas e
+  a mais nova de cada dia, semana e mês); tela de backup do administrador (lista, fazer agora, quantas guardar);
+  `backup` e `restaurar` pela console, com trava que recusa restaurar com o servidor no ar, conferência da versão
+  do banco e o banco de antes guardado.
 * Tarefas e a tela "Hoje", que passa a ser a tela inicial (Pessoas vai para `/pessoas`): tarefa com tipo
   (ligação, WhatsApp, e-mail, reunião, visita, outra), dia obrigatório e hora opcional no fuso da organização,
   pessoa e negócio opcionais e responsável; concluir com o que aconteceu e "concluir e agendar a próxima";

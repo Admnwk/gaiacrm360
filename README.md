@@ -38,7 +38,18 @@ Guarde uma cópia do segredo e a frase fora do computador: sem um dos dois, o ba
 roubo do disco, o segredo não pode ficar no mesmo disco: mova-o (pendrive, pasta de rede) e aponte com
 `--segredo ARQUIVO` ou com a variável `GAIACRM360_SEGREDO`. `gaiacrm360 cofre trocar-segredo`, `cofre frase` e
 `cofre recuperar` trocam o segredo, geram uma frase nova e recuperam o banco pela frase; `cifrar-banco` passa um banco
-em claro para um cifrado novo, sem mexer na origem. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
+em claro para um cifrado novo, sem mexer na origem.
+
+O servidor faz backup sozinho a cada 24 horas (`--backup-horas`) em `dados/backup` (`--backup-pasta`), e copia cada
+backup para uma segunda pasta se houver `--backup-espelho` (outro disco, pendrive, pasta de rede). Cada cópia sai
+cifrada, é conferida e leva o cofre ao lado; quantas guardar e "fazer agora" ficam na tela de backup do
+administrador. Restaurar é com o servidor parado:
+
+```
+cargo run -p gaiacrm360 -- restaurar --de dados/backup/gaiacrm360_AAAAMMDD-HHMMSSZ.db
+```
+
+O banco de antes fica guardado em `dados/antes_da_restauracao_<data>`. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
 [crates/crm360-api/openapi.json](crates/crm360-api/openapi.json)). Senha esquecida, com o servidor parado:
 
 ```

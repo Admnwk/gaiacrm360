@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::erro::ErroHttp;
 
+pub(crate) mod backup;
 pub(crate) mod entradas;
 pub(crate) mod importacao;
 pub(crate) mod mescla;

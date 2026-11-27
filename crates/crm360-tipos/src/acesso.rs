@@ -60,6 +60,8 @@ pub enum Permissao {
     PessoaExportar,
     /// Mesclar duas fichas da mesma pessoa e desfazer a mescla.
     PessoaMesclar,
+    /// Ver os backups, fazer um agora e mudar quantos guardar. So' o administrador: o backup leva o banco inteiro.
+    BackupGerir,
 }
 
 impl Perfil {
@@ -91,7 +93,7 @@ impl Perfil {
         use Permissao::*;
         match self {
             Perfil::Administrador => true,
-            Perfil::Gestor => !matches!(p, UsuarioGerir),
+            Perfil::Gestor => !matches!(p, UsuarioGerir | BackupGerir),
             Perfil::Vendedor => matches!(
                 p,
                 PessoaLer
