@@ -1,0 +1,7 @@
+# Configuracao do `dx` para a interface web. O titulo fica aqui, e nao no codigo: trocar o titulo pelo codigo
+# exigiria liberar `eval` na politica de conteudo da pagina.
+[application]
+name = "crm360-ui"
+
+[web.app]
+title = "gaiacrm360"

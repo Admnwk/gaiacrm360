@@ -48,7 +48,7 @@ async fn pedir(
     (st, h, b)
 }
 
-fn cab<'a>(h: &'a axum::http::HeaderMap, nome: header::HeaderName) -> &'a str {
+fn cab(h: &axum::http::HeaderMap, nome: header::HeaderName) -> &str {
     h.get(nome).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 

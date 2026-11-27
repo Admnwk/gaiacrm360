@@ -1,0 +1,657 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A ficha 360: cabecalho, numeros da relacao, contatos, enderecos, etiquetas, vinculos, a linha do tempo e a nota.
+//!
+//! A ficha de cada pessoa e' um componente novo (chave = id): abrir outra ficha nunca mostra dado da anterior por
+//! cima da nova enquanto ela carrega.
+
+use crm360_tipos::acesso::Permissao;
+use crm360_tipos::pessoa::{
+    Estagio, Evento, Ficha as DadosFicha, NovaNota, Pagina, TipoContato, TipoPessoa,
+};
+use dioxus::prelude::*;
+use serde_json::Value;
+
+use crate::api::{use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::formato::{
+    classe_do_estagio, data, data_hora, dias_sem_contato, iniciais, nome_da_origem,
+    nome_do_contato, nome_do_estagio, tom_dos_dias,
+};
+use crate::textos::t;
+use crate::{ano_atual, use_eu, Catalogo, Rota};
+
+#[component]
+pub(crate) fn Ficha(id: i64) -> Element {
+    // a chave so' troca o componente dentro de uma lista; fora dela, ir de uma ficha para outra manteria a
+    // consulta (e os eventos carregados) da ficha anterior sob o endereco da nova
+    rsx! {
+        for id in [id] {
+            FichaDe { key: "{id}", id }
+        }
+    }
+}
+
+/// Os eventos que vieram depois dos que a ficha trouxe.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Antigos {
+    /// Muda a cada recarga da ficha: pagina pedida antes da recarga nao entra depois dela.
+    geracao: u32,
+    itens: Vec<Evento>,
+    /// `None` = ainda nao pediu mais; `Some(cursor)` = o cursor da ultima pagina pedida.
+    proxima: Option<Option<i64>>,
+}
+
+/// O titulo e o detalhe de um evento para a linha do tempo.
+pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<String>) {
+    let titulo = catalogo.texto(&format!("evento.{}", ev.tipo));
+    if ev.anonimizado {
+        return (titulo, Some(t("ficha.anonimizado").into()));
+    }
+    let detalhe = match ev.tipo.as_str() {
+        "pessoa.nota" => ev.dados["texto"].as_str().map(str::to_string),
+        "pessoa.alterada" => ev.dados["campos"].as_array().map(|cs| {
+            cs.iter()
+                .filter_map(Value::as_str)
+                .map(nome_do_campo)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        "pessoa.estagio" => {
+            let nome = |chave: &str| {
+                ev.dados[chave]
+                    .as_str()
+                    .and_then(Estagio::do_codigo)
+                    .map(nome_do_estagio)
+                    .unwrap_or("?")
+            };
+            Some(
+                t("ficha.de_para")
+                    .replace("{de}", nome("de"))
+                    .replace("{para}", nome("para")),
+            )
+        }
+        "pessoa.cadastrada" => ev.dados["origem"].as_str().map(nome_da_origem),
+        _ => None,
+    };
+    (titulo, detalhe.filter(|d| !d.is_empty()))
+}
+
+/// O nome de um campo da ficha (o evento de alteracao guarda so' os nomes, nunca os valores).
+fn nome_do_campo(campo: &str) -> String {
+    let chave = format!("campo.{campo}");
+    let nome = t(&chave);
+    if nome == chave {
+        campo.into()
+    } else {
+        nome.into()
+    }
+}
+
+#[component]
+fn FichaDe(id: i64) -> Element {
+    let api = use_api();
+    let mut ficha =
+        use_resource(move || async move { api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await });
+    let mut antigos = use_signal(Antigos::default);
+
+    let recarregar = move |_: ()| {
+        let geracao = antigos.peek().geracao.wrapping_add(1);
+        antigos.set(Antigos {
+            geracao,
+            ..Default::default()
+        });
+        ficha.restart();
+    };
+
+    let estado = ficha.read().clone();
+    match estado {
+        None => {
+            rsx! { div { class: "cartao suave", style: "margin-top:8px", {t("geral.carregando")} } }
+        }
+        Some(Err(e)) if e.status == 404 => rsx! {
+            div { class: "cartao estreito", style: "margin-top:24px", id: "ficha-nao-existe",
+                h2 { {t("ficha.nao_existe")} }
+                Link { class: "botao cheio", to: Rota::Pessoas {}, {t("casca.pessoas")} }
+            }
+        },
+        Some(Err(e)) => rsx! {
+            div { class: "cartao", style: "margin-top:8px",
+                Falha { erro: e }
+                button { class: "botao", onclick: move |_| ficha.restart(), {t("geral.tentar_de_novo")} }
+            }
+        },
+        Some(Ok(f)) => rsx! {
+            Conteudo { f, antigos, recarregar }
+        },
+    }
+}
+
+#[component]
+fn Conteudo(f: DadosFicha, antigos: Signal<Antigos>, recarregar: Callback<()>) -> Element {
+    let eu = use_eu();
+    let p = &f.pessoa;
+    let id = p.id;
+    let pode_anotar = eu.perfil.pode(Permissao::PessoaEscrever);
+    let pode_excluir = eu.perfil.pode(Permissao::PessoaExcluir);
+
+    let mut subtitulo: Vec<String> = Vec::new();
+    if !p.fantasia.is_empty() {
+        subtitulo.push(p.fantasia.clone());
+    } else if p.tipo == TipoPessoa::Juridica {
+        subtitulo.push(t("pessoas.empresa").into());
+    }
+    if !f.responsavel_nome.is_empty() {
+        subtitulo.push(t("ficha.responsavel").replace("{nome}", &f.responsavel_nome));
+    }
+    let subtitulo = subtitulo.join(" · ");
+
+    // ligar e escrever so' com o valor de verdade (o mascarado nao serve para discar)
+    let telefone = f
+        .contatos
+        .iter()
+        .find(|c| c.tipo.e_telefone() && !f.mascarado)
+        .map(|c| {
+            c.valor
+                .chars()
+                .filter(|x| x.is_ascii_digit() || *x == '+')
+                .collect::<String>()
+        });
+    let email = f
+        .contatos
+        .iter()
+        .find(|c| c.tipo == TipoContato::Email && !f.mascarado)
+        .map(|c| c.valor.clone());
+
+    rsx! {
+        div { class: "cartao", style: "margin-top:8px", id: "cabecalho",
+            div { class: "cabecalho-ficha",
+                div { class: "avatar g", {iniciais(&p.nome)} }
+                div { class: "meio",
+                    h1 { class: "nome-ficha", id: "nome", "{p.nome}" }
+                    if !subtitulo.is_empty() {
+                        div { class: "suave", "{subtitulo}" }
+                    }
+                    div { class: "pilulas",
+                        span { class: "pilula {classe_do_estagio(p.estagio)}", id: "estagio", {nome_do_estagio(p.estagio)} }
+                        if !p.origem.is_empty() {
+                            span { class: "pilula p-ina", {nome_da_origem(&p.origem)} }
+                        }
+                        for tag in f.tags.iter() {
+                            span { class: "pilula p-tag", "{tag}" }
+                        }
+                    }
+                }
+            }
+            div { class: "acoes", style: "margin-top:16px",
+                if pode_anotar {
+                    button {
+                        class: "botao cheio",
+                        id: "ir-para-nota",
+                        onclick: move |_| crate::focar("texto-nota"),
+                        {t("ficha.anotar")}
+                    }
+                }
+                if let Some(fone) = telefone {
+                    a { class: "botao", href: "tel:{fone}", {t("ficha.ligar")} }
+                }
+                if let Some(m) = email {
+                    a { class: "botao", href: "mailto:{m}", {t("ficha.escrever")} }
+                }
+            }
+        }
+
+        div { class: "grade g3", style: "margin-top:12px",
+            div { class: "cartao", id: "sem-contato",
+                div { class: "legenda", {t("ficha.sem_contato_ha")} }
+                div { class: "numero {tom_dos_dias(f.resumo.dias_sem_contato)}", {dias_sem_contato(f.resumo.dias_sem_contato)} }
+            }
+            div { class: "cartao",
+                div { class: "legenda", {t("ficha.eventos")} }
+                div { class: "numero", "{f.resumo.eventos}" }
+            }
+            div { class: "cartao",
+                div { class: "legenda", {t("ficha.cadastrada_em")} }
+                div { class: "rotulo", style: "margin-top:6px", {data(&p.criado_em, eu.fuso_minutos)} }
+            }
+        }
+
+        div { class: "grade g2", style: "margin-top:12px",
+            div { class: "grade",
+                Dados { f: f.clone() }
+            }
+            div { class: "cartao", id: "linha-do-tempo",
+                div { class: "secao", style: "margin-bottom:14px", h2 { {t("ficha.linha_do_tempo")} } }
+                if pode_anotar {
+                    Nota { id, recarregar }
+                }
+                LinhaDoTempo { id, primeiros: f.eventos.clone(), proxima: f.eventos_proxima, antigos }
+            }
+        }
+
+        if pode_excluir {
+            Excluir { id, nome: p.nome.clone(), rev: p.rev }
+        }
+    }
+}
+
+#[component]
+fn Dados(f: DadosFicha) -> Element {
+    let p = &f.pessoa;
+    let documento = if p.tipo == TipoPessoa::Juridica {
+        t("ficha.cnpj")
+    } else {
+        t("ficha.cpf")
+    };
+    let nascimento = if p.tipo == TipoPessoa::Juridica {
+        t("ficha.fundacao")
+    } else {
+        t("ficha.nascimento")
+    };
+    rsx! {
+        div { class: "cartao", id: "contatos",
+            h2 { {t("ficha.contatos")} }
+            if f.mascarado {
+                p { class: "legenda", id: "mascarado", {t("ficha.mascarado")} }
+            }
+            if f.contatos.is_empty() {
+                p { class: "suave", {t("ficha.sem_contatos")} }
+            }
+            for c in f.contatos.iter() {
+                div { class: "item",
+                    span { class: "legenda", {nome_do_contato(c.tipo)} }
+                    span { "{c.valor}" }
+                    if !c.rotulo.is_empty() { span { class: "legenda", "{c.rotulo}" } }
+                }
+            }
+            if !p.documento.is_empty() {
+                div { class: "item",
+                    span { class: "legenda", {documento} }
+                    span { "{p.documento}" }
+                }
+            }
+            if !p.nascimento.is_empty() {
+                div { class: "item",
+                    span { class: "legenda", {nascimento} }
+                    span { "{p.nascimento}" }
+                }
+            }
+        }
+        if !f.enderecos.is_empty() {
+            div { class: "cartao", id: "enderecos",
+                h2 { {t("ficha.enderecos")} }
+                for e in f.enderecos.iter() {
+                    div { class: "item",
+                        if !e.rotulo.is_empty() { span { class: "legenda", "{e.rotulo}" } }
+                        span { {linha_do_endereco(e)} }
+                    }
+                }
+            }
+        }
+        if !f.vinculos.is_empty() {
+            div { class: "cartao", id: "vinculos",
+                h2 {
+                    if p.tipo == TipoPessoa::Juridica { {t("ficha.pessoas_da_empresa")} } else { {t("ficha.empresas")} }
+                }
+                for v in f.vinculos.iter() {
+                    Link { class: "item", to: Rota::Ficha { id: v.outra_id },
+                        span { "{v.outra_nome}" }
+                        if !v.cargo.is_empty() { span { class: "legenda", "{v.cargo}" } }
+                    }
+                }
+            }
+        }
+        if !p.observacao.is_empty() {
+            div { class: "cartao",
+                h2 { {t("ficha.observacao")} }
+                p { class: "texto-livre", "{p.observacao}" }
+            }
+        }
+    }
+}
+
+/// O endereco numa linha: `Rua X, 10 - apto 2 - Centro - Uberlandia/MG - 38400-000`, sem os pedacos vazios.
+pub(crate) fn linha_do_endereco(e: &crm360_tipos::pessoa::Endereco) -> String {
+    let rua = match (e.logradouro.is_empty(), e.numero.is_empty()) {
+        (false, false) => format!("{}, {}", e.logradouro, e.numero),
+        (false, true) => e.logradouro.clone(),
+        _ => String::new(),
+    };
+    let cidade = match (e.cidade.is_empty(), e.uf.is_empty()) {
+        (false, false) => format!("{}/{}", e.cidade, e.uf),
+        (false, true) => e.cidade.clone(),
+        (true, false) => e.uf.clone(),
+        _ => String::new(),
+    };
+    [
+        rua,
+        e.complemento.clone(),
+        e.bairro.clone(),
+        cidade,
+        e.cep.clone(),
+    ]
+    .into_iter()
+    .filter(|x| !x.is_empty())
+    .collect::<Vec<_>>()
+    .join(" - ")
+}
+
+#[component]
+fn Nota(id: i64, recarregar: Callback<()>) -> Element {
+    let api = use_api();
+    let mut texto = use_signal(String::new);
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    let anotar = move || async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let nota = NovaNota { texto: texto() };
+        match api
+            .enviar::<Value, _>(Metodo::Post, &format!("/pessoas/{id}/notas"), &nota)
+            .await
+        {
+            Ok(_) => {
+                // o texto so' sai da caixa depois de gravado: falhou, continua la' para tentar de novo
+                texto.set(String::new());
+                recarregar.call(());
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
+    let e = erro();
+    let erro_texto = e
+        .as_ref()
+        .and_then(|e| e.do_campo("texto"))
+        .map(str::to_string);
+    let geral = e.filter(|e| e.campos.is_empty());
+    rsx! {
+        form {
+            class: "nota",
+            id: "nota",
+            onsubmit: move |ev: FormEvent| async move {
+                ev.prevent_default();
+                anotar().await;
+            },
+            label { class: "campo",
+                span { class: "so-leitor", {t("ficha.nota")} }
+                textarea {
+                    id: "texto-nota",
+                    rows: "3",
+                    placeholder: t("ficha.nota_dica"),
+                    value: "{texto}",
+                    oninput: move |e| texto.set(e.value()),
+                    onkeydown: move |e: KeyboardEvent| async move {
+                        if e.key() == Key::Enter && e.modifiers().contains(Modifiers::CONTROL) {
+                            e.prevent_default();
+                            anotar().await;
+                        }
+                    },
+                }
+                if let Some(m) = erro_texto { small { class: "erro-campo", id: "erro-nota", "{m}" } }
+            }
+            if let Some(e) = geral {
+                Falha { erro: e }
+            }
+            div { class: "acoes fim",
+                span { class: "legenda", {t("ficha.nota_atalho")} }
+                button {
+                    class: "botao cheio",
+                    id: "anotar",
+                    r#type: "submit",
+                    disabled: enviando(),
+                    {t("ficha.anotar")}
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn LinhaDoTempo(
+    id: i64,
+    primeiros: Vec<Evento>,
+    proxima: Option<i64>,
+    antigos: Signal<Antigos>,
+) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let catalogo = use_context::<Signal<Catalogo>>();
+    let mut carregando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    let a = antigos();
+    let cursor = match a.proxima {
+        Some(c) => c,
+        None => proxima,
+    };
+    let todos: Vec<Evento> = primeiros.into_iter().chain(a.itens).collect();
+    let ano = ano_atual();
+
+    let mais = move |c: i64| async move {
+        if carregando() {
+            return;
+        }
+        carregando.set(true);
+        erro.set(None);
+        let geracao = antigos.peek().geracao;
+        match api
+            .ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?antes_de={c}&limite=30"))
+            .await
+        {
+            Ok(p) => {
+                let mut w = antigos.write();
+                // a pagina so' entra se a ficha nao foi recarregada enquanto ela vinha
+                if w.geracao == geracao {
+                    w.itens.extend(p.itens);
+                    w.proxima = Some(p.proxima);
+                }
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        carregando.set(false);
+    };
+
+    rsx! {
+        div { class: "tempo", id: "eventos",
+            for ev in todos {
+                Acontecimento { key: "{ev.id}", ev, fuso: eu.fuso_minutos, ano, catalogo: catalogo() }
+            }
+        }
+        if let Some(c) = cursor {
+            div { class: "acoes centro-h",
+                button {
+                    class: "botao",
+                    id: "mais-antigos",
+                    disabled: carregando(),
+                    onclick: move |_| mais(c),
+                    {t("ficha.mais_antigos")}
+                }
+            }
+        }
+        if let Some(e) = erro() {
+            Falha { erro: e }
+        }
+    }
+}
+
+#[component]
+fn Acontecimento(ev: Evento, fuso: i32, ano: i32, catalogo: Catalogo) -> Element {
+    let (titulo, detalhe) = descrever(&ev, &catalogo);
+    let classe = if ev.tipo == "pessoa.nota" {
+        "evento nota"
+    } else {
+        "evento"
+    };
+    let mut rodape = data_hora(&ev.em, fuso, ano);
+    if !ev.autor.is_empty() {
+        rodape = format!("{rodape} · {}", ev.autor);
+    }
+    rsx! {
+        div { class: "{classe}",
+            div { b { "{titulo}" } }
+            if let Some(d) = detalhe {
+                div { class: "suave texto-livre", "{d}" }
+            }
+            div { class: "legenda", "{rodape}" }
+        }
+    }
+}
+
+#[component]
+fn Excluir(id: i64, nome: String, rev: i64) -> Element {
+    let api = use_api();
+    let navegador = use_navigator();
+    let mut confirmando = use_signal(|| false);
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    let excluir = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .fazer::<()>(Metodo::Delete, &format!("/pessoas/{id}?rev={rev}"), None)
+            .await
+        {
+            Ok(()) => {
+                navegador.push(Rota::Pessoas {});
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
+    rsx! {
+        div { class: "perigo-zona",
+            if confirmando() {
+                div { class: "cartao", id: "confirmar-exclusao",
+                    p { {t("ficha.excluir_pergunta").replace("{nome}", &nome)} }
+                    p { class: "legenda", {t("ficha.excluir_explica")} }
+                    if let Some(e) = erro() {
+                        Falha { erro: e }
+                    }
+                    div { class: "acoes fim",
+                        button { class: "botao", onclick: move |_| confirmando.set(false), {t("geral.cancelar")} }
+                        button {
+                            class: "botao perigo",
+                            id: "confirmar-excluir",
+                            disabled: enviando(),
+                            onclick: excluir,
+                            {t("ficha.excluir")}
+                        }
+                    }
+                }
+            } else {
+                button { class: "botao contorno", id: "excluir", onclick: move |_| confirmando.set(true), {t("ficha.excluir")} }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use serde_json::json;
+
+    fn evento(tipo: &str, dados: Value) -> Evento {
+        Evento {
+            id: 1,
+            em: "2026-11-24T19:12:00Z".into(),
+            tipo: tipo.into(),
+            pessoa_id: Some(1),
+            usuario_id: None,
+            autor: String::new(),
+            dados,
+            origem: "humano".into(),
+            anonimizado: false,
+        }
+    }
+
+    fn catalogo() -> Catalogo {
+        Catalogo(
+            [
+                ("evento.pessoa.nota", "Nota"),
+                ("evento.pessoa.alterada", "Ficha alterada"),
+                ("evento.pessoa.estagio", "Mudou de estagio"),
+                ("evento.pessoa.cadastrada", "Cadastro"),
+            ]
+            .into_iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect(),
+        )
+    }
+
+    #[test]
+    fn a_nota_mostra_o_texto() {
+        let (t, d) = descrever(
+            &evento("pessoa.nota", json!({"texto": "Ligou"})),
+            &catalogo(),
+        );
+        assert_eq!(t, "Nota");
+        assert_eq!(d.as_deref(), Some("Ligou"));
+    }
+
+    #[test]
+    fn a_alteracao_mostra_o_nome_dos_campos_e_nunca_o_valor() {
+        let ev = evento(
+            "pessoa.alterada",
+            json!({"campos": ["nome", "contatos", "campo_novo"]}),
+        );
+        let (t, d) = descrever(&ev, &catalogo());
+        assert_eq!(t, "Ficha alterada");
+        assert_eq!(d.as_deref(), Some("Nome, Contatos, campo_novo"));
+    }
+
+    #[test]
+    fn a_mudanca_de_estagio_diz_de_onde_para_onde() {
+        let ev = evento(
+            "pessoa.estagio",
+            json!({"de": "interessado", "para": "cliente"}),
+        );
+        let (_, d) = descrever(&ev, &catalogo());
+        assert_eq!(d.as_deref(), Some("de Interessado para Cliente"));
+    }
+
+    #[test]
+    fn evento_anonimizado_nao_mostra_conteudo() {
+        let mut ev = evento("pessoa.nota", json!({}));
+        ev.anonimizado = true;
+        let (_, d) = descrever(&ev, &catalogo());
+        assert_eq!(d.as_deref(), Some("Conteúdo apagado a pedido do titular."));
+    }
+
+    #[test]
+    fn tipo_sem_texto_no_catalogo_aparece_pelo_codigo() {
+        let (t, d) = descrever(&evento("pessoa.mesclada", json!({})), &catalogo());
+        assert_eq!(t, "evento.pessoa.mesclada");
+        assert_eq!(d, None);
+    }
+
+    #[test]
+    fn endereco_em_uma_linha_sem_pedaco_vazio() {
+        let e = crm360_tipos::pessoa::Endereco {
+            logradouro: "Rua das Flores".into(),
+            numero: "10".into(),
+            bairro: "Centro".into(),
+            cidade: "Uberlândia".into(),
+            uf: "MG".into(),
+            cep: "38400-000".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            linha_do_endereco(&e),
+            "Rua das Flores, 10 - Centro - Uberlândia/MG - 38400-000"
+        );
+        assert_eq!(linha_do_endereco(&Default::default()), "");
+    }
+}

@@ -2,39 +2,67 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Prova da interface: as telas, com dados ficticios gerados aqui mesmo.
+//! A interface do gaiacrm360. So' conversa com `/api/v1` e usa os mesmos tipos do servidor (`crm360-tipos`).
 //!
-//! O que a prova mede: tema claro e escuro pelas cores de `tokens.json`, graficos desenhados em SVG, tabela com
-//! ordenacao, filtro e paginas, quadro do funil com arrastar por ponteiro (mouse e toque) e formulario cujo
-//! rascunho sobrevive a troca de tela.
+//! A entrada e a troca de senha nao sao telas com endereco: a casca as mostra no lugar da tela pedida, entao
+//! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
-mod funil;
-mod hoje;
+mod api;
+mod entrar;
+mod ficha;
+mod formato;
 mod novo;
 mod pessoas;
+mod textos;
 
+use std::collections::BTreeMap;
+
+use crm360_tipos::acesso::{Eu, Permissao};
 use dioxus::prelude::*;
+
+use api::{use_api, Api, Metodo, Situacao};
+use ficha::Ficha;
+use pessoas::Pessoas;
+use textos::t;
 
 const TOKENS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"));
 const ESTILO: &str = include_str!("../assets/app.css");
 
-#[derive(Routable, Clone, PartialEq)]
-enum Rota {
-    #[layout(Casca)]
-    #[route("/")]
-    Hoje,
-    #[route("/pessoas")]
-    Pessoas,
-    #[route("/funil")]
-    Funil,
-    #[route("/novo")]
-    Novo,
+pub(crate) use rota::Rota;
+
+/// As rotas. Em modulo proprio porque o derive do roteador gera um ramo inalcancavel para a rota que pega o resto
+/// do endereco, e o aviso so' se cala no modulo inteiro.
+#[allow(unreachable_code)]
+mod rota {
+    use super::{Casca, Ficha, NaoEncontrado, Pessoas};
+    use dioxus::prelude::*;
+
+    #[derive(Routable, Clone, PartialEq)]
+    pub(crate) enum Rota {
+        #[layout(Casca)]
+        #[route("/")]
+        Pessoas {},
+        #[route("/pessoas/:id")]
+        Ficha { id: i64 },
+        #[route("/:..resto")]
+        NaoEncontrado { resto: Vec<String> },
+    }
 }
 
-use funil::Funil;
-use hoje::Hoje;
-use novo::Novo;
-use pessoas::Pessoas;
+/// O catalogo de mensagens do servidor (texto dos eventos), carregado na primeira carga.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Catalogo(pub(crate) BTreeMap<String, String>);
+
+impl Catalogo {
+    /// O texto do codigo; sem ele no catalogo, o proprio codigo.
+    pub(crate) fn texto(&self, codigo: &str) -> String {
+        self.0.get(codigo).cloned().unwrap_or_else(|| codigo.into())
+    }
+}
+
+/// A folha de cadastro rapido esta aberta.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct FolhaAberta(pub(crate) bool);
 
 fn main() {
     dioxus::launch(App);
@@ -42,65 +70,217 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    // o rascunho do cadastro mora acima das telas: trocar de tela nao o apaga
+    let situacao = use_context_provider(|| Signal::new(Situacao::Conferindo));
+    let mut catalogo = use_context_provider(|| Signal::new(Catalogo::default()));
+    let api = use_context_provider(|| Api::nova(situacao));
     use_context_provider(|| Signal::new(novo::Rascunho::default()));
+    use_context_provider(|| Signal::new(FolhaAberta(false)));
+    let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
+
+    // a primeira carga: o catalogo (sem sessao) e quem esta logado
+    let mut tentativa = use_signal(|| 0_u32);
+    use_effect(move || {
+        let _ = tentativa();
+        let mut situacao = situacao;
+        spawn(async move {
+            if let Ok(m) = api.ler::<BTreeMap<String, String>>("/mensagens").await {
+                catalogo.set(Catalogo(m));
+            }
+            match api.ler::<Eu>("/eu").await {
+                Ok(eu) => situacao.set(Situacao::Dentro(eu)),
+                Err(e) if e.status == 401 => situacao.set(Situacao::Fora { aviso: None }),
+                Err(e) => situacao.set(Situacao::SemServidor(e)),
+            }
+        });
+    });
+
+    let tema = if escuro() { "escuro" } else { "claro" };
     rsx! {
-        document::Title { "gaiacrm360" }
         style { {TOKENS} }
         style { {ESTILO} }
-        Router::<Rota> {}
+        div { class: "app", "data-tema": "{tema}",
+            match situacao() {
+                Situacao::Conferindo => rsx! {
+                    div { class: "centro", span { class: "suave", {t("geral.carregando")} } }
+                },
+                Situacao::SemServidor(e) => rsx! {
+                    div { class: "centro",
+                        div { class: "cartao estreito",
+                            h2 { {t("erro.sem_servidor")} }
+                            p { class: "suave", "{e.mensagem}" }
+                            button {
+                                class: "botao cheio",
+                                onclick: move |_| tentativa += 1,
+                                {t("geral.tentar_de_novo")}
+                            }
+                        }
+                    }
+                },
+                Situacao::Fora { aviso } => rsx! { entrar::Entrar { aviso } },
+                Situacao::Dentro(eu) if eu.trocar_senha => rsx! { entrar::TrocarSenha { eu } },
+                Situacao::Dentro(_) => rsx! { Router::<Rota> {} },
+            }
+        }
+    }
+}
+
+/// Quem esta logado (so' existe dentro da casca).
+pub(crate) fn use_eu() -> Eu {
+    match &*use_context::<Signal<Situacao>>().read() {
+        Situacao::Dentro(eu) => eu.clone(),
+        _ => Eu {
+            id: 0,
+            login: String::new(),
+            nome: String::new(),
+            perfil: crm360_tipos::acesso::Perfil::Consulta,
+            trocar_senha: false,
+            fuso_minutos: -180,
+        },
     }
 }
 
 #[component]
 fn Casca() -> Element {
-    let mut escuro = use_signal(|| false);
-    let tema = if escuro() { "escuro" } else { "claro" };
+    let eu = use_eu();
+    let api = use_api();
+    let mut situacao = use_context::<Signal<Situacao>>();
+    let mut escuro = use_context::<Signal<bool>>();
+    let mut folha = use_context::<Signal<FolhaAberta>>();
+    let pode_criar = eu.perfil.pode(Permissao::PessoaEscrever);
+    let perfil = textos::nome_do_perfil(eu.perfil);
+    // a ficha e' parte de Pessoas: o item continua marcado dentro dela
+    let em_pessoas = matches!(use_route::<Rota>(), Rota::Pessoas {} | Rota::Ficha { .. });
     rsx! {
-        div { class: "app", "data-tema": "{tema}",
-            header { class: "topo",
-                div { class: "marca", "360" }
-                div { class: "busca", "Buscar pessoa, empresa ou negócio" }
-                button {
-                    class: "redondo",
-                    id: "tema",
-                    onclick: move |_| escuro.toggle(),
-                    if escuro() { "Claro" } else { "Escuro" }
-                }
+        header { class: "topo",
+            Link { class: "marca", to: Rota::Pessoas {}, b { "360" } }
+            div { class: "espaco" }
+            div { class: "quem", id: "quem",
+                span { class: "rotulo", "{eu.nome}" }
+                span { class: "legenda", "{perfil}" }
             }
-            main { Outlet::<Rota> {} }
-            nav {
-                Link { to: Rota::Hoje, active_class: "ativa", "Hoje" }
-                Link { to: Rota::Pessoas, active_class: "ativa", "Pessoas" }
-                Link { to: Rota::Funil, active_class: "ativa", "Funil" }
-                Link { to: Rota::Novo, active_class: "ativa", "Novo" }
+            button {
+                class: "redondo",
+                id: "tema",
+                title: t("casca.tema"),
+                onclick: move |_| {
+                    let novo = !escuro();
+                    escuro.set(novo);
+                    tema::guardar(novo);
+                },
+                if escuro() { {t("casca.claro")} } else { {t("casca.escuro")} }
             }
+            button {
+                class: "redondo",
+                id: "sair",
+                onclick: move |_| async move {
+                    // sair nao depende da resposta: a sessao local acaba de qualquer jeito
+                    let _ = api.fazer::<()>(Metodo::Delete, "/sessao", None).await;
+                    situacao.set(Situacao::Fora { aviso: None });
+                },
+                {t("casca.sair")}
+            }
+        }
+        main { Outlet::<Rota> {} }
+        nav {
+            Link {
+                class: if em_pessoas { "ativa" } else { "" },
+                to: Rota::Pessoas {},
+                {t("casca.pessoas")}
+            }
+        }
+        if pode_criar {
+            button {
+                class: "mais",
+                id: "novo",
+                onclick: move |_| folha.set(FolhaAberta(true)),
+                {t("casca.novo")}
+            }
+        }
+        if folha().0 {
+            novo::Folha {}
         }
     }
 }
 
-/// Valor em centavos escrito como `R$ 1.234`, sem os centavos.
-pub(crate) fn reais(centavos: i64) -> String {
-    let inteiro = (centavos / 100).to_string();
-    let mut saida = String::new();
-    for (i, c) in inteiro.chars().enumerate() {
-        if i > 0 && (inteiro.len() - i).is_multiple_of(3) {
-            saida.push('.');
+#[component]
+fn NaoEncontrado(resto: Vec<String>) -> Element {
+    let _ = resto;
+    rsx! {
+        div { class: "cartao estreito", style: "margin-top:24px",
+            h2 { {t("geral.nao_encontrada")} }
+            p { class: "suave", {t("geral.nao_encontrada_detalhe")} }
+            Link { class: "botao cheio", to: Rota::Pessoas {}, {t("casca.pessoas")} }
         }
-        saida.push(c);
     }
-    format!("R$ {saida}")
 }
 
-#[cfg(test)]
-mod testes {
-    use super::reais;
+/// O tema claro ou escuro: a escolha da pessoa fica neste navegador; sem escolha, segue o sistema.
+mod tema {
+    const CHAVE: &str = "crm360_tema";
 
-    #[test]
-    fn reais_separa_os_milhares() {
-        assert_eq!(reais(0), "R$ 0");
-        assert_eq!(reais(99_900), "R$ 999");
-        assert_eq!(reais(640_000), "R$ 6.400");
-        assert_eq!(reais(123_456_789), "R$ 1.234.567");
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn inicial_escuro() -> bool {
+        let Some(janela) = web_sys::window() else {
+            return false;
+        };
+        if let Ok(Some(guardado)) = janela
+            .local_storage()
+            .map(|s| s.and_then(|s| s.get_item(CHAVE).ok().flatten()))
+        {
+            return guardado == "escuro";
+        }
+        janela
+            .match_media("(prefers-color-scheme: dark)")
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.matches())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn guardar(escuro: bool) {
+        if let Some(Ok(Some(s))) = web_sys::window().map(|j| j.local_storage()) {
+            // navegador sem armazenamento (janela privada): a escolha vale so' ate' recarregar
+            let _ = s.set_item(CHAVE, if escuro { "escuro" } else { "claro" });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inicial_escuro() -> bool {
+        let _ = CHAVE;
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn guardar(_: bool) {}
+}
+
+/// Leva o foco (e a rolagem) para o elemento `id`.
+pub(crate) fn focar(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let el = web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.get_element_by_id(id));
+        if let Some(el) = el {
+            el.scroll_into_view();
+            if let Ok(h) = el.dyn_into::<web_sys::HtmlElement>() {
+                let _ = h.focus();
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = id;
+}
+
+/// O ano de hoje no relogio de quem usa (para escrever a data sem o ano quando e' este ano).
+pub(crate) fn ano_atual() -> i32 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::new_0().get_full_year() as i32
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        2026
     }
 }

@@ -2,78 +2,254 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Cadastro rapido: so' o nome e um contato. O que foi digitado fica em um rascunho que mora acima das telas,
-//! entao sair da tela e voltar nao perde nada.
+//! Cadastro rapido: o nome, um contato e como a pessoa chegou. O resto fica para a ficha.
+//!
+//! O que foi digitado mora num rascunho acima das telas: fechar a folha ou trocar de tela nao perde nada. Enquanto
+//! a pessoa digita o contato, a tela pergunta ao servidor se ja' existe ficha com ele e avisa antes de salvar.
 
+use crm360_tipos::pessoa::{
+    Contato, Gravado, Parecida, PedidoParecidas, PessoaEntrada, TipoPessoa,
+};
 use dioxus::prelude::*;
 
+use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::formato::{contato_para_conferir, nome_da_origem, tipo_do_contato_digitado, ORIGENS};
+use crate::textos::t;
+use crate::{Catalogo, FolhaAberta, Rota};
+
 /// O que o usuario ja' digitou e ainda nao salvou.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Rascunho {
+    pub(crate) tipo: TipoPessoa,
     pub(crate) nome: String,
     pub(crate) contato: String,
+    pub(crate) origem: String,
 }
 
 impl Rascunho {
-    /// Pode salvar quando ha' nome e um contato, sem contar espacos.
+    /// Pode salvar quando ha' nome, sem contar espacos (o contato e' opcional: ha' quem chegue so' com o nome).
     pub(crate) fn completo(&self) -> bool {
-        !self.nome.trim().is_empty() && !self.contato.trim().is_empty()
+        !self.nome.trim().is_empty()
+    }
+
+    /// O pedido para a API.
+    pub(crate) fn entrada(&self, ignorar_parecidas: bool) -> PessoaEntrada {
+        let contato = self.contato.trim();
+        let contatos = if contato.is_empty() {
+            vec![]
+        } else {
+            vec![Contato {
+                id: None,
+                tipo: tipo_do_contato_digitado(contato),
+                valor: contato.into(),
+                rotulo: String::new(),
+                principal: true,
+            }]
+        };
+        PessoaEntrada {
+            tipo: self.tipo,
+            nome: self.nome.trim().into(),
+            origem: self.origem.clone(),
+            contatos,
+            ignorar_parecidas,
+            ..Default::default()
+        }
     }
 }
 
+/// A mensagem do campo do contato: o servidor aponta `contatos.0.valor`.
+const CAMPO_CONTATO: &str = "contatos.0.valor";
+
 #[component]
-pub(crate) fn Novo() -> Element {
+pub(crate) fn Folha() -> Element {
+    let api = use_api();
+    let navegador = use_navigator();
+    let catalogo = use_context::<Signal<Catalogo>>();
     let mut rascunho = use_context::<Signal<Rascunho>>();
-    let mut salvo = use_signal(|| false);
+    let mut aberta = use_context::<Signal<FolhaAberta>>();
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    // aviso enquanto digita: espera parar de digitar e so' pergunta com contato de cara completa
+    let parecidas = use_resource(move || async move {
+        let contato = rascunho().contato;
+        if !contato_para_conferir(&contato) {
+            return Vec::new();
+        }
+        esperar(400).await;
+        let pedido = PedidoParecidas {
+            documento: String::new(),
+            contatos: vec![Contato {
+                id: None,
+                tipo: tipo_do_contato_digitado(&contato),
+                valor: contato.trim().into(),
+                rotulo: String::new(),
+                principal: true,
+            }],
+            excluir: None,
+        };
+        api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)
+            .await
+            .unwrap_or_default()
+    });
+
+    let mut fechar = move || aberta.set(FolhaAberta(false));
+    let mut abrir_ficha = move |id: i64| {
+        aberta.set(FolhaAberta(false));
+        navegador.push(Rota::Ficha { id });
+    };
+
+    let salvar = move |ignorar: bool| async move {
+        if enviando() || !rascunho.peek().completo() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let entrada = rascunho.peek().entrada(ignorar);
+        match api
+            .enviar::<Gravado, _>(Metodo::Post, "/pessoas", &entrada)
+            .await
+        {
+            Ok(g) => {
+                rascunho.set(Rascunho::default());
+                aberta.set(FolhaAberta(false));
+                navegador.push(Rota::Ficha { id: g.id });
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
     let r = rascunho();
+    let e = erro();
+    let erro_nome = e
+        .as_ref()
+        .and_then(|e| e.do_campo("nome"))
+        .map(str::to_string);
+    let erro_contato = e
+        .as_ref()
+        .and_then(|e| e.do_campo(CAMPO_CONTATO))
+        .map(str::to_string);
+    let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
+    let geral = e
+        .clone()
+        .filter(|e| e.campos.is_empty() && e.parecidas.is_empty());
+    // o aviso ao digitar some quando o erro de duplicidade ja' mostra as mesmas fichas
+    let avisar: Vec<Parecida> = if duplicidade.is_some() {
+        vec![]
+    } else {
+        parecidas.read().clone().unwrap_or_default()
+    };
+    let cat = catalogo();
+
     rsx! {
-        div { class: "cabeca", h1 { "Nova pessoa" } }
-        div { class: "cartao", style: "max-width:520px",
-            div { class: "suave", style: "margin-bottom:16px",
-                "Só o nome e um contato. O resto fica para depois."
-            }
-            label { class: "campo",
-                span { "Nome" }
-                input {
-                    id: "nome",
-                    placeholder: "Nome da pessoa ou da empresa",
-                    value: "{r.nome}",
-                    oninput: move |e| {
-                        rascunho.write().nome = e.value();
-                        salvo.set(false);
-                    },
+        div {
+            class: "veu",
+            onclick: move |_| fechar(),
+            form {
+                class: "folha",
+                id: "folha",
+                onclick: move |ev| ev.stop_propagation(),
+                onsubmit: move |ev: FormEvent| async move {
+                    ev.prevent_default();
+                    salvar(false).await;
+                },
+                div { class: "pega" }
+                h2 { class: "titulo-folha", {t("novo.titulo")} }
+                p { class: "suave", {t("novo.explica")} }
+                div { class: "segmento", role: "group",
+                    for (tipo, nome) in [(TipoPessoa::Fisica, t("novo.pessoa")), (TipoPessoa::Juridica, t("novo.empresa"))] {
+                        button {
+                            r#type: "button",
+                            class: if r.tipo == tipo { "ativo" } else { "" },
+                            "aria-pressed": if r.tipo == tipo { "true" } else { "false" },
+                            onclick: move |_| rascunho.write().tipo = tipo,
+                            "{nome}"
+                        }
+                    }
                 }
-            }
-            label { class: "campo",
-                span { "Telefone ou e-mail" }
-                input {
-                    id: "contato",
-                    placeholder: "(11) 90000-0000 ou nome@exemplo.com.br",
-                    value: "{r.contato}",
-                    oninput: move |e| {
-                        rascunho.write().contato = e.value();
-                        salvo.set(false);
-                    },
+                label { class: "campo",
+                    span { {t("novo.nome")} }
+                    input {
+                        id: "novo-nome",
+                        autocomplete: "off",
+                        placeholder: t("novo.nome_dica"),
+                        value: "{r.nome}",
+                        oninput: move |e| rascunho.write().nome = e.value(),
+                    }
+                    if let Some(m) = erro_nome { small { class: "erro-campo", "{m}" } }
                 }
-            }
-            div { class: "acoes", style: "justify-content:flex-end",
-                if salvo() {
-                    span { class: "pilula p-cli", id: "salvo", "salvo" }
+                label { class: "campo",
+                    span { {t("novo.contato")} }
+                    input {
+                        id: "novo-contato",
+                        autocomplete: "off",
+                        placeholder: t("novo.contato_dica"),
+                        value: "{r.contato}",
+                        oninput: move |e| rascunho.write().contato = e.value(),
+                    }
+                    if let Some(m) = erro_contato { small { class: "erro-campo", id: "erro-contato", "{m}" } }
                 }
-                button {
-                    class: "botao",
-                    onclick: move |_| rascunho.set(Rascunho::default()),
-                    "Limpar"
+                for p in avisar {
+                    div { class: "aviso", id: "aviso-parecida",
+                        span {
+                            {t("novo.ja_existe").replace("{motivo}", &cat.texto(&p.motivo))}
+                            " "
+                            button {
+                                r#type: "button",
+                                class: "link",
+                                onclick: move |_| abrir_ficha(p.id),
+                                "{p.nome}"
+                            }
+                        }
+                    }
                 }
-                button {
-                    class: "botao cheio",
-                    id: "salvar",
-                    disabled: !r.completo(),
-                    onclick: move |_| {
-                        rascunho.set(Rascunho::default());
-                        salvo.set(true);
-                    },
-                    "Salvar"
+                label { class: "campo",
+                    span { {t("novo.origem")} }
+                    select {
+                        id: "novo-origem",
+                        value: "{r.origem}",
+                        onchange: move |e| rascunho.write().origem = e.value(),
+                        option { value: "", {t("novo.origem_nao_sei")} }
+                        for o in ORIGENS {
+                            option { value: o, selected: r.origem == o, {nome_da_origem(o)} }
+                        }
+                    }
+                }
+                if let Some(d) = duplicidade {
+                    div { class: "falha", id: "duplicidade", role: "alert",
+                        span { "{d.mensagem}" }
+                        for p in d.parecidas.clone() {
+                            button {
+                                r#type: "button",
+                                class: "link",
+                                onclick: move |_| abrir_ficha(p.id),
+                                {t("novo.abrir").replace("{nome}", &p.nome)}
+                            }
+                        }
+                        button {
+                            r#type: "button",
+                            class: "botao",
+                            id: "salvar-mesmo-assim",
+                            disabled: enviando(),
+                            onclick: move |_| salvar(true),
+                            {t("novo.outra_pessoa")}
+                        }
+                    }
+                }
+                if let Some(e) = geral {
+                    Falha { erro: e }
+                }
+                div { class: "acoes fim",
+                    button { r#type: "button", class: "botao", id: "cancelar", onclick: move |_| fechar(), {t("geral.fechar")} }
+                    button {
+                        r#type: "submit",
+                        class: "botao cheio",
+                        id: "salvar",
+                        disabled: enviando() || !r.completo(),
+                        {t("novo.salvar")}
+                    }
                 }
             }
         }
@@ -82,18 +258,46 @@ pub(crate) fn Novo() -> Element {
 
 #[cfg(test)]
 mod testes {
-    use super::Rascunho;
+    use super::*;
+    use crm360_tipos::pessoa::TipoContato;
 
     #[test]
-    fn so_e_completo_com_nome_e_contato() {
-        let r = |nome: &str, contato: &str| Rascunho {
+    fn so_o_nome_e_obrigatorio() {
+        let r = |nome: &str| Rascunho {
             nome: nome.into(),
-            contato: contato.into(),
+            ..Default::default()
         };
         assert!(!Rascunho::default().completo());
-        assert!(!r("Helena", "").completo());
-        assert!(!r("", "helena@exemplo.com.br").completo());
-        assert!(!r("   ", "  ").completo());
-        assert!(r("Helena", "helena@exemplo.com.br").completo());
+        assert!(!r("   ").completo());
+        assert!(r("Helena").completo());
+    }
+
+    #[test]
+    fn o_pedido_leva_o_contato_pelo_tipo_e_sem_espacos_nas_pontas() {
+        let r = Rascunho {
+            tipo: TipoPessoa::Juridica,
+            nome: "  Padaria Aurora ".into(),
+            contato: " contato@aurora.com.br ".into(),
+            origem: "indicacao".into(),
+        };
+        let e = r.entrada(false);
+        assert_eq!(e.tipo, TipoPessoa::Juridica);
+        assert_eq!(e.nome, "Padaria Aurora");
+        assert_eq!(e.origem, "indicacao");
+        assert_eq!(e.contatos.len(), 1);
+        assert_eq!(e.contatos[0].tipo, TipoContato::Email);
+        assert_eq!(e.contatos[0].valor, "contato@aurora.com.br");
+        assert!(!e.ignorar_parecidas);
+        assert!(r.entrada(true).ignorar_parecidas);
+    }
+
+    #[test]
+    fn sem_contato_o_pedido_vai_sem_lista_de_contatos() {
+        let r = Rascunho {
+            nome: "Helena".into(),
+            contato: "   ".into(),
+            ..Default::default()
+        };
+        assert!(r.entrada(false).contatos.is_empty());
     }
 }
