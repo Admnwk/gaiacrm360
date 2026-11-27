@@ -390,7 +390,7 @@ fn Vista(
         .collect();
 
     rsx! {
-        div { class: "cabeca",
+        div { class: "cabeca quebra",
             div {
                 h1 { "{v.funil_nome}" }
                 span { class: "suave", id: "resumo-funil",

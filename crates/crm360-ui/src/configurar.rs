@@ -117,7 +117,7 @@ fn Conteudo() -> Element {
     };
 
     rsx! {
-        div { class: "cabeca",
+        div { class: "cabeca quebra",
             div {
                 h1 { {t("config.titulo")} }
                 span { class: "suave", {t("config.explica")} }
