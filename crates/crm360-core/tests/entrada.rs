@@ -9,7 +9,8 @@ use crm360_core::entrada::{self, assinar, conferir_assinatura, LOTE_MAX};
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
 use crm360_core::pessoa::{self, Visao};
-use crm360_core::{negocio, tempo};
+use crm360_core::{consentimento, negocio, tempo};
+use crm360_tipos::consentimento::NovoTermo;
 use crm360_tipos::entrada::{
     Aceitar, AlteraOrigem, BuscaEntradas, Descartar, DescartarLote, Envio, EstadoEntrada,
     ItemEntrada, Juntar, MotivoDescarte, NovaOrigem, TipoOrigem,
@@ -29,14 +30,36 @@ async fn usuario(b: &Banco, login: &str) -> Autor {
     Autor::usuario(b.criar_usuario_para_teste(login, true).await.unwrap())
 }
 
-/// Um canal ligado; devolve (id, chave, segredo).
+/// Publica o texto de marketing (se for diferente do vigente) e devolve o id dele.
+async fn publicar_marketing(b: &Banco, texto: &str) -> i64 {
+    let m = consentimento::da_instalacao(b, "marketing").await.unwrap();
+    let f = consentimento::finalidade(b, m).await.unwrap();
+    if let Some(t) = f.termo.as_ref().filter(|t| t.texto == texto) {
+        return t.id;
+    }
+    let n = NovoTermo {
+        texto: texto.into(),
+        pede_renovar: false,
+        versao_atual: f.termo.as_ref().map_or(0, |t| t.versao),
+    };
+    consentimento::publicar_termo(b, m, &n, &Autor::sistema())
+        .await
+        .unwrap()
+        .id
+}
+
+/// Um canal ligado; com `termo`, publica o texto de marketing e o canal pede o consentimento. Devolve (id, chave,
+/// segredo).
 async fn canal(b: &Banco, tipo: TipoOrigem, termo: &str) -> (i64, String, String) {
+    if !termo.is_empty() {
+        publicar_marketing(b, termo).await;
+    }
     let c = entrada::criar_origem(
         b,
         &NovaOrigem {
             tipo,
             nome: "Site".into(),
-            texto_termo: termo.into(),
+            pede_marketing: !termo.is_empty(),
             sites: Vec::new(),
         },
         &Autor::sistema(),
@@ -52,7 +75,7 @@ async fn canal(b: &Banco, tipo: TipoOrigem, termo: &str) -> (i64, String, String
             nome: o.nome.clone(),
             ativo: true,
             sites: o.sites.clone(),
-            texto_termo: o.texto_termo.clone(),
+            pede_marketing: o.pede_marketing,
             rev: o.rev,
         },
         &Autor::sistema(),
@@ -278,7 +301,7 @@ async fn canal_nasce_desligado_e_desligado_nao_recebe() {
         &NovaOrigem {
             tipo: TipoOrigem::Webhook,
             nome: "Loja".into(),
-            texto_termo: String::new(),
+            pede_marketing: false,
             sites: Vec::new(),
         },
         &Autor::sistema(),
@@ -375,44 +398,136 @@ async fn documento_que_nao_confere_sai_com_aviso() {
     assert_eq!(e.avisos, vec!["entrada.documento_invalido".to_string()]);
 }
 
+async fn termo_da_entrada(b: &Banco, id: i64) -> Option<i64> {
+    sqlx::query_scalar("SELECT termo_id FROM entrada WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
-async fn marketing_so_vale_com_termo_e_guarda_a_versao_e_o_texto_vistos() {
+async fn marketing_so_vale_com_canal_que_pede_e_texto_publicado_e_guarda_o_texto_visto() {
     let b = banco().await;
-    let (sem_termo, _, _) = canal(&b, TipoOrigem::Formulario, "").await;
-    let (com_termo, _, _) = canal(
+    let (nao_pede, _, _) = canal(&b, TipoOrigem::Formulario, "").await;
+    // o canal pede, mas ainda nao ha' texto publicado: a caixa sozinha nao e' consentimento
+    let pede_sem_texto = entrada::criar_origem(
+        &b,
+        &NovaOrigem {
+            tipo: TipoOrigem::Webhook,
+            nome: "Loja".into(),
+            pede_marketing: true,
+            sites: Vec::new(),
+        },
+        &Autor::sistema(),
+        agora(),
+    )
+    .await
+    .unwrap()
+    .origem;
+    entrada::alterar_origem(
+        &b,
+        pede_sem_texto.id,
+        &AlteraOrigem {
+            nome: "Loja".into(),
+            ativo: true,
+            pede_marketing: true,
+            sites: Vec::new(),
+            rev: pede_sem_texto.rev,
+        },
+        &Autor::sistema(),
+        agora(),
+    )
+    .await
+    .unwrap();
+    let mut e = envio("Ana", "34999990000", "");
+    e.marketing = true;
+    let sem_texto = receber(&b, pede_sem_texto.id, e.clone()).await;
+    let (pede, _, _) = canal(
         &b,
         TipoOrigem::Formulario,
         "Aceito receber ofertas por e-mail.",
     )
     .await;
-    let mut e = envio("Ana", "34999990000", "");
-    e.marketing = true;
-    let a = receber(&b, sem_termo, e.clone()).await;
-    let c = receber(&b, com_termo, e).await;
-    let a = entrada::por_id(&b, a).await.unwrap();
+    let a = receber(&b, nao_pede, e.clone()).await;
+    let c = receber(&b, pede, e).await;
+    for id in [a, sem_texto] {
+        let x = entrada::por_id(&b, id).await.unwrap();
+        assert!(!x.marketing, "{id}");
+        assert_eq!(x.versao_termo, 0);
+        assert_eq!(termo_da_entrada(&b, id).await, None);
+    }
     let c = entrada::por_id(&b, c).await.unwrap();
-    assert!(!a.marketing);
-    assert_eq!(a.versao_termo, 0);
     assert!(c.marketing);
     assert_eq!(c.versao_termo, 1);
-    let texto: String = sqlx::query_scalar("SELECT texto_termo FROM entrada WHERE id = ?")
-        .bind(c.id)
-        .fetch_one(b.pool())
-        .await
-        .unwrap();
+    let texto: String = sqlx::query_scalar(
+        "SELECT t.texto FROM entrada e JOIN termo t ON t.id = e.termo_id WHERE e.id = ?",
+    )
+    .bind(c.id)
+    .fetch_one(b.pool())
+    .await
+    .unwrap();
     assert_eq!(texto, "Aceito receber ofertas por e-mail.");
 }
 
 #[tokio::test]
-async fn mudar_o_texto_do_termo_sobe_a_versao_e_sem_mudanca_nao_grava() {
+async fn o_envio_guarda_o_texto_que_o_formulario_mostrou_mesmo_se_saiu_outro_no_meio() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Formulario, "Texto 1").await;
+    let v1 = publicar_marketing(&b, "Texto 1").await;
+    let v2 = publicar_marketing(&b, "Texto 2").await;
+    let mut e = envio("Ana", "34999990000", "");
+    e.marketing = true;
+    // a pagina foi aberta com a versao 1 e enviada depois da 2
+    e.termo_id = Some(v1);
+    let visto = receber(&b, o, e.clone()).await;
+    assert_eq!(termo_da_entrada(&b, visto).await, Some(v1));
+    // sem dizer qual viu (outro sistema), vale o vigente
+    e.termo_id = None;
+    let vigente = receber(&b, o, e.clone()).await;
+    assert_eq!(termo_da_entrada(&b, vigente).await, Some(v2));
+    // id que nao e' texto do marketing: nao se sabe o que a pessoa viu, entao nao ha' consentimento
+    let f = consentimento::criar_finalidade(
+        &b,
+        &crm360_tipos::consentimento::NovaFinalidade {
+            nome: "Pesquisa".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    let outro = consentimento::publicar_termo(
+        &b,
+        f.id,
+        &NovoTermo {
+            texto: "Outro".into(),
+            pede_renovar: false,
+            versao_atual: 0,
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    for falso in [outro.id, 99_999] {
+        e.termo_id = Some(falso);
+        let x = receber(&b, o, e.clone()).await;
+        assert!(!entrada::por_id(&b, x).await.unwrap().marketing, "{falso}");
+        assert_eq!(termo_da_entrada(&b, x).await, None);
+    }
+}
+
+#[tokio::test]
+async fn mudar_se_pede_marketing_sobe_a_revisao_e_sem_mudanca_nao_grava() {
     let b = banco().await;
     let (id, _, _) = canal(&b, TipoOrigem::Formulario, "Texto 1").await;
     let o = entrada::origens(&b, agora()).await.unwrap().remove(0);
+    assert!(o.pede_marketing);
     let mesmo = AlteraOrigem {
         nome: o.nome.clone(),
         ativo: o.ativo,
         sites: o.sites.clone(),
-        texto_termo: o.texto_termo.clone(),
+        pede_marketing: o.pede_marketing,
         rev: o.rev,
     };
     let g = entrada::alterar_origem(&b, id, &mesmo, &Autor::sistema(), agora())
@@ -420,14 +535,15 @@ async fn mudar_o_texto_do_termo_sobe_a_versao_e_sem_mudanca_nao_grava() {
         .unwrap();
     assert_eq!(g.rev, o.rev);
     let outro = AlteraOrigem {
-        texto_termo: "Texto 2".into(),
+        pede_marketing: false,
         ..mesmo.clone()
     };
-    entrada::alterar_origem(&b, id, &outro, &Autor::sistema(), agora())
+    let g = entrada::alterar_origem(&b, id, &outro, &Autor::sistema(), agora())
         .await
         .unwrap();
+    assert_eq!(g.rev, o.rev + 1);
     let o2 = entrada::origens(&b, agora()).await.unwrap().remove(0);
-    assert_eq!(o2.versao_termo, o.versao_termo + 1);
+    assert!(!o2.pede_marketing);
     // a revisao velha e' conflito
     let r = entrada::alterar_origem(&b, id, &outro, &Autor::sistema(), agora()).await;
     assert_eq!(conflito(r), "geral.conflito");
@@ -1116,7 +1232,7 @@ async fn sites_do_canal_conferidos_sem_repetir_e_ate_10() {
     let nova = |sites: Vec<&str>| NovaOrigem {
         tipo: TipoOrigem::Formulario,
         nome: "Site".into(),
-        texto_termo: String::new(),
+        pede_marketing: false,
         sites: sites.into_iter().map(String::from).collect(),
     };
     let r = entrada::criar_origem(
@@ -1159,7 +1275,7 @@ async fn sites_do_canal_conferidos_sem_repetir_e_ate_10() {
     let a = AlteraOrigem {
         nome: "Site".into(),
         ativo: false,
-        texto_termo: String::new(),
+        pede_marketing: false,
         sites: vec!["https://c.exemplo.com.br".into()],
         rev: c.origem.rev,
     };

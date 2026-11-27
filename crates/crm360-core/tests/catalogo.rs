@@ -28,7 +28,7 @@ fn usados() -> BTreeSet<String> {
     let mut arquivos = Vec::new();
     fontes(&raiz, &mut arquivos);
     assert!(arquivos.len() >= 5, "varredura vazia: {arquivos:?}");
-    let re = Regex::new(r#""((?:geral|pessoa|duplicidade|sessao|usuario|funil|negocio|tarefa|entrada|importacao|mescla|cofre|backup)\.[a-z_]+)""#).unwrap();
+    let re = Regex::new(r#""((?:geral|pessoa|duplicidade|sessao|usuario|funil|negocio|tarefa|entrada|importacao|mescla|cofre|backup|finalidade|termo|consentimento)\.[a-z_]+)""#).unwrap();
     let mut v = BTreeSet::new();
     for a in arquivos.iter().filter(|a| !a.ends_with("mensagens.rs")) {
         let t = std::fs::read_to_string(a).unwrap();

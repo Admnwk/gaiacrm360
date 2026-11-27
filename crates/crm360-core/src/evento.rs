@@ -161,6 +161,8 @@ pub mod tipo {
         PESSOA_MESCLADA,
         PESSOA_ABSORVIDA,
         MESCLA_DESFEITA,
+        crate::consentimento::tipo::CONCEDIDO,
+        crate::consentimento::tipo::REVOGADO,
     ];
 
     /// O grupo "negocios" da linha do tempo.
@@ -237,6 +239,9 @@ pub mod tipo {
         PESSOA_MESCLADA,
         PESSOA_ABSORVIDA,
         MESCLA_DESFEITA,
+        crate::consentimento::tipo::CONCEDIDO,
+        crate::consentimento::tipo::REVOGADO,
+        crate::consentimento::tipo::FINALIDADE,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,

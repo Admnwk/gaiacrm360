@@ -569,6 +569,7 @@ fn matriz_de_permissao() {
         PessoaExportar,
         PessoaMesclar,
         BackupGerir,
+        FinalidadeGerir,
     ];
     let pode = |p: Perfil| {
         todas
@@ -596,7 +597,8 @@ fn matriz_de_permissao() {
             EntradaConfigurar,
             PessoaImportar,
             PessoaExportar,
-            PessoaMesclar
+            PessoaMesclar,
+            FinalidadeGerir
         ]
     );
     // o backup leva o banco inteiro: so' o administrador (o gestor tambem nao gere usuario)

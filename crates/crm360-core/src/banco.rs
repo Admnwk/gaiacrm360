@@ -133,6 +133,7 @@ impl Banco {
     async fn preparar(pool: SqlitePool) -> Resultado<Self> {
         MIGRACOES.run(&pool).await?;
         crate::funil::semear(&pool).await?;
+        crate::consentimento::semear(&pool).await?;
         Ok(Self {
             pool,
             pais: Arc::new(Brasil),

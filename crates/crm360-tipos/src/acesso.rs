@@ -62,6 +62,8 @@ pub enum Permissao {
     PessoaMesclar,
     /// Ver os backups, fazer um agora e mudar quantos guardar. So' o administrador: o backup leva o banco inteiro.
     BackupGerir,
+    /// Criar e mudar as finalidades (base legal, registro da operacao) e publicar o texto do consentimento.
+    FinalidadeGerir,
 }
 
 impl Perfil {

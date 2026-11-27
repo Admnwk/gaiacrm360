@@ -55,6 +55,18 @@ medida que entrarem no código.
 * Um backup antigo traz de volta o que foi apagado depois dele. O tratamento disso para os pedidos de eliminação
   dos titulares entra com os direitos do titular.
 
+### Consentimento
+
+* O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha
+  de consentimento ou uma versão de texto. O estado de agora é a linha mais nova.
+* O registro não guarda IP nem texto livre: o que prova o aceite é a versão do texto (guardada inteira), o canal,
+  quando e quem registrou. A impressão SHA-256 do texto (Unicode NFC, fim de linha `\n`) confere o texto fora
+  daqui.
+* A equipe só registra o aceite com o texto vigente; se outro texto foi publicado no meio, o pedido é recusado.
+  O formulário público manda o id do texto que mostrou; um id que não é texto do Marketing não vale como aceite.
+* Limite: o id do texto vai num campo escondido do formulário sem assinatura própria; quem envia pode apontar uma
+  versão mais velha do Marketing, mas nunca um texto que não foi publicado.
+
 ## Material de teste
 
 O arquivo `.gitignore` bloqueia `*.pfx`, `*.p12`, `*.pem`, `*.key` e `.env` para que material real não entre por

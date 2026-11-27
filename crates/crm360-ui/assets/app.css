@@ -316,4 +316,18 @@ textarea.codigo{width:100%;font-family:ui-monospace,Consolas,monospace;font-size
 .opcao input{margin-top:3px;accent-color:var(--primaria)}
 .opcao.escolhida{border-color:var(--primaria);background:var(--primaria-suave)}
 .plano-cabeca{margin-bottom:8px}
-.lado-da-opcao{display:block;font-size:11px;margin-bottom:2px}
+.lado-da-opcao{display:block;font-size:11px;margin-bottom:2px}/* consentimento */
+blockquote.termo{margin:6px 0;padding:10px 12px;border-left:3px solid var(--primaria);background:var(--superficie-variante);border-radius:0 var(--r-m) var(--r-m) 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.campo-lido{margin:10px 0}
+.campo-lido .legenda{margin-bottom:2px}
+details summary{cursor:pointer;padding:6px 0}
+.so-imprime{display:none}
+@media print{
+  .topo,nav,.mais,.nao-imprime{display:none!important}
+  .so-imprime{display:block}
+  .app,main{background:#fff;color:#000}
+  .cartao{break-inside:avoid;box-shadow:none;border:1px solid #999}
+  details{display:block}
+}
+/* topo do administrador no celular: cinco botoes cabem em 390 px */
+@media (max-width:479px){.topo{gap:6px;padding:12px}.redondo{padding:0 10px}.quem .legenda{display:none}}

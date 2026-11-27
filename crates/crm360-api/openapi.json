@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "Acao": {
+        "description": "Conceder ou revogar.",
+        "enum": [
+          "concede",
+          "revoga"
+        ],
+        "type": "string"
+      },
       "AcaoLinha": {
         "description": "O que acontece com uma linha.",
         "enum": [
@@ -54,6 +62,58 @@
           "nome",
           "rev"
         ],
+        "type": "object"
+      },
+      "AlteraFinalidade": {
+        "description": "Mudanca de uma finalidade.",
+        "properties": {
+          "acesso": {
+            "default": "",
+            "description": "Quem acessa.",
+            "type": "string"
+          },
+          "ativo": {
+            "default": false,
+            "description": "Em uso.",
+            "type": "boolean"
+          },
+          "base_legal": {
+            "$ref": "#/components/schemas/BaseLegal",
+            "default": "consentimento",
+            "description": "Base legal."
+          },
+          "compartilhamento": {
+            "default": "",
+            "description": "Com quem se compartilha.",
+            "type": "string"
+          },
+          "dados": {
+            "default": "",
+            "description": "Quais dados.",
+            "type": "string"
+          },
+          "descricao": {
+            "default": "",
+            "description": "Para que o dado e' usado.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "retencao": {
+            "default": "",
+            "description": "Por quanto tempo o dado fica.",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "AlteraFunil": {
@@ -124,6 +184,11 @@
             "description": "Nome.",
             "type": "string"
           },
+          "pede_marketing": {
+            "default": false,
+            "description": "Pede o consentimento de marketing.",
+            "type": "boolean"
+          },
           "rev": {
             "default": 0,
             "description": "A revisao que a tela carregou.",
@@ -137,11 +202,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "texto_termo": {
-            "default": "",
-            "description": "Texto do consentimento de marketing; mudar o texto sobe a versao.",
-            "type": "string"
           }
         },
         "type": "object"
@@ -212,6 +272,22 @@
           "rev"
         ],
         "type": "object"
+      },
+      "BaseLegal": {
+        "description": "A base legal do tratamento (LGPD art. 7, incisos I a X).",
+        "enum": [
+          "consentimento",
+          "obrigacao_legal",
+          "politica_publica",
+          "pesquisa",
+          "contrato",
+          "exercicio_de_direitos",
+          "protecao_da_vida",
+          "tutela_da_saude",
+          "interesse_legitimo",
+          "protecao_do_credito"
+        ],
+        "type": "string"
       },
       "Bloco_NegocioDoDia": {
         "description": "Um bloco da tela \"Hoje\": o total e os primeiros itens.",
@@ -534,6 +610,18 @@
         ],
         "type": "string"
       },
+      "Canal": {
+        "description": "Por onde a pessoa consentiu ou revogou.",
+        "enum": [
+          "formulario",
+          "integracao",
+          "presencial",
+          "telefone",
+          "email",
+          "whatsapp"
+        ],
+        "type": "string"
+      },
       "Cartao": {
         "description": "Um cartao do quadro.",
         "properties": {
@@ -609,6 +697,57 @@
         ],
         "type": "object"
       },
+      "CartaoConsentimento": {
+        "description": "O consentimento de uma pessoa numa finalidade, para o cartao da ficha.",
+        "properties": {
+          "descricao": {
+            "description": "Para que.",
+            "type": "string"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoConsentimento",
+            "description": "O estado de agora."
+          },
+          "finalidade_id": {
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "termo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Termo",
+                "description": "O texto vigente, para ler a pessoa antes de registrar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ultimo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Registro",
+                "description": "O registro que decide o estado (o mais novo)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "finalidade_id",
+          "nome",
+          "descricao",
+          "estado"
+        ],
+        "type": "object"
+      },
       "Coluna": {
         "description": "Uma coluna do quadro. Os numeros contam TODOS os negocios abertos da etapa, nao so' os cartoes que vieram.",
         "properties": {
@@ -663,6 +802,30 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "ConsentimentosDaPessoa": {
+        "description": "Os consentimentos de uma pessoa.",
+        "properties": {
+          "cartoes": {
+            "description": "Um cartao por finalidade ativa que depende de consentimento.",
+            "items": {
+              "$ref": "#/components/schemas/CartaoConsentimento"
+            },
+            "type": "array"
+          },
+          "historico": {
+            "description": "Todos os registros, do mais novo ao mais velho.",
+            "items": {
+              "$ref": "#/components/schemas/Registro"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cartoes",
+          "historico"
+        ],
         "type": "object"
       },
       "Contagem": {
@@ -1243,6 +1406,15 @@
             "description": "Telefone ou celular, com DDD.",
             "type": "string"
           },
+          "termo_id": {
+            "default": null,
+            "description": "O id do texto de marketing que a pessoa viu (o formulario manda; vazio = o vigente na chegada).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "utm_campaign": {
             "default": "",
             "description": "`utm_campaign`.",
@@ -1311,6 +1483,16 @@
           "lado"
         ],
         "type": "object"
+      },
+      "EstadoConsentimento": {
+        "description": "Em que pe' esta o consentimento de uma pessoa numa finalidade.",
+        "enum": [
+          "nunca",
+          "concedido",
+          "revogado",
+          "renovar"
+        ],
+        "type": "string"
       },
       "EstadoEntrada": {
         "description": "Em que pe' esta a entrada.",
@@ -1607,6 +1789,89 @@
         "required": [
           "id",
           "nome"
+        ],
+        "type": "object"
+      },
+      "Finalidade": {
+        "description": "Uma finalidade e o registro da operacao (LGPD art. 37).",
+        "properties": {
+          "acesso": {
+            "description": "Quem acessa.",
+            "type": "string"
+          },
+          "ativo": {
+            "description": "Em uso.",
+            "type": "boolean"
+          },
+          "base_fixa": {
+            "description": "A base legal nao muda (o marketing e' sempre por consentimento: os formularios pedem por ele).",
+            "type": "boolean"
+          },
+          "base_legal": {
+            "$ref": "#/components/schemas/BaseLegal",
+            "description": "Base legal."
+          },
+          "compartilhamento": {
+            "description": "Com quem se compartilha (hospedagem, envio de e-mail).",
+            "type": "string"
+          },
+          "dados": {
+            "description": "Quais dados.",
+            "type": "string"
+          },
+          "descricao": {
+            "description": "Para que o dado e' usado.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "retencao": {
+            "description": "Por quanto tempo o dado fica.",
+            "type": "string"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sistema": {
+            "description": "`atendimento` ou `marketing` nas que vem com a instalacao; vazio nas criadas pela organizacao.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "termo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Termo",
+                "description": "O texto vigente (a versao mais nova), quando ha'."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "descricao",
+          "dados",
+          "base_legal",
+          "retencao",
+          "acesso",
+          "compartilhamento",
+          "ativo",
+          "base_fixa",
+          "rev"
         ],
         "type": "object"
       },
@@ -2118,6 +2383,16 @@
         ],
         "type": "object"
       },
+      "MotivoRevogacao": {
+        "description": "Por que revogou.",
+        "enum": [
+          "pedido_do_titular",
+          "descadastro",
+          "reclamacao",
+          "outro"
+        ],
+        "type": "string"
+      },
       "Mover": {
         "description": "Mudar de etapa.",
         "properties": {
@@ -2289,6 +2564,47 @@
         ],
         "type": "object"
       },
+      "NovaFinalidade": {
+        "description": "Finalidade nova.",
+        "properties": {
+          "acesso": {
+            "default": "",
+            "description": "Quem acessa.",
+            "type": "string"
+          },
+          "base_legal": {
+            "$ref": "#/components/schemas/BaseLegal",
+            "default": "consentimento",
+            "description": "Base legal."
+          },
+          "compartilhamento": {
+            "default": "",
+            "description": "Com quem se compartilha.",
+            "type": "string"
+          },
+          "dados": {
+            "default": "",
+            "description": "Quais dados.",
+            "type": "string"
+          },
+          "descricao": {
+            "default": "",
+            "description": "Para que o dado e' usado.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "retencao": {
+            "default": "",
+            "description": "Por quanto tempo o dado fica.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "NovaNota": {
         "description": "Uma nota na linha do tempo.",
         "properties": {
@@ -2310,6 +2626,11 @@
             "description": "Nome.",
             "type": "string"
           },
+          "pede_marketing": {
+            "default": false,
+            "description": "Pede o consentimento de marketing.",
+            "type": "boolean"
+          },
           "sites": {
             "default": [],
             "description": "Formulario: os sites que podem mostra-lo dentro da pagina deles.",
@@ -2317,11 +2638,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "texto_termo": {
-            "default": "",
-            "description": "Texto do consentimento de marketing (opcional).",
-            "type": "string"
           },
           "tipo": {
             "$ref": "#/components/schemas/TipoOrigem",
@@ -2380,6 +2696,49 @@
             "default": "",
             "description": "O que fazer.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "NovoConsentimento": {
+        "description": "Registro novo pela ficha.",
+        "properties": {
+          "acao": {
+            "$ref": "#/components/schemas/Acao",
+            "default": "concede",
+            "description": "Conceder ou revogar."
+          },
+          "canal": {
+            "$ref": "#/components/schemas/Canal",
+            "default": "presencial",
+            "description": "Por onde (presencial, telefone, e-mail, WhatsApp)."
+          },
+          "finalidade_id": {
+            "default": 0,
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MotivoRevogacao",
+                "description": "No revogar: por que."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "termo_id": {
+            "default": null,
+            "description": "No conceder: o termo que a pessoa ouviu ou leu (tem de ser o vigente).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -2447,6 +2806,28 @@
           "pessoa_id",
           "titulo"
         ],
+        "type": "object"
+      },
+      "NovoTermo": {
+        "description": "Versao nova do texto de uma finalidade.",
+        "properties": {
+          "pede_renovar": {
+            "default": false,
+            "description": "A mudanca altera a finalidade: quem consentiu antes precisa consentir de novo.",
+            "type": "boolean"
+          },
+          "texto": {
+            "default": "",
+            "description": "O texto.",
+            "type": "string"
+          },
+          "versao_atual": {
+            "default": 0,
+            "description": "A versao vigente que a tela mostrava (0 = nenhuma): se outra pessoa publicou no meio, e' conflito.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "NovoUsuario": {
@@ -2529,6 +2910,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "pede_marketing": {
+            "description": "Pede o consentimento de marketing (a caixa com o texto vigente da finalidade Marketing).",
+            "type": "boolean"
+          },
           "rev": {
             "description": "Revisao.",
             "format": "int64",
@@ -2548,18 +2933,9 @@
             },
             "type": "array"
           },
-          "texto_termo": {
-            "description": "O texto do consentimento de marketing que a pessoa ve; vazio = o formulario nao oferece marketing.",
-            "type": "string"
-          },
           "tipo": {
             "$ref": "#/components/schemas/TipoOrigem",
             "description": "Formulario ou webhook."
-          },
-          "versao_termo": {
-            "description": "Sobe a cada mudanca do texto: cada envio guarda a versao que a pessoa viu.",
-            "format": "int64",
-            "type": "integer"
           }
         },
         "required": [
@@ -2568,8 +2944,7 @@
           "nome",
           "chave",
           "ativo",
-          "texto_termo",
-          "versao_termo",
+          "pede_marketing",
           "sites",
           "novas",
           "rev",
@@ -3550,6 +3925,78 @@
         ],
         "type": "object"
       },
+      "Registro": {
+        "description": "Um registro de consentimento (conceder ou revogar).",
+        "properties": {
+          "acao": {
+            "$ref": "#/components/schemas/Acao",
+            "description": "Conceder ou revogar."
+          },
+          "canal": {
+            "$ref": "#/components/schemas/Canal",
+            "description": "Por onde."
+          },
+          "em": {
+            "description": "Quando (UTC).",
+            "type": "string"
+          },
+          "entrada_id": {
+            "description": "O envio de onde veio, quando veio pela entrada.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finalidade_id": {
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "finalidade_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MotivoRevogacao",
+                "description": "Por que revogou."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "termo_versao": {
+            "description": "A versao do termo que a pessoa viu (no conceder).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usuario_nome": {
+            "description": "Quem registrou (vazio = o sistema).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "finalidade_id",
+          "finalidade_nome",
+          "acao",
+          "canal",
+          "em",
+          "usuario_nome"
+        ],
+        "type": "object"
+      },
       "Reprogramar": {
         "description": "Levar tarefas abertas para outro dia (a hora de cada uma fica). Tudo ou nada.",
         "properties": {
@@ -4019,6 +4466,57 @@
           "atrasada",
           "rev",
           "criado_em"
+        ],
+        "type": "object"
+      },
+      "Termo": {
+        "description": "Uma versao do texto de uma finalidade. Nunca muda depois de publicada.",
+        "properties": {
+          "finalidade_id": {
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "impressao": {
+            "description": "SHA-256 do texto (Unicode NFC, fim de linha `\\n`), em hexadecimal: confere que o texto e' o mesmo fora daqui.",
+            "type": "string"
+          },
+          "pede_renovar": {
+            "description": "Esta versao muda a finalidade: quem consentiu numa versao anterior precisa consentir de novo.",
+            "type": "boolean"
+          },
+          "publicado_em": {
+            "description": "Quando foi publicada (UTC).",
+            "type": "string"
+          },
+          "publicado_por": {
+            "description": "Quem publicou (vazio = o sistema).",
+            "type": "string"
+          },
+          "texto": {
+            "description": "O texto que a pessoa le.",
+            "type": "string"
+          },
+          "versao": {
+            "description": "Versao (1, 2, ...).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "finalidade_id",
+          "versao",
+          "texto",
+          "pede_renovar",
+          "publicado_em",
+          "publicado_por",
+          "impressao"
         ],
         "type": "object"
       },
@@ -5868,6 +6366,376 @@
         "summary": "Troca a propria senha. Encerra as outras sessoes do usuario; a deste pedido continua.",
         "tags": [
           "sessao"
+        ]
+      }
+    },
+    "/finalidades": {
+      "get": {
+        "operationId": "listar_finalidades",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Finalidade"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "As finalidades, com a base legal, o registro da operacao (LGPD art. 37) e o texto vigente de cada uma.",
+        "tags": [
+          "consentimento"
+        ]
+      },
+      "post": {
+        "operationId": "criar_finalidade",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovaFinalidade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Finalidade"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria uma finalidade da organizacao.",
+        "tags": [
+          "consentimento"
+        ]
+      }
+    },
+    "/finalidades/{id}": {
+      "put": {
+        "operationId": "alterar_finalidade",
+        "parameters": [
+          {
+            "description": "A finalidade",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraFinalidade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda uma finalidade. As da instalacao nao se desligam; o marketing e' sempre por consentimento.",
+        "tags": [
+          "consentimento"
+        ]
+      }
+    },
+    "/finalidades/{id}/termos": {
+      "get": {
+        "operationId": "termos_da_finalidade",
+        "parameters": [
+          {
+            "description": "A finalidade",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Termo"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Todas as versoes do texto da finalidade, da mais nova a mais velha, com a impressao SHA-256 de cada uma.",
+        "tags": [
+          "consentimento"
+        ]
+      },
+      "post": {
+        "operationId": "publicar_termo",
+        "parameters": [
+          {
+            "description": "A finalidade",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoTermo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Termo"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Publica uma versao nova do texto. A versao anterior fica guardada para sempre; `versao_atual` diferente da\nvigente = 409.",
+        "tags": [
+          "consentimento"
         ]
       }
     },
@@ -8565,6 +9433,166 @@
         ]
       }
     },
+    "/pessoas/{id}/consentimentos": {
+      "get": {
+        "operationId": "consentimentos_da_pessoa",
+        "parameters": [
+          {
+            "description": "A pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentimentosDaPessoa"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O consentimento da pessoa em cada finalidade que depende dele, e o historico.",
+        "tags": [
+          "consentimento"
+        ]
+      },
+      "post": {
+        "operationId": "registrar_consentimento",
+        "parameters": [
+          {
+            "description": "A pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoConsentimento"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Registro"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Registra que a pessoa consentiu (com o texto vigente que ouviu ou leu) ou revogou (com o motivo).",
+        "tags": [
+          "consentimento"
+        ]
+      }
+    },
     "/pessoas/{id}/eventos": {
       "get": {
         "operationId": "eventos",
@@ -10217,6 +11245,10 @@
     {
       "description": "Backups do banco: lista, fazer agora e quantos guardar",
       "name": "backup"
+    },
+    {
+      "description": "Finalidades, base legal, texto do consentimento e o consentimento da pessoa",
+      "name": "consentimento"
     },
     {
       "description": "Saude e catalogo de mensagens",

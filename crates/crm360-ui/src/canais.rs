@@ -96,6 +96,19 @@ pub(crate) fn Canais() -> Element {
         let _ = recarga();
         api.ler::<Vec<Origem>>("/canais").await
     });
+    // a versao vigente do texto de marketing (o canal so' diz se pede; o texto e' o da finalidade)
+    let finalidades = use_resource(move || async move {
+        // rele junto com a lista: o texto pode ter sido publicado depois que a tela abriu
+        let _ = recarga();
+        api.ler::<Vec<crm360_tipos::consentimento::Finalidade>>("/finalidades")
+            .await
+    });
+    let marketing = finalidades
+        .read()
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .and_then(|v| v.iter().find(|f| f.sistema.as_deref() == Some("marketing")))
+        .and_then(|f| f.termo.as_ref().map(|t| t.versao));
     if !eu.perfil.pode(Permissao::EntradaConfigurar) {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
@@ -122,7 +135,7 @@ pub(crate) fn Canais() -> Element {
                 }
                 div { class: "grade", id: "canais",
                     for o in v {
-                        EditorCanal { key: "{o.id}-{o.rev}", o, recarga }
+                        EditorCanal { key: "{o.id}-{o.rev}", o, marketing, recarga }
                     }
                 }
             },
@@ -230,14 +243,14 @@ fn Segredo(nome: String, segredo: String, ate: Option<String>) -> Element {
 }
 
 #[component]
-fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
+fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> Element {
     let api = use_api();
     let catalogo = use_context::<Signal<Catalogo>>();
     let id = o.id;
     let rev = o.rev;
     let mut nome = use_signal(|| o.nome.clone());
     let mut ativo = use_signal(|| o.ativo);
-    let mut termo = use_signal(|| o.texto_termo.clone());
+    let mut pede = use_signal(|| o.pede_marketing);
     let mut sites = use_signal(|| o.sites.join("\n"));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut teste = use_signal(|| None::<TesteCanal>);
@@ -246,10 +259,10 @@ fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
     let original = (
         o.nome.clone(),
         o.ativo,
-        o.texto_termo.clone(),
+        o.pede_marketing,
         o.sites.join("\n"),
     );
-    let mudou = (nome(), ativo(), termo(), sites()) != original;
+    let mudou = (nome(), ativo(), pede(), sites()) != original;
 
     let salvar = move |_| async move {
         if enviando() {
@@ -260,7 +273,7 @@ fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
         let a = AlteraOrigem {
             nome: nome().trim().to_string(),
             ativo: ativo(),
-            texto_termo: termo().trim().to_string(),
+            pede_marketing: pede(),
             sites: sites_do_texto(&sites()),
             rev,
         };
@@ -359,13 +372,19 @@ fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
                 input { "data-nome-canal": "{id}", value: "{nome}", oninput: move |ev| nome.set(ev.value()) }
                 if let Some(m) = erro_de("nome") { small { class: "erro-campo", "{m}" } }
             }
-            if formulario {
-                label { class: "campo",
-                    span { {t("canais.termo")} }
-                    textarea { "data-termo": "{id}", rows: "2", placeholder: t("canais.termo_dica"), value: "{termo}", oninput: move |ev| termo.set(ev.value()) }
-                    small { class: "legenda", {t("canais.termo_versao").replace("{v}", &o.versao_termo.to_string())} }
-                    if let Some(m) = erro_de("texto_termo") { small { class: "erro-campo", "{m}" } }
+            label { class: "marcar",
+                input { r#type: "checkbox", "data-pede-marketing": "{id}", checked: pede(), onchange: move |ev| pede.set(ev.checked()) }
+                {t("canais.pede_marketing")}
+            }
+            small { class: "legenda", "data-legenda-marketing": "{id}",
+                match marketing {
+                    Some(v) => t("canais.marketing_versao").replace("{v}", &v.to_string()),
+                    None => t("canais.marketing_sem_texto").to_string(),
                 }
+                " "
+                Link { class: "link", to: Rota::Finalidades {}, {t("canais.ver_finalidades")} }
+            }
+            if formulario {
                 label { class: "campo",
                     span { {t("canais.sites")} }
                     textarea { "data-sites": "{id}", rows: "2", placeholder: "https://www.exemplo.com.br", value: "{sites}", oninput: move |ev| sites.set(ev.value()) }
