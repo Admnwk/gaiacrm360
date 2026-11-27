@@ -18,6 +18,7 @@ mod formato;
 mod funil;
 mod hoje;
 mod importar;
+mod mesclar;
 mod negocio;
 mod novo;
 mod pessoas;
@@ -38,6 +39,7 @@ use ficha::Ficha;
 use funil::Funil;
 use hoje::Hoje;
 use importar::Importar;
+use mesclar::Mesclar;
 use negocio::Negocio;
 use pessoas::Pessoas;
 use textos::t;
@@ -52,8 +54,8 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, Importar, NaoEncontrado,
-        Negocio, Pessoas,
+        Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, Importar, Mesclar,
+        NaoEncontrado, Negocio, Pessoas,
     };
     use dioxus::prelude::*;
 
@@ -70,6 +72,8 @@ mod rota {
         Editar { id: i64 },
         #[route("/importar")]
         Importar {},
+        #[route("/pessoas/:id/mesclar")]
+        Mesclar { id: i64 },
         #[route("/funil")]
         Funil {},
         #[route("/funil/configurar")]
@@ -201,7 +205,11 @@ fn Casca() -> Element {
     let rota = use_route::<Rota>();
     let em_pessoas = matches!(
         rota,
-        Rota::Pessoas {} | Rota::Ficha { .. } | Rota::Editar { .. } | Rota::Importar {}
+        Rota::Pessoas {}
+            | Rota::Ficha { .. }
+            | Rota::Editar { .. }
+            | Rota::Importar {}
+            | Rota::Mesclar { .. }
     );
     let em_funil = matches!(
         rota,
@@ -271,6 +279,7 @@ fn Casca() -> Element {
                 | Rota::Entradas {}
                 | Rota::Canais {}
                 | Rota::Importar {}
+                | Rota::Mesclar { .. }
         );
     rsx! {
         header { class: "topo",

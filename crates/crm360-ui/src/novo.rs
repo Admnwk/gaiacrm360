@@ -87,6 +87,7 @@ pub(crate) fn Folha() -> Element {
                 rotulo: String::new(),
                 principal: true,
             }],
+            nome: rascunho.peek().nome.clone(),
             excluir: None,
         };
         api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)

@@ -1050,6 +1050,11 @@ fn mascarar_se(v: &str) -> String {
     }
 }
 
+/// Os ids cujos eventos sao da ficha `?1`: ela e as fichas que ela absorveu numa mescla valendo (em cadeia). O evento
+/// nao muda de ficha (e' imutavel): quem junta a historia e' a leitura.
+pub(crate) const IDS_DA_FICHA: &str = "(WITH RECURSIVE f(id) AS (SELECT ?1 UNION \
+     SELECT m.saiu_id FROM mescla m JOIN f ON m.ficou_id = f.id WHERE m.desfeita_em IS NULL) SELECT id FROM f)";
+
 async fn resumo(
     c: &mut SqliteConnection,
     id: i64,
@@ -1057,13 +1062,14 @@ async fn resumo(
     agora: OffsetDateTime,
 ) -> Resultado<Resumo360> {
     // os tipos sao constantes do codigo: entram como literais, e o unico marcador e' o id
+    let f = IDS_DA_FICHA;
     let sql = format!(
-        "SELECT (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1),
-                (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
-                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
-                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
-                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
-                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({}))",
+        "SELECT (SELECT COUNT(*) FROM evento WHERE pessoa_id IN {f}),
+                (SELECT MAX(em) FROM evento WHERE pessoa_id IN {f} AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id IN {f} AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id IN {f} AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id IN {f} AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id IN {f} AND tipo IN ({}))",
         tipo::literais(tipo::CONTATO_REAL),
         tipo::literais(tipo::NOTAS),
         tipo::literais(tipo::MUDANCAS),
@@ -1103,13 +1109,14 @@ async fn pagina_de_eventos(
         Some(g) => format!("AND tipo IN ({})", tipo::literais(tipo::do_grupo(g))),
         None => String::new(),
     };
+    // marcadores todos numerados: misturar `?1` com `?` faz o filtro nao casar, sem erro
     let sql = format!(
-        "SELECT {} FROM evento WHERE pessoa_id = ? AND (? IS NULL OR id < ?) {do_grupo} ORDER BY id DESC LIMIT ?",
+        "SELECT {} FROM evento WHERE pessoa_id IN {IDS_DA_FICHA} AND (?2 IS NULL OR id < ?2) {do_grupo}
+         ORDER BY id DESC LIMIT ?3",
         evento::COLUNAS
     );
     let mut linhas: Vec<evento::Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(pessoa_id)
-        .bind(antes_de)
         .bind(antes_de)
         .bind(limite + 1)
         .fetch_all(c)
@@ -1235,7 +1242,10 @@ pub async fn listar(
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'email'
                       ORDER BY c.principal DESC, c.id LIMIT 1), ''),
             COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), ''),
-            (SELECT MAX(e.em) FROM evento e WHERE e.pessoa_id = p.id AND e.tipo IN ({contato_real}))
+            (SELECT MAX(e.em) FROM evento e WHERE e.tipo IN ({contato_real})
+                AND (e.pessoa_id = p.id
+                     OR e.pessoa_id IN (SELECT m.saiu_id FROM mescla m WHERE m.ficou_id = p.id
+                                        AND m.desfeita_em IS NULL)))
          FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
         onde.join(" AND ")
     );
@@ -1298,4 +1308,50 @@ pub async fn listar(
 enum Valor {
     Texto(String),
     Inteiro(i64),
+}
+
+/// A semelhanca minima (0 a 1) para avisar nome parecido.
+pub const NOME_PARECIDO: f64 = 0.92;
+
+/// As fichas vivas de nome parecido pelo som (ate' 5, a mais parecida primeiro): so' AVISO (`duplicidade.nome`),
+/// nunca duplicidade. Nome de uma palavra so' nao se compara.
+pub async fn nomes_parecidos(
+    b: &Banco,
+    nome: &str,
+    excluir: Option<i64>,
+) -> Resultado<Vec<Parecida>> {
+    let mut c = b.pool().acquire().await?;
+    nomes_parecidos_em(&mut c, nome, excluir).await
+}
+
+/// O mesmo que [`nomes_parecidos`], na conexao de quem chama.
+pub(crate) async fn nomes_parecidos_em(
+    c: &mut SqliteConnection,
+    nome: &str,
+    excluir: Option<i64>,
+) -> Resultado<Vec<Parecida>> {
+    if texto::fonetica(nome).len() < 2 {
+        return Ok(Vec::new());
+    }
+    let linhas: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, nome FROM pessoa WHERE excluido_em IS NULL AND id <> ? ORDER BY id DESC LIMIT 50000",
+    )
+    .bind(excluir.unwrap_or(0))
+    .fetch_all(c)
+    .await?;
+    let mut achadas: Vec<(f64, i64, String)> = linhas
+        .into_iter()
+        .map(|(id, n)| (texto::semelhanca_de_nomes(nome, &n), id, n))
+        .filter(|(s, _, _)| *s >= NOME_PARECIDO)
+        .collect();
+    achadas.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    Ok(achadas
+        .into_iter()
+        .take(5)
+        .map(|(_, id, nome)| Parecida {
+            id,
+            nome,
+            motivo: "duplicidade.nome".into(),
+        })
+        .collect())
 }

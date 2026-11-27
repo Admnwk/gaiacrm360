@@ -1014,7 +1014,13 @@ async fn completa(c: &mut SqliteConnection, l: Linha) -> Resultado<Entrada> {
     if l.estado() != EstadoEntrada::Nova {
         return Ok(l.entrada(Vec::new(), 0));
     }
-    let parecidas = pessoa::parecidas_em(&mut *c, &l.documento, &l.chaves(), None).await?;
+    let mut parecidas = pessoa::parecidas_em(&mut *c, &l.documento, &l.chaves(), None).await?;
+    // nome parecido entra so' como sugestao, depois das de documento e contato (nao barra o aceite)
+    for n in pessoa::nomes_parecidos_em(&mut *c, &l.nome, None).await? {
+        if !parecidas.iter().any(|p| p.id == n.id) {
+            parecidas.push(n);
+        }
+    }
     let n = repetidas(&mut *c, &l).await?;
     Ok(l.entrada(parecidas, n))
 }

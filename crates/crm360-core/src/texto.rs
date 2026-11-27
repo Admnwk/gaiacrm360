@@ -51,3 +51,116 @@ pub fn escapar_like(texto: &str) -> String {
     }
     s
 }
+
+/// Palavras que nao contam na comparacao de nome.
+const PARTICULAS: &[&str] = &["da", "de", "do", "das", "dos", "e"];
+
+/// A forma fonetica de uma palavra do portugues: o que soa igual fica igual ("Souza" e "Sousa", "Phelipe" e
+/// "Felipe", "Thiago" e "Tiago"). Serve so' para comparar; nao e' um codigo de busca.
+fn fonetica_da_palavra(p: &str) -> String {
+    let mut s = p.to_string();
+    for (de, para) in [
+        ("ph", "f"),
+        ("th", "t"),
+        ("lh", "l"),
+        ("nh", "n"),
+        ("ch", "x"),
+        ("sh", "x"),
+        ("ce", "se"),
+        ("ci", "si"),
+        ("ge", "je"),
+        ("gi", "ji"),
+        ("qu", "k"),
+        ("ck", "k"),
+        ("sc", "s"),
+        ("c", "k"),
+        ("q", "k"),
+        ("y", "i"),
+        ("w", "v"),
+        ("z", "s"),
+    ] {
+        s = s.replace(de, para);
+    }
+    // h mudo no comeco; letra repetida conta uma vez
+    let s = s.strip_prefix('h').unwrap_or(&s).to_string();
+    let mut fim = String::with_capacity(s.len());
+    for c in s.chars() {
+        if !fim.ends_with(c) {
+            fim.push(c);
+        }
+    }
+    fim
+}
+
+/// O nome na forma fonetica, sem particulas, palavras na ordem em que vieram.
+pub fn fonetica(nome: &str) -> Vec<String> {
+    comparavel(nome)
+        .split(' ')
+        .map(|p| {
+            p.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|p| !p.is_empty() && !PARTICULAS.contains(&p.as_str()))
+        .map(|p| fonetica_da_palavra(&p))
+        .collect()
+}
+
+/// Jaro-Winkler de 0 (nada em comum) a 1 (igual).
+pub fn jaro_winkler(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() && b.is_empty() {
+        return 1.0;
+    }
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let janela = (a.len().max(b.len()) / 2).saturating_sub(1);
+    let mut casou_a = vec![false; a.len()];
+    let mut casou_b = vec![false; b.len()];
+    let mut iguais = 0usize;
+    for (i, ca) in a.iter().enumerate() {
+        let ini = i.saturating_sub(janela);
+        let fim = (i + janela + 1).min(b.len());
+        for j in ini..fim {
+            if !casou_b[j] && b[j] == *ca {
+                casou_a[i] = true;
+                casou_b[j] = true;
+                iguais += 1;
+                break;
+            }
+        }
+    }
+    if iguais == 0 {
+        return 0.0;
+    }
+    let ma: Vec<char> = a
+        .iter()
+        .zip(&casou_a)
+        .filter(|(_, m)| **m)
+        .map(|(c, _)| *c)
+        .collect();
+    let mb: Vec<char> = b
+        .iter()
+        .zip(&casou_b)
+        .filter(|(_, m)| **m)
+        .map(|(c, _)| *c)
+        .collect();
+    let trocas = ma.iter().zip(&mb).filter(|(x, y)| x != y).count() / 2;
+    let m = iguais as f64;
+    let jaro = (m / a.len() as f64 + m / b.len() as f64 + (m - trocas as f64) / m) / 3.0;
+    let prefixo = a.iter().zip(&b).take(4).take_while(|(x, y)| x == y).count() as f64;
+    jaro + prefixo * 0.1 * (1.0 - jaro)
+}
+
+/// Quanto dois nomes de pessoa se parecem (0 a 1): o som das palavras, comparado como texto. Nome de uma palavra so'
+/// nao se compara (homonimo demais): da' 0.
+pub fn semelhanca_de_nomes(a: &str, b: &str) -> f64 {
+    let fa = fonetica(a);
+    let fb = fonetica(b);
+    if fa.len() < 2 || fb.len() < 2 {
+        return 0.0;
+    }
+    jaro_winkler(&fa.join(" "), &fb.join(" "))
+}

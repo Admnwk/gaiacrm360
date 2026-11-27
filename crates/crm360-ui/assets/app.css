@@ -307,3 +307,11 @@ textarea.codigo{width:100%;font-family:ui-monospace,Consolas,monospace;font-size
 .coluna-mapa select{width:100%}
 .item.lote .secao{margin:0}
 .item.lote .secao .meio{flex:1;min-width:0}
+/* mesclar */
+.campo-mescla{padding:10px 0;border-top:1px solid var(--contorno)}
+.campo-mescla .rotulo{margin-bottom:6px}
+.opcao{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--contorno);border-radius:var(--r-m);cursor:pointer;overflow-wrap:anywhere}
+.opcao input{margin-top:3px;accent-color:var(--primaria)}
+.opcao.escolhida{border-color:var(--primaria);background:var(--primaria-suave)}
+.plano-cabeca{margin-bottom:8px}
+.lado-da-opcao{display:block;font-size:11px;margin-bottom:2px}
