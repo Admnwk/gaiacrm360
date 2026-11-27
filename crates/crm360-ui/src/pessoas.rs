@@ -46,42 +46,48 @@ pub(crate) fn caminho(f: &Filtro, antes_de: Option<i64>) -> String {
     c
 }
 
-/// As paginas que vieram depois da primeira, e o filtro em que foram pedidas.
+/// As paginas que vieram depois da primeira.
+///
+/// Cada troca de filtro abre uma geracao nova; a pagina pedida numa geracao anterior e' descartada quando chega.
+/// Comparar o filtro nao bastaria: "a" -> "ab" -> "a" volta ao mesmo filtro, e a pagina 3 pedida antes entraria
+/// sem a pagina 2.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Seguintes {
-    pub(crate) filtro: Filtro,
+    pub(crate) geracao: u32,
     pub(crate) itens: Vec<PessoaResumo>,
     pub(crate) proxima: Option<Option<i64>>,
 }
 
 impl Seguintes {
-    /// Junta uma pagina pedida no filtro `pedido`; se o filtro de agora ja' e' outro, a pagina e' descartada.
-    pub(crate) fn juntar(&mut self, agora: &Filtro, pedido: &Filtro, p: Pagina<PessoaResumo>) {
-        if agora != pedido {
+    /// O filtro mudou: esquece as paginas e abre uma geracao nova.
+    pub(crate) fn recomecar(&mut self) {
+        *self = Seguintes {
+            geracao: self.geracao.wrapping_add(1),
+            ..Default::default()
+        };
+    }
+
+    /// Junta a pagina pedida na geracao `geracao`; de outra geracao, ela e' descartada.
+    pub(crate) fn juntar(&mut self, geracao: u32, p: Pagina<PessoaResumo>) {
+        if geracao != self.geracao {
             return;
-        }
-        if &self.filtro != pedido {
-            *self = Seguintes {
-                filtro: pedido.clone(),
-                ..Default::default()
-            };
         }
         self.itens.extend(p.itens);
         self.proxima = Some(p.proxima);
     }
 
-    /// As linhas e o cursor que valem para o filtro de agora, a partir da primeira pagina.
+    /// As linhas e o cursor, a partir da primeira pagina.
     pub(crate) fn com_a_primeira(
         &self,
-        agora: &Filtro,
         primeira: &Pagina<PessoaResumo>,
     ) -> (Vec<PessoaResumo>, Option<i64>) {
         let mut linhas = primeira.itens.clone();
-        if &self.filtro == agora && self.proxima.is_some() {
-            linhas.extend(self.itens.iter().cloned());
-            (linhas, self.proxima.flatten())
-        } else {
-            (linhas, primeira.proxima)
+        match self.proxima {
+            Some(cursor) => {
+                linhas.extend(self.itens.iter().cloned());
+                (linhas, cursor)
+            }
+            None => (linhas, primeira.proxima),
         }
     }
 }
@@ -110,12 +116,12 @@ pub(crate) fn Pessoas() -> Element {
         }
         carregando_mais.set(true);
         erro_mais.set(None);
-        let pedido = filtro();
+        let geracao = seguintes.peek().geracao;
         match api
-            .ler::<Pagina<PessoaResumo>>(&caminho(&pedido, Some(cursor)))
+            .ler::<Pagina<PessoaResumo>>(&caminho(&filtro.peek(), Some(cursor)))
             .await
         {
-            Ok(p) => seguintes.write().juntar(&filtro(), &pedido, p),
+            Ok(p) => seguintes.write().juntar(geracao, p),
             Err(e) => erro_mais.set(Some(e)),
         }
         carregando_mais.set(false);
@@ -143,7 +149,7 @@ pub(crate) fn Pessoas() -> Element {
                 value: "{f.texto}",
                 oninput: move |e| {
                     filtro.write().texto = e.value();
-                    seguintes.set(Seguintes::default());
+                    seguintes.write().recomecar();
                 },
             }
         }
@@ -154,7 +160,7 @@ pub(crate) fn Pessoas() -> Element {
                     "aria-pressed": if f.estagio == estagio { "true" } else { "false" },
                     onclick: move |_| {
                         filtro.write().estagio = estagio;
-                        seguintes.set(Seguintes::default());
+                        seguintes.write().recomecar();
                     },
                     "{nome}"
                 }
@@ -169,7 +175,7 @@ pub(crate) fn Pessoas() -> Element {
                 }
             },
             Some(Ok(p)) => {
-                let (linhas, proxima) = seguintes.read().com_a_primeira(&f, p);
+                let (linhas, proxima) = seguintes.read().com_a_primeira(p);
                 let filtrando = !f.texto.trim().is_empty() || f.estagio.is_some();
                 rsx! {
                     if linhas.is_empty() {
@@ -274,11 +280,8 @@ mod testes {
         }
     }
 
-    fn filtro(texto: &str) -> Filtro {
-        Filtro {
-            texto: texto.into(),
-            estagio: None,
-        }
+    fn ids(linhas: &[PessoaResumo]) -> Vec<i64> {
+        linhas.iter().map(|p| p.id).collect()
     }
 
     #[test]
@@ -296,46 +299,58 @@ mod testes {
 
     #[test]
     fn a_pagina_seguinte_entra_depois_da_primeira() {
-        let f = filtro("ana");
         let mut s = Seguintes::default();
         let primeira = pagina(&[9, 8], Some(8));
-        s.juntar(&f, &f, pagina(&[7, 6], Some(6)));
-        let (linhas, proxima) = s.com_a_primeira(&f, &primeira);
-        assert_eq!(
-            linhas.iter().map(|p| p.id).collect::<Vec<_>>(),
-            [9, 8, 7, 6]
-        );
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
+        assert_eq!(ids(&linhas), [9, 8]);
+        assert_eq!(proxima, Some(8), "sem seguintes, vale o cursor da primeira");
+        let g = s.geracao;
+        s.juntar(g, pagina(&[7, 6], Some(6)));
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
+        assert_eq!(ids(&linhas), [9, 8, 7, 6]);
         assert_eq!(proxima, Some(6));
-        s.juntar(&f, &f, pagina(&[5], None));
-        let (linhas, proxima) = s.com_a_primeira(&f, &primeira);
+        s.juntar(g, pagina(&[5], None));
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
         assert_eq!(linhas.len(), 5);
         assert_eq!(proxima, None, "a ultima pagina encerra o cursor");
     }
 
     #[test]
-    fn pagina_de_um_filtro_antigo_nao_entra_na_lista_nova() {
-        let antigo = filtro("an");
-        let novo = filtro("ana");
+    fn pagina_pedida_antes_de_trocar_o_filtro_nao_entra() {
         let mut s = Seguintes::default();
-        // a pessoa pediu "mais" com "an" e digitou "ana" antes da resposta chegar
-        s.juntar(&novo, &antigo, pagina(&[3, 2], Some(2)));
-        let (linhas, proxima) = s.com_a_primeira(&novo, &pagina(&[9], Some(9)));
-        assert_eq!(linhas.iter().map(|p| p.id).collect::<Vec<_>>(), [9]);
+        // pediu "mais" com o filtro "a"; antes da resposta, digitou "ab"
+        let pedida_em = s.geracao;
+        s.recomecar();
+        s.juntar(pedida_em, pagina(&[3, 2], Some(2)));
+        let (linhas, proxima) = s.com_a_primeira(&pagina(&[9], Some(9)));
+        assert_eq!(ids(&linhas), [9]);
         assert_eq!(proxima, Some(9));
     }
 
     #[test]
-    fn trocar_o_filtro_esquece_as_paginas_do_filtro_anterior() {
-        let a = filtro("a");
-        let b = filtro("b");
+    fn voltar_ao_mesmo_filtro_nao_aceita_a_pagina_atrasada() {
+        // "a" -> "ab" -> "a": o filtro e' o mesmo de quando a pagina foi pedida, mas a primeira pagina foi
+        // pedida de novo; a pagina atrasada entraria sem a anterior a ela
         let mut s = Seguintes::default();
-        s.juntar(&a, &a, pagina(&[3], None));
-        // de volta para a primeira pagina de "b": as seguintes de "a" nao valem
-        let (linhas, proxima) = s.com_a_primeira(&b, &pagina(&[10, 9], Some(9)));
-        assert_eq!(linhas.iter().map(|p| p.id).collect::<Vec<_>>(), [10, 9]);
+        let pedida_em = s.geracao;
+        s.recomecar();
+        s.recomecar();
+        s.juntar(pedida_em, pagina(&[3], None));
+        assert!(s.itens.is_empty());
+        assert_eq!(s.proxima, None);
+    }
+
+    #[test]
+    fn recomecar_esquece_as_paginas_ja_juntadas() {
+        let mut s = Seguintes::default();
+        let g = s.geracao;
+        s.juntar(g, pagina(&[3], None));
+        s.recomecar();
+        let (linhas, proxima) = s.com_a_primeira(&pagina(&[10, 9], Some(9)));
+        assert_eq!(ids(&linhas), [10, 9]);
         assert_eq!(proxima, Some(9));
-        // e a primeira seguinte de "b" substitui as de "a"
-        s.juntar(&b, &b, pagina(&[8], None));
-        assert_eq!(s.itens.iter().map(|p| p.id).collect::<Vec<_>>(), [8]);
+        let g = s.geracao;
+        s.juntar(g, pagina(&[8], None));
+        assert_eq!(ids(&s.itens), [8]);
     }
 }
