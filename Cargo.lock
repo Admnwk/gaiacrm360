@@ -517,6 +517,7 @@ name = "crm360-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "crm360-core",
  "crm360-tipos",
  "form_urlencoded",

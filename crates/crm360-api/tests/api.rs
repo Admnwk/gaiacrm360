@@ -1720,3 +1720,160 @@ async fn testar_canal_diz_se_um_envio_entraria_e_so_quem_configura_testa() {
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
+
+// ------------------------------------------------------------------ importacao
+
+fn em_base64(b: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+
+const CSV: &str = "Nome;Telefone;E-mail\nAna;34 99999-0000;ana@exemplo.com.br\nBia;;bia@\nCai;;cai@exemplo.com.br\n";
+
+#[tokio::test]
+async fn importacao_pela_api_simula_importa_lista_e_desfaz() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    let pedido = json!({"arquivo": "clientes.csv", "conteudo": em_base64(CSV.as_bytes())});
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&t),
+            pedido.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["criar"], 2);
+    assert_eq!(r.corpo["erros"], 1);
+    assert_eq!(r.corpo["separador"], ";");
+    assert_eq!(r.corpo["mapa"], json!(["nome", "telefone", "email"]));
+    let bia = r.corpo["linhas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["nome"] == "Bia")
+        .unwrap()
+        .clone();
+    assert_eq!(bia["acao"], "erro");
+    assert_eq!(bia["erros"][0]["codigo"], "pessoa.email_invalido");
+    let r = api
+        .enviar("POST", "/api/v1/importacoes", Some(&t), pedido)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["lote"]["criadas"], 2);
+    assert_eq!(r.corpo["lote"]["feita_por"], "gestora");
+    let id = r.corpo["lote"]["id"].as_i64().unwrap();
+    let rev = r.corpo["lote"]["rev"].as_i64().unwrap();
+    let l = api.get("/api/v1/importacoes", Some(&t)).await;
+    assert_eq!(l.corpo.as_array().unwrap().len(), 1);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/importacoes/{id}/desfazer"),
+            Some(&t),
+            json!({"rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["excluidas"], 2);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/importacoes/{id}/desfazer"),
+            Some(&t),
+            json!({"rev": rev + 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "importacao.ja_desfeita");
+}
+
+#[tokio::test]
+async fn importacao_aceita_arquivo_maior_que_o_corpo_comum_e_recusa_o_de_mais_de_10_mb() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    // 3 MB: passa do limite comum de corpo (2 MB) e chega ao nucleo, que confere a linha
+    let grande = format!("Nome;Obs\nAna;{}\n", "x".repeat(3 * 1024 * 1024));
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&t),
+            json!({"arquivo": "g.csv", "conteudo": em_base64(grande.as_bytes())}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo["erro"]);
+    assert_eq!(r.corpo["erros"], 1);
+    let enorme = format!("Nome\n{}\n", "x".repeat(10 * 1024 * 1024 + 10));
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&t),
+            json!({"arquivo": "e.csv", "conteudo": em_base64(enorme.as_bytes())}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "importacao.grande");
+}
+
+#[tokio::test]
+async fn importar_e_exportar_so_para_quem_pode() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vera", Perfil::Vendedor).await;
+    let pedido = json!({"arquivo": "x.csv", "conteudo": em_base64(CSV.as_bytes())});
+    for (metodo, uri) in [
+        ("POST", "/api/v1/importacoes/simular"),
+        ("POST", "/api/v1/importacoes"),
+    ] {
+        let r = api
+            .enviar(metodo, uri, Some(&vendedor), pedido.clone())
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    assert_eq!(
+        api.get("/api/v1/importacoes", Some(&vendedor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let req = Request::get("/api/v1/pessoas/exportar")
+        .header(header::AUTHORIZATION, format!("Bearer {vendedor}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(api.pedir_texto(req).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn exportar_entrega_o_csv_para_baixar_e_fica_na_trilha() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    api.enviar(
+        "POST",
+        "/api/v1/importacoes",
+        Some(&t),
+        json!({"arquivo": "x.csv", "conteudo": em_base64("Nome;Observacao\nAna;=1+1\n".as_bytes())}),
+    )
+    .await;
+    let req = Request::get("/api/v1/pessoas/exportar")
+        .header(header::AUTHORIZATION, format!("Bearer {t}"))
+        .body(Body::empty())
+        .unwrap();
+    let (st, h, csv) = api.pedir_texto(req).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(h[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/csv"));
+    assert!(h[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .contains("pessoas.csv"));
+    assert!(csv.starts_with("\u{FEFF}Nome;"));
+    assert!(csv.contains("\r\nAna;"));
+    let trilha = api.get("/api/v1/trilha", Some(&t)).await;
+    assert!(trilha.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["tipo"] == "pessoas.exportadas"));
+}

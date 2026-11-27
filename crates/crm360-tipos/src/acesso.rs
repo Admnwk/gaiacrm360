@@ -54,6 +54,10 @@ pub enum Permissao {
     EntradaTriar,
     /// Criar e mudar os canais de entrada (formulario, webhook), ligar e girar o segredo.
     EntradaConfigurar,
+    /// Importar planilha de pessoas e desfazer a importacao.
+    PessoaImportar,
+    /// Exportar as pessoas em planilha (com o dado pessoal sem mascara).
+    PessoaExportar,
 }
 
 impl Perfil {

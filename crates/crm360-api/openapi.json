@@ -1,6 +1,15 @@
 {
   "components": {
     "schemas": {
+      "AcaoLinha": {
+        "description": "O que acontece com uma linha.",
+        "enum": [
+          "criar",
+          "duplicada",
+          "erro"
+        ],
+        "type": "string"
+      },
       "Aceitar": {
         "description": "Aceitar como ficha nova.",
         "properties": {
@@ -488,6 +497,29 @@
         ],
         "type": "object"
       },
+      "CampoPlanilha": {
+        "description": "O campo da ficha que uma coluna da planilha preenche.",
+        "enum": [
+          "nome",
+          "fantasia",
+          "documento",
+          "telefone",
+          "whatsapp",
+          "email",
+          "nascimento",
+          "cep",
+          "logradouro",
+          "numero",
+          "complemento",
+          "bairro",
+          "cidade",
+          "uf",
+          "etiquetas",
+          "origem",
+          "observacao"
+        ],
+        "type": "string"
+      },
       "Cartao": {
         "description": "Um cartao do quadro.",
         "properties": {
@@ -852,6 +884,28 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "Desfeita": {
+        "description": "O resultado de desfazer um lote.",
+        "properties": {
+          "excluidas": {
+            "description": "Fichas excluidas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "mantidas": {
+            "description": "Fichas que ficaram porque ganharam movimento depois da importacao (negocio, tarefa, nota, edicao).",
+            "items": {
+              "$ref": "#/components/schemas/FichaMantida"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "excluidas",
+          "mantidas"
+        ],
         "type": "object"
       },
       "Endereco": {
@@ -1473,6 +1527,25 @@
         ],
         "type": "object"
       },
+      "FichaMantida": {
+        "description": "Uma ficha que ficou ao desfazer o lote, e por que.",
+        "properties": {
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nome"
+        ],
+        "type": "object"
+      },
       "Funil": {
         "description": "Um funil com as etapas, na ordem.",
         "properties": {
@@ -1585,6 +1658,90 @@
         ],
         "type": "object"
       },
+      "Importacao": {
+        "description": "Um lote importado.",
+        "properties": {
+          "arquivo": {
+            "description": "O nome do arquivo.",
+            "type": "string"
+          },
+          "criadas": {
+            "description": "Fichas criadas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "desfeita_em": {
+            "description": "Quando foi desfeita (UTC); vazio = valendo.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duplicadas": {
+            "description": "Linhas duplicadas (de fora).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "erros": {
+            "description": "Linhas com erro (de fora).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "feita_em": {
+            "description": "Quando (UTC).",
+            "type": "string"
+          },
+          "feita_por": {
+            "description": "Quem importou.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "linhas": {
+            "description": "Linhas com dado.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "arquivo",
+          "linhas",
+          "criadas",
+          "duplicadas",
+          "erros",
+          "feita_em",
+          "feita_por",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "Importada": {
+        "description": "O resultado de importar: o lote gravado e a conta de cada linha (a mesma da simulacao).",
+        "properties": {
+          "conta": {
+            "$ref": "#/components/schemas/Simulacao",
+            "description": "A conta."
+          },
+          "lote": {
+            "$ref": "#/components/schemas/Importacao",
+            "description": "O lote."
+          }
+        },
+        "required": [
+          "lote",
+          "conta"
+        ],
+        "type": "object"
+      },
       "ItemEntrada": {
         "description": "Um item de lote: a entrada e a revisao que a tela carregou.",
         "properties": {
@@ -1646,6 +1803,64 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "LinhaSimulada": {
+        "description": "Uma linha da planilha e o que acontece com ela.",
+        "properties": {
+          "acao": {
+            "$ref": "#/components/schemas/AcaoLinha",
+            "description": "O que acontece."
+          },
+          "erros": {
+            "description": "No erro: os campos a corrigir (o `campo` e' o da ficha: `contatos.0.valor`, `documento`).",
+            "items": {
+              "$ref": "#/components/schemas/ErroCampo"
+            },
+            "type": "array"
+          },
+          "ficha_id": {
+            "description": "Na duplicada: a ficha que ja' existe.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ficha_nome": {
+            "description": "O nome dessa ficha.",
+            "type": "string"
+          },
+          "linha": {
+            "description": "O numero da linha no arquivo (o cabecalho e' a linha 1).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo": {
+            "description": "Na duplicada: o motivo (`duplicidade.telefone`, `importacao.repetida_no_arquivo`).",
+            "type": "string"
+          },
+          "nome": {
+            "description": "O nome da linha.",
+            "type": "string"
+          },
+          "repete_a_linha": {
+            "description": "Na repetida no arquivo: a linha de cima com o mesmo documento, telefone ou e-mail.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "linha",
+          "nome",
+          "acao",
+          "motivo",
+          "ficha_nome",
+          "erros"
+        ],
         "type": "object"
       },
       "Lote": {
@@ -2596,6 +2811,40 @@
         ],
         "type": "object"
       },
+      "PedidoImportacao": {
+        "description": "O arquivo e, opcionalmente, o campo de cada coluna (sem `mapa`, o servidor sugere pelo cabecalho).",
+        "properties": {
+          "arquivo": {
+            "default": "",
+            "description": "O nome do arquivo (so' para mostrar).",
+            "type": "string"
+          },
+          "conteudo": {
+            "default": "",
+            "description": "O conteudo do arquivo em base64.",
+            "type": "string"
+          },
+          "mapa": {
+            "default": null,
+            "description": "O campo de cada coluna, na ordem do cabecalho; `null` = ignorar a coluna.",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CampoPlanilha"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PedidoParecidas": {
         "description": "Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.",
         "properties": {
@@ -3144,6 +3393,91 @@
         "required": [
           "eu",
           "token"
+        ],
+        "type": "object"
+      },
+      "Simulacao": {
+        "description": "O resultado de simular (ou de importar): a leitura do arquivo e cada linha.",
+        "properties": {
+          "arquivo": {
+            "description": "O nome do arquivo.",
+            "type": "string"
+          },
+          "cabecalho": {
+            "description": "O cabecalho.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "codificacao": {
+            "description": "Como o texto foi lido (`utf-8`, `windows-1252`, `utf-16`).",
+            "type": "string"
+          },
+          "criar": {
+            "description": "Quantas viram ficha.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "duplicadas": {
+            "description": "Quantas ja' existem.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "erros": {
+            "description": "Quantas tem erro.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ja_importado_em": {
+            "description": "O mesmo arquivo ja' foi importado (e nao desfeito) em (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linhas": {
+            "description": "As duplicadas e as com erro, todas; das que viram ficha, as 20 primeiras.",
+            "items": {
+              "$ref": "#/components/schemas/LinhaSimulada"
+            },
+            "type": "array"
+          },
+          "mapa": {
+            "description": "O campo de cada coluna (o pedido ou o sugerido).",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CampoPlanilha"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "separador": {
+            "description": "O separador achado.",
+            "type": "string"
+          },
+          "total": {
+            "description": "Linhas com dado (sem o cabecalho e sem as vazias).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "arquivo",
+          "codificacao",
+          "separador",
+          "cabecalho",
+          "mapa",
+          "total",
+          "criar",
+          "duplicadas",
+          "erros",
+          "linhas"
         ],
         "type": "object"
       },
@@ -5524,6 +5858,269 @@
         ]
       }
     },
+    "/importacoes": {
+      "get": {
+        "operationId": "lotes_importados",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Importacao"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os lotes importados, do mais recente.",
+        "tags": [
+          "importacao"
+        ]
+      },
+      "post": {
+        "operationId": "importar_planilha",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoImportacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Importada"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Importa: grava as linhas boas numa transacao so' e registra o lote (que pode ser desfeito).",
+        "tags": [
+          "importacao"
+        ]
+      }
+    },
+    "/importacoes/simular": {
+      "post": {
+        "operationId": "simular_importacao",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoImportacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Simulacao"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Simula a importacao: a mesma conta de importar (cada linha vira ficha, e' duplicada ou tem erro), sem gravar\nnada. Sem `mapa`, o campo de cada coluna e' sugerido pelo cabecalho.",
+        "tags": [
+          "importacao"
+        ]
+      }
+    },
+    "/importacoes/{id}/desfazer": {
+      "post": {
+        "operationId": "desfazer_importacao",
+        "parameters": [
+          {
+            "description": "Id do lote",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Desfeita"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Desfaz o lote: exclui as fichas dele sem movimento depois da importacao; as com movimento ficam e voltam na\nresposta.",
+        "tags": [
+          "importacao"
+        ]
+      }
+    },
     "/mensagens": {
       "get": {
         "operationId": "mensagens",
@@ -6761,6 +7358,49 @@
         "summary": "Cadastra uma pessoa. Telefone ou e-mail de outra ficha devolve 409 com as parecidas; reenviar com\n`ignorar_parecidas` grava assim mesmo.",
         "tags": [
           "pessoas"
+        ]
+      }
+    },
+    "/pessoas/exportar": {
+      "get": {
+        "operationId": "exportar_pessoas",
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {}
+            },
+            "description": "CSV"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "As pessoas em planilha CSV (`;`, UTF-8 com BOM), com o dado pessoal sem mascara. Fica na trilha.",
+        "tags": [
+          "importacao"
         ]
       }
     },
@@ -8635,6 +9275,10 @@
     {
       "description": "Fila de entrada (formulario, outro sistema), triagem e canais",
       "name": "entradas"
+    },
+    {
+      "description": "Importacao de planilha (simular, importar, desfazer) e exportacao",
+      "name": "importacao"
     },
     {
       "description": "Usuarios e perfis",

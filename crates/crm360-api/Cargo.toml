@@ -29,5 +29,6 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 http-body-util = "0.1"
 tower = { version = "0.5.3", features = ["util"] }
