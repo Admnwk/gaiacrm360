@@ -320,7 +320,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("entradas.marketing", "Aceita ofertas"),
     (
         "entradas.marketing_explica",
-        "Marcou que aceita receber comunicação de marketing, com o texto do canal naquela data.",
+        "Marcou que aceita receber comunicação de marketing, com o texto de marketing daquela data.",
     ),
     ("entradas.parece_com", "Parece com uma ficha que já existe:"),
     ("entradas.juntar_a_esta", "Juntar a esta"),
@@ -499,12 +499,16 @@ const PT_BR: &[(&str, &str)] = &[
         "Assinatura no padrão Standard Webhooks: cabeçalhos webhook-id, webhook-timestamp e webhook-signature (v1, HMAC-SHA256 de id.horário.corpo com o segredo). Horário até 5 minutos do relógio do servidor; o mesmo webhook-id entra uma vez só.",
     ),
     ("canais.ligado", "Recebendo contatos"),
-    ("canais.termo", "Texto da caixa de ofertas (opcional)"),
-    ("canais.termo_dica", "Aceito receber ofertas e novidades por e-mail e WhatsApp."),
+    ("canais.pede_marketing", "Pedir o consentimento de marketing (a caixa de ofertas)"),
     (
-        "canais.termo_versao",
-        "Versão {v}. Mudar o texto cria uma versão nova; cada contato guarda a versão que viu. Vazio = o formulário não oferece.",
+        "canais.marketing_versao",
+        "O texto é o da finalidade Marketing, versão {v}; cada contato guarda a versão que viu.",
     ),
+    (
+        "canais.marketing_sem_texto",
+        "A finalidade Marketing ainda não tem texto: até ele ser publicado, a caixa não aparece.",
+    ),
+    ("canais.ver_finalidades", "Ver em Finalidades"),
     ("canais.sites", "Sites que podem mostrar o formulário dentro da página"),
     (
         "canais.sites_explica",
@@ -765,6 +769,103 @@ const PT_BR: &[(&str, &str)] = &[
     ("backup.so_numero", "Use só números inteiros."),
     ("backup.salvar_regra", "Salvar a regra"),
     ("backup.regra_gravada", "Regra gravada."),
+    // consentimento (cartao da ficha)
+    ("casca.finalidades", "Finalidades"),
+    ("consentimento.titulo", "Consentimentos"),
+    ("consentimento.nenhuma", "Nenhuma finalidade depende de consentimento."),
+    ("consentimento.estado.nunca", "Nunca consentiu"),
+    ("consentimento.estado.concedido", "Consentiu"),
+    ("consentimento.estado.revogado", "Revogou"),
+    ("consentimento.estado.renovar", "Pedir de novo"),
+    (
+        "consentimento.renovar_explica",
+        "O texto mudou o que é feito com os dados depois do aceite: confirme com a pessoa antes de usar.",
+    ),
+    ("consentimento.concedeu", "Consentiu em"),
+    ("consentimento.revogou", "Revogou em"),
+    ("consentimento.por", "por {canal}"),
+    ("consentimento.versao", "texto versão {v}"),
+    ("consentimento.registrou", "registrado por {nome}"),
+    ("consentimento.registrar", "Registrar consentimento"),
+    ("consentimento.revogar", "Revogar"),
+    ("consentimento.historico", "Histórico ({n})"),
+    ("consentimento.canal", "Por onde a pessoa respondeu"),
+    ("consentimento.motivo", "Motivo"),
+    ("consentimento.leia", "Leia para a pessoa (ou mostre) o texto da versão {v}, e registre só se ela disser que aceita:"),
+    ("consentimento.confirmar", "A pessoa aceitou"),
+    (
+        "consentimento.revogar_explica",
+        "A partir de agora a pessoa não recebe nada desta finalidade. O registro de antes fica no histórico.",
+    ),
+    ("consentimento.confirmar_revogar", "Registrar a revogação"),
+    (
+        "consentimento.sem_texto",
+        "Esta finalidade ainda não tem texto publicado. Peça ao gestor para publicar em Finalidades.",
+    ),
+    ("canal.formulario", "formulário do site"),
+    ("canal.integracao", "outro sistema"),
+    ("canal.presencial", "em pessoa"),
+    ("canal.telefone", "telefone"),
+    ("canal.email", "e-mail"),
+    ("canal.whatsapp", "WhatsApp"),
+    ("revogacao.pedido_do_titular", "a pessoa pediu"),
+    ("revogacao.descadastro", "saiu da lista"),
+    ("revogacao.reclamacao", "reclamou do contato"),
+    ("revogacao.outro", "outro motivo"),
+    // finalidades e bases
+    ("finalidades.titulo", "Finalidades e bases"),
+    (
+        "finalidades.explica",
+        "Para que os dados são usados, com qual base da LGPD (art. 7) e o registro de cada operação (art. 37). O texto de cada finalidade por consentimento fica guardado em todas as versões.",
+    ),
+    ("finalidades.imprimir", "Imprimir ou salvar em PDF"),
+    ("finalidades.nova", "Nova finalidade"),
+    ("finalidades.nome", "Nome"),
+    ("finalidades.base", "Base legal"),
+    ("finalidades.base_fixa", "O marketing é sempre por consentimento: é o que os formulários pedem."),
+    ("finalidades.criar", "Criar"),
+    ("finalidades.descricao", "Para que os dados são usados"),
+    ("finalidades.dados", "Quais dados"),
+    ("finalidades.retencao", "Por quanto tempo ficam"),
+    ("finalidades.acesso", "Quem acessa"),
+    ("finalidades.compartilhamento", "Com quem se compartilha"),
+    ("finalidades.ativa", "Em uso"),
+    ("finalidades.desligada", "fora de uso"),
+    ("finalidades.salvar", "Salvar"),
+    ("finalidades.texto_vigente", "Texto vigente, versão {v}, publicado em {quando}:"),
+    ("finalidades.impressao", "Impressão SHA-256: {h}..."),
+    (
+        "finalidades.sem_texto",
+        "Sem texto publicado: os formulários não mostram a caixa e a ficha não registra o consentimento.",
+    ),
+    ("finalidades.primeiro_texto", "Texto que a pessoa lê antes de aceitar"),
+    ("finalidades.novo_texto", "Nova versão do texto"),
+    (
+        "finalidades.texto_dica",
+        "Aceito receber ofertas e novidades por e-mail e WhatsApp. Posso cancelar quando quiser.",
+    ),
+    (
+        "finalidades.pede_renovar",
+        "A mudança altera o que é feito com os dados: quem aceitou antes precisa aceitar de novo",
+    ),
+    (
+        "finalidades.publicar_explica",
+        "Publicar cria uma versão nova; as anteriores nunca mudam e continuam provando o que cada pessoa viu.",
+    ),
+    ("finalidades.publicar", "Publicar o texto"),
+    ("finalidades.versoes", "Versões anteriores"),
+    ("finalidades.versao_de", "Versão {v}, de {quando}"),
+    ("finalidades.pediu_renovar", "pediu o aceite de novo"),
+    ("base.consentimento", "Consentimento (art. 7, I)"),
+    ("base.obrigacao_legal", "Obrigação legal ou regulatória (art. 7, II)"),
+    ("base.politica_publica", "Política pública, pela administração pública (art. 7, III)"),
+    ("base.pesquisa", "Estudo por órgão de pesquisa (art. 7, IV)"),
+    ("base.contrato", "Contrato ou pedido da própria pessoa (art. 7, V)"),
+    ("base.exercicio_de_direitos", "Exercício de direitos em processo (art. 7, VI)"),
+    ("base.protecao_da_vida", "Proteção da vida (art. 7, VII)"),
+    ("base.tutela_da_saude", "Tutela da saúde, por profissional de saúde (art. 7, VIII)"),
+    ("base.interesse_legitimo", "Interesse legítimo (art. 7, IX)"),
+    ("base.protecao_do_credito", "Proteção do crédito (art. 7, X)"),
 ];
 
 #[cfg(test)]
@@ -865,6 +966,27 @@ mod testes {
                 ]
                 .iter()
                 .map(|c| c.to_string()),
+            )
+            // os nomes do consentimento saem do codigo de cada valor
+            .chain(
+                crm360_tipos::consentimento::BaseLegal::TODOS
+                    .iter()
+                    .map(|b| format!("base.{}", b.codigo())),
+            )
+            .chain(
+                crm360_tipos::consentimento::Canal::TODOS
+                    .iter()
+                    .map(|c| format!("canal.{}", c.codigo())),
+            )
+            .chain(
+                crm360_tipos::consentimento::MotivoRevogacao::TODOS
+                    .iter()
+                    .map(|m| format!("revogacao.{}", m.codigo())),
+            )
+            .chain(
+                crm360_tipos::consentimento::EstadoConsentimento::TODOS
+                    .iter()
+                    .map(|e| format!("consentimento.estado.{}", e.codigo())),
             );
         for chave in montadas {
             assert_ne!(t(&chave), chave, "{chave} sem texto");

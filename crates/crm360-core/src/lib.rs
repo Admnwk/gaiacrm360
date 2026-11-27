@@ -16,6 +16,7 @@ mod acaso;
 pub mod backup;
 pub mod banco;
 pub mod cofre;
+pub mod consentimento;
 pub mod documento;
 pub mod entrada;
 pub mod erro;

@@ -130,6 +130,7 @@ impl Estado {
         (name = "usuarios", description = "Usuarios e perfis"),
         (name = "trilha", description = "Trilha de auditoria"),
         (name = "backup", description = "Backups do banco: lista, fazer agora e quantos guardar"),
+        (name = "consentimento", description = "Finalidades, base legal, texto do consentimento e o consentimento da pessoa"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -164,6 +165,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::usuarios::rotas())
         .merge(rotas::trilha::rotas())
         .merge(rotas::backup::rotas())
+        .merge(rotas::consentimento::rotas())
         .split_for_parts()
 }
 

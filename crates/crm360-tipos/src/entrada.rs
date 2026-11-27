@@ -140,10 +140,8 @@ pub struct Origem {
     pub chave: String,
     /// Recebendo. Nasce desligado.
     pub ativo: bool,
-    /// O texto do consentimento de marketing que a pessoa ve; vazio = o formulario nao oferece marketing.
-    pub texto_termo: String,
-    /// Sobe a cada mudanca do texto: cada envio guarda a versao que a pessoa viu.
-    pub versao_termo: i64,
+    /// Pede o consentimento de marketing (a caixa com o texto vigente da finalidade Marketing).
+    pub pede_marketing: bool,
     /// Ate' quando o segredo anterior ainda vale (UTC), depois de girar; vazio = so' o atual.
     pub segredo_anterior_ate: Option<String>,
     /// Formulario: os sites que podem mostra-lo dentro da pagina deles (`https://www.exemplo.com.br`); vazio = so'
@@ -166,8 +164,8 @@ pub struct NovaOrigem {
     pub tipo: TipoOrigem,
     /// Nome.
     pub nome: String,
-    /// Texto do consentimento de marketing (opcional).
-    pub texto_termo: String,
+    /// Pede o consentimento de marketing.
+    pub pede_marketing: bool,
     /// Formulario: os sites que podem mostra-lo dentro da pagina deles.
     pub sites: Vec<String>,
 }
@@ -181,8 +179,8 @@ pub struct AlteraOrigem {
     pub nome: String,
     /// Recebendo.
     pub ativo: bool,
-    /// Texto do consentimento de marketing; mudar o texto sobe a versao.
-    pub texto_termo: String,
+    /// Pede o consentimento de marketing.
+    pub pede_marketing: bool,
     /// Formulario: os sites que podem mostra-lo dentro da pagina deles.
     pub sites: Vec<String>,
     /// A revisao que a tela carregou.
@@ -254,6 +252,8 @@ pub struct Envio {
     pub referencia: String,
     /// A pessoa marcou que aceita receber comunicacao de marketing.
     pub marketing: bool,
+    /// O id do texto de marketing que a pessoa viu (o formulario manda; vazio = o vigente na chegada).
+    pub termo_id: Option<i64>,
 }
 
 /// A resposta a quem enviou.

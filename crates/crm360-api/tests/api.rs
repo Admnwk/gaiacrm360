@@ -1103,7 +1103,7 @@ async fn canal_ligado(api: &Api) -> (String, String, String) {
             "PUT",
             &format!("/api/v1/canais/{id}"),
             Some(&t),
-            json!({"nome": "Loja", "ativo": true, "texto_termo": "", "rev": rev}),
+            json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "rev": rev}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -1200,7 +1200,7 @@ async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404
         "PUT",
         &format!("/api/v1/canais/{id}"),
         Some(&t),
-        json!({"nome": "Loja", "ativo": false, "texto_termo": "", "rev": rev}),
+        json!({"nome": "Loja", "ativo": false, "pede_marketing": false, "rev": rev}),
     )
     .await;
     let r = api
@@ -1225,7 +1225,7 @@ async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404
         "PUT",
         &format!("/api/v1/canais/{fid}"),
         Some(&t),
-        json!({"nome": "Site", "ativo": true, "texto_termo": "", "rev": frev}),
+        json!({"nome": "Site", "ativo": true, "pede_marketing": false, "rev": frev}),
     )
     .await;
     let r = api
@@ -1411,14 +1411,57 @@ impl Api {
         (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
     }
 
-    /// Cria um canal de formulario ligado; devolve a chave.
+    /// O id da finalidade Marketing.
+    async fn marketing(&self, t: &str) -> i64 {
+        let r = self.get("/api/v1/finalidades", Some(t)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+        r.corpo
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["sistema"] == "marketing")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    /// Publica uma versao nova do texto de marketing; devolve o termo.
+    async fn publicar_marketing(&self, t: &str, texto: &str, pede_renovar: bool) -> Value {
+        let m = self.marketing(t).await;
+        let atual = self.get("/api/v1/finalidades", Some(t)).await.corpo;
+        let versao = atual
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == m)
+            .unwrap()["termo"]["versao"]
+            .as_i64()
+            .unwrap_or(0);
+        let r = self
+            .enviar(
+                "POST",
+                &format!("/api/v1/finalidades/{m}/termos"),
+                Some(t),
+                json!({"texto": texto, "pede_renovar": pede_renovar, "versao_atual": versao}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+        r.corpo
+    }
+
+    /// Cria um canal de formulario ligado; com `termo`, publica o texto de marketing e o canal pede o
+    /// consentimento. Devolve a chave.
     async fn formulario(&self, t: &str, nome: &str, termo: &str, sites: &[&str]) -> String {
+        if !termo.is_empty() {
+            self.publicar_marketing(t, termo, false).await;
+        }
+        let pede = !termo.is_empty();
         let r = self
             .enviar(
                 "POST",
                 "/api/v1/canais",
                 Some(t),
-                json!({"tipo": "formulario", "nome": nome, "texto_termo": termo, "sites": sites}),
+                json!({"tipo": "formulario", "nome": nome, "pede_marketing": pede, "sites": sites}),
             )
             .await;
         assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
@@ -1428,7 +1471,7 @@ impl Api {
                 "PUT",
                 &format!("/api/v1/canais/{}", o["id"]),
                 Some(t),
-                json!({"nome": nome, "ativo": true, "texto_termo": termo, "sites": sites, "rev": o["rev"]}),
+                json!({"nome": nome, "ativo": true, "pede_marketing": pede, "sites": sites, "rev": o["rev"]}),
             )
             .await;
         assert_eq!(r2.status, StatusCode::OK, "{:?}", r2.corpo);
@@ -2127,4 +2170,227 @@ async fn sem_pasta_de_backup_a_rota_avisa() {
     let r = api.get("/api/v1/backups", Some(&admin)).await;
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(r.corpo["erro"]["codigo"], "backup.sem_pasta");
+}
+
+// ------------------------------------------------------------------ consentimento
+
+#[tokio::test]
+async fn finalidades_so_o_gestor_muda_e_todos_que_leem_veem() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    let r = api.get("/api/v1/finalidades", Some(&consulta)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo.as_array().unwrap().len(), 2);
+    assert_eq!(r.corpo[1]["base_legal"], "consentimento");
+    assert_eq!(r.corpo[1]["termo"], Value::Null);
+    let nova = json!({"nome": "Pesquisa", "base_legal": "consentimento"});
+    let r = api
+        .enviar("POST", "/api/v1/finalidades", Some(&vendedor), nova.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar("POST", "/api/v1/finalidades", Some(&gestor), nova)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/finalidades/{id}/termos"),
+            Some(&vendedor),
+            json!({"texto": "Aceito", "versao_atual": 0}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let t1 = api
+        .publicar_marketing(&gestor, "Aceito ofertas.", false)
+        .await;
+    assert_eq!(t1["versao"], 1);
+    assert_eq!(t1["impressao"].as_str().unwrap().len(), 64);
+    let m = api.marketing(&gestor).await;
+    // a tela que mostrava "sem texto" nao publica por cima da versao 1
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/finalidades/{m}/termos"),
+            Some(&gestor),
+            json!({"texto": "Outro", "versao_atual": 0}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.conflito");
+    let r = api
+        .get(&format!("/api/v1/finalidades/{m}/termos"), Some(&consulta))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo[0]["texto"], "Aceito ofertas.");
+    // marketing nao muda de base
+    let f = &api.get("/api/v1/finalidades", Some(&gestor)).await.corpo[1];
+    let mut a = f.clone();
+    a["base_legal"] = json!("interesse_legitimo");
+    let r = api
+        .enviar("PUT", &format!("/api/v1/finalidades/{m}"), Some(&gestor), a)
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "finalidade.base_fixa"
+    );
+}
+
+#[tokio::test]
+async fn consentimento_na_ficha_pelo_vendedor_e_a_consulta_so_le() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena", "tipo": "pf"}),
+        )
+        .await;
+    assert_eq!(p.status, StatusCode::CREATED, "{:?}", p.corpo);
+    let p = p.corpo["id"].as_i64().unwrap();
+    let t = api
+        .publicar_marketing(&gestor, "Aceito ofertas.", false)
+        .await;
+    let m = api.marketing(&gestor).await;
+    let uri = format!("/api/v1/pessoas/{p}/consentimentos");
+    let r = api.get(&uri, Some(&consulta)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["cartoes"][0]["estado"], "nunca");
+    assert_eq!(r.corpo["cartoes"][0]["termo"]["id"], t["id"]);
+    let conceder =
+        json!({"finalidade_id": m, "acao": "concede", "canal": "presencial", "termo_id": t["id"]});
+    let r = api
+        .enviar("POST", &uri, Some(&consulta), conceder.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar("POST", &uri, Some(&vendedor), conceder.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["termo_versao"], 1);
+    assert_eq!(r.corpo["usuario_nome"], "vendedor");
+    let r = api.enviar("POST", &uri, Some(&vendedor), conceder).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "consentimento.ja_concedido");
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&vendedor),
+            json!({"finalidade_id": m, "acao": "revoga", "canal": "telefone"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "motivo");
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&vendedor),
+            json!({"finalidade_id": m, "acao": "revoga", "canal": "formulario", "motivo": "descadastro"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "consentimento.canal_invalido"
+    );
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&vendedor),
+            json!({"finalidade_id": m, "acao": "revoga", "canal": "telefone", "motivo": "descadastro"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api.get(&uri, Some(&consulta)).await;
+    assert_eq!(r.corpo["cartoes"][0]["estado"], "revogado");
+    assert_eq!(r.corpo["historico"].as_array().unwrap().len(), 2);
+    let r = api
+        .get("/api/v1/pessoas/99999/consentimentos", Some(&consulta))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // a linha do tempo da ficha mostra os dois
+    let ev = api
+        .get(&format!("/api/v1/pessoas/{p}/eventos"), Some(&vendedor))
+        .await;
+    let tipos: Vec<&str> = ev.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["tipo"].as_str().unwrap())
+        .collect();
+    assert!(
+        tipos.contains(&"consentimento.concedido") && tipos.contains(&"consentimento.revogado"),
+        "{tipos:?}"
+    );
+}
+
+#[tokio::test]
+async fn o_formulario_manda_o_texto_que_mostrou_e_a_entrada_guarda_esse() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api.formulario(&t, "Site", "Texto 1", &[]).await;
+    let (st, _, html) = api
+        .pedir_texto(
+            Request::get(pagina_do_canal(&chave))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Texto 1"));
+    let v1 = api.get("/api/v1/finalidades", Some(&t)).await.corpo[1]["termo"]["id"]
+        .as_i64()
+        .unwrap();
+    assert!(
+        html.contains(&format!(
+            "<input type=\"hidden\" name=\"termo\" value=\"{v1}\">"
+        )),
+        "{html}"
+    );
+    // outro texto sai enquanto a pagina estava aberta: o envio guarda o que a pessoa viu
+    api.publicar_marketing(&t, "Texto 2", true).await;
+    let c = carimbo_de(&api, &chave).await;
+    let v1s = v1.to_string();
+    let campos = [
+        ("nome", "Ana Souza"),
+        ("telefone", "(34) 99999-0000"),
+        ("marketing", "1"),
+        ("termo", v1s.as_str()),
+        ("carimbo", c.as_str()),
+    ];
+    let (st, _, _) = api
+        .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let e = &api.get("/api/v1/entradas", Some(&t)).await.corpo["itens"][0];
+    assert_eq!(e["marketing"], true);
+    assert_eq!(e["versao_termo"], 1);
+    // aceitar leva o consentimento para a ficha, com a versao vista (e pede renovar: a 2 mudou a finalidade)
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/entradas/{}/aceitar", e["id"]),
+            Some(&t),
+            json!({"rev": e["rev"], "ignorar_parecidas": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let p = r.corpo["pessoa_id"].as_i64().unwrap();
+    let c = api
+        .get(&format!("/api/v1/pessoas/{p}/consentimentos"), Some(&t))
+        .await;
+    assert_eq!(c.corpo["cartoes"][0]["estado"], "renovar");
+    assert_eq!(c.corpo["historico"][0]["canal"], "formulario");
+    assert_eq!(c.corpo["historico"][0]["termo_versao"], 1);
 }

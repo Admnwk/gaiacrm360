@@ -67,6 +67,7 @@ impl Valores {
             pagina: self.get("pagina").into(),
             referencia: self.get("referencia").into(),
             marketing: !self.get("marketing").is_empty(),
+            termo_id: self.get("termo").parse().ok(),
             ..Envio::default()
         }
     }
@@ -187,19 +188,21 @@ pub(crate) fn pagina_do_formulario(
         )
     })
     .collect();
-    let marketing = if o.texto_termo.is_empty() {
-        String::new()
-    } else {
-        let marcado = if v.get("marketing").is_empty() {
-            ""
-        } else {
-            "checked"
-        };
-        format!(
-            "<label class=\"marcar\"><input type=\"checkbox\" name=\"marketing\" id=\"marketing\" value=\"1\" {marcado}>\
-             <span>{}</span></label>",
-            escapar(&o.texto_termo)
-        )
+    let marketing = match (o.termo_id, o.texto_termo.is_empty()) {
+        (Some(termo), false) => {
+            let marcado = if v.get("marketing").is_empty() {
+                ""
+            } else {
+                "checked"
+            };
+            // o envio diz qual texto a pessoa viu: se outro for publicado antes de ela enviar, vale este
+            format!(
+                "<label class=\"marcar\"><input type=\"checkbox\" name=\"marketing\" id=\"marketing\" value=\"1\" {marcado}>\
+                 <span>{}</span></label><input type=\"hidden\" name=\"termo\" value=\"{termo}\">",
+                escapar(&o.texto_termo)
+            )
+        }
+        _ => String::new(),
     };
     let aviso = geral
         .map(|g| {

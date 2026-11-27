@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use crm360_tipos::consentimento::Canal;
 use crm360_tipos::entrada::{
     Aceitar, AlteraOrigem, BuscaEntradas, Campanha, ContagemEntradas, Decidida, Descartar,
     DescartarLote, Entrada, Envio, EstadoEntrada, ItemEntrada, Juntar, MotivoDescarte, NovaOrigem,
@@ -45,7 +46,7 @@ use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::mensagens::Codigo;
-use crate::{acaso, documento, negocio, pessoa, tempo, texto};
+use crate::{acaso, consentimento, documento, negocio, pessoa, tempo, texto};
 
 /// Quanto o horario do envio assinado pode estar longe do relogio do servidor, para tras ou para frente.
 pub const JANELA_ASSINATURA: Duration = Duration::minutes(5);
@@ -64,7 +65,6 @@ mod limite {
     pub(super) const ENDERECO: usize = 500;
     pub(super) const REF: usize = 255;
     pub(super) const ORIGEM: usize = 60;
-    pub(super) const TERMO: usize = 2000;
     pub(super) const MOTIVO: usize = 300;
 }
 
@@ -270,8 +270,11 @@ pub struct OrigemPublica {
     pub tipo: TipoOrigem,
     /// Nome (o formulario mostra).
     pub nome: String,
-    /// O texto do consentimento de marketing (vazio = nao oferece).
+    /// O texto de marketing vigente, quando o canal pede o consentimento e ha' texto publicado (vazio = nao
+    /// oferece).
     pub texto_termo: String,
+    /// O id desse texto: o formulario manda de volta, e o envio guarda o que a pessoa viu.
+    pub termo_id: Option<i64>,
     /// Os sites que podem mostrar o formulario dentro da pagina deles.
     pub sites: Vec<String>,
     segredo: String,
@@ -299,7 +302,7 @@ pub async fn origem_publica(
     agora: OffsetDateTime,
 ) -> Resultado<Option<OrigemPublica>> {
     let linha = sqlx::query(
-        "SELECT id, tipo, texto_termo, segredo, segredo_anterior, segredo_anterior_ate, nome, sites
+        "SELECT id, tipo, pede_marketing, segredo, segredo_anterior, segredo_anterior_ate, nome, sites
          FROM origem_entrada WHERE chave = ? AND ativo = 1 AND excluido_em IS NULL",
     )
     .bind(chave)
@@ -315,11 +318,20 @@ pub async fn origem_publica(
         .then_some(anterior);
     let tipo: String = r.get(1);
     let sites: String = r.get(7);
+    let pede: i64 = r.get(2);
+    let termo = if pede == 1 {
+        let mut c = b.pool().acquire().await?;
+        consentimento::termo_de_marketing(&mut c, None).await?
+    } else {
+        None
+    };
+    let (termo_id, texto_termo) = termo.map_or((None, String::new()), |(id, t)| (Some(id), t));
     Ok(Some(OrigemPublica {
         id: r.get(0),
         tipo: TipoOrigem::do_codigo(&tipo).unwrap_or_default(),
         nome: r.get(6),
-        texto_termo: r.get(2),
+        texto_termo,
+        termo_id,
         sites: lista_de_sites(&sites),
         segredo: r.get(3),
         segredo_anterior: anterior,
@@ -488,7 +500,7 @@ pub async fn receber(
     let referencia: String = ref_externa.trim().chars().take(limite::REF).collect();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let origem = sqlx::query(
-        "SELECT texto_termo, versao_termo FROM origem_entrada WHERE id = ? AND ativo = 1 AND excluido_em IS NULL",
+        "SELECT pede_marketing FROM origem_entrada WHERE id = ? AND ativo = 1 AND excluido_em IS NULL",
     )
     .bind(origem_id)
     .fetch_optional(&mut *tx)
@@ -506,21 +518,22 @@ pub async fn receber(
         }
     }
     let l = limpar(b, e)?;
-    let texto_termo: String = origem.get(0);
-    let versao: i64 = origem.get(1);
-    // sem texto de termo nao ha o que aceitar: a caixa marcada sozinha nao e' consentimento
-    let marketing = e.marketing && !texto_termo.is_empty();
-    let (versao, texto_termo) = if marketing {
-        (versao, texto_termo)
+    let pede: i64 = origem.get(0);
+    // sem texto que a pessoa viu nao ha o que aceitar: a caixa marcada sozinha nao e' consentimento
+    let termo_id = if e.marketing && pede == 1 {
+        consentimento::termo_de_marketing(&mut tx, e.termo_id)
+            .await?
+            .map(|(id, _)| id)
     } else {
-        (0, String::new())
+        None
     };
+    let marketing = termo_id.is_some();
     let avisos = Value::from(l.avisos.clone()).to_string();
     let id = sqlx::query(
         "INSERT INTO entrada (origem_id, ref_externa, recebida_em, nome, documento, telefone, telefone_chave, email,
                               email_chave, empresa, mensagem, utm_source, utm_medium, utm_campaign, utm_term,
-                              utm_content, pagina, referencia, marketing, versao_termo, texto_termo, avisos)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              utm_content, pagina, referencia, marketing, termo_id, avisos)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(origem_id)
     .bind(&referencia)
@@ -541,8 +554,7 @@ pub async fn receber(
     .bind(&l.pagina)
     .bind(&l.referencia)
     .bind(i64::from(marketing))
-    .bind(versao)
-    .bind(&texto_termo)
+    .bind(termo_id)
     .bind(&avisos)
     .execute(&mut *tx)
     .await?
@@ -563,8 +575,7 @@ struct LinhaOrigem {
     nome: String,
     chave: String,
     ativo: i64,
-    texto_termo: String,
-    versao_termo: i64,
+    pede_marketing: i64,
     segredo_anterior_ate: Option<String>,
     sites: String,
     novas: i64,
@@ -572,8 +583,7 @@ struct LinhaOrigem {
     criado_em: String,
 }
 
-const SELECAO_ORIGEM: &str =
-    "SELECT o.id, o.tipo, o.nome, o.chave, o.ativo, o.texto_termo, o.versao_termo,
+const SELECAO_ORIGEM: &str = "SELECT o.id, o.tipo, o.nome, o.chave, o.ativo, o.pede_marketing,
         o.segredo_anterior_ate, o.sites,
         (SELECT count(*) FROM entrada e WHERE e.origem_id = o.id AND e.estado = 'nova') AS novas,
         o.rev, o.criado_em
@@ -587,8 +597,7 @@ impl LinhaOrigem {
             nome: self.nome,
             chave: self.chave,
             ativo: self.ativo == 1,
-            texto_termo: self.texto_termo,
-            versao_termo: self.versao_termo,
+            pede_marketing: self.pede_marketing == 1,
             segredo_anterior_ate: self.segredo_anterior_ate.filter(|a| a.as_str() > agora),
             sites: lista_de_sites(&self.sites),
             novas: self.novas,
@@ -617,12 +626,8 @@ pub async fn origens(b: &Banco, agora: OffsetDateTime) -> Resultado<Vec<Origem>>
     Ok(linhas.into_iter().map(|l| l.origem(&agora)).collect())
 }
 
-/// Nome, termo e sites conferidos (os sites, um por linha).
-fn conferir_origem(
-    nome: &str,
-    termo: &str,
-    sites: &[String],
-) -> Resultado<(String, String, String)> {
+/// Nome e sites conferidos (os sites, um por linha).
+fn conferir_origem(nome: &str, sites: &[String]) -> Resultado<(String, String)> {
     let mut problemas = Vec::new();
     let sites = conferir_sites(sites, &mut problemas).join("\n");
     let nome = texto::espacos_simples(nome);
@@ -631,12 +636,8 @@ fn conferir_origem(
     } else if nome.chars().count() > limite::ORIGEM {
         problemas.push(Problema::novo("nome", "geral.muito_longo"));
     }
-    let termo = termo.trim().to_string();
-    if termo.chars().count() > limite::TERMO {
-        problemas.push(Problema::novo("texto_termo", "geral.muito_longo"));
-    }
     if problemas.is_empty() {
-        Ok((nome, termo, sites))
+        Ok((nome, sites))
     } else {
         Err(Erro::Campos(problemas))
     }
@@ -673,26 +674,24 @@ pub async fn criar_origem(
     agora: OffsetDateTime,
 ) -> Resultado<OrigemCriada> {
     let em = tempo::texto(agora);
-    let (nome, termo, sites) = conferir_origem(&n.nome, &n.texto_termo, &n.sites)?;
+    let (nome, sites) = conferir_origem(&n.nome, &n.sites)?;
     let mut chave = [0u8; 16];
     acaso::encher(&mut chave)?;
     let segredo = match n.tipo {
         TipoOrigem::Webhook => segredo_novo()?,
         TipoOrigem::Formulario => String::new(),
     };
-    let versao = i64::from(!termo.is_empty());
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let id = sqlx::query(
-        "INSERT INTO origem_entrada (tipo, nome, chave, ativo, segredo, texto_termo, versao_termo, sites, criado_em,
+        "INSERT INTO origem_entrada (tipo, nome, chave, ativo, segredo, pede_marketing, sites, criado_em,
                                      atualizado_em)
-         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)",
     )
     .bind(n.tipo.codigo())
     .bind(&nome)
     .bind(acaso::hex(&chave))
     .bind(&segredo)
-    .bind(&termo)
-    .bind(versao)
+    .bind(i64::from(n.pede_marketing))
     .bind(&sites)
     .bind(&em)
     .bind(&em)
@@ -712,7 +711,7 @@ pub async fn criar_origem(
     Ok(OrigemCriada { origem, segredo })
 }
 
-/// Muda nome, ligado e texto do termo. Mudar o texto sobe a versao (cada envio guarda a versao que a pessoa viu).
+/// Muda nome, ligado, sites e se pede o consentimento de marketing (o texto e' o da finalidade Marketing).
 pub async fn alterar_origem(
     b: &Banco,
     id: i64,
@@ -721,7 +720,7 @@ pub async fn alterar_origem(
     agora: OffsetDateTime,
 ) -> Resultado<Gravado> {
     let em = tempo::texto(agora);
-    let (nome, termo, sites) = conferir_origem(&a.nome, &a.texto_termo, &a.sites)?;
+    let (nome, sites) = conferir_origem(&a.nome, &a.sites)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let atual = origem_viva(&mut tx, id, &em).await?;
     if atual.rev != a.rev {
@@ -734,9 +733,8 @@ pub async fn alterar_origem(
     if atual.ativo != a.ativo {
         campos.push("ativo");
     }
-    let termo_mudou = atual.texto_termo != termo;
-    if termo_mudou {
-        campos.push("texto_termo");
+    if atual.pede_marketing != a.pede_marketing {
+        campos.push("pede_marketing");
     }
     if atual.sites.join("\n") != sites {
         campos.push("sites");
@@ -744,21 +742,15 @@ pub async fn alterar_origem(
     if campos.is_empty() {
         return Ok(Gravado { id, rev: atual.rev });
     }
-    let versao = if termo_mudou {
-        atual.versao_termo + 1
-    } else {
-        atual.versao_termo
-    };
     uma_linha(
         sqlx::query(
-            "UPDATE origem_entrada SET nome = ?, ativo = ?, texto_termo = ?, versao_termo = ?, sites = ?,
+            "UPDATE origem_entrada SET nome = ?, ativo = ?, pede_marketing = ?, sites = ?,
                     rev = rev + 1, atualizado_em = ?
              WHERE id = ? AND rev = ?",
         )
         .bind(&nome)
         .bind(i64::from(a.ativo))
-        .bind(&termo)
-        .bind(versao)
+        .bind(i64::from(a.pede_marketing))
         .bind(&sites)
         .bind(&em)
         .bind(id)
@@ -912,7 +904,9 @@ struct Linha {
     pagina: String,
     referencia: String,
     marketing: i64,
+    termo_id: Option<i64>,
     versao_termo: i64,
+    origem_tipo: String,
     avisos: String,
     estado: String,
     pessoa_id: Option<i64>,
@@ -927,13 +921,15 @@ struct Linha {
 
 const SELECAO: &str = "SELECT e.id, e.origem_id, o.nome AS origem_nome, e.recebida_em, e.nome, e.documento,
         e.telefone, e.telefone_chave, e.email, e.email_chave, e.empresa, e.mensagem, e.utm_source, e.utm_medium,
-        e.utm_campaign, e.utm_term, e.utm_content, e.pagina, e.referencia, e.marketing, e.versao_termo, e.avisos,
+        e.utm_campaign, e.utm_term, e.utm_content, e.pagina, e.referencia, e.marketing, e.termo_id,
+        COALESCE(t.versao, 0) AS versao_termo, o.tipo AS origem_tipo, e.avisos,
         e.estado, e.pessoa_id, COALESCE(p.nome, '') AS pessoa_nome, e.negocio_id, e.motivo, e.motivo_texto,
         e.decidida_em, COALESCE(u.nome, '') AS decidida_por, e.rev
     FROM entrada e
     JOIN origem_entrada o ON o.id = e.origem_id
     LEFT JOIN pessoa p ON p.id = e.pessoa_id
-    LEFT JOIN usuario u ON u.id = e.decidida_por";
+    LEFT JOIN usuario u ON u.id = e.decidida_por
+    LEFT JOIN termo t ON t.id = e.termo_id";
 
 impl Linha {
     fn estado(&self) -> EstadoEntrada {
@@ -1133,6 +1129,25 @@ fn dados_do_evento(l: &Linha) -> Value {
     d
 }
 
+/// O consentimento de marketing que veio no envio vai para a ficha que recebeu a entrada, com o texto que a pessoa
+/// viu e o envio de onde veio.
+async fn consentimento_do_envio(
+    c: &mut SqliteConnection,
+    l: &Linha,
+    pessoa_id: i64,
+    autor: &Autor,
+    em: &str,
+) -> Resultado<()> {
+    let (1, Some(termo)) = (l.marketing, l.termo_id) else {
+        return Ok(());
+    };
+    let canal = match TipoOrigem::do_codigo(&l.origem_tipo) {
+        Some(TipoOrigem::Webhook) => Canal::Integracao,
+        _ => Canal::Formulario,
+    };
+    consentimento::conceder_pela_entrada(c, pessoa_id, termo, canal, l.id, autor, em).await
+}
+
 async fn abrir_negocio(
     c: &mut SqliteConnection,
     l: &Linha,
@@ -1254,6 +1269,7 @@ pub async fn aceitar(b: &Banco, id: i64, a: &Aceitar, autor: &Autor) -> Resultad
         },
     )
     .await?;
+    consentimento_do_envio(&mut tx, &l, pessoa_id, autor, &em).await?;
     let negocio_id = if a.abrir_negocio {
         Some(abrir_negocio(&mut tx, &l, pessoa_id, autor).await?)
     } else {
@@ -1386,6 +1402,7 @@ pub async fn juntar(b: &Banco, id: i64, j: &Juntar, autor: &Autor) -> Resultado<
         },
     )
     .await?;
+    consentimento_do_envio(&mut tx, &l, j.pessoa_id, autor, &em).await?;
     let negocio_id = if j.abrir_negocio {
         Some(abrir_negocio(&mut tx, &l, j.pessoa_id, autor).await?)
     } else {

@@ -11,6 +11,7 @@ mod api;
 mod backup;
 mod canais;
 mod configurar;
+mod consentimento;
 mod edicao;
 mod entradas;
 mod entrar;
@@ -35,6 +36,7 @@ use api::{use_api, Api, Metodo, Situacao};
 use backup::Backup;
 use canais::Canais;
 use configurar::Configurar;
+use consentimento::Finalidades;
 use edicao::Editar;
 use entradas::Entradas;
 use ficha::Ficha;
@@ -56,8 +58,8 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, Importar, Mesclar,
-        NaoEncontrado, Negocio, Pessoas,
+        Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
+        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas,
     };
     use dioxus::prelude::*;
 
@@ -88,6 +90,8 @@ mod rota {
         Canais {},
         #[route("/backup")]
         Backup {},
+        #[route("/finalidades")]
+        Finalidades {},
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -285,6 +289,7 @@ fn Casca() -> Element {
                 | Rota::Importar {}
                 | Rota::Mesclar { .. }
                 | Rota::Backup {}
+                | Rota::Finalidades {}
         );
     rsx! {
         header { class: "topo",
@@ -293,6 +298,14 @@ fn Casca() -> Element {
             div { class: "quem", id: "quem",
                 span { class: "rotulo", "{eu.nome}" }
                 span { class: "legenda", "{perfil}" }
+            }
+            if eu.perfil.pode(Permissao::FinalidadeGerir) {
+                Link {
+                    class: if matches!(rota, Rota::Finalidades {}) { "redondo ativa" } else { "redondo" },
+                    id: "ir-finalidades",
+                    to: Rota::Finalidades {},
+                    {t("casca.finalidades")}
+                }
             }
             if eu.perfil.pode(Permissao::BackupGerir) {
                 Link {
