@@ -53,6 +53,22 @@ struct Arraste {
 
 /// Pixels que o mouse anda antes de o clique virar arraste.
 const LIMIAR: f64 = 6.0;
+/// Faixa, nas bordas do quadro, em que arrastar rola o quadro (a coluna de destino pode estar fora da tela).
+const BORDA: f64 = 48.0;
+/// Pixels rolados a cada movimento dentro da faixa.
+const PASSO_DA_BORDA: f64 = 24.0;
+
+/// Quanto rolar o quadro com o ponteiro em `x`: para a esquerda perto da borda esquerda, para a direita perto da
+/// direita, nada no meio.
+pub(crate) fn rolagem_na_borda(x: f64, esquerda: f64, direita: f64) -> f64 {
+    if x < esquerda + BORDA {
+        -PASSO_DA_BORDA
+    } else if x > direita - BORDA {
+        PASSO_DA_BORDA
+    } else {
+        0.0
+    }
+}
 
 /// Um aviso no pe' do quadro, com "Desfazer" quando da'.
 #[derive(Debug, Clone, PartialEq)]
@@ -378,6 +394,7 @@ fn Vista(
                     x.ativo = true;
                     capturar(x.id, x.pointer);
                 }
+                rolar_na_borda(p.x);
                 x.sobre = alvo_sob(p.x, p.y);
                 arraste.set(Some(x));
             },
@@ -619,6 +636,24 @@ fn capturar(negocio: i64, pointer: i32) {
 #[cfg(not(target_arch = "wasm32"))]
 fn capturar(_negocio: i64, _pointer: i32) {}
 
+/// Rola o quadro quando o ponteiro arrastado chega a uma borda dele.
+#[cfg(target_arch = "wasm32")]
+fn rolar_na_borda(x: f64) {
+    let quadro = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("quadro"));
+    if let Some(q) = quadro {
+        let r = q.get_bounding_client_rect();
+        let dx = rolagem_na_borda(x, r.left(), r.right());
+        if dx != 0.0 {
+            q.scroll_by_with_x_and_y(dx, 0.0);
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rolar_na_borda(_x: f64) {}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -713,6 +748,16 @@ mod testes {
         );
         assert_eq!((q.quantidade, q.total_centavos), (2, 500));
         assert!(tirar_do_quadro(&mut q, 1).is_none());
+    }
+
+    #[test]
+    fn arrastar_na_borda_rola_o_quadro_para_aquele_lado() {
+        assert!(rolagem_na_borda(10.0, 0.0, 390.0) < 0.0);
+        assert!(rolagem_na_borda(380.0, 0.0, 390.0) > 0.0);
+        assert_eq!(rolagem_na_borda(195.0, 0.0, 390.0), 0.0);
+        // o quadro nao comeca no zero da janela (trilho lateral na mesa)
+        assert_eq!(rolagem_na_borda(130.0, 108.0, 1366.0), -PASSO_DA_BORDA);
+        assert_eq!(rolagem_na_borda(160.0, 108.0, 1366.0), 0.0);
     }
 
     #[test]
