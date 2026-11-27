@@ -645,6 +645,12 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
                     }
                 }
             }
+            crate::tarefa::ListaTarefas {
+                id: "tarefas-do-negocio",
+                caminho: format!("/negocios/{}/tarefas", n.id),
+                pessoa: Some((n.pessoa_id, n.pessoa_nome.clone())),
+                negocio: Some((n.id, n.titulo.clone())),
+            }
             div { class: "cartao", id: "historia",
                 h2 { {t("negocio.historia")} }
                 PorDia { eventos, fuso: eu.fuso_minutos, catalogo: catalogo() }

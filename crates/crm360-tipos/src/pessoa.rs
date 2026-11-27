@@ -364,6 +364,12 @@ pub struct Resumo360 {
     /// Quantos eventos de negocio.
     #[serde(default)]
     pub negocios: i64,
+    /// Quantos eventos de tarefa.
+    #[serde(default)]
+    pub tarefas: i64,
+    /// A proxima tarefa aberta (a mais atrasada, ou a de dia e hora mais perto).
+    #[serde(default)]
+    pub proxima_tarefa: Option<crate::tarefa::Tarefa>,
 }
 
 /// Um recorte da linha do tempo. Sem grupo, vem tudo.

@@ -312,7 +312,9 @@ pub async fn quadro(
         let (n, soma, parados): (i64, i64, i64) = (r.get(0), r.get(1), r.get(2));
         let linhas = sqlx::query(
             "SELECT n.id, n.titulo, n.pessoa_id, p.nome, n.valor_centavos, n.previsao, n.responsavel_id,
-                    COALESCE(u.nome, ''), n.etapa_desde, n.rev
+                    COALESCE(u.nome, ''), n.etapa_desde, n.rev,
+                    NOT EXISTS (SELECT 1 FROM tarefa t WHERE t.negocio_id = n.id AND t.estado = 'aberta'
+                                AND t.excluido_em IS NULL)
              FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id LEFT JOIN usuario u ON u.id = n.responsavel_id
              WHERE n.etapa_id = ?1 AND n.estado = 'aberto' AND n.excluido_em IS NULL AND p.excluido_em IS NULL
                AND (?2 IS NULL OR n.responsavel_id = ?2)
@@ -339,6 +341,7 @@ pub async fn quadro(
                     responsavel_nome: r.get(7),
                     dias_na_etapa: dias,
                     parado: esta_parado(dias, e.dias_parado),
+                    sem_tarefa: r.get(10),
                     rev: r.get(9),
                 }
             })

@@ -8,8 +8,8 @@ use crm360_core::banco::Banco;
 use crm360_core::erro::Erro;
 use crm360_core::evento::{self, Autor};
 use crm360_core::tarefa::{self, atrasada, Alcance, LOTE_MAX};
-use crm360_core::{negocio, pessoa, tempo};
-use crm360_tipos::negocio::NovoNegocio;
+use crm360_core::{funil, negocio, pessoa, tempo};
+use crm360_tipos::negocio::{BuscaQuadro, NovoNegocio};
 use crm360_tipos::pessoa::{GrupoEvento, PessoaEntrada};
 use crm360_tipos::tarefa::{
     AlteraTarefa, BuscaHoje, Concluir, EstadoTarefa, ItemLote, NovaTarefa, Reprogramar, TipoTarefa,
@@ -982,4 +982,91 @@ async fn tarefas_da_pessoa_abertas_primeiro_pelo_dia_depois_as_feitas() {
     criar(&b, nova("Pessoal", &dia(&b, 0)), &de(u)).await;
     let v = tarefa::da_pessoa(&b, helena, agora()).await.unwrap();
     assert_eq!(ids(&v), [antes, depois, feita]);
+}
+
+// ------------------------------------------------------------------ ficha e quadro
+
+#[tokio::test]
+async fn a_ficha_mostra_a_proxima_tarefa_e_conta_os_eventos_de_tarefa() {
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let helena = pessoa(&b, "Helena", None).await;
+    let visao = pessoa::Visao { ver_pii: true };
+    let f = pessoa::ficha(&b, helena, visao, agora()).await.unwrap();
+    assert_eq!((f.resumo.tarefas, f.resumo.proxima_tarefa), (0, None));
+    let mk = |t: &str, d: String, h: &str| {
+        let mut n = nova(t, &d);
+        n.pessoa_id = Some(helena);
+        n.hora = h.into();
+        n
+    };
+    criar(&b, mk("Amanha", dia(&b, 1), "08:00"), &de(u)).await;
+    criar(&b, mk("Hoje dia todo", dia(&b, 0), ""), &de(u)).await;
+    let as_dez = criar(&b, mk("Hoje as dez", dia(&b, 0), "10:00"), &de(u)).await;
+    criar(&b, nova("De outra pessoa", &dia(&b, 0)), &de(u)).await;
+    let f = pessoa::ficha(&b, helena, visao, agora()).await.unwrap();
+    assert_eq!(f.resumo.proxima_tarefa.map(|t| t.id), Some(as_dez));
+    assert_eq!(f.resumo.tarefas, 3);
+    // a atrasada passa na frente; a feita nao conta
+    let velha = criar(&b, mk("Velha", dia(&b, 0), ""), &de(u)).await;
+    mudar_dia(&b, velha, &dia(&b, -2)).await;
+    let f = pessoa::ficha(&b, helena, visao, agora()).await.unwrap();
+    let p = f.resumo.proxima_tarefa.unwrap();
+    assert_eq!((p.id, p.atrasada), (velha, true));
+    tarefa::concluir(
+        &b,
+        velha,
+        &Concluir {
+            rev: 1,
+            ..Default::default()
+        },
+        &de(u),
+    )
+    .await
+    .unwrap();
+    let f = pessoa::ficha(&b, helena, visao, agora()).await.unwrap();
+    assert_eq!(f.resumo.proxima_tarefa.map(|t| t.id), Some(as_dez));
+    assert_eq!(f.resumo.tarefas, 5);
+}
+
+#[tokio::test]
+async fn o_cartao_do_quadro_diz_quando_falta_a_proxima_tarefa() {
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let helena = pessoa(&b, "Helena", None).await;
+    let com = negocio(&b, helena, "Com tarefa", None).await;
+    let sem = negocio(&b, helena, "Sem tarefa", None).await;
+    let feita = negocio(&b, helena, "So feita", None).await;
+    for (neg, concluir) in [(com, false), (feita, true)] {
+        let mut n = nova("Retornar", &dia(&b, 0));
+        n.negocio_id = Some(neg);
+        let t = criar(&b, n, &de(u)).await;
+        if concluir {
+            tarefa::concluir(
+                &b,
+                t,
+                &Concluir {
+                    rev: 1,
+                    ..Default::default()
+                },
+                &de(u),
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let q = funil::quadro(&b, None, &BuscaQuadro::default(), agora())
+        .await
+        .unwrap();
+    let sem_tarefa = |id: i64| {
+        q.colunas[0]
+            .cartoes
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .sem_tarefa
+    };
+    assert!(!sem_tarefa(com));
+    assert!(sem_tarefa(sem));
+    assert!(sem_tarefa(feita));
 }
