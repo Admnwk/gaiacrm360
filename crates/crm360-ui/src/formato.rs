@@ -195,9 +195,148 @@ pub(crate) fn nome_da_origem(origem: &str) -> String {
 /// As origens que o cadastro rapido oferece, na ordem da lista.
 pub(crate) const ORIGENS: [&str; 5] = ["indicacao", "redes_sociais", "loja", "site", "outro"];
 
+/// Centavos em reais: `280000` -> `R$ 2.800,00`.
+pub(crate) fn reais(centavos: i64) -> String {
+    let sinal = if centavos < 0 { "-" } else { "" };
+    let c = centavos.unsigned_abs();
+    let inteiro = (c / 100).to_string();
+    let mut milhar = String::new();
+    for (i, ch) in inteiro.chars().enumerate() {
+        if i > 0 && (inteiro.len() - i).is_multiple_of(3) {
+            milhar.push('.');
+        }
+        milhar.push(ch);
+    }
+    format!("{sinal}R$ {milhar},{:02}", c % 100)
+}
+
+/// O valor digitado em centavos: aceita `2800`, `2.800`, `2.800,5`, `2800,50` e `R$ 2.800,00`. A virgula separa os
+/// centavos (ate' dois digitos); o ponto so' separa milhar. Vazio e' zero; o resto, nada.
+pub(crate) fn ler_reais(texto: &str) -> Option<i64> {
+    let s: String = texto
+        .trim()
+        .trim_start_matches("R$")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    if s.is_empty() {
+        return Some(0);
+    }
+    let (inteiro, frac) = match s.split_once(',') {
+        Some((i, f)) => (i, f),
+        None => (s.as_str(), ""),
+    };
+    // o ponto so' vale como separador de milhar: grupos de 3 digitos depois do primeiro
+    let grupos: Vec<&str> = inteiro.split('.').collect();
+    let milhar_ok = grupos.len() == 1
+        || (!grupos[0].is_empty()
+            && grupos[0].len() <= 3
+            && grupos[1..].iter().all(|g| g.len() == 3));
+    let digitos: String = grupos.concat();
+    if !milhar_ok
+        || digitos.is_empty()
+        || !digitos.bytes().all(|b| b.is_ascii_digit())
+        || frac.len() > 2
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let reais: i64 = digitos.parse().ok()?;
+    let centavos: i64 = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<i64>().ok()? * 10,
+        _ => frac.parse().ok()?,
+    };
+    reais.checked_mul(100)?.checked_add(centavos)
+}
+
+/// O valor gravado como o campo mostra para editar: `280000` -> `2.800,00`; zero, vazio.
+pub(crate) fn reais_para_editar(centavos: i64) -> String {
+    if centavos == 0 {
+        String::new()
+    } else {
+        reais(centavos).trim_start_matches("R$ ").to_string()
+    }
+}
+
+/// `AAAA-MM-DD` como `DD/MM/AAAA`; outro texto, como veio.
+pub(crate) fn data_do_dia(dia: &str) -> String {
+    match crate::formato::ler_dia(dia) {
+        Some(d) => format!("{:02}/{:02}/{}", d.day(), u8::from(d.month()), d.year()),
+        None => dia.to_string(),
+    }
+}
+
+/// `AAAA-MM-DD`.
+pub(crate) fn ler_dia(dia: &str) -> Option<Date> {
+    Date::parse(
+        dia,
+        time::macros::format_description!("[year]-[month]-[day]"),
+    )
+    .ok()
+}
+
+/// Ha' quanto tempo o negocio esta na etapa: `hoje`, `1 dia`, `12 dias`.
+pub(crate) fn dias_na_etapa(dias: i64) -> String {
+    match dias {
+        ..=0 => t("negocio.hoje").into(),
+        1 => t("negocio.um_dia").into(),
+        n => t("negocio.n_dias").replace("{n}", &n.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn reais_com_milhar_e_centavos() {
+        assert_eq!(reais(0), "R$ 0,00");
+        assert_eq!(reais(5), "R$ 0,05");
+        assert_eq!(reais(280_000), "R$ 2.800,00");
+        assert_eq!(reais(123_456_789), "R$ 1.234.567,89");
+        assert_eq!(reais(100_000), "R$ 1.000,00");
+        assert_eq!(reais(99_999), "R$ 999,99");
+    }
+
+    #[test]
+    fn o_valor_digitado_vira_centavos_e_o_ambiguo_e_recusado() {
+        for (texto, esperado) in [
+            ("", Some(0)),
+            ("2800", Some(280_000)),
+            ("2.800", Some(280_000)),
+            ("2.800,5", Some(280_050)),
+            ("2800,50", Some(280_050)),
+            ("R$ 1.234.567,89", Some(123_456_789)),
+            (" 15 ", Some(1_500)),
+            // o ponto que nao separa milhar e' engano de digitacao: recusar e' melhor que gravar 100 vezes mais
+            ("2.80", None),
+            ("28.00,00", None),
+            (".800", None),
+            ("2800,505", None),
+            ("-10", None),
+            ("dez", None),
+            ("1,2,3", None),
+            ("99999999999999999999", None),
+        ] {
+            assert_eq!(ler_reais(texto), esperado, "{texto:?}");
+        }
+        assert_eq!(reais_para_editar(280_050), "2.800,50");
+        assert_eq!(reais_para_editar(0), "");
+        assert_eq!(
+            ler_reais(&reais_para_editar(123_456_789)),
+            Some(123_456_789)
+        );
+    }
+
+    #[test]
+    fn dia_e_dias_na_etapa() {
+        assert_eq!(data_do_dia("2026-12-10"), "10/12/2026");
+        assert_eq!(data_do_dia(""), "");
+        assert_eq!(dias_na_etapa(0), "hoje");
+        assert_eq!(dias_na_etapa(1), "1 dia");
+        assert_eq!(dias_na_etapa(12), "12 dias");
+    }
 
     #[test]
     fn a_data_sai_no_fuso_da_organizacao() {

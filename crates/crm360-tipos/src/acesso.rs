@@ -38,6 +38,14 @@ pub enum Permissao {
     UsuarioGerir,
     /// Ler a trilha de auditoria (acessos e mudancas de usuario).
     TrilhaLer,
+    /// Ver o quadro, os negocios e a configuracao do funil.
+    NegocioLer,
+    /// Abrir, alterar, mover, ganhar, perder e reabrir negocio.
+    NegocioEscrever,
+    /// Excluir negocio.
+    NegocioExcluir,
+    /// Criar e mudar funis, etapas e motivos de perda.
+    FunilConfigurar,
 }
 
 impl Perfil {
@@ -70,8 +78,11 @@ impl Perfil {
         match self {
             Perfil::Administrador => true,
             Perfil::Gestor => !matches!(p, UsuarioGerir),
-            Perfil::Vendedor => matches!(p, PessoaLer | PessoaEscrever | DadoPessoalVer),
-            Perfil::Consulta => matches!(p, PessoaLer),
+            Perfil::Vendedor => matches!(
+                p,
+                PessoaLer | PessoaEscrever | DadoPessoalVer | NegocioLer | NegocioEscrever
+            ),
+            Perfil::Consulta => matches!(p, PessoaLer | NegocioLer),
         }
     }
 }

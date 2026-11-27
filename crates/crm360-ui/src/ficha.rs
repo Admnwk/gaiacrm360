@@ -19,7 +19,7 @@ use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{
     classe_do_estagio, data, dias_sem_contato, hora, iniciais, nome_da_origem, nome_do_contato,
-    nome_do_dia, nome_do_estagio, por_dia, tom_dos_dias,
+    nome_do_dia, nome_do_estagio, por_dia, reais, tom_dos_dias,
 };
 use crate::pessoas::Filtro;
 use crate::textos::t;
@@ -76,9 +76,66 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
             )
         }
         "pessoa.cadastrada" => ev.dados["origem"].as_str().map(nome_da_origem),
+        tipo if tipo.starts_with("negocio.") => detalhe_do_negocio(ev),
         _ => None,
     };
     (titulo, detalhe.filter(|d| !d.is_empty()))
+}
+
+/// O detalhe de um evento de negocio: o titulo e o que aconteceu com ele.
+fn detalhe_do_negocio(ev: &Evento) -> Option<String> {
+    let d = &ev.dados;
+    let texto = |chave: &str| d[chave].as_str().unwrap_or("").to_string();
+    let titulo = texto("titulo");
+    let valor = d["valor_centavos"].as_i64().filter(|v| *v > 0).map(reais);
+    let mais = match ev.tipo.as_str() {
+        "negocio.aberto" => Some(
+            [Some(texto("etapa")), valor]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
+        ),
+        "negocio.etapa" => {
+            let mut s = t("ficha.de_para")
+                .replace("{de}", &texto("de"))
+                .replace("{para}", &texto("para"));
+            if d.get("funil_para").is_some() {
+                s.push_str(
+                    &t("negocio.entre_funis")
+                        .replace("{de}", &texto("funil_de"))
+                        .replace("{para}", &texto("funil_para")),
+                );
+            }
+            Some(s)
+        }
+        "negocio.ganho" => valor,
+        "negocio.perdido" => {
+            let mut s = t("negocio.motivo_e").replace("{motivo}", &texto("motivo"));
+            let porque = texto("texto");
+            if !porque.is_empty() {
+                s = format!("{s}\n{porque}");
+            }
+            Some(s)
+        }
+        "negocio.reaberto" => Some(t("negocio.volta_para").replace("{etapa}", &texto("etapa"))),
+        "negocio.alterado" => d["campos"].as_array().map(|cs| {
+            cs.iter()
+                .filter_map(Value::as_str)
+                .map(nome_do_campo)
+                .collect::<Vec<_>>()
+                .join(", ")
+        }),
+        _ => None,
+    };
+    Some(
+        [Some(titulo), mais]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
+    )
 }
 
 /// O nome de um campo da ficha (o evento de alteracao guarda so' os nomes, nunca os valores).
@@ -241,6 +298,7 @@ fn Conteudo(
 
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
+                crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
             }
             div { class: "cartao", id: "linha-do-tempo",
@@ -520,6 +578,11 @@ fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
             t("ficha.aba_mudancas"),
             resumo.mudancas,
         ),
+        (
+            Some(GrupoEvento::Negocios),
+            t("ficha.aba_negocios"),
+            resumo.negocios,
+        ),
     ];
     let atual = grupo();
     rsx! {
@@ -547,6 +610,7 @@ fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
     let codigo = match grupo {
         GrupoEvento::Notas => "notas",
         GrupoEvento::Mudancas => "mudancas",
+        GrupoEvento::Negocios => "negocios",
     };
     let primeira = use_resource(move || async move {
         api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?grupo={codigo}&limite=20"))
@@ -607,7 +671,7 @@ fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
 
 /// Os eventos em dias: `Hoje`, `Ontem`, `24 de novembro`; em cada evento, so' a hora.
 #[component]
-fn PorDia(eventos: Vec<Evento>, fuso: i32, catalogo: Catalogo) -> Element {
+pub(crate) fn PorDia(eventos: Vec<Evento>, fuso: i32, catalogo: Catalogo) -> Element {
     let hoje = hoje_no_fuso(fuso);
     let dias = por_dia(eventos, |e| e.em.as_str(), fuso);
     rsx! {
@@ -764,6 +828,68 @@ mod testes {
         );
         let (_, d) = descrever(&ev, &catalogo());
         assert_eq!(d.as_deref(), Some("de Interessado para Cliente"));
+    }
+
+    #[test]
+    fn evento_de_negocio_diz_o_titulo_e_o_que_aconteceu() {
+        let d = |tipo: &str, dados: Value| descrever(&evento(tipo, dados), &catalogo()).1;
+        assert_eq!(
+            d(
+                "negocio.aberto",
+                json!({"titulo": "Kit", "etapa": "Novo contato", "valor_centavos": 280000})
+            )
+            .as_deref(),
+            Some("Kit · Novo contato · R$ 2.800,00")
+        );
+        assert_eq!(
+            d(
+                "negocio.aberto",
+                json!({"titulo": "Kit", "etapa": "Novo contato", "valor_centavos": 0})
+            )
+            .as_deref(),
+            Some("Kit · Novo contato")
+        );
+        assert_eq!(
+            d(
+                "negocio.etapa",
+                json!({"titulo": "Kit", "de": "Novo contato", "para": "Proposta"})
+            )
+            .as_deref(),
+            Some("Kit · de Novo contato para Proposta")
+        );
+        assert_eq!(
+            d("negocio.etapa", json!({"titulo": "Kit", "de": "A", "para": "B", "funil_de": "Vendas", "funil_para": "Pós-venda"}))
+                .as_deref(),
+            Some("Kit · de A para B (do funil Vendas para Pós-venda)")
+        );
+        assert_eq!(
+            d(
+                "negocio.perdido",
+                json!({"titulo": "Kit", "motivo": "Outro", "texto": "Mudou de cidade"})
+            )
+            .as_deref(),
+            Some("Kit · motivo: Outro\nMudou de cidade")
+        );
+        assert_eq!(
+            d(
+                "negocio.ganho",
+                json!({"titulo": "Kit", "valor_centavos": 100})
+            )
+            .as_deref(),
+            Some("Kit · R$ 1,00")
+        );
+        assert_eq!(
+            d(
+                "negocio.alterado",
+                json!({"titulo": "Kit", "campos": ["valor_centavos", "previsao"]})
+            )
+            .as_deref(),
+            Some("Kit · Valor, Previsão")
+        );
+        assert_eq!(
+            d("negocio.excluido", json!({"titulo": "Kit"})).as_deref(),
+            Some("Kit")
+        );
     }
 
     #[test]

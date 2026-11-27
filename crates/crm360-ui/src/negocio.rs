@@ -1,0 +1,928 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! O negocio: a folha de negocio novo, a folha de perda (motivo), a tela do negocio e a lista na ficha.
+//!
+//! O negocio novo guarda o que foi digitado num rascunho acima das telas, como o cadastro rapido: fechar a folha
+//! nao perde nada.
+
+use crm360_tipos::acesso::Permissao;
+use crm360_tipos::negocio::{
+    AlteraNegocio, EstadoNegocio, Funil, MotivoPerda, Mover, Negocio as DadosNegocio, NovoNegocio,
+    Perder,
+};
+use crm360_tipos::pessoa::{Evento, Gravado, Pagina, PessoaResumo, Responsavel, Revisao};
+use dioxus::prelude::*;
+
+use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::ficha::PorDia;
+use crate::formato::{
+    codificar, data, data_do_dia, dias_na_etapa, ler_dia, ler_reais, reais, reais_para_editar,
+};
+use crate::textos::t;
+use crate::{use_eu, Catalogo, Rota};
+
+/// Sobe a cada negocio gravado: o quadro e a lista da ficha recarregam.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct RecargaNegocios(pub(crate) u32);
+
+/// A folha de negocio novo esta aberta. A pessoa escolhida mora no rascunho.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct FolhaNegocio(pub(crate) bool);
+
+/// O que ja' foi digitado no negocio novo.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RascunhoNegocio {
+    pub(crate) pessoa: Option<(i64, String)>,
+    pub(crate) busca: String,
+    pub(crate) titulo: String,
+    pub(crate) valor: String,
+    pub(crate) previsao: String,
+    pub(crate) etapa_id: Option<i64>,
+    /// `None` = ainda nao escolheu: vai quem esta logado.
+    pub(crate) responsavel: Option<Option<i64>>,
+}
+
+impl RascunhoNegocio {
+    /// O pedido para a API, ou os campos a corrigir (campo, chave do texto) antes de mandar.
+    pub(crate) fn pedido(&self, eu: i64) -> Result<NovoNegocio, Vec<(&'static str, &'static str)>> {
+        let mut erros = Vec::new();
+        let Some((pessoa_id, _)) = self.pessoa.clone() else {
+            erros.push(("pessoa_id", "negocio.escolha_pessoa"));
+            return Err(erros);
+        };
+        if self.titulo.trim().is_empty() {
+            erros.push(("titulo", "negocio.titulo_obrigatorio"));
+        }
+        let valor = ler_reais(&self.valor);
+        if valor.is_none() {
+            erros.push(("valor_centavos", "negocio.valor_invalido"));
+        }
+        if !self.previsao.is_empty() && ler_dia(&self.previsao).is_none() {
+            erros.push(("previsao", "negocio.previsao_invalida"));
+        }
+        if !erros.is_empty() {
+            return Err(erros);
+        }
+        Ok(NovoNegocio {
+            pessoa_id,
+            titulo: self.titulo.trim().into(),
+            valor_centavos: valor.unwrap_or(0),
+            previsao: self.previsao.clone(),
+            responsavel_id: self.responsavel.unwrap_or(Some(eu)),
+            etapa_id: self.etapa_id,
+        })
+    }
+}
+
+/// O nome do estado do negocio.
+pub(crate) fn nome_do_estado(e: EstadoNegocio) -> &'static str {
+    match e {
+        EstadoNegocio::Aberto => t("negocio.aberto"),
+        EstadoNegocio::Ganho => t("negocio.ganho"),
+        EstadoNegocio::Perdido => t("negocio.perdido"),
+    }
+}
+
+/// A classe da pilula do estado.
+pub(crate) fn classe_do_estado(e: EstadoNegocio) -> &'static str {
+    match e {
+        EstadoNegocio::Aberto => "p-int",
+        EstadoNegocio::Ganho => "p-cli",
+        EstadoNegocio::Perdido => "p-perdido",
+    }
+}
+
+/// O texto do campo apontado pelo erro da tela (antes de mandar) ou do servidor.
+fn erro_do(campo: &str, local: &[(&str, &str)], servidor: Option<&ErroApi>) -> Option<String> {
+    if let Some((_, chave)) = local.iter().find(|(c, _)| *c == campo) {
+        return Some(t(chave).into());
+    }
+    servidor.and_then(|e| e.do_campo(campo)).map(str::to_string)
+}
+
+// ------------------------------------------------------------------ negocio novo
+
+#[component]
+pub(crate) fn Folha() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let navegador = use_navigator();
+    let mut folha = use_context::<Signal<FolhaNegocio>>();
+    let mut rascunho = use_context::<Signal<RascunhoNegocio>>();
+    let mut recarga = use_context::<Signal<RecargaNegocios>>();
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+
+    let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
+    let responsaveis =
+        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let achadas = use_resource(move || async move {
+        let busca = rascunho().busca;
+        if busca.trim().chars().count() < 2 || rascunho.peek().pessoa.is_some() {
+            return Vec::new();
+        }
+        esperar(300).await;
+        api.ler::<Pagina<PessoaResumo>>(&format!(
+            "/pessoas?texto={}&limite=6",
+            codificar(busca.trim())
+        ))
+        .await
+        .map(|p| p.itens)
+        .unwrap_or_default()
+    });
+
+    let mut fechar = move || folha.set(FolhaNegocio(false));
+    let salvar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        erro.set(None);
+        let pedido = match rascunho.peek().pedido(eu.id) {
+            Ok(p) => p,
+            Err(v) => {
+                locais.set(v);
+                return;
+            }
+        };
+        locais.set(Vec::new());
+        enviando.set(true);
+        match api
+            .enviar::<Gravado, _>(Metodo::Post, "/negocios", &pedido)
+            .await
+        {
+            Ok(g) => {
+                rascunho.set(RascunhoNegocio::default());
+                folha.set(FolhaNegocio(false));
+                recarga.write().0 += 1;
+                navegador.push(Rota::Negocio { id: g.id });
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
+    let r = rascunho();
+    let e = erro();
+    let l = locais();
+    let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
+    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let etapas: Vec<(i64, String)> = match &*funis.read() {
+        Some(Ok(fs)) => {
+            let varios = fs.len() > 1;
+            fs.iter()
+                .flat_map(|f| {
+                    f.etapas.iter().map(move |x| {
+                        let nome = if varios {
+                            format!("{} · {}", f.nome, x.nome)
+                        } else {
+                            x.nome.clone()
+                        };
+                        (x.id, nome)
+                    })
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let pessoas: Vec<Responsavel> = match &*responsaveis.read() {
+        Some(Ok(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    let responsavel = r.responsavel.unwrap_or(Some(eu.id));
+    let lista_achadas = achadas.read().clone().unwrap_or_default();
+
+    rsx! {
+        div { class: "veu", onclick: move |_| fechar(),
+            div { class: "folha", id: "folha-negocio", role: "dialog", "aria-label": t("negocio.novo"),
+                onclick: move |ev| ev.stop_propagation(),
+                div { class: "pega" }
+                h2 { class: "titulo-folha", {t("negocio.novo")} }
+                p { class: "suave", {t("negocio.novo_explica")} }
+                div { class: "campo",
+                    span { {t("negocio.pessoa")} }
+                    match r.pessoa.clone() {
+                        Some((_, nome)) => rsx! {
+                            div { class: "acoes", id: "pessoa-escolhida",
+                                span { class: "pilula p-tag", "{nome}" }
+                                button { class: "link", id: "trocar-pessoa", onclick: move |_| { let mut w = rascunho.write(); w.pessoa = None; w.busca.clear(); }, {t("negocio.trocar")} }
+                            }
+                        },
+                        None => rsx! {
+                            input {
+                                id: "negocio-busca",
+                                autocomplete: "off",
+                                placeholder: t("negocio.pessoa_dica"),
+                                value: "{r.busca}",
+                                oninput: move |ev| rascunho.write().busca = ev.value(),
+                            }
+                            for p in lista_achadas {
+                                button {
+                                    class: "item achada",
+                                    onclick: move |_| { let mut w = rascunho.write(); w.pessoa = Some((p.id, p.nome.clone())); w.busca.clear(); },
+                                    span { "{p.nome}" }
+                                    if !p.fantasia.is_empty() { span { class: "legenda", "{p.fantasia}" } }
+                                }
+                            }
+                        },
+                    }
+                    if let Some(m) = erro_de("pessoa_id") { small { class: "erro-campo", "{m}" } }
+                }
+                label { class: "campo",
+                    span { {t("negocio.titulo")} }
+                    input {
+                        id: "negocio-titulo",
+                        autocomplete: "off",
+                        placeholder: t("negocio.titulo_dica"),
+                        value: "{r.titulo}",
+                        oninput: move |ev| rascunho.write().titulo = ev.value(),
+                    }
+                    if let Some(m) = erro_de("titulo") { small { class: "erro-campo", "{m}" } }
+                }
+                div { class: "lado-a-lado",
+                    label { class: "campo",
+                        span { {t("negocio.valor")} }
+                        input {
+                            id: "negocio-valor",
+                            inputmode: "decimal",
+                            autocomplete: "off",
+                            placeholder: "0,00",
+                            value: "{r.valor}",
+                            oninput: move |ev| rascunho.write().valor = ev.value(),
+                        }
+                        if let Some(m) = erro_de("valor_centavos") { small { class: "erro-campo", id: "erro-valor", "{m}" } }
+                    }
+                    label { class: "campo",
+                        span { {t("negocio.previsao")} }
+                        input {
+                            id: "negocio-previsao",
+                            r#type: "date",
+                            value: "{r.previsao}",
+                            oninput: move |ev| rascunho.write().previsao = ev.value(),
+                        }
+                        if let Some(m) = erro_de("previsao") { small { class: "erro-campo", "{m}" } }
+                    }
+                }
+                div { class: "lado-a-lado",
+                    label { class: "campo",
+                        span { {t("negocio.etapa")} }
+                        select {
+                            id: "negocio-etapa",
+                            onchange: move |ev| rascunho.write().etapa_id = ev.value().parse().ok(),
+                            for (id, nome) in etapas {
+                                option { value: "{id}", selected: r.etapa_id == Some(id), "{nome}" }
+                            }
+                        }
+                        if let Some(m) = erro_de("etapa_id") { small { class: "erro-campo", "{m}" } }
+                    }
+                    label { class: "campo",
+                        span { {t("negocio.responsavel")} }
+                        select {
+                            id: "negocio-responsavel",
+                            onchange: move |ev| rascunho.write().responsavel = Some(ev.value().parse().ok()),
+                            option { value: "", selected: responsavel.is_none(), {t("negocio.ninguem")} }
+                            for p in pessoas {
+                                option { value: "{p.id}", selected: responsavel == Some(p.id), "{p.nome}" }
+                            }
+                        }
+                        if let Some(m) = erro_de("responsavel_id") { small { class: "erro-campo", "{m}" } }
+                    }
+                }
+                if let Some(e) = geral {
+                    Falha { erro: e }
+                }
+                div { class: "acoes fim",
+                    button { class: "botao", id: "negocio-fechar", onclick: move |_| fechar(), {t("geral.fechar")} }
+                    button {
+                        class: "botao cheio",
+                        id: "negocio-salvar",
+                        disabled: enviando() || r.titulo.trim().is_empty(),
+                        onclick: salvar,
+                        {t("negocio.salvar")}
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ perda
+
+/// A folha que pergunta por que perdeu. `ao_terminar(true)` = gravou.
+#[component]
+pub(crate) fn FolhaPerda(
+    id: i64,
+    rev: i64,
+    titulo: String,
+    ao_terminar: EventHandler<bool>,
+) -> Element {
+    let api = use_api();
+    let motivos =
+        use_resource(move || async move { api.ler::<Vec<MotivoPerda>>("/motivos-perda").await });
+    let mut escolhido = use_signal(|| None::<i64>);
+    let mut texto = use_signal(String::new);
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+
+    let lista: Vec<MotivoPerda> = match &*motivos.read() {
+        Some(Ok(v)) => v.iter().filter(|m| m.ativo).cloned().collect(),
+        _ => Vec::new(),
+    };
+    let pede_texto = lista
+        .iter()
+        .any(|m| Some(m.id) == escolhido() && m.pede_texto);
+    let confirmar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        let Some(motivo_id) = escolhido() else { return };
+        enviando.set(true);
+        erro.set(None);
+        let pedido = Perder {
+            motivo_id,
+            texto: texto(),
+            rev,
+        };
+        match api
+            .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/perder"), &pedido)
+            .await
+        {
+            Ok(_) => ao_terminar.call(true),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let e = erro();
+    let erro_texto = e
+        .as_ref()
+        .and_then(|e| e.do_campo("texto"))
+        .map(str::to_string);
+    let geral = e.filter(|e| e.do_campo("texto").is_none());
+    let pronto = escolhido().is_some() && (!pede_texto || !texto().trim().is_empty());
+
+    rsx! {
+        div { class: "veu", onclick: move |_| ao_terminar.call(false),
+            div { class: "folha", id: "folha-perda", role: "dialog", "aria-label": t("negocio.por_que_perdeu"),
+                onclick: move |ev| ev.stop_propagation(),
+                div { class: "pega" }
+                h2 { class: "titulo-folha", {t("negocio.por_que_perdeu")} }
+                p { class: "suave", "{titulo}" }
+                fieldset { class: "motivos",
+                    legend { class: "so-leitor", {t("negocio.motivo")} }
+                    for m in lista {
+                        label { class: if escolhido() == Some(m.id) { "motivo ativo" } else { "motivo" },
+                            input {
+                                r#type: "radio",
+                                name: "motivo",
+                                value: "{m.id}",
+                                checked: escolhido() == Some(m.id),
+                                onchange: move |_| escolhido.set(Some(m.id)),
+                            }
+                            span { "{m.nome}" }
+                        }
+                    }
+                }
+                label { class: "campo",
+                    span { if pede_texto { {t("negocio.motivo_conte")} } else { {t("negocio.motivo_detalhe")} } }
+                    textarea {
+                        id: "perda-texto",
+                        rows: "2",
+                        value: "{texto}",
+                        oninput: move |ev| texto.set(ev.value()),
+                    }
+                    if let Some(m) = erro_texto { small { class: "erro-campo", "{m}" } }
+                }
+                if let Some(e) = geral {
+                    Falha { erro: e }
+                }
+                div { class: "acoes fim",
+                    button { class: "botao", onclick: move |_| ao_terminar.call(false), {t("geral.cancelar")} }
+                    button {
+                        class: "botao perigo",
+                        id: "confirmar-perda",
+                        disabled: enviando() || !pronto,
+                        onclick: confirmar,
+                        {t("negocio.marcar_perdido")}
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ tela do negocio
+
+#[component]
+pub(crate) fn Negocio(id: i64) -> Element {
+    // como a ficha: a chave troca o componente, entao abrir outro negocio nunca mostra o anterior
+    rsx! {
+        for id in [id] {
+            NegocioDe { key: "{id}", id }
+        }
+    }
+}
+
+#[component]
+fn NegocioDe(id: i64) -> Element {
+    let api = use_api();
+    let mut negocio =
+        use_resource(
+            move || async move { api.ler::<DadosNegocio>(&format!("/negocios/{id}")).await },
+        );
+    let mut historia = use_resource(move || async move {
+        api.ler::<Pagina<Evento>>(&format!("/negocios/{id}/eventos?limite=50"))
+            .await
+    });
+    let mut recarga = use_context::<Signal<RecargaNegocios>>();
+    let recarregar = move |_: ()| {
+        negocio.restart();
+        historia.restart();
+        recarga.write().0 += 1;
+    };
+    let estado = negocio.read().clone();
+    match estado {
+        None => {
+            rsx! { div { class: "cartao suave", style: "margin-top:8px", {t("geral.carregando")} } }
+        }
+        Some(Err(e)) if e.status == 404 => rsx! {
+            div { class: "cartao estreito", style: "margin-top:24px", id: "negocio-nao-existe",
+                h2 { {t("negocio.nao_existe")} }
+                Link { class: "botao cheio", to: Rota::Funil {}, {t("casca.funil")} }
+            }
+        },
+        Some(Err(e)) => rsx! {
+            div { class: "cartao", style: "margin-top:8px",
+                Falha { erro: e }
+                button { class: "botao", onclick: move |_| negocio.restart(), {t("geral.tentar_de_novo")} }
+            }
+        },
+        Some(Ok(n)) => {
+            let eventos = match &*historia.read() {
+                Some(Ok(p)) => p.itens.clone(),
+                _ => Vec::new(),
+            };
+            rsx! { Detalhe { n, eventos, recarregar } }
+        }
+    }
+}
+
+#[component]
+fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let navegador = use_navigator();
+    let catalogo = use_context::<Signal<Catalogo>>();
+    let pode = eu.perfil.pode(Permissao::NegocioEscrever);
+    let pode_excluir = eu.perfil.pode(Permissao::NegocioExcluir);
+    let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
+    let mut perdendo = use_signal(|| false);
+    let mut editando = use_signal(|| false);
+    let mut confirmando = use_signal(|| false);
+    let id = n.id;
+    let rev = n.rev;
+
+    let acao = move |caminho: &'static str| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<Gravado, _>(
+                Metodo::Post,
+                &format!("/negocios/{id}/{caminho}"),
+                &Revisao { rev },
+            )
+            .await
+        {
+            Ok(_) => recarregar.call(()),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let mover = move |etapa_id: i64| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<Gravado, _>(
+                Metodo::Post,
+                &format!("/negocios/{id}/mover"),
+                &Mover { etapa_id, rev },
+            )
+            .await
+        {
+            Ok(_) => recarregar.call(()),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let excluir = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .fazer::<()>(Metodo::Delete, &format!("/negocios/{id}?rev={rev}"), None)
+            .await
+        {
+            Ok(()) => {
+                recarregar.call(());
+                navegador.push(Rota::Funil {});
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+
+    let etapas: Vec<(i64, String)> = match &*funis.read() {
+        Some(Ok(fs)) => fs
+            .iter()
+            .find(|f| f.id == n.funil_id)
+            .map(|f| f.etapas.iter().map(|e| (e.id, e.nome.clone())).collect())
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let aberto = n.estado == EstadoNegocio::Aberto;
+    let conflito = erro().is_some_and(|e| e.status == 409);
+
+    rsx! {
+        div { class: "cartao", style: "margin-top:8px", id: "cabecalho-negocio",
+            div { class: "legenda",
+                Link { to: Rota::Funil {}, "{n.funil_nome}" }
+                " · "
+                Link { id: "pessoa-do-negocio", to: Rota::Ficha { id: n.pessoa_id }, "{n.pessoa_nome}" }
+            }
+            h1 { class: "nome-ficha", id: "titulo-negocio", "{n.titulo}" }
+            div { class: "pilulas",
+                span { class: "pilula {classe_do_estado(n.estado)}", id: "estado", {nome_do_estado(n.estado)} }
+                span { class: "pilula p-ina", id: "etapa", "{n.etapa_nome}" }
+                if n.parado {
+                    span { class: "pilula p-parado", {t("funil.parado_ha").replace("{dias}", &dias_na_etapa(n.dias_na_etapa))} }
+                }
+            }
+            div { class: "numero", style: "margin-top:12px", id: "valor", {reais(n.valor_centavos)} }
+            if pode && !editando() {
+                div { class: "acoes", style: "margin-top:16px",
+                    if aberto {
+                        button { class: "botao cheio ganhar", id: "ganhar", disabled: enviando(), onclick: move |_| acao("ganhar"), {t("funil.ganhou")} }
+                        button { class: "botao perder", id: "perder", disabled: enviando(), onclick: move |_| perdendo.set(true), {t("funil.perdeu")} }
+                    } else {
+                        button { class: "botao cheio", id: "reabrir", disabled: enviando(), onclick: move |_| acao("reabrir"), {t("negocio.reabrir")} }
+                    }
+                    button { class: "botao", id: "editar-negocio", onclick: move |_| editando.set(true), {t("ficha.editar")} }
+                }
+            }
+            if let Some(e) = erro() {
+                Falha { erro: e }
+                if conflito {
+                    button { class: "botao", id: "recarregar-negocio", onclick: move |_| { erro.set(None); recarregar.call(()); }, {t("negocio.recarregar")} }
+                }
+            }
+        }
+
+        if editando() {
+            Edicao { n: n.clone(), ao_terminar: move |gravou: bool| { editando.set(false); if gravou { recarregar.call(()); } } }
+        }
+
+        div { class: "grade g2", style: "margin-top:12px",
+            div { class: "grade",
+                if pode && aberto && !etapas.is_empty() {
+                    div { class: "cartao", id: "mover-para",
+                        h2 { {t("funil.mover_para")} }
+                        div { class: "chips", style: "flex-wrap:wrap",
+                            for (eid, nome) in etapas {
+                                button {
+                                    class: if eid == n.etapa_id { "chip ativo" } else { "chip" },
+                                    "aria-pressed": if eid == n.etapa_id { "true" } else { "false" },
+                                    disabled: enviando() || eid == n.etapa_id,
+                                    "data-destino": "{eid}",
+                                    onclick: move |_| mover(eid),
+                                    "{nome}"
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "cartao", id: "dados-negocio",
+                    h2 { {t("negocio.dados")} }
+                    div { class: "item",
+                        span { class: "legenda", {t("negocio.na_etapa")} }
+                        span { {dias_na_etapa(n.dias_na_etapa)} }
+                    }
+                    div { class: "item",
+                        span { class: "legenda", {t("negocio.previsao")} }
+                        span { if n.previsao.is_empty() { {t("negocio.sem_previsao")} } else { {data_do_dia(&n.previsao)} } }
+                    }
+                    div { class: "item",
+                        span { class: "legenda", {t("negocio.responsavel")} }
+                        span { if n.responsavel_nome.is_empty() { {t("negocio.ninguem")} } else { "{n.responsavel_nome}" } }
+                    }
+                    div { class: "item",
+                        span { class: "legenda", {t("negocio.aberto_em")} }
+                        span { {data(&n.criado_em, eu.fuso_minutos)} }
+                    }
+                    if let Some(f) = n.fechado_em.clone() {
+                        div { class: "item",
+                            span { class: "legenda", {t("negocio.fechado_em")} }
+                            span { {data(&f, eu.fuso_minutos)} }
+                        }
+                    }
+                    if n.estado == EstadoNegocio::Perdido {
+                        div { class: "item", id: "motivo-perda",
+                            span { class: "legenda", {t("negocio.motivo")} }
+                            span { "{n.motivo_perda}" }
+                            if !n.motivo_texto.is_empty() { span { class: "suave texto-livre", "{n.motivo_texto}" } }
+                        }
+                    }
+                }
+            }
+            div { class: "cartao", id: "historia",
+                h2 { {t("negocio.historia")} }
+                PorDia { eventos, fuso: eu.fuso_minutos, catalogo: catalogo() }
+            }
+        }
+
+        if pode_excluir {
+            div { class: "perigo-zona",
+                if confirmando() {
+                    div { class: "cartao", id: "confirmar-exclusao-negocio",
+                        p { {t("negocio.excluir_pergunta").replace("{titulo}", &n.titulo)} }
+                        div { class: "acoes fim",
+                            button { class: "botao", onclick: move |_| confirmando.set(false), {t("geral.cancelar")} }
+                            button { class: "botao perigo", id: "confirmar-excluir-negocio", disabled: enviando(), onclick: excluir, {t("ficha.excluir")} }
+                        }
+                    }
+                } else {
+                    button { class: "botao contorno", id: "excluir-negocio", onclick: move |_| confirmando.set(true), {t("ficha.excluir")} }
+                }
+            }
+        }
+
+        if perdendo() {
+            FolhaPerda {
+                id,
+                rev,
+                titulo: n.titulo.clone(),
+                ao_terminar: move |gravou: bool| {
+                    perdendo.set(false);
+                    if gravou {
+                        recarregar.call(());
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A edicao dos dados do negocio, no lugar.
+#[component]
+fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
+    let api = use_api();
+    let responsaveis =
+        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let mut titulo = use_signal(|| n.titulo.clone());
+    let mut valor = use_signal(|| reais_para_editar(n.valor_centavos));
+    let mut previsao = use_signal(|| n.previsao.clone());
+    let mut responsavel = use_signal(|| n.responsavel_id);
+    let mut enviando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+    let id = n.id;
+    let rev = n.rev;
+    let gravado_resp = n.responsavel_id;
+    let gravado_nome = n.responsavel_nome.clone();
+
+    let salvar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        let Some(v) = ler_reais(&valor()) else {
+            locais.set(vec![("valor_centavos", "negocio.valor_invalido")]);
+            return;
+        };
+        locais.set(Vec::new());
+        enviando.set(true);
+        erro.set(None);
+        let pedido = AlteraNegocio {
+            titulo: titulo(),
+            valor_centavos: v,
+            previsao: previsao(),
+            responsavel_id: responsavel(),
+            rev,
+        };
+        match api
+            .enviar::<Gravado, _>(Metodo::Put, &format!("/negocios/{id}"), &pedido)
+            .await
+        {
+            Ok(_) => ao_terminar.call(true),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let e = erro();
+    let l = locais();
+    let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
+    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let mut pessoas: Vec<Responsavel> = match &*responsaveis.read() {
+        Some(Ok(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    // o responsavel que saiu continua aparecendo, para nao trocar sem querer
+    if let Some(r) = gravado_resp {
+        if !pessoas.iter().any(|p| p.id == r) {
+            pessoas.push(Responsavel {
+                id: r,
+                nome: gravado_nome.clone(),
+            });
+        }
+    }
+
+    rsx! {
+        div { class: "cartao", style: "margin-top:12px", id: "edicao-negocio",
+            h2 { {t("negocio.editar")} }
+            label { class: "campo",
+                span { {t("negocio.titulo")} }
+                input { id: "editar-titulo", value: "{titulo}", oninput: move |ev| titulo.set(ev.value()) }
+                if let Some(m) = erro_de("titulo") { small { class: "erro-campo", "{m}" } }
+            }
+            div { class: "lado-a-lado",
+                label { class: "campo",
+                    span { {t("negocio.valor")} }
+                    input { id: "editar-valor", inputmode: "decimal", value: "{valor}", oninput: move |ev| valor.set(ev.value()) }
+                    if let Some(m) = erro_de("valor_centavos") { small { class: "erro-campo", "{m}" } }
+                }
+                label { class: "campo",
+                    span { {t("negocio.previsao")} }
+                    input { id: "editar-previsao", r#type: "date", value: "{previsao}", oninput: move |ev| previsao.set(ev.value()) }
+                    if let Some(m) = erro_de("previsao") { small { class: "erro-campo", "{m}" } }
+                }
+            }
+            label { class: "campo",
+                span { {t("negocio.responsavel")} }
+                select {
+                    id: "editar-responsavel",
+                    onchange: move |ev| responsavel.set(ev.value().parse().ok()),
+                    option { value: "", selected: responsavel().is_none(), {t("negocio.ninguem")} }
+                    for p in pessoas {
+                        option { value: "{p.id}", selected: responsavel() == Some(p.id), "{p.nome}" }
+                    }
+                }
+                if let Some(m) = erro_de("responsavel_id") { small { class: "erro-campo", "{m}" } }
+            }
+            if let Some(e) = geral {
+                Falha { erro: e }
+            }
+            div { class: "acoes fim",
+                button { class: "botao", onclick: move |_| ao_terminar.call(false), {t("geral.cancelar")} }
+                button { class: "botao cheio", id: "salvar-negocio", disabled: enviando(), onclick: salvar, {t("negocio.salvar")} }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ na ficha
+
+/// Os negocios da pessoa, na ficha: os abertos primeiro.
+#[component]
+pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let recarga = use_context::<Signal<RecargaNegocios>>();
+    let mut folha = use_context::<Signal<FolhaNegocio>>();
+    let mut rascunho = use_context::<Signal<RascunhoNegocio>>();
+    let lista = use_resource(move || async move {
+        let _ = recarga();
+        api.ler::<Vec<DadosNegocio>>(&format!("/pessoas/{pessoa_id}/negocios"))
+            .await
+    });
+    if !eu.perfil.pode(Permissao::NegocioLer) {
+        return rsx! {};
+    }
+    let pode = eu.perfil.pode(Permissao::NegocioEscrever);
+    let itens = match &*lista.read() {
+        Some(Ok(v)) => v.clone(),
+        _ => Vec::new(),
+    };
+    rsx! {
+        div { class: "cartao", id: "negocios-da-pessoa",
+            div { class: "secao",
+                h2 { {t("negocio.da_pessoa")} }
+                if pode {
+                    button {
+                        class: "botao contorno pequeno",
+                        id: "novo-negocio-ficha",
+                        onclick: move |_| {
+                            // a pessoa da ficha entra no rascunho (troca a que estava)
+                            let mut w = rascunho.write();
+                            if w.pessoa.as_ref().map(|p| p.0) != Some(pessoa_id) {
+                                w.pessoa = Some((pessoa_id, pessoa_nome.clone()));
+                                w.busca.clear();
+                            }
+                            folha.set(FolhaNegocio(true));
+                        },
+                        {t("funil.novo")}
+                    }
+                }
+            }
+            if itens.is_empty() {
+                p { class: "suave", {t("negocio.nenhum")} }
+            }
+            for n in itens {
+                Link { class: "item", to: Rota::Negocio { id: n.id },
+                    span { "{n.titulo}" }
+                    span { class: "legenda",
+                        if n.estado == EstadoNegocio::Aberto { "{n.etapa_nome}" } else { {nome_do_estado(n.estado)} }
+                        " · "
+                        {reais(n.valor_centavos)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn com_pessoa() -> RascunhoNegocio {
+        RascunhoNegocio {
+            pessoa: Some((7, "Helena".into())),
+            titulo: "  Kit de inauguração ".into(),
+            valor: "2.800,00".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn o_pedido_leva_centavos_e_o_responsavel_e_quem_esta_logado_se_ninguem_escolheu() {
+        let p = com_pessoa().pedido(3).unwrap();
+        assert_eq!(p.pessoa_id, 7);
+        assert_eq!(p.titulo, "Kit de inauguração");
+        assert_eq!(p.valor_centavos, 280_000);
+        assert_eq!(p.responsavel_id, Some(3));
+        assert_eq!(p.etapa_id, None);
+        let ninguem = RascunhoNegocio {
+            responsavel: Some(None),
+            ..com_pessoa()
+        };
+        assert_eq!(ninguem.pedido(3).unwrap().responsavel_id, None);
+    }
+
+    #[test]
+    fn sem_pessoa_titulo_ou_com_valor_ambiguo_nao_manda() {
+        assert_eq!(
+            RascunhoNegocio::default().pedido(1).unwrap_err(),
+            [("pessoa_id", "negocio.escolha_pessoa")]
+        );
+        let r = RascunhoNegocio {
+            titulo: " ".into(),
+            valor: "2.80".into(),
+            previsao: "2026-02-30".into(),
+            ..com_pessoa()
+        };
+        assert_eq!(
+            r.pedido(1).unwrap_err(),
+            [
+                ("titulo", "negocio.titulo_obrigatorio"),
+                ("valor_centavos", "negocio.valor_invalido"),
+                ("previsao", "negocio.previsao_invalida"),
+            ]
+        );
+    }
+
+    #[test]
+    fn o_erro_local_vem_antes_do_do_servidor() {
+        let servidor = ErroApi {
+            campos: vec![crm360_tipos::erro::ErroCampo {
+                campo: "titulo".into(),
+                codigo: "geral.obrigatorio".into(),
+                mensagem: "do servidor".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            erro_do("titulo", &[], Some(&servidor)).as_deref(),
+            Some("do servidor")
+        );
+        assert_eq!(
+            erro_do(
+                "titulo",
+                &[("titulo", "negocio.titulo_obrigatorio")],
+                Some(&servidor)
+            )
+            .as_deref(),
+            Some(t("negocio.titulo_obrigatorio"))
+        );
+        assert_eq!(erro_do("valor_centavos", &[], None), None);
+    }
+}

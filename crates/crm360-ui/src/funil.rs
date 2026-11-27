@@ -1,0 +1,773 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! O quadro do funil: uma coluna por etapa, com os negocios abertos.
+//!
+//! Tres jeitos de mudar um negocio de etapa, para cada um usar o que tem a mao:
+//! * arrastar o cartao com o mouse;
+//! * no toque, arrastar pela alca do cartao (o resto do cartao rola o quadro, como qualquer lista);
+//! * o botao "Mover" do cartao, que abre a lista de etapas (teclado, leitor de tela, quem nao arrasta).
+//!
+//! Soltar em "Ganhou" fecha com venda (com "Desfazer"); em "Perdeu" pede o motivo. O cartao muda de coluna na hora;
+//! se o servidor recusar (outra pessoa mexeu antes), o quadro recarrega e diz por que.
+
+use crm360_tipos::acesso::{Perfil, Permissao};
+use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
+use crm360_tipos::pessoa::{Gravado, Revisao};
+use dioxus::prelude::*;
+
+use crate::api::{use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::formato::{dias_na_etapa, iniciais, reais};
+use crate::negocio::{FolhaNegocio, FolhaPerda, RecargaNegocios};
+use crate::textos::t;
+use crate::{use_eu, Rota};
+
+/// "So' os meus" no quadro; `None` = o padrao do perfil (o vendedor ve os dele, os outros veem todos).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct SoMeus(pub(crate) Option<bool>);
+
+/// Onde o cartao foi solto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Alvo {
+    Etapa(i64),
+    Ganho,
+    Perdido,
+}
+
+/// O cartao sendo arrastado.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Arraste {
+    id: i64,
+    pointer: i32,
+    x0: f64,
+    y0: f64,
+    x: f64,
+    y: f64,
+    /// `false` ate' o mouse andar alguns pixels: antes disso, e' um clique.
+    ativo: bool,
+    /// O alvo sob o ponteiro, para destacar.
+    sobre: Option<Alvo>,
+}
+
+/// Pixels que o mouse anda antes de o clique virar arraste.
+const LIMIAR: f64 = 6.0;
+/// Faixa, nas bordas do quadro, em que arrastar rola o quadro (a coluna de destino pode estar fora da tela).
+const BORDA: f64 = 48.0;
+/// Pixels rolados a cada movimento dentro da faixa.
+const PASSO_DA_BORDA: f64 = 24.0;
+
+/// Quanto rolar o quadro com o ponteiro em `x`: para a esquerda perto da borda esquerda, para a direita perto da
+/// direita, nada no meio.
+pub(crate) fn rolagem_na_borda(x: f64, esquerda: f64, direita: f64) -> f64 {
+    if x < esquerda + BORDA {
+        -PASSO_DA_BORDA
+    } else if x > direita - BORDA {
+        PASSO_DA_BORDA
+    } else {
+        0.0
+    }
+}
+
+/// Um aviso no pe' do quadro, com "Desfazer" quando da'.
+#[derive(Debug, Clone, PartialEq)]
+struct Aviso {
+    texto: String,
+    /// (negocio, revisao) para reabrir.
+    desfazer: Option<(i64, i64)>,
+    erro: bool,
+}
+
+/// Move o cartao para a etapa no quadro local, acertando os numeros das duas colunas. Devolve `false` se o cartao
+/// nao esta no quadro, ja' esta na etapa ou a etapa nao e' do quadro.
+pub(crate) fn mover_no_quadro(q: &mut Quadro, id: i64, etapa: i64) -> bool {
+    if !q.colunas.iter().any(|c| c.etapa.id == etapa) {
+        return false;
+    }
+    let Some(origem) = q
+        .colunas
+        .iter()
+        .position(|c| c.cartoes.iter().any(|x| x.id == id))
+    else {
+        return false;
+    };
+    if q.colunas[origem].etapa.id == etapa {
+        return false;
+    }
+    let Some(mut cartao) = tirar(q, origem, id) else {
+        return false;
+    };
+    // `tirar` desceu os numeros do funil; o negocio continua aberto nele
+    q.quantidade += 1;
+    q.total_centavos += cartao.valor_centavos;
+    cartao.dias_na_etapa = 0;
+    cartao.parado = false;
+    if let Some(d) = q.colunas.iter_mut().find(|c| c.etapa.id == etapa) {
+        d.quantidade += 1;
+        d.total_centavos += cartao.valor_centavos;
+        // entrou agora: e' o mais novo na etapa, vai para o fim
+        d.cartoes.push(cartao);
+    }
+    true
+}
+
+/// Tira o cartao do quadro local (ganho, perdido): os numeros da coluna e do funil descem. Devolve o cartao.
+pub(crate) fn tirar_do_quadro(q: &mut Quadro, id: i64) -> Option<Cartao> {
+    let origem = q
+        .colunas
+        .iter()
+        .position(|c| c.cartoes.iter().any(|x| x.id == id))?;
+    tirar(q, origem, id)
+}
+
+fn tirar(q: &mut Quadro, coluna: usize, id: i64) -> Option<Cartao> {
+    let c = &mut q.colunas[coluna];
+    let i = c.cartoes.iter().position(|x| x.id == id)?;
+    let cartao = c.cartoes.remove(i);
+    c.quantidade -= 1;
+    c.total_centavos -= cartao.valor_centavos;
+    if cartao.parado {
+        c.parados -= 1;
+    }
+    q.quantidade -= 1;
+    q.total_centavos -= cartao.valor_centavos;
+    Some(cartao)
+}
+
+/// Acerta a revisao do cartao depois de gravar (o proximo movimento manda a nova).
+fn acertar_rev(q: &mut Quadro, id: i64, rev: i64) {
+    for c in &mut q.colunas {
+        for x in &mut c.cartoes {
+            if x.id == id {
+                x.rev = rev;
+            }
+        }
+    }
+}
+
+fn cartao_de(q: &Quadro, id: i64) -> Option<Cartao> {
+    q.colunas
+        .iter()
+        .flat_map(|c| c.cartoes.iter())
+        .find(|x| x.id == id)
+        .cloned()
+}
+
+fn nome_da_etapa(q: &Quadro, etapa: i64) -> String {
+    q.colunas
+        .iter()
+        .find(|c| c.etapa.id == etapa)
+        .map(|c| c.etapa.nome.clone())
+        .unwrap_or_default()
+}
+
+#[component]
+pub(crate) fn Funil() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let so_meus = use_context::<Signal<SoMeus>>();
+    let recarga_negocios = use_context::<Signal<RecargaNegocios>>();
+    let padrao_meus = eu.perfil == Perfil::Vendedor;
+    let eu_id = eu.id;
+
+    // o aviso e o anuncio moram fora da vista: a vista e' refeita a cada quadro que chega
+    let aviso = use_signal(|| None::<Aviso>);
+    let anuncio = use_signal(String::new);
+    let mut geracao = use_signal(|| 0_u64);
+
+    let funis = use_resource(move || async move { api.ler::<Vec<DadosFunil>>("/funis").await });
+    let quadro = use_resource(move || async move {
+        let _ = recarga_negocios();
+        let meus = so_meus().0.unwrap_or(padrao_meus);
+        let fid = match &*funis.read() {
+            Some(Ok(f)) => f.first().map(|f| f.id),
+            _ => None,
+        }?;
+        let filtro = if meus {
+            format!("?responsavel_id={eu_id}")
+        } else {
+            String::new()
+        };
+        let r = api
+            .ler::<Quadro>(&format!("/funis/{fid}/quadro{filtro}"))
+            .await;
+        let g = *geracao.peek() + 1;
+        geracao.set(g);
+        Some((g, r))
+    });
+
+    let estado_funis = funis.read().clone();
+    let estado = quadro.read().clone();
+    match (estado_funis, estado) {
+        (Some(Err(e)), _) | (_, Some(Some((_, Err(e))))) => rsx! {
+            div { class: "cartao", style: "margin-top:8px", Falha { erro: e } }
+        },
+        (Some(Ok(_)), Some(Some((g, Ok(q))))) => rsx! {
+            // a vista local nasce de cada quadro que chega (chave = geracao): recarregar troca a vista inteira
+            for (g, q) in [(g, q)] {
+                Vista { key: "{g}", q, padrao_meus, aviso, anuncio }
+            }
+        },
+        (Some(Ok(f)), _) if f.is_empty() => rsx! {
+            div { class: "cartao vazio", style: "margin-top:8px", p { {t("funil.sem_funil")} } }
+        },
+        _ => {
+            rsx! { div { class: "cartao suave", style: "margin-top:8px", {t("geral.carregando")} } }
+        }
+    }
+}
+
+#[component]
+fn Vista(
+    q: Quadro,
+    padrao_meus: bool,
+    aviso: Signal<Option<Aviso>>,
+    anuncio: Signal<String>,
+) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let navegador = use_navigator();
+    let mut so_meus = use_context::<Signal<SoMeus>>();
+    let mut recarga = use_context::<Signal<RecargaNegocios>>();
+    let mut folha_negocio = use_context::<Signal<FolhaNegocio>>();
+    let pode = eu.perfil.pode(Permissao::NegocioEscrever);
+    let mut vista = use_signal(|| q.clone());
+    let mut arraste = use_signal(|| None::<Arraste>);
+    let mut ignorar_clique = use_signal(|| false);
+    let mut aviso = aviso;
+    let mut anuncio = anuncio;
+    let mut menu = use_signal(|| None::<i64>);
+    let mut perda = use_signal(|| None::<Cartao>);
+    let meus = so_meus().0.unwrap_or(padrao_meus);
+
+    // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
+    let mut recusado = move |e: ErroApi| {
+        aviso.set(Some(Aviso {
+            texto: e.mensagem.clone(),
+            desfazer: None,
+            erro: true,
+        }));
+        recarga.write().0 += 1;
+    };
+
+    let mover = move |id: i64, etapa: i64| async move {
+        let Some(c) = cartao_de(&vista.peek(), id) else {
+            return;
+        };
+        let para = nome_da_etapa(&vista.peek(), etapa);
+        if !mover_no_quadro(&mut vista.write(), id, etapa) {
+            return;
+        }
+        anuncio.set(
+            t("funil.movido")
+                .replace("{titulo}", &c.titulo)
+                .replace("{etapa}", &para),
+        );
+        let pedido = PedidoMover {
+            etapa_id: etapa,
+            rev: c.rev,
+        };
+        match api
+            .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/mover"), &pedido)
+            .await
+        {
+            Ok(g) => acertar_rev(&mut vista.write(), id, g.rev),
+            Err(e) => recusado(e),
+        }
+    };
+
+    let ganhar = move |id: i64| async move {
+        let Some(c) = cartao_de(&vista.peek(), id) else {
+            return;
+        };
+        tirar_do_quadro(&mut vista.write(), id);
+        match api
+            .enviar::<Gravado, _>(
+                Metodo::Post,
+                &format!("/negocios/{id}/ganhar"),
+                &Revisao { rev: c.rev },
+            )
+            .await
+        {
+            Ok(g) => {
+                let texto = t("funil.ganho").replace("{titulo}", &c.titulo);
+                anuncio.set(texto.clone());
+                aviso.set(Some(Aviso {
+                    texto,
+                    desfazer: Some((id, g.rev)),
+                    erro: false,
+                }));
+            }
+            Err(e) => recusado(e),
+        }
+    };
+
+    let desfazer = move |id: i64, rev: i64| async move {
+        aviso.set(None);
+        match api
+            .enviar::<Gravado, _>(
+                Metodo::Post,
+                &format!("/negocios/{id}/reabrir"),
+                &Revisao { rev },
+            )
+            .await
+        {
+            Ok(_) => recarga.write().0 += 1,
+            Err(e) => recusado(e),
+        }
+    };
+
+    let mut soltar = move |id: i64, alvo: Alvo| {
+        aviso.set(None);
+        match alvo {
+            Alvo::Etapa(etapa) => {
+                spawn(mover(id, etapa));
+            }
+            Alvo::Ganho => {
+                spawn(ganhar(id));
+            }
+            // o cartao fica onde esta ate' a pessoa dizer o motivo (ou desistir)
+            Alvo::Perdido => perda.set(cartao_de(&vista.peek(), id)),
+        }
+    };
+
+    let v = vista();
+    let a = arraste();
+    let arrastando = a.filter(|a| a.ativo);
+    let etapas: Vec<(i64, String)> = v
+        .colunas
+        .iter()
+        .map(|c| (c.etapa.id, c.etapa.nome.clone()))
+        .collect();
+
+    rsx! {
+        div { class: "cabeca",
+            div {
+                h1 { "{v.funil_nome}" }
+                span { class: "suave", id: "resumo-funil",
+                    {t("funil.resumo").replace("{n}", &v.quantidade.to_string()).replace("{valor}", &reais(v.total_centavos))}
+                }
+            }
+            if pode {
+                button {
+                    class: "botao cheio",
+                    id: "novo-negocio",
+                    onclick: move |_| folha_negocio.set(FolhaNegocio(true)),
+                    {t("funil.novo")}
+                }
+            }
+        }
+        div { class: "chips", role: "group", "aria-label": t("funil.filtro"),
+            for (valor, nome) in [(true, t("funil.meus")), (false, t("funil.todos"))] {
+                button {
+                    class: if meus == valor { "chip ativo" } else { "chip" },
+                    id: if valor { "filtro-meus" } else { "filtro-todos" },
+                    "aria-pressed": if meus == valor { "true" } else { "false" },
+                    onclick: move |_| so_meus.set(SoMeus(Some(valor))),
+                    "{nome}"
+                }
+            }
+        }
+        if let Some(av) = aviso() {
+            div { class: if av.erro { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
+                span { "{av.texto}" }
+                if let Some((id, rev)) = av.desfazer {
+                    button { class: "link", id: "desfazer", onclick: move |_| desfazer(id, rev), {t("funil.desfazer")} }
+                }
+            }
+        }
+        div { class: "so-leitor", "aria-live": "polite", id: "anuncio", "{anuncio}" }
+        div {
+            class: if arrastando.is_some() { "quadro arrastando" } else { "quadro" },
+            id: "quadro",
+            onpointermove: move |e: PointerEvent| {
+                let Some(mut x) = arraste() else { return };
+                let p = e.client_coordinates();
+                x.x = p.x;
+                x.y = p.y;
+                if !x.ativo {
+                    let andou = ((x.x - x.x0).powi(2) + (x.y - x.y0).powi(2)).sqrt();
+                    if andou < LIMIAR {
+                        return;
+                    }
+                    x.ativo = true;
+                    capturar(x.id, x.pointer);
+                }
+                rolar_na_borda(p.x);
+                x.sobre = alvo_sob(p.x, p.y);
+                arraste.set(Some(x));
+            },
+            onpointerup: move |e: PointerEvent| {
+                let Some(x) = arraste() else { return };
+                arraste.set(None);
+                if !x.ativo {
+                    return;
+                }
+                ignorar_clique.set(true);
+                let p = e.client_coordinates();
+                if let Some(alvo) = alvo_sob(p.x, p.y) {
+                    soltar(x.id, alvo);
+                }
+            },
+            onpointercancel: move |_| arraste.set(None),
+            for c in v.colunas.iter().cloned() {
+                div {
+                    key: "{c.etapa.id}",
+                    class: if arrastando.is_some_and(|a| a.sobre == Some(Alvo::Etapa(c.etapa.id))) { "coluna sobre" } else { "coluna" },
+                    "data-etapa": "{c.etapa.id}",
+                    "aria-label": "{c.etapa.nome}",
+                    div { class: "cabeca-coluna",
+                        div { class: "secao",
+                            h2 { class: "nome-coluna", "{c.etapa.nome}" }
+                            span { class: "legenda", "{c.quantidade}" }
+                        }
+                        div { class: "secao",
+                            span { class: "rotulo", {reais(c.total_centavos)} }
+                            if c.parados > 0 {
+                                span { class: "pilula p-parado",
+                                    {t("funil.parados").replace("{n}", &c.parados.to_string())}
+                                }
+                            }
+                        }
+                    }
+                    if c.cartoes.is_empty() {
+                        p { class: "legenda vazio-coluna", {t("funil.coluna_vazia")} }
+                    }
+                    for n in c.cartoes.iter().cloned() {
+                        div {
+                            key: "{n.id}",
+                            class: if a.is_some_and(|a| a.ativo && a.id == n.id) { "negocio saindo" } else { "negocio" },
+                            "data-negocio": "{n.id}",
+                            onpointerdown: move |e: PointerEvent| {
+                                ignorar_clique.set(false);
+                                // so' o mouse arrasta pelo cartao inteiro; no toque, arrastar o cartao rola o quadro
+                                if !pode || e.pointer_type() != "mouse" {
+                                    return;
+                                }
+                                let p = e.client_coordinates();
+                                arraste.set(Some(Arraste { id: n.id, pointer: e.pointer_id(), x0: p.x, y0: p.y, x: p.x, y: p.y, ativo: false, sobre: None }));
+                            },
+                            div { class: "topo-cartao",
+                                button {
+                                    class: "titulo-cartao",
+                                    onclick: move |_| {
+                                        if ignorar_clique() {
+                                            ignorar_clique.set(false);
+                                            return;
+                                        }
+                                        navegador.push(Rota::Negocio { id: n.id });
+                                    },
+                                    "{n.titulo}"
+                                }
+                                if pode {
+                                    button {
+                                        class: "alca",
+                                        title: t("funil.arrastar"),
+                                        "aria-hidden": "true",
+                                        tabindex: "-1",
+                                        onpointerdown: move |e: PointerEvent| {
+                                            e.stop_propagation();
+                                            ignorar_clique.set(false);
+                                            let p = e.client_coordinates();
+                                            capturar(n.id, e.pointer_id());
+                                            arraste.set(Some(Arraste { id: n.id, pointer: e.pointer_id(), x0: p.x, y0: p.y, x: p.x, y: p.y, ativo: true, sobre: None }));
+                                        },
+                                        span { class: "pontos" }
+                                    }
+                                }
+                            }
+                            div { class: "legenda", "{n.pessoa_nome}" }
+                            div { class: "pe-cartao",
+                                span { class: "rotulo", {reais(n.valor_centavos)} }
+                                if n.parado {
+                                    span { class: "pilula p-parado", title: t("funil.parado_explica"),
+                                        {t("funil.parado_ha").replace("{dias}", &dias_na_etapa(n.dias_na_etapa))}
+                                    }
+                                } else {
+                                    span { class: "legenda", {dias_na_etapa(n.dias_na_etapa)} }
+                                }
+                                if !meus && !n.responsavel_nome.is_empty() {
+                                    span { class: "avatar p", title: "{n.responsavel_nome}", {iniciais(&n.responsavel_nome)} }
+                                }
+                            }
+                            if pode {
+                                button {
+                                    class: "botao contorno pequeno mover",
+                                    "aria-label": t("funil.mover_rotulo").replace("{titulo}", &n.titulo),
+                                    onpointerdown: move |e: PointerEvent| e.stop_propagation(),
+                                    onclick: move |_| menu.set(Some(n.id)),
+                                    {t("funil.mover")}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if v.quantidade == 0 {
+            div { class: "cartao vazio", id: "quadro-vazio",
+                p { if meus { {t("funil.vazio_meus")} } else { {t("funil.vazio")} } }
+            }
+        }
+        if let Some(x) = arrastando {
+            if let Some(n) = cartao_de(&v, x.id) {
+                div { class: "fantasma", style: "left:{x.x}px;top:{x.y}px",
+                    b { "{n.titulo}" }
+                    div { class: "legenda", "{n.pessoa_nome}" }
+                }
+            }
+            div { class: "zona-fechar",
+                div { class: if x.sobre == Some(Alvo::Ganho) { "alvo ganho sobre" } else { "alvo ganho" }, "data-fechar": "ganho", {t("funil.ganhou")} }
+                div { class: if x.sobre == Some(Alvo::Perdido) { "alvo perdido sobre" } else { "alvo perdido" }, "data-fechar": "perdido", {t("funil.perdeu")} }
+            }
+        }
+        if let Some(id) = menu() {
+            if let Some(n) = cartao_de(&v, id) {
+                MenuMover {
+                    titulo: n.titulo.clone(),
+                    etapas: etapas.clone(),
+                    atual: v.colunas.iter().find(|c| c.cartoes.iter().any(|x| x.id == id)).map(|c| c.etapa.id),
+                    ao_escolher: move |alvo: Option<Alvo>| {
+                        menu.set(None);
+                        if let Some(alvo) = alvo {
+                            soltar(id, alvo);
+                        }
+                    },
+                }
+            }
+        }
+        if let Some(n) = perda() {
+            FolhaPerda {
+                id: n.id,
+                rev: n.rev,
+                titulo: n.titulo.clone(),
+                ao_terminar: move |gravou: bool| {
+                    perda.set(None);
+                    if gravou {
+                        if tirar_do_quadro(&mut vista.write(), n.id).is_some() {
+                            anuncio.set(t("funil.perdido").replace("{titulo}", &n.titulo));
+                        }
+                        recarga.write().0 += 1;
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// A lista de destinos de um cartao: as etapas do funil, "Ganhou" e "Perdeu".
+#[component]
+pub(crate) fn MenuMover(
+    titulo: String,
+    etapas: Vec<(i64, String)>,
+    atual: Option<i64>,
+    ao_escolher: EventHandler<Option<Alvo>>,
+) -> Element {
+    rsx! {
+        div {
+            class: "veu",
+            onclick: move |_| ao_escolher.call(None),
+            div {
+                class: "folha",
+                id: "menu-mover",
+                role: "dialog",
+                "aria-label": t("funil.mover_rotulo").replace("{titulo}", &titulo),
+                onclick: move |e| e.stop_propagation(),
+                div { class: "pega" }
+                h2 { class: "titulo-folha", {t("funil.mover_para")} }
+                p { class: "suave", "{titulo}" }
+                div { class: "grade",
+                    for (id, nome) in etapas {
+                        button {
+                            class: if Some(id) == atual { "botao largo contorno" } else { "botao largo" },
+                            disabled: Some(id) == atual,
+                            "data-destino": "{id}",
+                            onclick: move |_| ao_escolher.call(Some(Alvo::Etapa(id))),
+                            if Some(id) == atual { {t("funil.etapa_atual").replace("{etapa}", &nome)} } else { "{nome}" }
+                        }
+                    }
+                    button { class: "botao largo ganhar", id: "menu-ganhou", onclick: move |_| ao_escolher.call(Some(Alvo::Ganho)), {t("funil.ganhou")} }
+                    button { class: "botao largo perder", id: "menu-perdeu", onclick: move |_| ao_escolher.call(Some(Alvo::Perdido)), {t("funil.perdeu")} }
+                }
+                div { class: "acoes fim", style: "margin-top:12px",
+                    button { class: "botao", onclick: move |_| ao_escolher.call(None), {t("geral.cancelar")} }
+                }
+            }
+        }
+    }
+}
+
+/// O alvo sob o ponto da janela: a coluna (`data-etapa`) ou a zona de fechar (`data-fechar`).
+#[cfg(target_arch = "wasm32")]
+fn alvo_sob(x: f64, y: f64) -> Option<Alvo> {
+    let el = web_sys::window()?
+        .document()?
+        .element_from_point(x as f32, y as f32)?;
+    let alvo = el.closest("[data-etapa],[data-fechar]").ok()??;
+    if let Some(e) = alvo.get_attribute("data-etapa") {
+        return e.parse().ok().map(Alvo::Etapa);
+    }
+    match alvo.get_attribute("data-fechar").as_deref() {
+        Some("ganho") => Some(Alvo::Ganho),
+        Some("perdido") => Some(Alvo::Perdido),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn alvo_sob(_x: f64, _y: f64) -> Option<Alvo> {
+    None
+}
+
+/// Prende o ponteiro no cartao: soltar fora do quadro (ou fora da janela) ainda chega aqui.
+#[cfg(target_arch = "wasm32")]
+fn capturar(negocio: i64, pointer: i32) {
+    let el = web_sys::window().and_then(|w| w.document()).and_then(|d| {
+        d.query_selector(&format!("[data-negocio=\"{negocio}\"]"))
+            .ok()
+            .flatten()
+    });
+    if let Some(el) = el {
+        let _ = el.set_pointer_capture(pointer);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn capturar(_negocio: i64, _pointer: i32) {}
+
+/// Rola o quadro quando o ponteiro arrastado chega a uma borda dele.
+#[cfg(target_arch = "wasm32")]
+fn rolar_na_borda(x: f64) {
+    let quadro = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("quadro"));
+    if let Some(q) = quadro {
+        let r = q.get_bounding_client_rect();
+        let dx = rolagem_na_borda(x, r.left(), r.right());
+        if dx != 0.0 {
+            q.scroll_by_with_x_and_y(dx, 0.0);
+        }
+    }
+}
+
+/// Fora do navegador nao ha' quadro para rolar; a conta e' a mesma (e e' ela que o teste prova).
+#[cfg(not(target_arch = "wasm32"))]
+fn rolar_na_borda(x: f64) {
+    let _ = rolagem_na_borda(x, 0.0, 0.0);
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crm360_tipos::negocio::{Coluna, Etapa};
+
+    fn cartao(id: i64, valor: i64, parado: bool) -> Cartao {
+        Cartao {
+            id,
+            titulo: format!("N{id}"),
+            pessoa_id: 1,
+            pessoa_nome: "Helena".into(),
+            valor_centavos: valor,
+            previsao: String::new(),
+            responsavel_id: None,
+            responsavel_nome: String::new(),
+            dias_na_etapa: if parado { 9 } else { 1 },
+            parado,
+            rev: 1,
+        }
+    }
+
+    fn coluna(etapa: i64, cartoes: Vec<Cartao>) -> Coluna {
+        Coluna {
+            etapa: Etapa {
+                id: etapa,
+                funil_id: 1,
+                nome: format!("E{etapa}"),
+                posicao: etapa,
+                dias_parado: 3,
+                arquivada: false,
+                rev: 1,
+            },
+            quantidade: cartoes.len() as i64,
+            total_centavos: cartoes.iter().map(|c| c.valor_centavos).sum(),
+            parados: cartoes.iter().filter(|c| c.parado).count() as i64,
+            cartoes,
+        }
+    }
+
+    fn quadro() -> Quadro {
+        let colunas = vec![
+            coluna(10, vec![cartao(1, 100, true), cartao(2, 200, false)]),
+            coluna(20, vec![cartao(3, 300, false)]),
+        ];
+        Quadro {
+            funil_id: 1,
+            funil_nome: "Vendas".into(),
+            quantidade: 3,
+            total_centavos: 600,
+            colunas,
+        }
+    }
+
+    #[test]
+    fn mover_leva_o_cartao_e_os_numeros_para_a_outra_coluna() {
+        let mut q = quadro();
+        assert!(mover_no_quadro(&mut q, 1, 20));
+        let (a, b) = (&q.colunas[0], &q.colunas[1]);
+        assert_eq!((a.quantidade, a.total_centavos, a.parados), (1, 200, 0));
+        assert_eq!((b.quantidade, b.total_centavos, b.parados), (2, 400, 0));
+        let movido = b.cartoes.last().unwrap();
+        assert_eq!(
+            (movido.id, movido.dias_na_etapa, movido.parado),
+            (1, 0, false)
+        );
+        // o funil continua com os mesmos negocios abertos
+        assert_eq!((q.quantidade, q.total_centavos), (3, 600));
+    }
+
+    #[test]
+    fn mover_para_a_mesma_coluna_ou_para_fora_do_quadro_nao_muda_nada() {
+        let mut q = quadro();
+        let antes = q.clone();
+        assert!(!mover_no_quadro(&mut q, 1, 10));
+        assert!(!mover_no_quadro(&mut q, 1, 99));
+        assert!(!mover_no_quadro(&mut q, 42, 20));
+        assert_eq!(q, antes);
+    }
+
+    #[test]
+    fn ganhar_ou_perder_tira_o_cartao_e_desce_os_numeros() {
+        let mut q = quadro();
+        let c = tirar_do_quadro(&mut q, 1).unwrap();
+        assert_eq!(c.id, 1);
+        assert_eq!(
+            (
+                q.colunas[0].quantidade,
+                q.colunas[0].total_centavos,
+                q.colunas[0].parados
+            ),
+            (1, 200, 0)
+        );
+        assert_eq!((q.quantidade, q.total_centavos), (2, 500));
+        assert!(tirar_do_quadro(&mut q, 1).is_none());
+    }
+
+    #[test]
+    fn arrastar_na_borda_rola_o_quadro_para_aquele_lado() {
+        assert!(rolagem_na_borda(10.0, 0.0, 390.0) < 0.0);
+        assert!(rolagem_na_borda(380.0, 0.0, 390.0) > 0.0);
+        assert_eq!(rolagem_na_borda(195.0, 0.0, 390.0), 0.0);
+        // o quadro nao comeca no zero da janela (trilho lateral na mesa)
+        assert_eq!(rolagem_na_borda(130.0, 108.0, 1366.0), -PASSO_DA_BORDA);
+        assert_eq!(rolagem_na_borda(160.0, 108.0, 1366.0), 0.0);
+    }
+
+    #[test]
+    fn a_revisao_gravada_vai_para_o_cartao() {
+        let mut q = quadro();
+        acertar_rev(&mut q, 3, 7);
+        assert_eq!(cartao_de(&q, 3).unwrap().rev, 7);
+        assert_eq!(cartao_de(&q, 1).unwrap().rev, 1);
+    }
+}

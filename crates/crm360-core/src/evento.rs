@@ -85,8 +85,25 @@ pub mod tipo {
     /// Nota; `dados.texto`.
     pub const PESSOA_NOTA: Codigo = "pessoa.nota";
 
+    /// Negocio aberto; `dados`: `titulo`, `valor_centavos`, `etapa_id`, `etapa`, `funil`.
+    pub const NEGOCIO_ABERTO: Codigo = "negocio.aberto";
+    /// Mudou de etapa; `dados`: `titulo`, `de_id`, `de`, `para_id`, `para` e, entre funis, `funil_de`/`funil_para`.
+    pub const NEGOCIO_ETAPA: Codigo = "negocio.etapa";
+    /// Ganho; `dados`: `titulo`, `valor_centavos`.
+    pub const NEGOCIO_GANHO: Codigo = "negocio.ganho";
+    /// Perdido; `dados`: `titulo`, `motivo_id`, `motivo`, `texto`.
+    pub const NEGOCIO_PERDIDO: Codigo = "negocio.perdido";
+    /// Reaberto; `dados`: `titulo`, `de` (ganho ou perdido), `etapa`.
+    pub const NEGOCIO_REABERTO: Codigo = "negocio.reaberto";
+    /// Dados alterados; `dados`: `titulo`, `campos`.
+    pub const NEGOCIO_ALTERADO: Codigo = "negocio.alterado";
+    /// Excluido (exclusao logica); `dados`: `titulo`.
+    pub const NEGOCIO_EXCLUIDO: Codigo = "negocio.excluido";
+    /// Configuracao do funil, das etapas ou dos motivos; `dados.acao` diz o que foi feito.
+    pub const FUNIL_CONFIGURADO: Codigo = "funil.configurado";
+
     /// Os tipos que contam como contato real com a pessoa (para "dias sem contato"). Cadastro, alteracao e mudanca
-    /// de estagio nao contam: nao sao conversa com ela.
+    /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno.
     pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA];
 
     /// O grupo "notas" da linha do tempo.
@@ -100,11 +117,23 @@ pub mod tipo {
         PESSOA_EXCLUIDA,
     ];
 
+    /// O grupo "negocios" da linha do tempo.
+    pub const NEGOCIOS: &[Codigo] = &[
+        NEGOCIO_ABERTO,
+        NEGOCIO_ETAPA,
+        NEGOCIO_GANHO,
+        NEGOCIO_PERDIDO,
+        NEGOCIO_REABERTO,
+        NEGOCIO_ALTERADO,
+        NEGOCIO_EXCLUIDO,
+    ];
+
     /// Os tipos de um grupo da linha do tempo.
     pub fn do_grupo(g: crm360_tipos::pessoa::GrupoEvento) -> &'static [Codigo] {
         match g {
             crm360_tipos::pessoa::GrupoEvento::Notas => NOTAS,
             crm360_tipos::pessoa::GrupoEvento::Mudancas => MUDANCAS,
+            crm360_tipos::pessoa::GrupoEvento::Negocios => NEGOCIOS,
         }
     }
 
@@ -124,6 +153,14 @@ pub mod tipo {
         PESSOA_ESTAGIO,
         PESSOA_EXCLUIDA,
         PESSOA_NOTA,
+        NEGOCIO_ABERTO,
+        NEGOCIO_ETAPA,
+        NEGOCIO_GANHO,
+        NEGOCIO_PERDIDO,
+        NEGOCIO_REABERTO,
+        NEGOCIO_ALTERADO,
+        NEGOCIO_EXCLUIDO,
+        FUNIL_CONFIGURADO,
         crate::sessao::tipo::ENTRADA,
         crate::sessao::tipo::FALHA,
         crate::sessao::tipo::SAIDA,
@@ -248,6 +285,37 @@ pub async fn trilha(
     let mut linhas: Vec<Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(busca.usuario_id)
         .bind(busca.antes_de)
+        .bind(limite + 1)
+        .fetch_all(b.pool())
+        .await?;
+    let mais = linhas.len() as i64 > limite;
+    linhas.truncate(limite as usize);
+    let itens: Vec<Evento> = linhas.into_iter().map(Linha::evento).collect();
+    let proxima = if mais {
+        itens.last().map(|e| e.id)
+    } else {
+        None
+    };
+    Ok(crm360_tipos::pessoa::Pagina { itens, proxima })
+}
+
+/// Os eventos de um registro (`alvo` e `alvo_id`), do mais novo para o mais antigo, com cursor.
+pub async fn do_alvo(
+    b: &crate::banco::Banco,
+    alvo: &str,
+    alvo_id: i64,
+    antes_de: Option<i64>,
+    limite: i64,
+) -> Resultado<crm360_tipos::pessoa::Pagina<Evento>> {
+    let limite = limite.clamp(1, 200);
+    let sql = format!(
+        "SELECT {COLUNAS} FROM evento WHERE alvo = ?1 AND alvo_id = ?2 AND (?3 IS NULL OR id < ?3)
+         ORDER BY id DESC LIMIT ?4"
+    );
+    let mut linhas: Vec<Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(alvo)
+        .bind(alvo_id)
+        .bind(antes_de)
         .bind(limite + 1)
         .fetch_all(b.pool())
         .await?;
