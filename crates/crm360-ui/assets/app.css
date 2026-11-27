@@ -302,3 +302,8 @@ textarea.codigo{width:100%;font-family:ui-monospace,Consolas,monospace;font-size
 .aviso.segredo{background:var(--informacao-suave);color:var(--informacao)}
 .aviso.segredo .copiar{margin:6px 0;color:var(--texto)}
 @media (min-width:900px){#canais{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));align-items:start}}
+/* importar */
+.colunas{display:grid;gap:8px 12px;grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
+.coluna-mapa select{width:100%}
+.item.lote .secao{margin:0}
+.item.lote .secao .meio{flex:1;min-width:0}

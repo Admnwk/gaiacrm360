@@ -146,6 +146,9 @@ fn aspas_protegem_separador_aspa_e_quebra_de_linha() {
         vec!["Ana \"Tia\"", "linha 1\nlinha 2; com ponto e virgula"]
     );
     assert_eq!(p.linhas[1], (3, vec!["Bia".to_string(), "ok".to_string()]));
+    // aspa no meio do campo (sem abrir o campo com aspa) e' so' uma aspa
+    let p = ler(b"Nome;Obs\nCai;TV 5\" tela; e mais\n").unwrap();
+    assert_eq!(p.linhas[0].1, vec!["Cai", "TV 5\" tela", " e mais"]);
 }
 
 #[test]
@@ -196,6 +199,9 @@ fn cabecalho_vira_campo_por_sinonimo_e_contato_nao_e_nome() {
             None
         ]
     );
+    // com "Contato" antes de "Nome", o nome continua sendo a coluna Nome
+    let cab: Vec<String> = vec!["Contato".into(), "Nome".into()];
+    assert_eq!(sugerir_mapa(&cab), vec![None, Some(Nome)]);
 }
 
 // ------------------------------------------------------------------ simular e importar
@@ -425,6 +431,15 @@ async fn mapa_escolhido_pela_pessoa_e_conferido() {
         .await
         .unwrap();
     assert_eq!(contar(&b, "SELECT count(*) FROM pessoa_contato").await, 1);
+    // celular na coluna de telefone vira WhatsApp
+    assert_eq!(
+        contar(
+            &b,
+            "SELECT count(*) FROM pessoa_contato WHERE tipo = 'whatsapp'"
+        )
+        .await,
+        1
+    );
     p.mapa = Some(vec![Some(CampoPlanilha::Nome), Some(CampoPlanilha::Nome)]);
     assert_eq!(
         campo(importacao::simular(&b, &p, &Autor::sistema()).await),
