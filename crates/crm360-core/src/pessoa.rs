@@ -591,16 +591,33 @@ pub async fn salvar(
     e: PessoaEntrada,
     autor: &Autor,
 ) -> Resultado<Gravado> {
+    // le e depois escreve: a trava ja' no inicio, para outra gravacao no meio esperar em vez de falhar
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let g = salvar_em(&mut tx, b, id, e, autor).await?;
+    tx.commit().await?;
+    Ok(g)
+}
+
+/// O mesmo que [`salvar`], dentro da transacao de quem chama (que ja' tem a trava de escrita).
+pub(crate) async fn salvar_em(
+    tx: &mut SqliteConnection,
+    b: &Banco,
+    id: Option<i64>,
+    e: PessoaEntrada,
+    autor: &Autor,
+) -> Resultado<Gravado> {
     let agora = tempo::agora();
     let em = tempo::texto(agora);
     let hoje = tempo::data_local(agora, b.fuso());
     let ignorar_parecidas = e.ignorar_parecidas;
     let rev_carregada = e.rev;
-    // le e depois escreve: a trava ja' no inicio, para outra gravacao no meio esperar em vez de falhar
-    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
 
     let atual = match id {
-        Some(id) => Some(pessoa_viva(&mut tx, id).await?.ok_or(Erro::NaoEncontrado)?),
+        Some(id) => Some(
+            pessoa_viva(&mut *tx, id)
+                .await?
+                .ok_or(Erro::NaoEncontrado)?,
+        ),
         None => None,
     };
     if let Some(a) = &atual {
@@ -609,14 +626,14 @@ pub async fn salvar(
         }
     }
     let atuais = match &atual {
-        Some(a) => contatos_de(&mut tx, a.id).await?,
+        Some(a) => contatos_de(&mut *tx, a.id).await?,
         None => Vec::new(),
     };
 
     let mut problemas = Vec::new();
     let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
     let responsavel_gravado = atual.as_ref().and_then(|a| a.responsavel_id);
-    conferir_no_banco(&mut tx, id, responsavel_gravado, &nova, &mut problemas).await?;
+    conferir_no_banco(&mut *tx, id, responsavel_gravado, &nova, &mut problemas).await?;
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
@@ -631,7 +648,7 @@ pub async fn salvar(
             .map(|c| (c.chave.clone(), c.tipo))
             .collect();
         let mut achou = BTreeMap::new();
-        com_chaves(&mut tx, &novas, id, &mut achou).await?;
+        com_chaves(&mut *tx, &novas, id, &mut achou).await?;
         if !achou.is_empty() {
             return Err(Erro::Duplicidade(achou.into_values().collect()));
         }
@@ -639,14 +656,14 @@ pub async fn salvar(
 
     let (id, rev) = match atual {
         None => {
-            let id = inserir(&mut tx, &nova, &em, autor).await?;
-            gravar_filhas(&mut tx, id, &nova, &[]).await?;
+            let id = inserir(&mut *tx, &nova, &em, autor).await?;
+            gravar_filhas(&mut *tx, id, &nova, &[]).await?;
             let mut dados = json!({ "tipo": nova.tipo.codigo() });
             if !nova.origem.is_empty() {
                 dados["origem"] = Value::from(nova.origem.clone());
             }
             evento::registrar(
-                &mut tx,
+                &mut *tx,
                 autor,
                 &em,
                 Novo::de_pessoa(tipo::PESSOA_CADASTRADA, id, dados),
@@ -655,7 +672,7 @@ pub async fn salvar(
             (id, 1)
         }
         Some(a) => {
-            let antes = gravado(&mut tx, &a, &atuais).await?;
+            let antes = gravado(&mut *tx, &a, &atuais).await?;
             let campos = campos_alterados(&antes, &nova);
             if campos.is_empty() {
                 return Ok(Gravado {
@@ -663,10 +680,10 @@ pub async fn salvar(
                     rev: a.rev,
                 });
             }
-            atualizar(&mut tx, a.id, &nova, &em).await?;
-            gravar_filhas(&mut tx, a.id, &nova, &atuais).await?;
+            atualizar(&mut *tx, a.id, &nova, &em).await?;
+            gravar_filhas(&mut *tx, a.id, &nova, &atuais).await?;
             evento::registrar(
-                &mut tx,
+                &mut *tx,
                 autor,
                 &em,
                 Novo::de_pessoa(tipo::PESSOA_ALTERADA, a.id, json!({ "campos": campos })),
@@ -675,7 +692,7 @@ pub async fn salvar(
             if antes.estagio != nova.estagio {
                 let dados = json!({ "de": antes.estagio.codigo(), "para": nova.estagio.codigo() });
                 evento::registrar(
-                    &mut tx,
+                    &mut *tx,
                     autor,
                     &em,
                     Novo::de_pessoa(tipo::PESSOA_ESTAGIO, a.id, dados),
@@ -685,7 +702,6 @@ pub async fn salvar(
             (a.id, a.rev + 1)
         }
     };
-    tx.commit().await?;
     Ok(Gravado { id, rev })
 }
 
@@ -905,13 +921,35 @@ pub async fn parecidas(
     excluir: Option<i64>,
 ) -> Resultado<Vec<Parecida>> {
     let mut c = b.pool().acquire().await?;
-    let mut achou = BTreeMap::new();
     let doc = documento::normalizar(documento_texto);
+    let pais = b.pais();
+    let chaves: Vec<(String, TipoContato)> = contatos
+        .iter()
+        .filter_map(|x| {
+            let k = match x.tipo {
+                TipoContato::Telefone | TipoContato::Whatsapp => pais.telefone_chave(&x.valor),
+                TipoContato::Email => pais.email_chave(&x.valor),
+                TipoContato::Site | TipoContato::Rede => None,
+            };
+            k.map(|k| (k, x.tipo))
+        })
+        .collect();
+    parecidas_em(&mut c, &doc, &chaves, excluir).await
+}
+
+/// As fichas vivas com o documento `doc` (ja' normalizado; vazio = nao procura) ou com uma das chaves de contato.
+pub(crate) async fn parecidas_em(
+    c: &mut SqliteConnection,
+    doc: &str,
+    chaves: &[(String, TipoContato)],
+    excluir: Option<i64>,
+) -> Resultado<Vec<Parecida>> {
+    let mut achou = BTreeMap::new();
     if !doc.is_empty() {
         let linhas: Vec<(i64, String)> = sqlx::query_as(
             "SELECT id, nome FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL ORDER BY id",
         )
-        .bind(&doc)
+        .bind(doc)
         .bind(excluir.unwrap_or(0))
         .fetch_all(&mut *c)
         .await?;
@@ -926,19 +964,7 @@ pub async fn parecidas(
             );
         }
     }
-    let pais = b.pais();
-    let chaves: Vec<(String, TipoContato)> = contatos
-        .iter()
-        .filter_map(|x| {
-            let k = match x.tipo {
-                TipoContato::Telefone | TipoContato::Whatsapp => pais.telefone_chave(&x.valor),
-                TipoContato::Email => pais.email_chave(&x.valor),
-                TipoContato::Site | TipoContato::Rede => None,
-            };
-            k.map(|k| (k, x.tipo))
-        })
-        .collect();
-    com_chaves(&mut c, &chaves, excluir, &mut achou).await?;
+    com_chaves(c, chaves, excluir, &mut achou).await?;
     Ok(achou.into_values().collect())
 }
 

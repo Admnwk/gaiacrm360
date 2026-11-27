@@ -15,6 +15,7 @@
 mod acaso;
 pub mod banco;
 pub mod documento;
+pub mod entrada;
 pub mod erro;
 pub mod evento;
 pub mod funil;

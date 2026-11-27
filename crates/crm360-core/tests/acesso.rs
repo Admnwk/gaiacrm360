@@ -563,6 +563,8 @@ fn matriz_de_permissao() {
         FunilConfigurar,
         TarefaEscrever,
         TarefaDeTodos,
+        EntradaTriar,
+        EntradaConfigurar,
     ];
     let pode = |p: Perfil| {
         todas
@@ -585,10 +587,13 @@ fn matriz_de_permissao() {
             NegocioExcluir,
             FunilConfigurar,
             TarefaEscrever,
-            TarefaDeTodos
+            TarefaDeTodos,
+            EntradaTriar,
+            EntradaConfigurar
         ]
     );
-    // o vendedor toca o negocio do comeco ao fim, mas nao exclui nem muda o funil de todos
+    // o vendedor toca o negocio do comeco ao fim (inclusive a fila de entrada), mas nao exclui nem muda o funil de
+    // todos nem os canais de entrada
     assert_eq!(
         pode(Perfil::Vendedor),
         [
@@ -597,7 +602,8 @@ fn matriz_de_permissao() {
             DadoPessoalVer,
             NegocioLer,
             NegocioEscrever,
-            TarefaEscrever
+            TarefaEscrever,
+            EntradaTriar
         ]
     );
     assert_eq!(pode(Perfil::Consulta), [PessoaLer, NegocioLer]);

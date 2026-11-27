@@ -117,6 +117,18 @@ pub mod tipo {
     /// Tarefa excluida (exclusao logica); `dados`: `titulo`.
     pub const TAREFA_EXCLUIDA: Codigo = "tarefa.excluida";
 
+    /// A ficha nasceu de uma entrada aceita; `dados`: `entrada_id`, `origem`, `mensagem`, `empresa`, campanha
+    /// (`utm_*`), `pagina`, `referencia` e, se aceitou marketing, `marketing` e `versao_termo`.
+    pub const ENTRADA_ACEITA: Codigo = "entrada.aceita";
+    /// Uma entrada foi juntada a ficha; `dados` como em [`ENTRADA_ACEITA`].
+    pub const ENTRADA_JUNTADA: Codigo = "entrada.juntada";
+    /// Entrada descartada (trilha); `dados`: `origem`, `motivo`, `texto`.
+    pub const ENTRADA_DESCARTADA: Codigo = "entrada.descartada";
+    /// Entrada reaberta (trilha); `dados`: `origem`, `motivo` (o do descarte).
+    pub const ENTRADA_REABERTA: Codigo = "entrada.reaberta";
+    /// Canal de entrada criado ou alterado, ou segredo girado (trilha); `dados.acao` diz o que foi feito.
+    pub const ENTRADA_CANAL: Codigo = "entrada.canal";
+
     /// Os tipos que contam como contato real com a pessoa (para "dias sem contato"). Cadastro, alteracao e mudanca
     /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno. Agendar
     /// tarefa nao e' contato; a tarefa de conversa FEITA e'.
@@ -125,12 +137,14 @@ pub mod tipo {
     /// O grupo "notas" da linha do tempo.
     pub const NOTAS: &[Codigo] = &[PESSOA_NOTA];
 
-    /// O grupo "mudancas" da linha do tempo: o que mudou na ficha.
+    /// O grupo "mudancas" da linha do tempo: o que mudou na ficha (e de onde ela veio).
     pub const MUDANCAS: &[Codigo] = &[
         PESSOA_CADASTRADA,
         PESSOA_ALTERADA,
         PESSOA_ESTAGIO,
         PESSOA_EXCLUIDA,
+        ENTRADA_ACEITA,
+        ENTRADA_JUNTADA,
     ];
 
     /// O grupo "negocios" da linha do tempo.
@@ -196,6 +210,11 @@ pub mod tipo {
         TAREFA_CONCLUIDA,
         TAREFA_REABERTA,
         TAREFA_EXCLUIDA,
+        ENTRADA_ACEITA,
+        ENTRADA_JUNTADA,
+        ENTRADA_DESCARTADA,
+        ENTRADA_REABERTA,
+        ENTRADA_CANAL,
         crate::sessao::tipo::ENTRADA,
         crate::sessao::tipo::FALHA,
         crate::sessao::tipo::SAIDA,

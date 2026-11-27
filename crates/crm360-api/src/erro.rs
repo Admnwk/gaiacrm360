@@ -37,7 +37,9 @@ fn status(e: &Erro) -> StatusCode {
         Erro::NaoAutenticado("sessao.senha_provisoria") | Erro::SemPermissao => {
             StatusCode::FORBIDDEN
         }
-        Erro::NaoAutenticado("sessao.muitas_tentativas") => StatusCode::TOO_MANY_REQUESTS,
+        Erro::NaoAutenticado("sessao.muitas_tentativas" | "entrada.muitos_envios") => {
+            StatusCode::TOO_MANY_REQUESTS
+        }
         Erro::NaoAutenticado(_) => StatusCode::UNAUTHORIZED,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }

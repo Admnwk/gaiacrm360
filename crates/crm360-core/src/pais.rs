@@ -38,6 +38,10 @@ pub trait RegrasDoPais: Send + Sync {
 
     /// A sigla do estado em maiuscula, ou `None` se nao existir.
     fn uf_normalizada(&self, texto: &str) -> Option<String>;
+
+    /// `true` se a chave de telefone (a de [`RegrasDoPais::telefone_chave`]) e' de celular: o numero que costuma ter
+    /// WhatsApp.
+    fn celular(&self, chave: &str) -> bool;
 }
 
 /// As regras do Brasil.
@@ -140,6 +144,13 @@ impl RegrasDoPais for Brasil {
     fn uf_normalizada(&self, texto: &str) -> Option<String> {
         let uf = texto.trim().to_ascii_uppercase();
         UFS.contains(&uf.as_str()).then_some(uf)
+    }
+
+    fn celular(&self, chave: &str) -> bool {
+        // a chave nacional do celular e' DDD + 9 + 8 digitos; a do fixo tem 10 digitos e a internacional comeca por +
+        chave.len() == 11
+            && chave.bytes().all(|b| b.is_ascii_digit())
+            && chave.as_bytes()[2] == b'9'
     }
 }
 
