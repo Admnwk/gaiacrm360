@@ -651,8 +651,11 @@ fn rolar_na_borda(x: f64) {
     }
 }
 
+/// Fora do navegador nao ha' quadro para rolar; a conta e' a mesma (e e' ela que o teste prova).
 #[cfg(not(target_arch = "wasm32"))]
-fn rolar_na_borda(_x: f64) {}
+fn rolar_na_borda(x: f64) {
+    let _ = rolagem_na_borda(x, 0.0, 0.0);
+}
 
 #[cfg(test)]
 mod testes {
