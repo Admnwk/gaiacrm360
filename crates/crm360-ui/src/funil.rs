@@ -28,6 +28,23 @@ use crate::{use_eu, Rota};
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct SoMeus(pub(crate) Option<bool>);
 
+/// O funil que o quadro mostra; `None` = o primeiro.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct FunilEscolhido(pub(crate) Option<i64>);
+
+/// As etapas dos OUTROS funis, com o nome do funil na frente (`Pos-venda · Implantacao`), para o "Mover para".
+pub(crate) fn etapas_de_outros_funis(funis: &[DadosFunil], atual: i64) -> Vec<(i64, String)> {
+    funis
+        .iter()
+        .filter(|f| f.id != atual)
+        .flat_map(|f| {
+            f.etapas
+                .iter()
+                .map(move |e| (e.id, format!("{} · {}", f.nome, e.nome)))
+        })
+        .collect()
+}
+
 /// Onde o cartao foi solto.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Alvo {
@@ -168,6 +185,7 @@ pub(crate) fn Funil() -> Element {
     let eu = use_eu();
     let so_meus = use_context::<Signal<SoMeus>>();
     let recarga_negocios = use_context::<Signal<RecargaNegocios>>();
+    let escolhido = use_context::<Signal<FunilEscolhido>>();
     let padrao_meus = eu.perfil == Perfil::Vendedor;
     let eu_id = eu.id;
 
@@ -180,8 +198,13 @@ pub(crate) fn Funil() -> Element {
     let quadro = use_resource(move || async move {
         let _ = recarga_negocios();
         let meus = so_meus().0.unwrap_or(padrao_meus);
+        let quero = escolhido().0;
         let fid = match &*funis.read() {
-            Some(Ok(f)) => f.first().map(|f| f.id),
+            Some(Ok(f)) => f
+                .iter()
+                .find(|x| Some(x.id) == quero)
+                .or(f.first())
+                .map(|f| f.id),
             _ => None,
         }?;
         let filtro = if meus {
@@ -203,12 +226,16 @@ pub(crate) fn Funil() -> Element {
         (Some(Err(e)), _) | (_, Some(Some((_, Err(e))))) => rsx! {
             div { class: "cartao", style: "margin-top:8px", Falha { erro: e } }
         },
-        (Some(Ok(_)), Some(Some((g, Ok(q))))) => rsx! {
-            // a vista local nasce de cada quadro que chega (chave = geracao): recarregar troca a vista inteira
-            for (g, q) in [(g, q)] {
-                Vista { key: "{g}", q, padrao_meus, aviso, anuncio }
+        (Some(Ok(fs)), Some(Some((g, Ok(q))))) => {
+            let nomes: Vec<(i64, String)> = fs.iter().map(|f| (f.id, f.nome.clone())).collect();
+            let outras = etapas_de_outros_funis(&fs, q.funil_id);
+            rsx! {
+                // a vista local nasce de cada quadro que chega (chave = geracao): recarregar troca a vista inteira
+                for (g, q) in [(g, q)] {
+                    Vista { key: "{g}", q, padrao_meus, aviso, anuncio, funis: nomes.clone(), outras: outras.clone() }
+                }
             }
-        },
+        }
         (Some(Ok(f)), _) if f.is_empty() => rsx! {
             div { class: "cartao vazio", style: "margin-top:8px", p { {t("funil.sem_funil")} } }
         },
@@ -224,8 +251,14 @@ fn Vista(
     padrao_meus: bool,
     aviso: Signal<Option<Aviso>>,
     anuncio: Signal<String>,
+    funis: Vec<(i64, String)>,
+    outras: Vec<(i64, String)>,
 ) -> Element {
     let api = use_api();
+    let mut escolhido = use_context::<Signal<FunilEscolhido>>();
+    let pode_configurar = use_eu().perfil.pode(Permissao::FunilConfigurar);
+    // em sinal: o "mover" e' chamado de varios lugares e precisa ser copiavel
+    let lista_outras = use_signal(|| outras.clone());
     let eu = use_eu();
     let navegador = use_navigator();
     let mut so_meus = use_context::<Signal<SoMeus>>();
@@ -255,8 +288,23 @@ fn Vista(
         let Some(c) = cartao_de(&vista.peek(), id) else {
             return;
         };
-        let para = nome_da_etapa(&vista.peek(), etapa);
-        if !mover_no_quadro(&mut vista.write(), id, etapa) {
+        let no_quadro = vista.peek().colunas.iter().any(|x| x.etapa.id == etapa);
+        let para = if no_quadro {
+            nome_da_etapa(&vista.peek(), etapa)
+        } else {
+            // etapa de outro funil: o cartao sai deste quadro
+            lista_outras
+                .peek()
+                .iter()
+                .find(|(x, _)| *x == etapa)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_default()
+        };
+        if no_quadro {
+            if !mover_no_quadro(&mut vista.write(), id, etapa) {
+                return;
+            }
+        } else if tirar_do_quadro(&mut vista.write(), id).is_none() {
             return;
         }
         anuncio.set(
@@ -349,12 +397,31 @@ fn Vista(
                     {t("funil.resumo").replace("{n}", &v.quantidade.to_string()).replace("{valor}", &reais(v.total_centavos))}
                 }
             }
-            if pode {
-                button {
-                    class: "botao cheio",
-                    id: "novo-negocio",
-                    onclick: move |_| folha_negocio.set(FolhaNegocio(true)),
-                    {t("funil.novo")}
+            div { class: "acoes",
+                if pode_configurar {
+                    Link { class: "botao", id: "configurar", to: Rota::Configurar {}, {t("funil.configurar")} }
+                }
+                if pode {
+                    button {
+                        class: "botao cheio",
+                        id: "novo-negocio",
+                        onclick: move |_| folha_negocio.set(FolhaNegocio(true)),
+                        {t("funil.novo")}
+                    }
+                }
+            }
+        }
+        if funis.len() > 1 {
+            div { class: "chips", role: "tablist", id: "trocar-funil", "aria-label": t("funil.trocar"),
+                for (fid, fnome) in funis.iter().cloned() {
+                    button {
+                        class: if fid == v.funil_id { "chip ativo" } else { "chip" },
+                        role: "tab",
+                        "aria-selected": if fid == v.funil_id { "true" } else { "false" },
+                        "data-funil": "{fid}",
+                        onclick: move |_| escolhido.set(FunilEscolhido(Some(fid))),
+                        "{fnome}"
+                    }
                 }
             }
         }
@@ -428,6 +495,11 @@ fn Vista(
                                 span { class: "pilula p-parado",
                                     {t("funil.parados").replace("{n}", &c.parados.to_string())}
                                 }
+                            }
+                        }
+                        if c.quantidade > c.cartoes.len() as i64 {
+                            div { class: "legenda mais-na-coluna",
+                                {t("funil.mostrando").replace("{n}", &c.cartoes.len().to_string()).replace("{total}", &c.quantidade.to_string())}
                             }
                         }
                     }
@@ -527,6 +599,7 @@ fn Vista(
                 MenuMover {
                     titulo: n.titulo.clone(),
                     etapas: etapas.clone(),
+                    outras: outras.clone(),
                     atual: v.colunas.iter().find(|c| c.cartoes.iter().any(|x| x.id == id)).map(|c| c.etapa.id),
                     ao_escolher: move |alvo: Option<Alvo>| {
                         menu.set(None);
@@ -562,6 +635,7 @@ pub(crate) fn MenuMover(
     titulo: String,
     etapas: Vec<(i64, String)>,
     atual: Option<i64>,
+    outras: Vec<(i64, String)>,
     ao_escolher: EventHandler<Option<Alvo>>,
 ) -> Element {
     rsx! {
@@ -585,6 +659,17 @@ pub(crate) fn MenuMover(
                             "data-destino": "{id}",
                             onclick: move |_| ao_escolher.call(Some(Alvo::Etapa(id))),
                             if Some(id) == atual { {t("funil.etapa_atual").replace("{etapa}", &nome)} } else { "{nome}" }
+                        }
+                    }
+                    if !outras.is_empty() {
+                        div { class: "rotulo", style: "margin-top:8px", {t("funil.outro_funil")} }
+                        for (id, nome) in outras {
+                            button {
+                                class: "botao largo contorno",
+                                "data-destino": "{id}",
+                                onclick: move |_| ao_escolher.call(Some(Alvo::Etapa(id))),
+                                "{nome}"
+                            }
                         }
                     }
                     button { class: "botao largo ganhar", id: "menu-ganhou", onclick: move |_| ao_escolher.call(Some(Alvo::Ganho)), {t("funil.ganhou")} }
@@ -761,6 +846,49 @@ mod testes {
         // o quadro nao comeca no zero da janela (trilho lateral na mesa)
         assert_eq!(rolagem_na_borda(130.0, 108.0, 1366.0), -PASSO_DA_BORDA);
         assert_eq!(rolagem_na_borda(160.0, 108.0, 1366.0), 0.0);
+    }
+
+    #[test]
+    fn o_mover_para_oferece_as_etapas_dos_outros_funis_com_o_nome_do_funil() {
+        let funil = |id: i64, nome: &str, etapas: &[(i64, &str)]| DadosFunil {
+            id,
+            nome: nome.into(),
+            posicao: id,
+            arquivado: false,
+            rev: 1,
+            etapas: etapas
+                .iter()
+                .map(|(e, n)| Etapa {
+                    id: *e,
+                    funil_id: id,
+                    nome: (*n).into(),
+                    posicao: 0,
+                    dias_parado: 0,
+                    arquivada: false,
+                    rev: 1,
+                })
+                .collect(),
+        };
+        let fs = [
+            funil(1, "Vendas", &[(10, "Novo")]),
+            funil(
+                2,
+                "Pós-venda",
+                &[(20, "Implantação"), (21, "Acompanhamento")],
+            ),
+        ];
+        assert_eq!(
+            etapas_de_outros_funis(&fs, 1),
+            [
+                (20, "Pós-venda · Implantação".to_string()),
+                (21, "Pós-venda · Acompanhamento".to_string())
+            ]
+        );
+        assert_eq!(
+            etapas_de_outros_funis(&fs, 2),
+            [(10, "Vendas · Novo".to_string())]
+        );
+        assert!(etapas_de_outros_funis(&fs[..1], 1).is_empty());
     }
 
     #[test]

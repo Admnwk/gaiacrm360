@@ -216,4 +216,12 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
 .motivo.ativo{border-color:var(--primaria);background:var(--primaria-suave);color:var(--sobre-primaria-suave)}
 .motivo input{width:18px;height:18px;accent-color:var(--primaria)}
 button.item{width:100%;text-align:left}
+.mais-na-coluna{margin-top:2px}
+.linha-campo{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.linha-campo .campo{flex:1;min-width:200px}
+.linha-campo .botao{margin-top:26px}
+.marcar{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:600;font-size:13px;cursor:pointer}
+.marcar input{width:18px;height:18px;accent-color:var(--primaria)}
+.motivo-config.inativo .nome-motivo{color:var(--texto-suave)}
+.destino-etapa{margin-top:8px}
 .achada{padding:10px 4px}
