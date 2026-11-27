@@ -271,3 +271,24 @@ nav a{position:relative;gap:6px}
 .sem-tarefa{margin-top:4px;font-size:12px;font-weight:600;color:var(--atencao)}
 #proxima-tarefa .texto-tarefa{width:100%;min-height:0;padding:0}
 #tarefas-do-negocio{align-self:start}
+
+/* entradas */
+.cartao.entrada{display:flex;flex-direction:column;gap:8px}
+.cartao.entrada.marcada{border-color:var(--primaria);box-shadow:0 0 0 1px var(--primaria)}
+.cartao.entrada .secao{margin:0}
+.cartao.entrada .secao .meio{flex:1;min-width:0}
+.nome-entrada{font-size:16px;overflow-wrap:anywhere}
+.contatos-entrada{display:grid;gap:2px;font-size:14px;overflow-wrap:anywhere}
+.mensagem-entrada{margin:0;padding:10px 12px;border-radius:var(--r-m);background:var(--superficie-variante);
+  white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.aviso.pequeno{margin:0;padding:6px 10px;font-size:12px}
+.aviso.ok{background:var(--sucesso-suave);color:var(--sucesso);align-items:center;flex-wrap:wrap}
+.quebra{overflow-wrap:anywhere}
+.parecidas{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--r-m);
+  background:var(--informacao-suave);color:var(--informacao);font-size:13px}
+.parecidas .link{color:inherit}
+.parecidas.destaque{background:var(--atencao-suave);color:var(--atencao)}
+.cartao.entrada .chips{flex-wrap:wrap;overflow-x:visible;padding-bottom:0}
+.barra-lote .chips{flex-wrap:wrap;overflow-x:visible;padding:4px 0}
+.barra-lote input{width:100%;margin-bottom:8px}
+@media (min-width:900px){#fila{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));align-items:start}}

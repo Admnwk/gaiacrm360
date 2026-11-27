@@ -1207,6 +1207,31 @@ async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404
         .pedir(envio_assinado(&chave, &segredo, "m", ENVIO, "192.0.2.1:1"))
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // canal de formulario ligado nao recebe pela rota de outro sistema
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/canais",
+            Some(&t),
+            json!({"tipo": "formulario", "nome": "Site"}),
+        )
+        .await;
+    let (fid, fchave, frev) = (
+        r.corpo["origem"]["id"].as_i64().unwrap(),
+        r.corpo["origem"]["chave"].as_str().unwrap().to_string(),
+        r.corpo["origem"]["rev"].as_i64().unwrap(),
+    );
+    api.enviar(
+        "PUT",
+        &format!("/api/v1/canais/{fid}"),
+        Some(&t),
+        json!({"nome": "Site", "ativo": true, "texto_termo": "", "rev": frev}),
+    )
+    .await;
+    let r = api
+        .pedir(envio_assinado(&fchave, &segredo, "m", ENVIO, "192.0.2.1:1"))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     let c = api.get("/api/v1/entradas/contagem", Some(&t)).await;
     assert_eq!(c.corpo["novas"], 0);
 }
