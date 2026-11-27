@@ -401,6 +401,102 @@ const PT_BR: &[(&str, &str)] = &[
     ("negocio.entre_funis", " (do funil {de} para {para})"),
     ("negocio.motivo_e", "motivo: {motivo}"),
     ("negocio.volta_para", "volta para {etapa}"),
+    // casca
+    ("casca.hoje", "Hoje"),
+    ("casca.hoje_contagem", "Hoje: {n} tarefas para hoje ou atrasadas, {a} atrasadas"),
+    // campos da tarefa (evento de alteracao)
+    ("campo.dia", "Dia"),
+    ("campo.hora", "Hora"),
+    // dias da semana
+    ("semana.seg", "seg."),
+    ("semana.ter", "ter."),
+    ("semana.qua", "qua."),
+    ("semana.qui", "qui."),
+    ("semana.sex", "sex."),
+    ("semana.sab", "sáb."),
+    ("semana.dom", "dom."),
+    ("semana.segunda", "segunda-feira"),
+    ("semana.terca", "terça-feira"),
+    ("semana.quarta", "quarta-feira"),
+    ("semana.quinta", "quinta-feira"),
+    ("semana.sexta", "sexta-feira"),
+    ("semana.sabado", "sábado"),
+    ("semana.domingo", "domingo"),
+    // tarefa
+    ("tarefa.nova", "Nova tarefa"),
+    ("tarefa.editar", "Editar tarefa"),
+    ("tarefa.tipo", "Tipo"),
+    ("tarefa.tipo.ligacao", "Ligação"),
+    ("tarefa.tipo.whatsapp", "WhatsApp"),
+    ("tarefa.tipo.email", "E-mail"),
+    ("tarefa.tipo.reuniao", "Reunião"),
+    ("tarefa.tipo.visita", "Visita"),
+    ("tarefa.tipo.outra", "Outra"),
+    ("tarefa.verbo.ligacao", "Ligar"),
+    ("tarefa.verbo.whatsapp", "Mandar WhatsApp"),
+    ("tarefa.verbo.email", "Mandar e-mail"),
+    ("tarefa.verbo.reuniao", "Reunião"),
+    ("tarefa.verbo.visita", "Visita"),
+    ("tarefa.verbo.outra", "Tarefa"),
+    ("tarefa.titulo", "O que fazer"),
+    ("tarefa.dia", "Dia"),
+    ("tarefa.hora", "Hora"),
+    ("tarefa.hora_dica", "Vazia = o dia todo."),
+    ("tarefa.atalho.hoje", "Hoje"),
+    ("tarefa.atalho.amanha", "Amanhã"),
+    ("tarefa.atalho.segunda", "Próxima segunda"),
+    ("tarefa.atalho.semana", "Em 7 dias"),
+    ("tarefa.com_quem", "Com quem"),
+    ("tarefa.pessoa_dica", "Nome, telefone ou e-mail (vazio = tarefa só sua)"),
+    ("tarefa.pessoal", "Tarefa sem pessoa"),
+    ("tarefa.responsavel", "Quem faz"),
+    ("tarefa.eu", "Eu"),
+    ("tarefa.agendar", "Agendar"),
+    ("tarefa.salvar", "Salvar"),
+    ("tarefa.excluir", "Excluir"),
+    ("tarefa.escolha_dia", "Escolha o dia."),
+    ("tarefa.hora_invalida", "Hora no formato 14:30, ou deixe vazia para o dia todo."),
+    ("tarefa.feita_as", "feita às {hora}"),
+    ("tarefa.atrasada", "Atrasada:"),
+    ("tarefa.atrasada_ha", "atrasada há {n} dias"),
+    ("tarefa.atrasada_ontem", "atrasada desde ontem"),
+    ("tarefa.atrasada_hora", "atrasada, era às {hora}"),
+    ("tarefa.amanha", "amanhã"),
+    ("tarefa.concluir_rotulo", "Concluir: {titulo}"),
+    ("tarefa.marcar_rotulo", "Marcar para levar a outro dia: {titulo}"),
+    ("tarefa.desfazer", "Desfazer"),
+    ("tarefa.como_foi", "Como foi? (opcional)"),
+    ("tarefa.como_foi_dica", "Ex.: pediu retorno na sexta. Ctrl+Enter conclui."),
+    ("tarefa.concluir", "Concluir"),
+    ("tarefa.concluir_e_agendar", "Concluir e agendar a próxima"),
+    // hoje
+    ("hoje.bom_dia", "Bom dia"),
+    ("hoje.boa_tarde", "Boa tarde"),
+    ("hoje.boa_noite", "Boa noite"),
+    ("hoje.de_quem", "De quem"),
+    ("hoje.minhas", "Minhas"),
+    ("hoje.todas", "Da equipe"),
+    ("hoje.atrasadas", "Atrasadas"),
+    ("hoje.para_hoje", "Para hoje"),
+    ("hoje.proximas", "Próximos 7 dias"),
+    ("hoje.feitas", "Feitas hoje"),
+    ("hoje.parados", "Negócios parados"),
+    ("hoje.parados_explica", "Nenhum negócio passou do tempo da etapa."),
+    ("hoje.sem_tarefa", "Negócios sem próxima tarefa"),
+    ("hoje.sem_tarefa_explica", "Todo negócio aberto tem um próximo passo agendado."),
+    ("hoje.novos", "Interessados novos"),
+    ("hoje.novos_explica", "Quem chegou nos últimos 7 dias já tem tarefa agendada."),
+    ("hoje.o_que_fazer", "O que fazer"),
+    ("hoje.nada", "Nenhuma tarefa agendada. Use Novo para agendar a primeira."),
+    ("hoje.e_mais", "e mais {n}"),
+    ("hoje.agendar", "Agendar"),
+    ("hoje.selecionar", "Selecionar"),
+    ("hoje.parar_selecao", "Cancelar seleção"),
+    ("hoje.uma_marcada", "1 tarefa marcada"),
+    ("hoje.n_marcadas", "{n} tarefas marcadas"),
+    ("hoje.levar_para", "Levar para"),
+    ("hoje.outro_dia", "Outro dia"),
+    ("hoje.levar", "Levar"),
 ];
 
 #[cfg(test)]
@@ -461,20 +557,47 @@ mod testes {
     #[test]
     fn chave_montada_no_codigo_tem_texto() {
         // os meses e os campos do endereco nao aparecem como `t("...")` no codigo: o teste das chaves nao os ve
-        let montadas = (1..=12).map(|m| format!("mes.{m}")).chain(
-            [
-                "cep",
-                "rotulo",
-                "logradouro",
-                "numero",
-                "complemento",
-                "bairro",
-                "cidade",
-                "uf",
-            ]
-            .iter()
-            .map(|c| format!("edicao.{c}")),
-        );
+        let montadas = (1..=12)
+            .map(|m| format!("mes.{m}"))
+            .chain(
+                [
+                    "cep",
+                    "rotulo",
+                    "logradouro",
+                    "numero",
+                    "complemento",
+                    "bairro",
+                    "cidade",
+                    "uf",
+                ]
+                .iter()
+                .map(|c| format!("edicao.{c}")),
+            )
+            // os dias da semana e os atalhos de dia ficam em tabelas
+            .chain(
+                [
+                    "semana.seg",
+                    "semana.ter",
+                    "semana.qua",
+                    "semana.qui",
+                    "semana.sex",
+                    "semana.sab",
+                    "semana.dom",
+                    "semana.segunda",
+                    "semana.terca",
+                    "semana.quarta",
+                    "semana.quinta",
+                    "semana.sexta",
+                    "semana.sabado",
+                    "semana.domingo",
+                    "tarefa.atalho.hoje",
+                    "tarefa.atalho.amanha",
+                    "tarefa.atalho.segunda",
+                    "tarefa.atalho.semana",
+                ]
+                .iter()
+                .map(|c| c.to_string()),
+            );
         for chave in montadas {
             assert_ne!(t(&chave), chave, "{chave} sem texto");
         }
@@ -500,6 +623,9 @@ mod testes {
             "titulo",
             "valor_centavos",
             "previsao",
+            // da tarefa
+            "dia",
+            "hora",
         ] {
             let chave = format!("campo.{campo}");
             assert_ne!(t(&chave), chave, "{campo} sem nome");

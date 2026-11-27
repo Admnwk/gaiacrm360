@@ -83,6 +83,11 @@ impl Sessao {
         Autor::usuario(self.eu.id)
     }
 
+    /// Ate' onde esta sessao mexe nas tarefas.
+    pub fn alcance(&self) -> crate::tarefa::Alcance {
+        crate::tarefa::Alcance::usuario(self.eu.id, self.eu.perfil.pode(Permissao::TarefaDeTodos))
+    }
+
     /// O que esta sessao ve de dado pessoal.
     pub fn visao(&self) -> Visao {
         Visao {

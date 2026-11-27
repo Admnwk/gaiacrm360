@@ -9,7 +9,8 @@
 //!
 //! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360; [`sessao`] e
 //! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`funil`] e [`negocio`] sao o funil de
-//! vendas; [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le.
+//! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`pais`] guarda a regra de pais e [`mensagens`], todo texto
+//! que a pessoa le.
 
 mod acaso;
 pub mod banco;
@@ -23,6 +24,7 @@ pub mod pais;
 pub mod pessoa;
 pub mod senha;
 pub mod sessao;
+pub mod tarefa;
 pub mod tempo;
 pub mod texto;
 pub mod usuario;

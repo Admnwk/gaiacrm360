@@ -102,9 +102,25 @@ pub mod tipo {
     /// Configuracao do funil, das etapas ou dos motivos; `dados.acao` diz o que foi feito.
     pub const FUNIL_CONFIGURADO: Codigo = "funil.configurado";
 
+    /// Tarefa agendada; `dados`: `titulo`, `tipo`, `dia`, `hora`, `responsavel_id`.
+    pub const TAREFA_CRIADA: Codigo = "tarefa.criada";
+    /// Tarefa alterada; `dados`: `titulo`, `campos`.
+    pub const TAREFA_ALTERADA: Codigo = "tarefa.alterada";
+    /// Tarefa levada para outro dia; `dados`: `titulo`, `de`, `para`.
+    pub const TAREFA_REPROGRAMADA: Codigo = "tarefa.reprogramada";
+    /// Tarefa de conversa (ligacao, mensagem, reuniao, visita) feita; `dados`: `titulo`, `tipo`, `resultado`.
+    pub const TAREFA_FEITA: Codigo = "tarefa.feita";
+    /// Tarefa interna ("outra") feita; `dados` como em [`TAREFA_FEITA`]. Nao conta como contato.
+    pub const TAREFA_CONCLUIDA: Codigo = "tarefa.concluida";
+    /// Conclusao desfeita; `dados`: `titulo`.
+    pub const TAREFA_REABERTA: Codigo = "tarefa.reaberta";
+    /// Tarefa excluida (exclusao logica); `dados`: `titulo`.
+    pub const TAREFA_EXCLUIDA: Codigo = "tarefa.excluida";
+
     /// Os tipos que contam como contato real com a pessoa (para "dias sem contato"). Cadastro, alteracao e mudanca
-    /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno.
-    pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA];
+    /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno. Agendar
+    /// tarefa nao e' contato; a tarefa de conversa FEITA e'.
+    pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA, TAREFA_FEITA];
 
     /// O grupo "notas" da linha do tempo.
     pub const NOTAS: &[Codigo] = &[PESSOA_NOTA];
@@ -128,12 +144,24 @@ pub mod tipo {
         NEGOCIO_EXCLUIDO,
     ];
 
+    /// O grupo "tarefas" da linha do tempo.
+    pub const TAREFAS: &[Codigo] = &[
+        TAREFA_CRIADA,
+        TAREFA_ALTERADA,
+        TAREFA_REPROGRAMADA,
+        TAREFA_FEITA,
+        TAREFA_CONCLUIDA,
+        TAREFA_REABERTA,
+        TAREFA_EXCLUIDA,
+    ];
+
     /// Os tipos de um grupo da linha do tempo.
     pub fn do_grupo(g: crm360_tipos::pessoa::GrupoEvento) -> &'static [Codigo] {
         match g {
             crm360_tipos::pessoa::GrupoEvento::Notas => NOTAS,
             crm360_tipos::pessoa::GrupoEvento::Mudancas => MUDANCAS,
             crm360_tipos::pessoa::GrupoEvento::Negocios => NEGOCIOS,
+            crm360_tipos::pessoa::GrupoEvento::Tarefas => TAREFAS,
         }
     }
 
@@ -161,6 +189,13 @@ pub mod tipo {
         NEGOCIO_ALTERADO,
         NEGOCIO_EXCLUIDO,
         FUNIL_CONFIGURADO,
+        TAREFA_CRIADA,
+        TAREFA_ALTERADA,
+        TAREFA_REPROGRAMADA,
+        TAREFA_FEITA,
+        TAREFA_CONCLUIDA,
+        TAREFA_REABERTA,
+        TAREFA_EXCLUIDA,
         crate::sessao::tipo::ENTRADA,
         crate::sessao::tipo::FALHA,
         crate::sessao::tipo::SAIDA,

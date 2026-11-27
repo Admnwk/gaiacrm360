@@ -46,6 +46,10 @@ pub enum Permissao {
     NegocioExcluir,
     /// Criar e mudar funis, etapas e motivos de perda.
     FunilConfigurar,
+    /// Criar tarefa para si e mexer nas tarefas de que e' responsavel ou que criou.
+    TarefaEscrever,
+    /// Dar tarefa a outro usuario e mexer em qualquer tarefa.
+    TarefaDeTodos,
 }
 
 impl Perfil {
@@ -80,7 +84,12 @@ impl Perfil {
             Perfil::Gestor => !matches!(p, UsuarioGerir),
             Perfil::Vendedor => matches!(
                 p,
-                PessoaLer | PessoaEscrever | DadoPessoalVer | NegocioLer | NegocioEscrever
+                PessoaLer
+                    | PessoaEscrever
+                    | DadoPessoalVer
+                    | NegocioLer
+                    | NegocioEscrever
+                    | TarefaEscrever
             ),
             Perfil::Consulta => matches!(p, PessoaLer | NegocioLer),
         }
