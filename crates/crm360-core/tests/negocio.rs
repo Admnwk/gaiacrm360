@@ -131,13 +131,21 @@ async fn instalacao_nova_vem_com_um_funil_de_quatro_etapas_e_sete_motivos() {
     let nomes: Vec<&str> = f[0].etapas.iter().map(|e| e.nome.as_str()).collect();
     assert_eq!(
         nomes,
-        ["Novo contato", "Qualificado", "Proposta enviada", "Negociação"]
+        [
+            "Novo contato",
+            "Qualificado",
+            "Proposta enviada",
+            "Negociação"
+        ]
     );
     assert!(f[0].etapas.iter().all(|e| e.dias_parado > 0));
     let m = funil::motivos(&b).await.unwrap();
     assert_eq!(m.len(), 7);
     assert_eq!(
-        m.iter().filter(|m| m.pede_texto).map(|m| m.nome.as_str()).collect::<Vec<_>>(),
+        m.iter()
+            .filter(|m| m.pede_texto)
+            .map(|m| m.nome.as_str())
+            .collect::<Vec<_>>(),
         ["Outro"]
     );
 }
@@ -300,7 +308,10 @@ async fn responsavel_inativo_e_recusado_mas_o_que_saiu_nao_trava_a_edicao() {
     .unwrap();
     assert_eq!(g.rev, 2);
     assert_eq!(
-        negocio::por_id(&b, id, agora()).await.unwrap().responsavel_nome,
+        negocio::por_id(&b, id, agora())
+            .await
+            .unwrap()
+            .responsavel_nome,
         "ana"
     );
 }
@@ -996,10 +1007,7 @@ async fn funil_novo_confere_nome_etapas_e_repeticao_sem_acento_nem_maiuscula() {
         &eu(),
     )
     .await;
-    assert_eq!(
-        campos(r),
-        [("etapas".to_string(), "funil.precisa_etapa")]
-    );
+    assert_eq!(campos(r), [("etapas".to_string(), "funil.precisa_etapa")]);
     let id = funil::criar_funil(
         &b,
         &NovoFunil {
@@ -1045,11 +1053,17 @@ async fn reordenar_com_lista_velha_e_conflito_e_lista_errada_e_recusada() {
         vec![ids[0], ids[0], ids[1], ids[2], nova],
         vec![ids[0], ids[1], ids[2], ids[3], nova, 999],
     ] {
-        let r = funil::ordenar_etapas(&b, f.id, &OrdemEtapas { etapas: errada, rev }, &eu()).await;
-        assert_eq!(
-            campos(r),
-            [("etapas".to_string(), "funil.ordem_invalida")]
-        );
+        let r = funil::ordenar_etapas(
+            &b,
+            f.id,
+            &OrdemEtapas {
+                etapas: errada,
+                rev,
+            },
+            &eu(),
+        )
+        .await;
+        assert_eq!(campos(r), [("etapas".to_string(), "funil.ordem_invalida")]);
     }
     let certa = vec![nova, ids[3], ids[2], ids[1], ids[0]];
     funil::ordenar_etapas(
@@ -1333,9 +1347,11 @@ async fn o_evento_do_negocio_nao_se_altera() {
     let b = banco().await;
     let p = pessoa(&b, "Helena").await;
     let id = abrir(&b, p, "A", 0).await;
-    let r = sqlx::query("UPDATE evento SET dados = '{\"titulo\":\"outro\"}' WHERE alvo = 'negocio' AND alvo_id = ?")
-        .bind(id)
-        .execute(b.pool())
-        .await;
+    let r = sqlx::query(
+        "UPDATE evento SET dados = '{\"titulo\":\"outro\"}' WHERE alvo = 'negocio' AND alvo_id = ?",
+    )
+    .bind(id)
+    .execute(b.pool())
+    .await;
     assert!(r.is_err(), "o banco recusa alterar o evento");
 }

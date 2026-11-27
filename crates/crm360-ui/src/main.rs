@@ -12,6 +12,8 @@ mod edicao;
 mod entrar;
 mod ficha;
 mod formato;
+mod funil;
+mod negocio;
 mod novo;
 mod pessoas;
 mod textos;
@@ -24,6 +26,8 @@ use dioxus::prelude::*;
 use api::{use_api, Api, Metodo, Situacao};
 use edicao::Editar;
 use ficha::Ficha;
+use funil::Funil;
+use negocio::Negocio;
 use pessoas::Pessoas;
 use textos::t;
 
@@ -36,7 +40,7 @@ pub(crate) use rota::Rota;
 /// do endereco, e o aviso so' se cala no modulo inteiro.
 #[allow(unreachable_code)]
 mod rota {
-    use super::{Casca, Editar, Ficha, NaoEncontrado, Pessoas};
+    use super::{Casca, Editar, Ficha, Funil, NaoEncontrado, Negocio, Pessoas};
     use dioxus::prelude::*;
 
     #[derive(Routable, Clone, PartialEq)]
@@ -48,6 +52,10 @@ mod rota {
         Ficha { id: i64 },
         #[route("/pessoas/:id/editar")]
         Editar { id: i64 },
+        #[route("/funil")]
+        Funil {},
+        #[route("/negocios/:id")]
+        Negocio { id: i64 },
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -82,6 +90,10 @@ fn App() -> Element {
     // o filtro da lista mora acima das telas: voltar da ficha encontra a lista como estava
     use_context_provider(|| Signal::new(pessoas::Filtro::default()));
     use_context_provider(|| Signal::new(FolhaAberta(false)));
+    use_context_provider(|| Signal::new(funil::SoMeus::default()));
+    use_context_provider(|| Signal::new(negocio::RecargaNegocios::default()));
+    use_context_provider(|| Signal::new(negocio::FolhaNegocio::default()));
+    use_context_provider(|| Signal::new(negocio::RascunhoNegocio::default()));
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
@@ -153,7 +165,7 @@ fn Casca() -> Element {
     let mut situacao = use_context::<Signal<Situacao>>();
     let mut escuro = use_context::<Signal<bool>>();
     let mut folha = use_context::<Signal<FolhaAberta>>();
-    let pode_criar = eu.perfil.pode(Permissao::PessoaEscrever);
+    let mut folha_negocio = use_context::<Signal<negocio::FolhaNegocio>>();
     let perfil = textos::nome_do_perfil(eu.perfil);
     // a ficha e' parte de Pessoas: o item continua marcado dentro dela
     let rota = use_route::<Rota>();
@@ -161,8 +173,16 @@ fn Casca() -> Element {
         rota,
         Rota::Pessoas {} | Rota::Ficha { .. } | Rota::Editar { .. }
     );
-    // na edicao, o botao de criar ficaria em cima do Salvar e chamaria para outra tarefa no meio desta
-    let pode_criar = pode_criar && !matches!(rota, Rota::Editar { .. });
+    let em_funil = matches!(rota, Rota::Funil {} | Rota::Negocio { .. });
+    // no funil, o botao de criar abre um negocio; nas pessoas, uma ficha
+    let pode_criar = if em_funil {
+        eu.perfil.pode(Permissao::NegocioEscrever)
+    } else {
+        eu.perfil.pode(Permissao::PessoaEscrever)
+    };
+    // na edicao, o botao de criar ficaria em cima do Salvar e chamaria para outra tarefa no meio desta; no quadro,
+    // o cabecalho ja tem "Novo negocio"
+    let pode_criar = pode_criar && !matches!(rota, Rota::Editar { .. } | Rota::Funil {});
     rsx! {
         header { class: "topo",
             Link { class: "marca", to: Rota::Pessoas {}, b { "360" } }
@@ -200,17 +220,34 @@ fn Casca() -> Element {
                 to: Rota::Pessoas {},
                 {t("casca.pessoas")}
             }
+            if eu.perfil.pode(Permissao::NegocioLer) {
+                Link {
+                    class: if em_funil { "ativa" } else { "" },
+                    id: "ir-funil",
+                    to: Rota::Funil {},
+                    {t("casca.funil")}
+                }
+            }
         }
         if pode_criar {
             button {
                 class: "mais",
                 id: "novo",
-                onclick: move |_| folha.set(FolhaAberta(true)),
+                onclick: move |_| {
+                    if em_funil {
+                        folha_negocio.set(negocio::FolhaNegocio(true));
+                    } else {
+                        folha.set(FolhaAberta(true));
+                    }
+                },
                 {t("casca.novo")}
             }
         }
         if folha().0 {
             novo::Folha {}
+        }
+        if folha_negocio().0 {
+            negocio::Folha {}
         }
     }
 }

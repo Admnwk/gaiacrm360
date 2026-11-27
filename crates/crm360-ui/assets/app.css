@@ -169,3 +169,51 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
 @media (min-width:720px){.veu{align-items:center}.folha{border-radius:24px}}
 .pega{width:40px;height:4px;border-radius:999px;background:var(--contorno);margin:0 auto 16px}
 .titulo-folha{font-size:20px;line-height:26px;margin-bottom:4px}
+
+/* funil: o quadro rola de lado dentro dele (a pagina nao); colunas largas no celular, divididas na mesa */
+.quadro{display:flex;gap:12px;overflow-x:auto;padding:4px 2px 16px;scroll-snap-type:x proximity;
+  overscroll-behavior-x:contain}
+.quadro.arrastando{user-select:none;-webkit-user-select:none}
+.coluna{flex:0 0 min(300px,84%);scroll-snap-align:start;display:flex;flex-direction:column;gap:8px;min-height:220px;
+  padding:10px;border-radius:var(--r-g);background:var(--superficie-variante);border:2px solid transparent}
+.coluna.sobre{border-color:var(--primaria)}
+@media (min-width:1040px){.coluna{flex:1 1 0;min-width:220px}}
+.cabeca-coluna{padding:2px 4px 6px}
+.nome-coluna{margin:0;font-size:14px}
+.vazio-coluna{padding:12px 4px}
+.negocio{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:var(--r-m);
+  background:var(--superficie);border:1px solid var(--contorno);box-shadow:var(--sombra-baixa);cursor:grab;min-width:0}
+.negocio.saindo{opacity:.35}
+.topo-cartao{display:flex;align-items:flex-start;gap:6px}
+.titulo-cartao{flex:1;min-width:0;padding:0;text-align:left;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
+.titulo-cartao:hover{text-decoration:underline}
+.alca{flex:none;width:32px;height:32px;margin:-6px -6px 0 0;display:grid;place-items:center;border-radius:8px;
+  touch-action:none;cursor:grab;color:var(--texto-suave)}
+.alca .pontos{width:10px;height:16px;background:radial-gradient(circle,currentColor 1.5px,transparent 2px) 0 0/5px 5.33px}
+.pe-cartao{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pe-cartao .rotulo{margin-right:auto}
+.botao.pequeno{min-height:36px;padding:0 12px;font-size:13px}
+.negocio .mover{align-self:flex-start;margin-top:4px}
+.avatar.p{width:24px;height:24px;font-size:10px}
+.p-parado{background:var(--atencao-suave);color:var(--atencao)}
+.p-perdido{background:var(--perigo-suave);color:var(--perigo)}
+.fantasma{position:fixed;z-index:20;width:240px;padding:10px 12px;border-radius:var(--r-m);pointer-events:none;
+  background:var(--superficie-elevada);border:1px solid var(--primaria);box-shadow:var(--sombra-media);
+  transform:translate(-50%,-120%) rotate(2deg)}
+.zona-fechar{position:fixed;left:0;right:0;bottom:0;z-index:15;display:grid;grid-template-columns:1fr 1fr;gap:12px;
+  padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:var(--superficie-elevada);
+  border-top:1px solid var(--contorno);box-shadow:var(--sombra-media)}
+@media (min-width:1040px){.zona-fechar{left:108px}}
+.alvo{min-height:64px;display:grid;place-items:center;border-radius:var(--r-g);border:2px dashed;font-weight:700}
+.alvo.ganho{color:var(--sucesso);background:var(--sucesso-suave)}
+.alvo.perdido{color:var(--perigo);background:var(--perigo-suave)}
+.alvo.sobre{border-style:solid}
+.botao.ganhar{background:var(--sucesso);color:var(--superficie)}
+.botao.perder{background:var(--perigo-suave);color:var(--perigo)}
+.motivos{border:0;padding:0;margin:0 0 14px;display:grid;gap:8px}
+.motivo{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-radius:var(--r-m);
+  border:1px solid var(--contorno);background:var(--superficie);font-weight:600;cursor:pointer}
+.motivo.ativo{border-color:var(--primaria);background:var(--primaria-suave);color:var(--sobre-primaria-suave)}
+.motivo input{width:18px;height:18px;accent-color:var(--primaria)}
+button.item{width:100%;text-align:left}
+.achada{padding:10px 4px}

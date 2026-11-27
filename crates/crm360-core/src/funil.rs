@@ -217,11 +217,10 @@ pub async fn funis(b: &Banco, arquivados: bool) -> Resultado<Vec<Funil>> {
 
 /// Os motivos de perda, na ordem (os inativos tambem: a tela de perda mostra so' os ativos).
 pub async fn motivos(b: &Banco) -> Resultado<Vec<MotivoPerda>> {
-    let linhas: Vec<(i64, String, i64, i64)> = sqlx::query_as(
-        "SELECT id, nome, pede_texto, ativo FROM motivo_perda ORDER BY posicao, id",
-    )
-    .fetch_all(b.pool())
-    .await?;
+    let linhas: Vec<(i64, String, i64, i64)> =
+        sqlx::query_as("SELECT id, nome, pede_texto, ativo FROM motivo_perda ORDER BY posicao, id")
+            .fetch_all(b.pool())
+            .await?;
     Ok(linhas
         .into_iter()
         .map(|(id, nome, pede, ativo)| MotivoPerda {
@@ -273,10 +272,12 @@ pub async fn quadro(
 ) -> Resultado<Quadro> {
     let mut c = b.pool().acquire().await?;
     let funil: Option<(i64, String)> = match funil_id {
-        Some(id) => sqlx::query_as("SELECT id, nome FROM funil WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&mut *c)
-            .await?,
+        Some(id) => {
+            sqlx::query_as("SELECT id, nome FROM funil WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *c)
+                .await?
+        }
         None => sqlx::query_as(
             "SELECT id, nome FROM funil WHERE arquivado_em IS NULL ORDER BY posicao, id LIMIT 1",
         )
@@ -399,28 +400,34 @@ enum Escopo {
 }
 
 /// `true` se o nome (sem diferenciar acento nem maiuscula) ja' esta em uso no escopo, fora o registro `fora`.
-async fn em_uso(c: &mut SqliteConnection, escopo: Escopo, nome: &str, fora: i64) -> Resultado<bool> {
-    let nomes: Vec<String> = match escopo {
-        Escopo::Funis => {
-            sqlx::query_scalar("SELECT nome FROM funil WHERE arquivado_em IS NULL AND id <> ?")
-                .bind(fora)
-                .fetch_all(c)
-                .await?
-        }
-        Escopo::Etapas(funil) => sqlx::query_scalar(
-            "SELECT nome FROM etapa WHERE funil_id = ? AND arquivada_em IS NULL AND id <> ?",
-        )
-        .bind(funil)
-        .bind(fora)
-        .fetch_all(c)
-        .await?,
-        Escopo::Motivos => {
-            sqlx::query_scalar("SELECT nome FROM motivo_perda WHERE ativo = 1 AND id <> ?")
-                .bind(fora)
-                .fetch_all(c)
-                .await?
-        }
-    };
+async fn em_uso(
+    c: &mut SqliteConnection,
+    escopo: Escopo,
+    nome: &str,
+    fora: i64,
+) -> Resultado<bool> {
+    let nomes: Vec<String> =
+        match escopo {
+            Escopo::Funis => {
+                sqlx::query_scalar("SELECT nome FROM funil WHERE arquivado_em IS NULL AND id <> ?")
+                    .bind(fora)
+                    .fetch_all(c)
+                    .await?
+            }
+            Escopo::Etapas(funil) => sqlx::query_scalar(
+                "SELECT nome FROM etapa WHERE funil_id = ? AND arquivada_em IS NULL AND id <> ?",
+            )
+            .bind(funil)
+            .bind(fora)
+            .fetch_all(c)
+            .await?,
+            Escopo::Motivos => {
+                sqlx::query_scalar("SELECT nome FROM motivo_perda WHERE ativo = 1 AND id <> ?")
+                    .bind(fora)
+                    .fetch_all(c)
+                    .await?
+            }
+        };
     let alvo = texto::comparavel(nome);
     Ok(!alvo.is_empty() && nomes.iter().any(|n| texto::comparavel(n) == alvo))
 }
@@ -464,8 +471,7 @@ pub async fn criar_funil(b: &Banco, f: &NovoFunil, autor: &Autor) -> Resultado<i
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &f.nome);
-    if em_uso(&mut tx, Escopo::Funis, &nome, 0).await?
-    {
+    if em_uso(&mut tx, Escopo::Funis, &nome, 0).await? {
         problemas.push(Problema::novo("nome", "funil.nome_repetido"));
     }
     if f.etapas.is_empty() {
@@ -539,8 +545,7 @@ pub async fn alterar_funil(b: &Banco, id: i64, f: &AlteraFunil, autor: &Autor) -
     }
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &f.nome);
-    if em_uso(&mut tx, Escopo::Funis, &nome, id).await?
-    {
+    if em_uso(&mut tx, Escopo::Funis, &nome, id).await? {
         problemas.push(Problema::novo("nome", "funil.nome_repetido"));
     }
     falhar_se(problemas)?;
@@ -612,19 +617,13 @@ pub async fn arquivar_funil(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resu
 }
 
 /// Etapa nova no fim do funil. Devolve o id.
-pub async fn nova_etapa(
-    b: &Banco,
-    funil_id: i64,
-    e: &NovaEtapa,
-    autor: &Autor,
-) -> Resultado<i64> {
+pub async fn nova_etapa(b: &Banco, funil_id: i64, e: &NovaEtapa, autor: &Autor) -> Resultado<i64> {
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     funil_ativo(&mut tx, funil_id).await?;
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &e.nome);
-    if em_uso(&mut tx, Escopo::Etapas(funil_id), &nome, 0).await?
-    {
+    if em_uso(&mut tx, Escopo::Etapas(funil_id), &nome, 0).await? {
         problemas.push(Problema::novo("nome", "funil.etapa_repetida"));
     }
     dias_ok(&mut problemas, e.dias_parado);
@@ -635,16 +634,15 @@ pub async fn nova_etapa(
     .bind(funil_id)
     .fetch_one(&mut *tx)
     .await?;
-    let id = sqlx::query(
-        "INSERT INTO etapa (funil_id, nome, posicao, dias_parado) VALUES (?, ?, ?, ?)",
-    )
-    .bind(funil_id)
-    .bind(&nome)
-    .bind(posicao)
-    .bind(e.dias_parado)
-    .execute(&mut *tx)
-    .await?
-    .last_insert_rowid();
+    let id =
+        sqlx::query("INSERT INTO etapa (funil_id, nome, posicao, dias_parado) VALUES (?, ?, ?, ?)")
+            .bind(funil_id)
+            .bind(&nome)
+            .bind(posicao)
+            .bind(e.dias_parado)
+            .execute(&mut *tx)
+            .await?
+            .last_insert_rowid();
     subir_rev_do_funil(&mut tx, funil_id, &em).await?;
     configurado(
         &mut tx,
@@ -681,8 +679,7 @@ pub async fn alterar_etapa(b: &Banco, id: i64, e: &AlteraEtapa, autor: &Autor) -
     }
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &e.nome);
-    if em_uso(&mut tx, Escopo::Etapas(atual.funil_id), &nome, id).await?
-    {
+    if em_uso(&mut tx, Escopo::Etapas(atual.funil_id), &nome, id).await? {
         problemas.push(Problema::novo("nome", "funil.etapa_repetida"));
     }
     dias_ok(&mut problemas, e.dias_parado);
@@ -757,12 +754,7 @@ pub async fn ordenar_etapas(
 
 /// Arquiva a etapa. Com negocio aberto nela, `destino` e' obrigatorio (uma etapa ativa, de qualquer funil) e cada
 /// negocio vai para la' com o seu evento. A ultima etapa ativa do funil nao se arquiva.
-pub async fn arquivar_etapa(
-    b: &Banco,
-    id: i64,
-    a: &ArquivarEtapa,
-    autor: &Autor,
-) -> Resultado<()> {
+pub async fn arquivar_etapa(b: &Banco, id: i64, a: &ArquivarEtapa, autor: &Autor) -> Resultado<()> {
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let atual = etapa_viva(&mut tx, id).await?;
@@ -861,8 +853,7 @@ pub async fn criar_motivo(b: &Banco, m: &MotivoEntrada, autor: &Autor) -> Result
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &m.nome);
-    if em_uso(&mut tx, Escopo::Motivos, &nome, 0).await?
-    {
+    if em_uso(&mut tx, Escopo::Motivos, &nome, 0).await? {
         problemas.push(Problema::novo("nome", "motivo.nome_repetido"));
     }
     falhar_se(problemas)?;
@@ -890,12 +881,7 @@ pub async fn criar_motivo(b: &Banco, m: &MotivoEntrada, autor: &Autor) -> Result
 }
 
 /// Altera o motivo (nome, "pede texto", ativo). O ultimo motivo ativo nao se desativa: perder sempre tem motivo.
-pub async fn alterar_motivo(
-    b: &Banco,
-    id: i64,
-    m: &MotivoEntrada,
-    autor: &Autor,
-) -> Resultado<()> {
+pub async fn alterar_motivo(b: &Banco, id: i64, m: &MotivoEntrada, autor: &Autor) -> Resultado<()> {
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let atual: (String, i64, i64) =
@@ -906,9 +892,7 @@ pub async fn alterar_motivo(
             .ok_or(Erro::NaoEncontrado)?;
     let mut problemas = Vec::new();
     let nome = nome_ok(&mut problemas, "nome", &m.nome);
-    if m.ativo
-        && em_uso(&mut tx, Escopo::Motivos, &nome, id).await?
-    {
+    if m.ativo && em_uso(&mut tx, Escopo::Motivos, &nome, id).await? {
         problemas.push(Problema::novo("nome", "motivo.nome_repetido"));
     }
     if !m.ativo && atual.2 == 1 {

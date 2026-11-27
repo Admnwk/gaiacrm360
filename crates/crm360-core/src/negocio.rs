@@ -194,7 +194,11 @@ pub async fn por_id(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<Nego
 }
 
 /// Os negocios da pessoa: os abertos primeiro (do mais antigo na etapa), depois os fechados (do mais recente).
-pub async fn da_pessoa(b: &Banco, pessoa_id: i64, agora: OffsetDateTime) -> Resultado<Vec<Negocio>> {
+pub async fn da_pessoa(
+    b: &Banco,
+    pessoa_id: i64,
+    agora: OffsetDateTime,
+) -> Resultado<Vec<Negocio>> {
     let sql = format!(
         "{SELECAO} WHERE n.pessoa_id = ? AND n.excluido_em IS NULL AND p.excluido_em IS NULL
          ORDER BY n.estado <> 'aberto', CASE WHEN n.estado = 'aberto' THEN n.etapa_desde END,
@@ -386,12 +390,7 @@ fn estado_de(l: &Linha) -> EstadoNegocio {
 
 /// Altera titulo, valor, previsao e responsavel (tambem no negocio fechado: corrigir o valor da venda). Sem
 /// mudanca, nao grava nada.
-pub async fn alterar(
-    b: &Banco,
-    id: i64,
-    a: &AlteraNegocio,
-    autor: &Autor,
-) -> Resultado<Gravado> {
+pub async fn alterar(b: &Banco, id: i64, a: &AlteraNegocio, autor: &Autor) -> Resultado<Gravado> {
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let atual = na_revisao(&mut tx, id, a.rev).await?;
@@ -543,12 +542,11 @@ pub async fn perder(b: &Banco, id: i64, p: &Perder, autor: &Autor) -> Resultado<
     if estado_de(&atual) != EstadoNegocio::Aberto {
         return Err(Erro::Conflito("negocio.fechado"));
     }
-    let motivo: Option<(String, i64)> = sqlx::query_as(
-        "SELECT nome, pede_texto FROM motivo_perda WHERE id = ? AND ativo = 1",
-    )
-    .bind(p.motivo_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let motivo: Option<(String, i64)> =
+        sqlx::query_as("SELECT nome, pede_texto FROM motivo_perda WHERE id = ? AND ativo = 1")
+            .bind(p.motivo_id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let texto_perda = p.texto.trim().to_string();
     let mut problemas = Vec::new();
     match &motivo {

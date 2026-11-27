@@ -1,6 +1,85 @@
 {
   "components": {
     "schemas": {
+      "AlteraEtapa": {
+        "description": "Alteracao de etapa.",
+        "properties": {
+          "dias_parado": {
+            "description": "Dias ate' contar como parado; 0 = nunca.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nome",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "AlteraFunil": {
+        "description": "Renomear o funil.",
+        "properties": {
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nome",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "AlteraNegocio": {
+        "description": "Alteracao dos dados do negocio (a etapa e o estado tem acao propria).",
+        "properties": {
+          "previsao": {
+            "description": "Previsao de fechamento.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "description": "O usuario responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "titulo": {
+            "description": "O que se negocia.",
+            "type": "string"
+          },
+          "valor_centavos": {
+            "description": "Valor, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "titulo",
+          "rev"
+        ],
+        "type": "object"
+      },
       "AlteraUsuario": {
         "description": "Alteracao de usuario pela administracao.",
         "properties": {
@@ -27,6 +106,116 @@
           "perfil",
           "ativo",
           "rev"
+        ],
+        "type": "object"
+      },
+      "Cartao": {
+        "description": "Um cartao do quadro.",
+        "properties": {
+          "dias_na_etapa": {
+            "description": "Dias na etapa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id do negocio.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "parado": {
+            "description": "Parado alem do limite da etapa.",
+            "type": "boolean"
+          },
+          "pessoa_id": {
+            "description": "A pessoa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoa_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "previsao": {
+            "description": "Previsao de fechamento.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "description": "O responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "responsavel_nome": {
+            "description": "O nome do responsavel.",
+            "type": "string"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "titulo": {
+            "description": "O que se negocia.",
+            "type": "string"
+          },
+          "valor_centavos": {
+            "description": "Valor, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "titulo",
+          "pessoa_id",
+          "pessoa_nome",
+          "valor_centavos",
+          "previsao",
+          "responsavel_nome",
+          "dias_na_etapa",
+          "parado",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "Coluna": {
+        "description": "Uma coluna do quadro. Os numeros contam TODOS os negocios abertos da etapa, nao so' os cartoes que vieram.",
+        "properties": {
+          "cartoes": {
+            "description": "Os cartoes, do que esta ha' mais tempo na etapa para o mais novo (ate' 100).",
+            "items": {
+              "$ref": "#/components/schemas/Cartao"
+            },
+            "type": "array"
+          },
+          "etapa": {
+            "$ref": "#/components/schemas/Etapa",
+            "description": "A etapa."
+          },
+          "parados": {
+            "description": "Quantos estao parados.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "quantidade": {
+            "description": "Quantos negocios abertos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_centavos": {
+            "description": "A soma dos valores, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "etapa",
+          "quantidade",
+          "total_centavos",
+          "parados",
+          "cartoes"
         ],
         "type": "object"
       },
@@ -245,6 +434,15 @@
         ],
         "type": "object"
       },
+      "EstadoNegocio": {
+        "description": "Em que pe' esta o negocio.",
+        "enum": [
+          "aberto",
+          "ganho",
+          "perdido"
+        ],
+        "type": "string"
+      },
       "Estagio": {
         "description": "Em que ponto do relacionamento a pessoa esta. Interessado e cliente sao a mesma ficha em momentos diferentes.",
         "enum": [
@@ -254,6 +452,54 @@
           "inativo"
         ],
         "type": "string"
+      },
+      "Etapa": {
+        "description": "Uma etapa do funil.",
+        "properties": {
+          "arquivada": {
+            "description": "Arquivada: sai do quadro; os negocios fechados nela guardam a referencia.",
+            "type": "boolean"
+          },
+          "dias_parado": {
+            "description": "Dias na etapa ate' o negocio contar como parado; 0 = nunca.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "funil_id": {
+            "description": "O funil.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "posicao": {
+            "description": "Posicao no funil (0 = a primeira).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "funil_id",
+          "nome",
+          "posicao",
+          "dias_parado",
+          "arquivada",
+          "rev"
+        ],
+        "type": "object"
       },
       "Etiqueta": {
         "description": "Uma etiqueta em uso e em quantas fichas vivas ela esta.",
@@ -449,6 +695,50 @@
         ],
         "type": "object"
       },
+      "Funil": {
+        "description": "Um funil com as etapas, na ordem.",
+        "properties": {
+          "arquivado": {
+            "description": "Arquivado.",
+            "type": "boolean"
+          },
+          "etapas": {
+            "description": "As etapas ativas, na ordem (as arquivadas vem so' quando pedidas).",
+            "items": {
+              "$ref": "#/components/schemas/Etapa"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "posicao": {
+            "description": "Posicao na lista de funis.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "posicao",
+          "arquivado",
+          "rev",
+          "etapas"
+        ],
+        "type": "object"
+      },
       "Gravado": {
         "description": "O resultado de gravar.",
         "properties": {
@@ -469,6 +759,227 @@
         ],
         "type": "object"
       },
+      "MotivoEntrada": {
+        "description": "Motivo novo ou alterado.",
+        "properties": {
+          "ativo": {
+            "description": "Ativo (na criacao, sempre).",
+            "type": "boolean"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "pede_texto": {
+            "description": "Quem escolhe escreve o porque.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nome"
+        ],
+        "type": "object"
+      },
+      "MotivoPerda": {
+        "description": "Um motivo de perda da lista.",
+        "properties": {
+          "ativo": {
+            "description": "Inativo nao aparece para escolher; quem ja' perdeu por ele continua com ele.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "pede_texto": {
+            "description": "`true` = quem escolhe este motivo escreve o porque (o \"Outro\").",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "pede_texto",
+          "ativo"
+        ],
+        "type": "object"
+      },
+      "Mover": {
+        "description": "Mudar de etapa.",
+        "properties": {
+          "etapa_id": {
+            "description": "A etapa de destino (pode ser de outro funil).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "etapa_id",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "Negocio": {
+        "description": "Um negocio.",
+        "properties": {
+          "criado_em": {
+            "description": "Quando foi aberto (UTC).",
+            "type": "string"
+          },
+          "dias_na_etapa": {
+            "description": "Dias na etapa, na data do fuso da organizacao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoNegocio",
+            "description": "Aberto, ganho ou perdido."
+          },
+          "etapa_desde": {
+            "description": "Desde quando esta na etapa (UTC).",
+            "type": "string"
+          },
+          "etapa_id": {
+            "description": "A etapa (a ultima, no negocio fechado).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "etapa_nome": {
+            "description": "O nome da etapa.",
+            "type": "string"
+          },
+          "fechado_em": {
+            "description": "Quando fechou (UTC); vazio no aberto.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "funil_id": {
+            "description": "O funil da etapa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "funil_nome": {
+            "description": "O nome do funil.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo_perda": {
+            "description": "O nome do motivo.",
+            "type": "string"
+          },
+          "motivo_perda_id": {
+            "description": "O motivo da perda (so' no perdido).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "motivo_texto": {
+            "description": "O que a pessoa escreveu sobre a perda.",
+            "type": "string"
+          },
+          "parado": {
+            "description": "Aberto e na etapa ha' mais dias que o limite dela.",
+            "type": "boolean"
+          },
+          "pessoa_id": {
+            "description": "A pessoa (ou empresa) com quem se negocia.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoa_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "previsao": {
+            "description": "Previsao de fechamento, `AAAA-MM-DD`; vazio = sem previsao.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "description": "O usuario responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "responsavel_nome": {
+            "description": "O nome do responsavel; vazio sem responsavel.",
+            "type": "string"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "titulo": {
+            "description": "O que se negocia.",
+            "type": "string"
+          },
+          "valor_centavos": {
+            "description": "Valor, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "pessoa_id",
+          "pessoa_nome",
+          "funil_id",
+          "funil_nome",
+          "etapa_id",
+          "etapa_nome",
+          "titulo",
+          "valor_centavos",
+          "previsao",
+          "responsavel_nome",
+          "estado",
+          "motivo_perda",
+          "motivo_texto",
+          "etapa_desde",
+          "dias_na_etapa",
+          "parado",
+          "rev",
+          "criado_em"
+        ],
+        "type": "object"
+      },
+      "NovaEtapa": {
+        "description": "Etapa nova, no fim do funil.",
+        "properties": {
+          "dias_parado": {
+            "description": "Dias ate' contar como parado; 0 = nunca.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome"
+        ],
+        "type": "object"
+      },
       "NovaNota": {
         "description": "Uma nota na linha do tempo.",
         "properties": {
@@ -479,6 +990,71 @@
         },
         "required": [
           "texto"
+        ],
+        "type": "object"
+      },
+      "NovoFunil": {
+        "description": "Funil novo, com as etapas na ordem.",
+        "properties": {
+          "etapas": {
+            "description": "Os nomes das etapas, na ordem (pelo menos uma).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "etapas"
+        ],
+        "type": "object"
+      },
+      "NovoNegocio": {
+        "description": "Negocio novo.",
+        "properties": {
+          "etapa_id": {
+            "description": "A etapa em que nasce; vazio = a primeira do primeiro funil.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pessoa_id": {
+            "description": "A pessoa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "previsao": {
+            "description": "Previsao de fechamento, `AAAA-MM-DD`.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "description": "O usuario responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "titulo": {
+            "description": "O que se negocia.",
+            "type": "string"
+          },
+          "valor_centavos": {
+            "description": "Valor, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pessoa_id",
+          "titulo"
         ],
         "type": "object"
       },
@@ -507,6 +1083,29 @@
           "nome",
           "perfil",
           "senha"
+        ],
+        "type": "object"
+      },
+      "OrdemEtapas": {
+        "description": "A ordem nova das etapas ativas: todas, cada uma uma vez.",
+        "properties": {
+          "etapas": {
+            "description": "Os ids, na ordem.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "rev": {
+            "description": "A revisao do funil que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "etapas",
+          "rev"
         ],
         "type": "object"
       },
@@ -741,6 +1340,30 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Perder": {
+        "description": "Perder o negocio.",
+        "properties": {
+          "motivo_id": {
+            "description": "O motivo (ativo).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "texto": {
+            "description": "O porque, com as palavras da pessoa (obrigatorio no motivo que pede texto).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "motivo_id",
+          "rev"
+        ],
         "type": "object"
       },
       "Perfil": {
@@ -997,6 +1620,45 @@
         ],
         "type": "object"
       },
+      "Quadro": {
+        "description": "O quadro de um funil.",
+        "properties": {
+          "colunas": {
+            "description": "As colunas, na ordem das etapas.",
+            "items": {
+              "$ref": "#/components/schemas/Coluna"
+            },
+            "type": "array"
+          },
+          "funil_id": {
+            "description": "O funil.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "funil_nome": {
+            "description": "O nome do funil.",
+            "type": "string"
+          },
+          "quantidade": {
+            "description": "Quantos negocios abertos no funil.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_centavos": {
+            "description": "A soma dos abertos, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "funil_id",
+          "funil_nome",
+          "colunas",
+          "quantidade",
+          "total_centavos"
+        ],
+        "type": "object"
+      },
       "Responsavel": {
         "description": "Um usuario ativo que pode ser responsavel por uma pessoa.",
         "properties": {
@@ -1037,6 +1699,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "negocios": {
+            "description": "Quantos eventos de negocio.",
+            "format": "int64",
+            "type": "integer"
+          },
           "notas": {
             "description": "Quantas notas.",
             "format": "int64",
@@ -1054,6 +1721,20 @@
           "eventos",
           "notas",
           "mudancas"
+        ],
+        "type": "object"
+      },
+      "Revisao": {
+        "description": "A revisao que a tela carregou, para excluir.",
+        "properties": {
+          "rev": {
+            "description": "A revisao.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev"
         ],
         "type": "object"
       },
@@ -1264,6 +1945,191 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/etapas/{id}": {
+      "delete": {
+        "operationId": "arquivar_etapa",
+        "parameters": [
+          {
+            "description": "Id da etapa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Para onde vao os negocios abertos dela (obrigatorio se houver algum).",
+            "in": "path",
+            "name": "destino",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "A revisao que a tela carregou.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Arquiva a etapa. Com negocio aberto nela, `destino` diz para qual etapa eles vao.",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_etapa",
+        "parameters": [
+          {
+            "description": "Id da etapa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraEtapa"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Renomeia a etapa e muda o limite de \"parado\".",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
     "/etiquetas": {
       "get": {
         "operationId": "etiquetas",
@@ -1398,6 +2264,554 @@
         ]
       }
     },
+    "/funis": {
+      "get": {
+        "operationId": "listar_funis",
+        "parameters": [
+          {
+            "description": "`true` = tambem os funis e as etapas arquivados.",
+            "in": "path",
+            "name": "arquivados",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Funil"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os funis, na ordem, com as etapas na ordem.",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "post": {
+        "operationId": "criar_funil",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoFunil"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um funil com as etapas na ordem dada.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/funis/{id}": {
+      "delete": {
+        "operationId": "arquivar_funil",
+        "parameters": [
+          {
+            "description": "Id do funil",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A revisao.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Arquiva o funil (sem negocio aberto, e sobrando outro funil ativo).",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_funil",
+        "parameters": [
+          {
+            "description": "Id do funil",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraFunil"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Renomeia o funil.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/funis/{id}/etapas": {
+      "post": {
+        "operationId": "nova_etapa",
+        "parameters": [
+          {
+            "description": "Id do funil",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovaEtapa"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Etapa nova, no fim do funil.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/funis/{id}/ordem": {
+      "put": {
+        "operationId": "ordenar_etapas",
+        "parameters": [
+          {
+            "description": "Id do funil",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdemEtapas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A ordem nova das etapas ativas (todas, cada uma uma vez).",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/funis/{id}/quadro": {
+      "get": {
+        "operationId": "quadro",
+        "parameters": [
+          {
+            "description": "Id do funil",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "So' deste responsavel.",
+            "in": "path",
+            "name": "responsavel_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quadro"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O quadro do funil: uma coluna por etapa ativa, com os negocios abertos.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
     "/mensagens": {
       "get": {
         "operationId": "mensagens",
@@ -1421,6 +2835,949 @@
         "summary": "O catalogo de mensagens (codigo -> texto), para a interface mostrar o texto dos eventos e dos erros.",
         "tags": [
           "sistema"
+        ]
+      }
+    },
+    "/motivos-perda": {
+      "get": {
+        "operationId": "listar_motivos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MotivoPerda"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os motivos de perda, na ordem (inclusive os inativos).",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "post": {
+        "operationId": "criar_motivo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MotivoEntrada"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Motivo de perda novo, no fim da lista.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/motivos-perda/{id}": {
+      "put": {
+        "operationId": "alterar_motivo",
+        "parameters": [
+          {
+            "description": "Id do motivo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MotivoEntrada"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Altera o motivo (nome, \"pede texto\", ativo).",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios": {
+      "post": {
+        "operationId": "criar_negocio",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoNegocio"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}": {
+      "delete": {
+        "operationId": "excluir_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A revisao.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Exclui o negocio (exclusao logica: a historia fica na linha do tempo).",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "get": {
+        "operationId": "um_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Negocio"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O negocio.",
+        "tags": [
+          "negocios"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraNegocio"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Altera titulo, valor, previsao e responsavel.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/eventos": {
+      "get": {
+        "operationId": "eventos_do_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "O cursor devolvido pela pagina anterior.",
+            "in": "path",
+            "name": "antes_de",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Quantos por pagina (1 a 200; 0 = 50).",
+            "in": "path",
+            "name": "limite",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pagina_Evento"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A historia do negocio, do mais novo para o mais antigo, por cursor.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/ganhar": {
+      "post": {
+        "operationId": "ganhar",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Fecha o negocio com venda; a pessoa vira cliente.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/mover": {
+      "post": {
+        "operationId": "mover",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Mover"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda o negocio aberto de etapa (pode ser de outro funil). Fechado = 409 `negocio.fechado`.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/perder": {
+      "post": {
+        "operationId": "perder",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Perder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Fecha o negocio sem venda, com um motivo ativo (e o texto, quando o motivo pede).",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/reabrir": {
+      "post": {
+        "operationId": "reabrir",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Reabre o negocio ganho ou perdido, na etapa em que estava.",
+        "tags": [
+          "negocios"
         ]
       }
     },
@@ -2024,6 +4381,67 @@
         "summary": "A linha do tempo, do mais novo para o mais antigo, por cursor.",
         "tags": [
           "pessoas"
+        ]
+      }
+    },
+    "/pessoas/{id}/negocios": {
+      "get": {
+        "operationId": "negocios_da_pessoa",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Negocio"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os negocios da pessoa: os abertos primeiro, depois os fechados.",
+        "tags": [
+          "negocios"
         ]
       }
     },
@@ -2760,6 +5178,10 @@
     {
       "description": "Pessoas, empresas e a ficha 360",
       "name": "pessoas"
+    },
+    {
+      "description": "Funis, etapas, motivos de perda, quadro e negocios",
+      "name": "negocios"
     },
     {
       "description": "Usuarios e perfis",

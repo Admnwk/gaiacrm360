@@ -669,6 +669,203 @@ async fn administrador_cria_redefine_e_desbloqueia_usuario() {
     assert_eq!(r.status, StatusCode::NO_CONTENT);
 }
 
+// ------------------------------------------------------------------ funil
+
+#[tokio::test]
+async fn negocio_do_quadro_ao_fechamento_pela_api() {
+    let api = Api::nova().await;
+    let v = api.logado("vera", Perfil::Vendedor).await;
+    let funis = api.get("/api/v1/funis", Some(&v)).await;
+    assert_eq!(funis.status, StatusCode::OK);
+    let funil = funis.corpo[0]["id"].as_i64().unwrap();
+    let etapas: Vec<i64> = funis.corpo[0]["etapas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(etapas.len(), 4);
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&v),
+            json!({"nome": "Helena Prado"}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&v),
+            json!({"pessoa_id": p, "titulo": "Kit", "valor_centavos": 280000}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let q = api
+        .get(&format!("/api/v1/funis/{funil}/quadro"), Some(&v))
+        .await;
+    assert_eq!(q.status, StatusCode::OK);
+    assert_eq!(q.corpo["colunas"][0]["cartoes"][0]["titulo"], "Kit");
+    assert_eq!(q.corpo["total_centavos"], 280000);
+
+    let mover = |etapa: i64, rev: i64| json!({"etapa_id": etapa, "rev": rev});
+    let uri = |acao: &str| format!("/api/v1/negocios/{id}/{acao}");
+    let r = api
+        .enviar("POST", &uri("mover"), Some(&v), mover(etapas[1], 1))
+        .await;
+    assert_eq!(
+        (r.status, r.corpo["rev"].as_i64()),
+        (StatusCode::OK, Some(2))
+    );
+    let r = api
+        .enviar("POST", &uri("mover"), Some(&v), mover(etapas[2], 1))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.conflito");
+    let r = api
+        .enviar("POST", &uri("ganhar"), Some(&v), json!({"rev": 2}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let r = api
+        .enviar("POST", &uri("mover"), Some(&v), mover(etapas[2], 3))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "negocio.fechado");
+    let r = api
+        .enviar("POST", &uri("reabrir"), Some(&v), json!({"rev": 3}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = api
+        .enviar(
+            "POST",
+            &uri("perder"),
+            Some(&v),
+            json!({"motivo_id": 0, "rev": 4}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "motivo_id");
+    let motivos = api.get("/api/v1/motivos-perda", Some(&v)).await.corpo;
+    let preco = motivos[0]["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &uri("perder"),
+            Some(&v),
+            json!({"motivo_id": preco, "rev": 4}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let n = api.get(&format!("/api/v1/negocios/{id}"), Some(&v)).await;
+    assert_eq!(n.corpo["estado"], "perdido");
+    assert_eq!(n.corpo["motivo_perda"], "Preço");
+    let da_pessoa = api
+        .get(&format!("/api/v1/pessoas/{p}/negocios"), Some(&v))
+        .await;
+    assert_eq!(da_pessoa.corpo.as_array().unwrap().len(), 1);
+    let ev = api.get(&uri("eventos"), Some(&v)).await.corpo;
+    let tipos: Vec<&str> = ev["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["tipo"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tipos,
+        [
+            "negocio.perdido",
+            "negocio.reaberto",
+            "negocio.ganho",
+            "negocio.etapa",
+            "negocio.aberto"
+        ]
+    );
+    // o vendedor nao exclui
+    let r = api
+        .pedir(
+            Request::delete(format!("/api/v1/negocios/{id}?rev=5"))
+                .header(header::AUTHORIZATION, format!("Bearer {v}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn so_quem_configura_mexe_no_funil_e_consulta_so_le() {
+    let api = Api::nova().await;
+    let c = api.logado("cora", Perfil::Consulta).await;
+    let v = api.logado("vera", Perfil::Vendedor).await;
+    let g = api.logado("gil", Perfil::Gestor).await;
+    let funil = api.get("/api/v1/funis", Some(&c)).await;
+    assert_eq!(funil.status, StatusCode::OK);
+    let fid = funil.corpo[0]["id"].as_i64().unwrap();
+    let primeira = funil.corpo[0]["etapas"][0]["id"].as_i64().unwrap();
+    assert_eq!(
+        api.get(&format!("/api/v1/funis/{fid}/quadro"), Some(&c))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&v),
+            json!({"nome": "Helena"}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let novo = json!({"pessoa_id": p, "titulo": "Kit"});
+    assert_eq!(
+        api.enviar("POST", "/api/v1/negocios", Some(&c), novo.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.enviar("POST", "/api/v1/negocios", Some(&v), novo)
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    let funil_novo = json!({"nome": "Locação", "etapas": ["Visita"]});
+    assert_eq!(
+        api.enviar("POST", "/api/v1/funis", Some(&v), funil_novo.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.enviar("POST", "/api/v1/funis", Some(&g), funil_novo)
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    // arquivar a etapa com negocio aberto pede o destino
+    let r = api
+        .pedir(
+            Request::delete(format!("/api/v1/etapas/{primeira}?rev=1"))
+                .header(header::AUTHORIZATION, format!("Bearer {g}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "funil.etapa_com_negocios"
+    );
+}
+
 // ------------------------------------------------------------------ contrato
 
 #[tokio::test]
