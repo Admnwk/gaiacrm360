@@ -12,6 +12,7 @@ repository = "https://github.com/Admnwk/gaiacrm360"
 
 # Versoes num lugar so'. sqlx 0.9 pede Rust 1.94 (o `rust-version` acima acompanha).
 [workspace.dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
@@ -22,6 +23,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_path_to_error = "0.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros", "derive", "json"] }
+# O SQLite que o sqlx usa passa a ser o SQLCipher: o arquivo do banco inteiro fica cifrado. Declarado so' para unificar
+# a feature. No Windows o OpenSSL vem embutido (sem ele o build pede um OpenSSL instalado).
+libsqlite3-sys = { version = "0.40.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal"] }

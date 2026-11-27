@@ -17,6 +17,11 @@ allow = [
     "MPL-2.0",
 ]
 confidence-threshold = 0.8
+# O SQLCipher embutido: o SQLite e' dominio publico ("blessing") e o libtomcrypt que vem junto e' WTFPL. So' este
+# crate leva as duas.
+exceptions = [
+    { name = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+]
 
 [bans]
 multiple-versions = "warn"

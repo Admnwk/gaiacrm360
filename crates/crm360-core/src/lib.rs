@@ -14,6 +14,7 @@
 
 mod acaso;
 pub mod banco;
+pub mod cofre;
 pub mod documento;
 pub mod entrada;
 pub mod erro;

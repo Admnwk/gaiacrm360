@@ -27,9 +27,18 @@ dados fictícios.
 cargo run -p gaiacrm360 -- servir
 ```
 
-O servidor sobe em `http://127.0.0.1:8360` com o banco em `dados/gaiacrm360.db`, ao lado do executável. Na primeira
-partida o usuário `admin` nasce com uma senha provisória sorteada, mostrada uma vez no terminal; a primeira entrada
-pede a troca. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
+O servidor sobe em `http://127.0.0.1:8360` com o banco em `dados/gaiacrm360.db`, ao lado do executável. O banco é
+cifrado por inteiro (SQLCipher). Na primeira partida nascem:
+
+* o **segredo** (`dados/gaiacrm360.segredo`), que abre o cofre da chave do banco (`dados/gaiacrm360.db.cofre`);
+* a **frase de recuperação**, mostrada uma vez no terminal: ela abre o banco se o segredo se perder;
+* o usuário `admin`, com uma senha provisória sorteada, mostrada uma vez no terminal; a primeira entrada pede a troca.
+
+Guarde uma cópia do segredo e a frase fora do computador: sem um dos dois, o banco não abre. Para o banco valer contra
+roubo do disco, o segredo não pode ficar no mesmo disco: mova-o (pendrive, pasta de rede) e aponte com
+`--segredo ARQUIVO` ou com a variável `GAIACRM360_SEGREDO`. `gaiacrm360 cofre trocar-segredo`, `cofre frase` e
+`cofre recuperar` trocam o segredo, geram uma frase nova e recuperam o banco pela frase; `cifrar-banco` passa um banco
+em claro para um cifrado novo, sem mexer na origem. A API fica em `/api/v1` e a descrição dela em `/api/v1/openapi.json` (também versionada em
 [crates/crm360-api/openapi.json](crates/crm360-api/openapi.json)). Senha esquecida, com o servidor parado:
 
 ```

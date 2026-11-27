@@ -4,16 +4,19 @@
 
 //! O banco (SQLite) e a configuracao que o nucleo inteiro usa: as regras do pais e o fuso da organizacao.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous,
 };
+use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection as _};
 use time::UtcOffset;
 
+use crate::cofre::{self, Chave, ErroCofre};
 use crate::erro::Resultado;
 use crate::pais::{Brasil, RegrasDoPais};
 
@@ -43,18 +46,71 @@ pub const FUSO_PADRAO: UtcOffset = match UtcOffset::from_hms(-3, 0, 0) {
 };
 
 impl Banco {
-    /// Abre (ou cria) o arquivo e aplica as migracoes que faltam.
-    pub async fn abrir(caminho: &Path) -> Resultado<Self> {
-        let opcoes = SqliteConnectOptions::new()
-            .filename(caminho)
+    /// Abre (ou cria) o arquivo cifrado com a chave do cofre e aplica as migracoes que faltam.
+    ///
+    /// Recusa o banco em claro (ele passa antes pela copia cifrada, [`Banco::cifrar_copia`]) e a chave que nao o
+    /// abre. Depois de abrir, confere que o SQLite em uso cifra de verdade: um SQLite comum ignoraria a chave em
+    /// silencio e gravaria tudo legivel.
+    pub async fn abrir_cifrado(caminho: &Path, chave: &Chave) -> Result<Self, ErroCofre> {
+        if cofre::esta_em_claro(caminho)? {
+            return Err(ErroCofre::BancoEmClaro);
+        }
+        let opcoes = com_chave(SqliteConnectOptions::new().filename(caminho), chave)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Normal);
+        // a chave e' crua (sem derivacao): reabrir conexao nao custa, mas nao ha por que reciclar
         let pool = SqlitePoolOptions::new()
             .max_connections(8)
+            .idle_timeout(None)
+            .max_lifetime(None)
             .connect_with(comuns(opcoes))
+            .await
+            .map_err(chave_nao_abre)?;
+        let cifra: Option<String> = sqlx::query_scalar("PRAGMA cipher_version")
+            .fetch_optional(&pool)
             .await?;
-        Self::preparar(pool).await
+        if cifra.unwrap_or_default().is_empty() {
+            pool.close().await;
+            return Err(ErroCofre::SemCifra);
+        }
+        let banco = match Self::preparar(pool.clone()).await {
+            Ok(b) => b,
+            Err(e) => {
+                pool.close().await;
+                return Err(ErroCofre::Banco(e.to_string()));
+            }
+        };
+        if cofre::esta_em_claro(caminho)? {
+            banco.fechar().await;
+            return Err(ErroCofre::SemCifra);
+        }
+        Ok(banco)
+    }
+
+    /// Copia um banco EM CLARO para um arquivo novo cifrado com a chave, e confere a copia: as mesmas tabelas com o
+    /// mesmo numero de linhas, e o arquivo novo ilegivel sem a chave. A origem so' e' lida; o destino nao pode
+    /// existir e some se a conferencia falhar. Devolve `(tabela, linhas)` em ordem de nome.
+    pub async fn cifrar_copia(
+        origem: &Path,
+        destino: &Path,
+        chave: &Chave,
+    ) -> Result<Vec<(String, i64)>, ErroCofre> {
+        if destino.exists() {
+            return Err(ErroCofre::DestinoExiste);
+        }
+        if !cofre::esta_em_claro(origem)? {
+            return Err(ErroCofre::OrigemNaoEmClaro);
+        }
+        let r = copiar_cifrando(origem, destino, chave).await;
+        if r.is_err() {
+            for sufixo in ["", "-wal", "-shm", "-journal"] {
+                let mut p = destino.as_os_str().to_owned();
+                p.push(sufixo);
+                let _ = std::fs::remove_file(PathBuf::from(p));
+            }
+        }
+        r
     }
 
     /// Banco novo so' em memoria (testes e demonstracao). Uma conexao so': cada conexao em memoria seria outro
@@ -141,4 +197,93 @@ impl Banco {
 
 fn comuns(o: SqliteConnectOptions) -> SqliteConnectOptions {
     o.foreign_keys(true).busy_timeout(Duration::from_secs(5))
+}
+
+/// A chave vai no `PRAGMA key`, que o sqlx roda primeiro. O registro de comandos fica desligado nesta conexao: o
+/// sqlx registraria o PRAGMA com a chave em claro.
+fn com_chave(o: SqliteConnectOptions, chave: &Chave) -> SqliteConnectOptions {
+    o.pragma("key", chave.pragma()).disable_statement_logging()
+}
+
+/// SQLITE_NOTADB (26): a chave nao decifra a primeira pagina.
+fn chave_nao_abre(e: sqlx::Error) -> ErroCofre {
+    let notadb = e
+        .as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == "26");
+    if notadb {
+        ErroCofre::ChaveNaoAbre
+    } else {
+        ErroCofre::Banco(e.to_string())
+    }
+}
+
+fn aspas(nome: &str) -> String {
+    format!("\"{}\"", nome.replace('"', "\"\""))
+}
+
+async fn contagens(c: &mut SqliteConnection) -> Result<Vec<(String, i64)>, ErroCofre> {
+    let nomes: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    let mut v = Vec::with_capacity(nomes.len());
+    for n in nomes {
+        let q = format!("SELECT count(*) FROM {}", aspas(&n));
+        let linhas: i64 = sqlx::query_scalar(AssertSqlSafe(q))
+            .fetch_one(&mut *c)
+            .await?;
+        v.push((n, linhas));
+    }
+    Ok(v)
+}
+
+async fn copiar_cifrando(
+    origem: &Path,
+    destino: &Path,
+    chave: &Chave,
+) -> Result<Vec<(String, i64)>, ErroCofre> {
+    // o ATTACH herda as opcoes de abertura desta conexao: sem "criar se faltar" o arquivo novo nao nasce (a origem
+    // existe: foi conferida acima)
+    let mut c = SqliteConnectOptions::new()
+        .filename(origem)
+        .create_if_missing(true)
+        .disable_statement_logging()
+        .connect()
+        .await?;
+    let antes = contagens(&mut c).await?;
+    let caminho = destino.to_string_lossy().to_string();
+    // a chave crua no formato que o SQLCipher reconhece (`x'<hex>'`), passada como parametro
+    let valor = chave.pragma();
+    let valor = valor.trim_matches('"').to_string();
+    sqlx::query("ATTACH DATABASE ? AS cifrado KEY ?")
+        .bind(&caminho)
+        .bind(&valor)
+        .execute(&mut c)
+        .await?;
+    sqlx::query("SELECT sqlcipher_export('cifrado')")
+        .execute(&mut c)
+        .await?;
+    sqlx::query("DETACH DATABASE cifrado")
+        .execute(&mut c)
+        .await?;
+    c.close().await?;
+
+    let mut d = com_chave(SqliteConnectOptions::new().filename(destino), chave)
+        .connect()
+        .await
+        .map_err(chave_nao_abre)?;
+    let depois = contagens(&mut d).await;
+    d.close().await?;
+    let depois = depois?;
+    if depois != antes {
+        return Err(ErroCofre::CopiaDiferente(format!(
+            "origem {antes:?}, copia {depois:?}"
+        )));
+    }
+    if cofre::esta_em_claro(destino)? {
+        return Err(ErroCofre::SemCifra);
+    }
+    Ok(depois)
 }

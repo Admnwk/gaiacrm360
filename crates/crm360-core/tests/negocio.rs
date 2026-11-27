@@ -153,8 +153,9 @@ async fn instalacao_nova_vem_com_um_funil_de_quatro_etapas_e_sete_motivos() {
 #[tokio::test]
 async fn abrir_o_banco_de_novo_nao_duplica_o_funil_pronto() {
     let arquivo = std::env::temp_dir().join(format!("crm360-semente-{}.db", std::process::id()));
+    let chave = crm360_core::cofre::Chave::nova().unwrap();
     for _ in 0..2 {
-        let b = Banco::abrir(&arquivo).await.unwrap();
+        let b = Banco::abrir_cifrado(&arquivo, &chave).await.unwrap();
         assert_eq!(funil::funis(&b, true).await.unwrap().len(), 1);
         assert_eq!(funil::motivos(&b).await.unwrap().len(), 7);
         b.fechar().await;
