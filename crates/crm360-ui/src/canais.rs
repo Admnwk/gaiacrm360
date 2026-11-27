@@ -368,7 +368,7 @@ fn EditorCanal(o: Origem, recarga: Signal<Recarga>) -> Element {
                 }
                 label { class: "campo",
                     span { {t("canais.sites")} }
-                    textarea { "data-sites": "{id}", rows: "2", placeholder: "https://www.seusite.com.br", value: "{sites}", oninput: move |ev| sites.set(ev.value()) }
+                    textarea { "data-sites": "{id}", rows: "2", placeholder: "https://www.exemplo.com.br", value: "{sites}", oninput: move |ev| sites.set(ev.value()) }
                     small { class: "legenda", {t("canais.sites_explica")} }
                     if let Some(m) = erro_sites { small { class: "erro-campo", "data-erro-sites": "{id}", "{m}" } }
                 }
