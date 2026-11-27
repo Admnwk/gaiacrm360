@@ -1,0 +1,845 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Direitos do titular: o cartao da ficha (os pedidos da pessoa, exportar tudo, eliminar em dois passos), a pagina
+//! dos pedidos (a fila com o prazo e o prazo da organizacao) e o aviso no Hoje.
+
+use crm360_tipos::acesso::Permissao;
+use crm360_tipos::titular::{
+    AcaoPedido, Anonimizacao, CanalPedido, EstadoPedido, MotivoRecusa, NovoPedido, Pedido,
+    PedidoAnonimizacao, Pedidos, PrazoTitular, PreviaAnonimizacao, RespostaPedido, TipoPedido,
+};
+use dioxus::prelude::*;
+
+use crate::api::{use_api, ErroApi, Metodo};
+use crate::entrar::Falha;
+use crate::formato::{data, data_do_dia};
+use crate::textos::t;
+use crate::{use_eu, Rota};
+
+/// O nome do que a pessoa pediu.
+pub(crate) fn nome_do_tipo(tipo: TipoPedido) -> String {
+    t(&format!("pedido.tipo.{}", tipo.codigo())).to_string()
+}
+
+/// Por onde o pedido chegou.
+pub(crate) fn nome_do_canal(c: CanalPedido) -> String {
+    t(&format!("pedido.canal.{}", c.codigo())).to_string()
+}
+
+/// O estado do pedido.
+pub(crate) fn nome_do_estado(e: EstadoPedido) -> String {
+    t(&format!("pedido.estado.{}", e.codigo())).to_string()
+}
+
+/// Por que foi recusado.
+pub(crate) fn nome_da_recusa(m: MotivoRecusa) -> String {
+    t(&format!("pedido.recusa.{}", m.codigo())).to_string()
+}
+
+/// O prazo do aberto em palavras e a cor da pilula: atrasado em vermelho, ate' 3 dias em amarelo.
+pub(crate) fn prazo_do_pedido(dias: i64) -> (String, &'static str) {
+    match dias {
+        -1 => (t("pedido.atrasado_um_dia").to_string(), "p-perdido"),
+        d if d < 0 => (
+            t("pedido.atrasado").replace("{n}", &(-d).to_string()),
+            "p-perdido",
+        ),
+        0 => (t("pedido.vence_hoje").to_string(), "p-parado"),
+        1 => (t("pedido.vence_amanha").to_string(), "p-parado"),
+        d => (
+            t("pedido.vence_em").replace("{n}", &d.to_string()),
+            if d <= 3 { "p-parado" } else { "p-int" },
+        ),
+    }
+}
+
+/// O detalhe dos eventos do titular na linha do tempo (o que foi pedido e o prazo).
+pub(crate) fn detalhe_do_evento(tipo_evento: &str, dados: &serde_json::Value) -> Option<String> {
+    let tipo = dados["tipo"].as_str().and_then(TipoPedido::do_codigo)?;
+    let mut partes = vec![nome_do_tipo(tipo)];
+    if tipo_evento == "titular.pedido_aberto" {
+        if let Some(p) = dados["prazo"].as_str() {
+            partes.push(t("pedido.prazo_ate").replace("{dia}", &data_do_dia(p)));
+        }
+    }
+    if let Some(m) = dados["motivo"].as_str().and_then(MotivoRecusa::do_codigo) {
+        partes.push(nome_da_recusa(m));
+    }
+    Some(partes.join(" · "))
+}
+
+/// O pedido numa linha: quando chegou, por onde, ate' quando responder.
+fn resumo(p: &Pedido) -> String {
+    let mut partes = vec![
+        t("pedido.recebido").replace("{dia}", &data_do_dia(&p.recebido_em)),
+        nome_do_canal(p.canal),
+    ];
+    if p.estado == EstadoPedido::Aberto {
+        partes.push(t("pedido.prazo_ate").replace("{dia}", &data_do_dia(&p.prazo)));
+    }
+    partes.join(" · ")
+}
+
+/// A pilula do pedido: o prazo no aberto, o estado (e o motivo) no respondido.
+fn pilula(p: &Pedido) -> (String, &'static str) {
+    match (p.estado, p.dias_restantes) {
+        (EstadoPedido::Aberto, Some(d)) => prazo_do_pedido(d),
+        (EstadoPedido::Recusado, _) => (
+            match p.motivo_recusa {
+                Some(m) => format!("{} · {}", nome_do_estado(p.estado), nome_da_recusa(m)),
+                None => nome_do_estado(p.estado),
+            },
+            "p-ina",
+        ),
+        (e, _) => (nome_do_estado(e), "p-cli"),
+    }
+}
+
+// ------------------------------------------------------------------ cartao da ficha
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Abrindo {
+    Novo,
+    Recusar(i64),
+    Eliminar(i64),
+}
+
+#[component]
+pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let mut recarga = use_signal(|| 0_u32);
+    let atender = eu.perfil.pode(Permissao::TitularAtender);
+    let lista = use_resource(move || async move {
+        let _ = recarga();
+        if !atender {
+            return Ok(Vec::new());
+        }
+        api.ler::<Vec<Pedido>>(&format!("/pessoas/{pessoa_id}/pedidos"))
+            .await
+    });
+    let mut abrindo = use_signal(|| None::<Abrindo>);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    if !atender {
+        return rsx! {};
+    }
+    let anonimizar = eu.perfil.pode(Permissao::TitularAnonimizar);
+    let exportar = eu.perfil.pode(Permissao::DadoPessoalVer);
+    let gravado = move |_: ()| {
+        abrindo.set(None);
+        recarga += 1;
+        recarregar.call(());
+    };
+    let atendido = move |p: Pedido| async move {
+        erro.set(None);
+        let r = RespostaPedido {
+            acao: AcaoPedido::Atender,
+            motivo: None,
+            rev: p.rev,
+        };
+        match api
+            .enviar::<Pedido, _>(
+                Metodo::Post,
+                &format!("/titular/pedidos/{}/resposta", p.id),
+                &r,
+            )
+            .await
+        {
+            Ok(_) => {
+                abrindo.set(None);
+                recarga += 1;
+                recarregar.call(());
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+    };
+    let estado = lista.read().clone();
+    rsx! {
+        div { class: "cartao", id: "direitos",
+            div { class: "secao",
+                h2 { {t("titular.cartao")} }
+                Link { class: "legenda", id: "ir-pedidos", to: Rota::Titular {}, {t("titular.todos")} }
+            }
+            p { class: "legenda", {t("titular.cartao_explica")} }
+            match estado {
+                None => rsx! { p { class: "suave", {t("geral.carregando")} } },
+                Some(Err(e)) => rsx! { Falha { erro: e } },
+                Some(Ok(v)) => rsx! {
+                    if v.is_empty() {
+                        p { class: "suave", id: "sem-pedidos", {t("titular.sem_pedidos")} }
+                    }
+                    for p in v.iter().cloned() {
+                        div { class: "item lote", key: "{p.id}", "data-pedido": "{p.id}",
+                            div { class: "secao",
+                                div { class: "meio",
+                                    b { {nome_do_tipo(p.tipo)} }
+                                    div { class: "legenda", {resumo(&p)} }
+                                }
+                                {
+                                    let (texto, classe) = pilula(&p);
+                                    rsx! { span { class: "pilula {classe}", "data-prazo": "{p.id}", "{texto}" } }
+                                }
+                            }
+                            if p.estado == EstadoPedido::Aberto {
+                                match abrindo() {
+                                    Some(Abrindo::Recusar(i)) if i == p.id => rsx! {
+                                        Recusar { p: p.clone(), gravado, cancelar: move |_| abrindo.set(None) }
+                                    },
+                                    Some(Abrindo::Eliminar(i)) if i == p.id => rsx! {
+                                        Eliminar { pessoa_id, pedido_id: p.id, cancelar: move |_| abrindo.set(None) }
+                                    },
+                                    _ => rsx! {
+                                        div { class: "acoes",
+                                            if p.tipo == TipoPedido::Eliminacao {
+                                                if anonimizar {
+                                                    button {
+                                                        class: "botao perigo pequeno",
+                                                        "data-eliminar": "{p.id}",
+                                                        onclick: move |_| abrindo.set(Some(Abrindo::Eliminar(p.id))),
+                                                        {t("titular.eliminar")}
+                                                    }
+                                                } else {
+                                                    span { class: "legenda", {t("titular.eliminar_e_do_admin")} }
+                                                }
+                                            } else {
+                                                button {
+                                                    class: "botao pequeno",
+                                                    "data-atender": "{p.id}",
+                                                    onclick: {
+                                                        let p = p.clone();
+                                                        move |_| atendido(p.clone())
+                                                    },
+                                                    {t("titular.atendido")}
+                                                }
+                                            }
+                                            button {
+                                                class: "botao pequeno contorno",
+                                                "data-recusar": "{p.id}",
+                                                onclick: move |_| abrindo.set(Some(Abrindo::Recusar(p.id))),
+                                                {t("titular.recusar")}
+                                            }
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+            if let Some(e) = erro() { Falha { erro: e } }
+            if abrindo() == Some(Abrindo::Novo) {
+                NovoPedidoForm { pessoa_id, gravado, cancelar: move |_| abrindo.set(None) }
+            } else {
+                div { class: "acoes",
+                    button { class: "botao pequeno", id: "novo-pedido", onclick: move |_| abrindo.set(Some(Abrindo::Novo)), {t("titular.registrar")} }
+                    if exportar {
+                        a {
+                            class: "botao pequeno contorno",
+                            id: "exportar-json",
+                            href: "/api/v1/pessoas/{pessoa_id}/exportacao?formato=json",
+                            download: "pessoa-{pessoa_id}.json",
+                            {t("titular.exportar_json")}
+                        }
+                        a {
+                            class: "botao pequeno contorno",
+                            id: "exportar-csv",
+                            href: "/api/v1/pessoas/{pessoa_id}/exportacao?formato=csv",
+                            download: "pessoa-{pessoa_id}.csv",
+                            {t("titular.exportar_csv")}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>) -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let mut tipo = use_signal(|| TipoPedido::Acesso);
+    let mut canal = use_signal(|| CanalPedido::Email);
+    let mut recebido = use_signal(String::new);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
+    let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
+    let confirmar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let n = NovoPedido {
+            tipo: tipo(),
+            canal: canal(),
+            recebido_em: recebido(),
+        };
+        match api
+            .enviar::<Pedido, _>(Metodo::Post, &format!("/pessoas/{pessoa_id}/pedidos"), &n)
+            .await
+        {
+            Ok(_) => gravado.call(()),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    rsx! {
+        div { class: "concluindo", id: "form-pedido",
+            label { class: "campo",
+                span { {t("titular.o_que_pediu")} }
+                select {
+                    id: "tipo-pedido",
+                    onchange: move |ev| {
+                        if let Some(x) = TipoPedido::do_codigo(&ev.value()) {
+                            tipo.set(x);
+                        }
+                    },
+                    for x in TipoPedido::TODOS.iter().copied() {
+                        option { value: x.codigo(), selected: tipo() == x, {nome_do_tipo(x)} }
+                    }
+                }
+            }
+            label { class: "campo",
+                span { {t("titular.por_onde")} }
+                select {
+                    id: "canal-pedido",
+                    onchange: move |ev| {
+                        if let Some(c) = CanalPedido::do_codigo(&ev.value()) {
+                            canal.set(c);
+                        }
+                    },
+                    for c in CanalPedido::TODOS.iter().copied() {
+                        option { value: c.codigo(), selected: canal() == c, {nome_do_canal(c)} }
+                    }
+                }
+            }
+            label { class: "campo",
+                span { {t("titular.quando_chegou")} }
+                input {
+                    r#type: "date",
+                    id: "recebido-pedido",
+                    max: "{hoje}",
+                    value: "{recebido}",
+                    oninput: move |ev| recebido.set(ev.value()),
+                }
+                if let Some(m) = erro().as_ref().and_then(|e| e.do_campo("recebido_em").map(str::to_string)) {
+                    span { class: "erro-campo", "{m}" }
+                }
+            }
+            p { class: "legenda", {t("titular.prazo_conta")} }
+            if let Some(e) = erro().filter(|e| e.do_campo("recebido_em").is_none()) { Falha { erro: e } }
+            div { class: "acoes",
+                button { class: "botao cheio pequeno", id: "confirmar-pedido", disabled: enviando(), onclick: confirmar, {t("titular.confirmar_pedido")} }
+                button { class: "botao pequeno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }
+            }
+        }
+    }
+}
+
+#[component]
+fn Recusar(p: Pedido, gravado: Callback<()>, cancelar: Callback<()>) -> Element {
+    let api = use_api();
+    let mut motivo = use_signal(|| MotivoRecusa::Identidade);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
+    let (id, rev) = (p.id, p.rev);
+    let confirmar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let r = RespostaPedido {
+            acao: AcaoPedido::Recusar,
+            motivo: Some(motivo()),
+            rev,
+        };
+        match api
+            .enviar::<Pedido, _>(Metodo::Post, &format!("/titular/pedidos/{id}/resposta"), &r)
+            .await
+        {
+            Ok(_) => gravado.call(()),
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    rsx! {
+        div { class: "concluindo", id: "recusar-{id}",
+            p { class: "legenda", {t("titular.recusar_explica")} }
+            label { class: "campo",
+                span { {t("titular.motivo")} }
+                select {
+                    id: "motivo-recusa",
+                    onchange: move |ev| {
+                        if let Some(m) = MotivoRecusa::do_codigo(&ev.value()) {
+                            motivo.set(m);
+                        }
+                    },
+                    for m in MotivoRecusa::TODOS.iter().copied() {
+                        option { value: m.codigo(), selected: motivo() == m, {nome_da_recusa(m)} }
+                    }
+                }
+            }
+            if let Some(e) = erro() { Falha { erro: e } }
+            div { class: "acoes",
+                button { class: "botao perigo pequeno", id: "confirmar-recusa", disabled: enviando(), onclick: confirmar, {t("titular.confirmar_recusa")} }
+                button { class: "botao pequeno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }
+            }
+        }
+    }
+}
+
+/// As linhas da previa: o rotulo e a conta (so' as que tem alguma coisa).
+fn linhas_da_previa(v: &PreviaAnonimizacao) -> [Vec<(&'static str, i64)>; 3] {
+    let so = |l: Vec<(&'static str, i64)>| l.into_iter().filter(|(_, n)| *n > 0).collect();
+    [
+        so(vec![
+            ("titular.previa.contatos", v.contatos),
+            ("titular.previa.enderecos", v.enderecos),
+            ("titular.previa.etiquetas", v.etiquetas),
+            ("titular.previa.vinculos", v.vinculos),
+            ("titular.previa.negocios_abertos", v.negocios_abertos),
+            ("titular.previa.tarefas_abertas", v.tarefas_abertas),
+        ]),
+        so(vec![
+            ("titular.previa.eventos", v.eventos),
+            ("titular.previa.negocios_fechados", v.negocios_fechados),
+            ("titular.previa.tarefas_feitas", v.tarefas_feitas),
+            ("titular.previa.entradas", v.entradas),
+            ("titular.previa.mesclas", v.mesclas),
+        ]),
+        so(vec![
+            ("titular.previa.consentimentos", v.consentimentos),
+            ("titular.previa.pedidos", v.pedidos),
+            ("titular.previa.impressoes", v.impressoes),
+        ]),
+    ]
+}
+
+/// A eliminacao em dois passos: a previa (o que some, o que fica sem identificar, o que fica guardado e por que) e
+/// a confirmacao, que so' se libera marcando "nao tem volta".
+#[component]
+fn Eliminar(pessoa_id: i64, pedido_id: i64, cancelar: Callback<()>) -> Element {
+    let api = use_api();
+    let navegador = use_navigator();
+    let previa = use_resource(move || async move {
+        api.ler::<PreviaAnonimizacao>(&format!("/pessoas/{pessoa_id}/anonimizacao"))
+            .await
+    });
+    let mut entendi = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
+    let mut feito = use_context::<Signal<Eliminada>>();
+    let catalogo = use_context::<Signal<crate::Catalogo>>();
+    let estado = previa.read().clone();
+    let v = match estado {
+        None => return rsx! { p { class: "suave", {t("geral.carregando")} } },
+        Some(Err(e)) => return rsx! { Falha { erro: e } },
+        Some(Ok(v)) => v,
+    };
+    let hash = v.hash.clone();
+    let confirmar = move |_| {
+        let hash = hash.clone();
+        async move {
+            if enviando() || !entendi() {
+                return;
+            }
+            enviando.set(true);
+            erro.set(None);
+            let p = PedidoAnonimizacao { pedido_id, hash };
+            match api
+                .enviar::<Anonimizacao, _>(
+                    Metodo::Post,
+                    &format!("/pessoas/{pessoa_id}/anonimizacao"),
+                    &p,
+                )
+                .await
+            {
+                Ok(a) => {
+                    feito.set(Eliminada(Some(a.fichas.len())));
+                    navegador.push(Rota::Titular {});
+                }
+                Err(e) => erro.set(Some(e)),
+            }
+            enviando.set(false);
+        }
+    };
+    let [somem, sem_identificar, guardados] = linhas_da_previa(&v);
+    let blocos = [
+        ("titular.previa.somem", "previa-somem", somem),
+        (
+            "titular.previa.sem_identificar",
+            "previa-sem-identificar",
+            sem_identificar,
+        ),
+        ("titular.previa.guardados", "previa-guardados", guardados),
+    ];
+    rsx! {
+        div { class: "concluindo", id: "eliminar-{pedido_id}",
+            p { b { {t("titular.previa.titulo")} } }
+            if v.fichas.len() > 1 {
+                p { class: "legenda", id: "previa-fichas",
+                    {t("titular.previa.fichas").replace("{n}", &v.fichas.len().to_string())}
+                    " "
+                    {v.fichas.iter().map(|f| f.nome.clone()).collect::<Vec<_>>().join(", ")}
+                }
+            }
+            for (titulo, id, linhas) in blocos {
+                if !linhas.is_empty() {
+                    div { id: "{id}",
+                        div { class: "legenda", b { {t(titulo)} } }
+                        ul { class: "lista-previa",
+                            for (rotulo, n) in linhas {
+                                li { {t(rotulo).replace("{n}", &n.to_string())} }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(b) = &v.bloqueio {
+                div { class: "aviso", role: "status", id: "previa-bloqueio", {catalogo.read().texto(b)} }
+            } else {
+                label { class: "marcar",
+                    input {
+                        r#type: "checkbox",
+                        id: "entendi",
+                        checked: entendi(),
+                        onchange: move |ev| entendi.set(ev.checked()),
+                    }
+                    span { {t("titular.previa.entendi")} }
+                }
+            }
+            if let Some(e) = erro() { Falha { erro: e } }
+            div { class: "acoes",
+                button {
+                    class: "botao perigo pequeno",
+                    id: "confirmar-eliminar",
+                    disabled: enviando() || !entendi() || v.bloqueio.is_some(),
+                    onclick: confirmar,
+                    {t("titular.previa.confirmar")}
+                }
+                button { class: "botao pequeno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }
+            }
+        }
+    }
+}
+
+/// A ultima eliminacao feita nesta aba: a pagina dos pedidos mostra o aviso uma vez (a ficha nao abre mais).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Eliminada(pub(crate) Option<usize>);
+
+// ------------------------------------------------------------------ pagina dos pedidos
+
+#[component]
+pub(crate) fn Titular() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let mut estado = use_signal(|| EstadoPedido::Aberto);
+    let recarga = use_signal(|| 0_u32);
+    let mut feito = use_context::<Signal<Eliminada>>();
+    let lista = use_resource(move || async move {
+        let _ = recarga();
+        api.ler::<Pedidos>(&format!("/titular/pedidos?estado={}", estado().codigo()))
+            .await
+    });
+    if !eu.perfil.pode(Permissao::TitularAtender) {
+        return rsx! {
+            div { class: "cartao estreito", style: "margin-top:24px",
+                p { class: "suave", {t("titular.sem_acesso")} }
+            }
+        };
+    }
+    let dados = lista.read().clone();
+    rsx! {
+        div { class: "cabeca quebra",
+            div {
+                h1 { {t("titular.titulo")} }
+                p { class: "suave", {t("titular.explica")} }
+            }
+            Link { class: "botao contorno pequeno", id: "ir-finalidades-pedidos", to: Rota::Finalidades {}, {t("casca.finalidades")} }
+        }
+        if let Some(n) = feito().0 {
+            div { class: "aviso ok", role: "status", id: "eliminada",
+                {t("titular.eliminada").replace("{n}", &n.to_string())}
+                " "
+                button { class: "botao pequeno", onclick: move |_| feito.set(Eliminada(None)), {t("geral.fechar")} }
+            }
+        }
+        div { class: "chips", role: "radiogroup", "aria-label": t("titular.filtro"),
+            for e in EstadoPedido::TODOS.iter().copied() {
+                button {
+                    class: if estado() == e { "chip ativo" } else { "chip" },
+                    id: "filtro-{e.codigo()}",
+                    role: "radio",
+                    "aria-checked": if estado() == e { "true" } else { "false" },
+                    onclick: move |_| estado.set(e),
+                    {t(&format!("titular.filtro.{}", e.codigo()))}
+                }
+            }
+        }
+        match dados {
+            None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
+            Some(Ok(d)) => rsx! {
+                div { class: "grade g2",
+                    div { class: "cartao", id: "conta-abertos",
+                        div { class: "legenda", {t("titular.abertos")} }
+                        div { class: "numero", "{d.abertos}" }
+                    }
+                    div { class: "cartao", id: "conta-atrasados",
+                        div { class: "legenda", {t("titular.atrasados")} }
+                        div { class: if d.atrasados > 0 { "numero t-perigo" } else { "numero" }, "{d.atrasados}" }
+                    }
+                }
+                div { class: "cartao", style: "margin-top:12px", id: "pedidos",
+                    if d.itens.is_empty() {
+                        p { class: "suave", id: "sem-pedidos", {t("titular.nenhum")} }
+                    }
+                    for p in d.itens.iter() {
+                        div { class: "item lote", key: "{p.id}", "data-pedido": "{p.id}",
+                            div { class: "secao",
+                                div { class: "meio",
+                                    if p.ficha_aberta {
+                                        Link { to: Rota::Ficha { id: p.pessoa_id }, b { "{p.pessoa_nome}" } }
+                                    } else {
+                                        b { class: "suave", {t("titular.ficha_fechada")} }
+                                    }
+                                    div { class: "legenda",
+                                        {nome_do_tipo(p.tipo)} " · " {resumo(p)}
+                                        if let Some(r) = &p.resolvido_em {
+                                            " · " {t("titular.respondido_em").replace("{dia}", &data(r, eu.fuso_minutos))}
+                                            if !p.resolvido_por.is_empty() { " · {p.resolvido_por}" }
+                                        }
+                                    }
+                                }
+                                {
+                                    let (texto, classe) = pilula(p);
+                                    rsx! { span { class: "pilula {classe}", "data-prazo": "{p.id}", "{texto}" } }
+                                }
+                            }
+                            if p.estado == EstadoPedido::Aberto {
+                                AcoesDaFila { key: "{p.id}-{p.rev}", p: p.clone(), recarga }
+                            }
+                        }
+                    }
+                }
+                PrazoForm { dias: d.prazo_dias, recarga }
+            },
+        }
+    }
+}
+
+/// Responder pela fila: o pedido da ficha que nao abre mais (anonimizada, excluida) so' se responde aqui. A
+/// eliminacao se faz na ficha.
+#[component]
+fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
+    let api = use_api();
+    let mut recusando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut recarga = recarga;
+    let (id, rev, pessoa_id) = (p.id, p.rev, p.pessoa_id);
+    let atender = move |_| async move {
+        erro.set(None);
+        let r = RespostaPedido {
+            acao: AcaoPedido::Atender,
+            motivo: None,
+            rev,
+        };
+        match api
+            .enviar::<Pedido, _>(Metodo::Post, &format!("/titular/pedidos/{id}/resposta"), &r)
+            .await
+        {
+            Ok(_) => recarga += 1,
+            Err(e) => erro.set(Some(e)),
+        }
+    };
+    if recusando() {
+        return rsx! {
+            Recusar { p, gravado: move |_| recarga += 1, cancelar: move |_| recusando.set(false) }
+        };
+    }
+    rsx! {
+        div { class: "acoes",
+            if p.tipo != TipoPedido::Eliminacao {
+                button { class: "botao pequeno", "data-atender": "{id}", onclick: atender, {t("titular.atendido")} }
+            } else if p.ficha_aberta {
+                Link { class: "botao pequeno", "data-ir-ficha": "{id}", to: Rota::Ficha { id: pessoa_id }, {t("titular.eliminar_na_ficha")} }
+            }
+            button { class: "botao pequeno contorno", "data-recusar": "{id}", onclick: move |_| recusando.set(true), {t("titular.recusar")} }
+        }
+        if let Some(e) = erro() { Falha { erro: e } }
+    }
+}
+
+#[component]
+fn PrazoForm(dias: i64, recarga: Signal<u32>) -> Element {
+    let api = use_api();
+    let mut texto = use_signal(|| dias.to_string());
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut gravado = use_signal(|| false);
+    let mut enviando = use_signal(|| false);
+    let salvar = move |_| async move {
+        let Ok(d) = texto().trim().parse::<i64>() else {
+            return;
+        };
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        gravado.set(false);
+        match api
+            .fazer(
+                Metodo::Put,
+                "/titular/prazo",
+                Some(&PrazoTitular { dias: d }),
+            )
+            .await
+        {
+            Ok(()) => {
+                gravado.set(true);
+                recarga += 1;
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        enviando.set(false);
+    };
+    let valido = texto()
+        .trim()
+        .parse::<i64>()
+        .is_ok_and(|d| (1..=30).contains(&d));
+    rsx! {
+        div { class: "cartao", style: "margin-top:12px", id: "prazo",
+            h2 { {t("titular.prazo")} }
+            p { class: "legenda", {t("titular.prazo_explica")} }
+            div { class: "secao",
+                label { class: "campo",
+                    span { {t("titular.dias")} }
+                    input {
+                        r#type: "number",
+                        inputmode: "numeric",
+                        id: "prazo-dias",
+                        min: "1",
+                        max: "30",
+                        value: "{texto}",
+                        oninput: move |ev| { texto.set(ev.value()); gravado.set(false); },
+                    }
+                }
+                button { class: "botao pequeno", id: "salvar-prazo", disabled: enviando() || !valido, onclick: salvar, {t("titular.salvar_prazo")} }
+            }
+            if gravado() { div { class: "aviso ok", role: "status", id: "prazo-gravado", {t("titular.prazo_gravado")} } }
+            if let Some(e) = erro() { Falha { erro: e } }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ aviso no Hoje
+
+/// Os pedidos do titular em aberto, no alto do Hoje de quem atende: o prazo e' da lei.
+#[component]
+pub(crate) fn AvisoDePedidos() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let atender = eu.perfil.pode(Permissao::TitularAtender);
+    let lista = use_resource(move || async move {
+        if !atender {
+            return None;
+        }
+        api.ler::<Pedidos>("/titular/pedidos").await.ok()
+    });
+    let Some(Some(d)) = lista.read().clone() else {
+        return rsx! {};
+    };
+    if d.abertos == 0 {
+        return rsx! {};
+    }
+    let texto = if d.atrasados > 0 {
+        t("titular.aviso_atrasados")
+            .replace("{n}", &d.abertos.to_string())
+            .replace("{a}", &d.atrasados.to_string())
+    } else {
+        t("titular.aviso_abertos").replace("{n}", &d.abertos.to_string())
+    };
+    rsx! {
+        Link {
+            class: if d.atrasados > 0 { "aviso perigo" } else { "aviso" },
+            id: "aviso-pedidos",
+            to: Rota::Titular {},
+            "{texto}"
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn o_prazo_fala_em_dias_e_muda_de_cor_perto_do_fim() {
+        assert_eq!(
+            prazo_do_pedido(15),
+            ("vence em 15 dias".to_string(), "p-int")
+        );
+        assert_eq!(prazo_do_pedido(3).1, "p-parado");
+        assert_eq!(prazo_do_pedido(1).0, "vence amanhã");
+        assert_eq!(prazo_do_pedido(0).0, "vence hoje");
+        assert_eq!(
+            prazo_do_pedido(-2),
+            ("atrasado 2 dias".to_string(), "p-perdido")
+        );
+    }
+
+    #[test]
+    fn a_previa_mostra_so_o_que_tem() {
+        let v = PreviaAnonimizacao {
+            fichas: Vec::new(),
+            contatos: 2,
+            enderecos: 0,
+            etiquetas: 0,
+            vinculos: 0,
+            eventos: 5,
+            negocios_fechados: 0,
+            negocios_abertos: 1,
+            tarefas_feitas: 0,
+            tarefas_abertas: 0,
+            entradas: 0,
+            mesclas: 0,
+            consentimentos: 1,
+            pedidos: 1,
+            impressoes: 3,
+            bloqueio: None,
+            hash: String::new(),
+        };
+        let [somem, meio, guardados] = linhas_da_previa(&v);
+        assert_eq!(
+            somem,
+            vec![
+                ("titular.previa.contatos", 2),
+                ("titular.previa.negocios_abertos", 1)
+            ]
+        );
+        assert_eq!(meio, vec![("titular.previa.eventos", 5)]);
+        assert_eq!(guardados.len(), 3);
+    }
+
+    #[test]
+    fn o_evento_do_pedido_diz_o_que_foi_pedido_e_ate_quando() {
+        let d = serde_json::json!({"tipo": "eliminacao", "prazo": "2026-12-12"});
+        assert_eq!(
+            detalhe_do_evento("titular.pedido_aberto", &d).as_deref(),
+            Some("Eliminação dos dados · responder até 12/12/2026")
+        );
+        let d = serde_json::json!({"tipo": "acesso", "motivo": "identidade"});
+        assert_eq!(
+            detalhe_do_evento("titular.pedido_recusado", &d).as_deref(),
+            Some("Acesso aos dados · não deu para confirmar a identidade")
+        );
+        assert_eq!(
+            detalhe_do_evento("titular.exportado", &serde_json::json!({})),
+            None
+        );
+    }
+}

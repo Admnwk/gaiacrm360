@@ -12,6 +12,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Direitos do titular (LGPD arts. 16, 18 e 19): pedido registrado na ficha com o tipo, o canal e o dia em que
+  chegou, prazo de 15 dias (de 1 a 30 pela tela), página "Pedidos do titular" com os abertos do prazo mais curto ao
+  mais longo e os atrasados, e aviso no Hoje. Exportar tudo o que o sistema tem da pessoa em JSON (por tabela) ou em
+  planilha. Eliminar em dois passos, só pelo administrador: a prévia diz o que some, o que fica sem identificar a
+  pessoa e o que fica guardado; a confirmação anonimiza todas as fichas da pessoa numa transação, e a mescla deixa
+  de se desfazer. Lista de supressão: a planilha não traz a pessoa de volta, o envio novo dela chega com aviso e o
+  backup de antes restaurado não a ressuscita.
 * Consentimento por finalidade (LGPD arts. 7, 8 e 37): página "Finalidades e bases" com a base legal e o registro
   de cada operação (que dados, por quanto tempo, quem acessa, com quem se compartilha), para imprimir; Atendimento e
   Marketing vêm com a instalação. O texto que a pessoa lê fica em versões que não mudam, com a impressão SHA-256; a

@@ -52,8 +52,30 @@ medida que entrarem no código.
   enquanto roda, e a restauração (como um segundo servidor no mesmo banco) é recusada com ela. Antes de trocar, o
   backup é conferido e a versão do banco dele não pode ser mais nova que a do programa; o banco de antes fica
   guardado inteiro, com o cofre, e a troca vai para a trilha.
-* Um backup antigo traz de volta o que foi apagado depois dele. O tratamento disso para os pedidos de eliminação
-  dos titulares entra com os direitos do titular.
+* Um backup antigo traz de volta o que foi apagado depois dele. Para os pedidos de eliminação, a lista de
+  supressão (abaixo) fica também num arquivo ao lado do banco que a restauração não troca: ao abrir o banco
+  restaurado, quem pediu a eliminação depois do backup é anonimizado de novo.
+
+### Direitos do titular
+
+* O pedido do titular (LGPD art. 18) fica registrado com o dia em que chegou e o prazo (15 dias corridos, de 1 a 30
+  pela tela); não tem texto livre e o banco recusa apagá-lo ou mudar outra coisa além da resposta, que é uma vez.
+* A exportação leva tudo o que o sistema tem da pessoa: todas as fichas dela (as mescladas nos dois sentidos),
+  tabela por tabela, e o registro das finalidades. Nunca leva dado da equipe (usuário, senha, sessão) nem segredo
+  da instalação. Na planilha, célula com cara de fórmula é neutralizada. Exportar exige ver o dado pessoal e fica na
+  trilha.
+* Eliminar é anonimizar, só pelo administrador, só com um pedido de eliminação aberto e depois de ver a prévia: tudo
+  numa transação. Contatos, endereços, etiquetas e vínculos somem; nome, documento e texto livre (observação, notas,
+  título e resultado de tarefa, mensagem do envio, registro da mescla) são apagados; o que a lei pede para guardar
+  fica sem identificar a pessoa (valor e datas do negócio fechado, o fato de cada evento, o consentimento e o
+  pedido). O destino de cada coluna de cada tabela está declarado no código, e um teste reprova coluna nova sem
+  destino.
+* A lista de supressão guarda só impressões (HMAC com uma chave derivada da chave do banco) do documento e dos
+  contatos, mais os ids das fichas: a planilha não cadastra a pessoa de novo e o envio novo dela pelo formulário
+  chega com um aviso (o envio é dela; quem decide é a equipe). O arquivo da lista ao lado do banco só vale para o
+  banco que o gravou.
+* Limites: o cadastro manual de alguém com o mesmo documento não é barrado (a pessoa pode voltar a ser cliente); o
+  pedido precisa de uma ficha (pedido de quem não está cadastrado se responde fora do sistema).
 
 ### Consentimento
 

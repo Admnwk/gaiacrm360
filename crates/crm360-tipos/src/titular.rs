@@ -121,6 +121,8 @@ pub struct Pedido {
     pub pessoa_id: i64,
     /// O nome da ficha (o marcador de anonimizada, depois da eliminacao).
     pub pessoa_nome: String,
+    /// A ficha ainda abre (nao foi excluida, mesclada noutra nem anonimizada).
+    pub ficha_aberta: bool,
     /// O que pediu.
     pub tipo: TipoPedido,
     /// Por onde chegou.
@@ -183,6 +185,24 @@ pub struct RespostaPedido {
     pub motivo: Option<MotivoRecusa>,
     /// A revisao que a tela carregou.
     pub rev: i64,
+}
+
+/// O filtro dos pedidos.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaPedidos {
+    /// Estado; vazio = abertos.
+    pub estado: Option<EstadoPedido>,
+}
+
+/// O formato pedido na exportacao.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaExportacao {
+    /// `json` (vazio) ou `csv`.
+    pub formato: Option<FormatoExportacao>,
 }
 
 /// Os pedidos de agora: os abertos (do prazo mais curto ao mais longo) e as contas.

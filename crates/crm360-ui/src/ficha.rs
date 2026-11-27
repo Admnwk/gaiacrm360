@@ -100,6 +100,9 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
         "consentimento.concedido" | "consentimento.revogado" => {
             crate::consentimento::detalhe_do_evento(&ev.dados)
         }
+        tipo if tipo.starts_with("titular.pedido_") => {
+            crate::titular::detalhe_do_evento(tipo, &ev.dados)
+        }
         "pessoa.absorvida" => ev.dados["ficou_nome"]
             .as_str()
             .map(|n| t("ficha.absorvida_em").replace("{nome}", n)),
@@ -429,6 +432,7 @@ fn Conteudo(
                 crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
                 crate::consentimento::CartaoDaFicha { pessoa_id: id, recarregar }
+                crate::titular::CartaoDaFicha { pessoa_id: id, recarregar }
                 crate::mesclar::MesclasDaFicha { id, recarregar }
             }
             div { class: "cartao", id: "linha-do-tempo",

@@ -2394,3 +2394,187 @@ async fn o_formulario_manda_o_texto_que_mostrou_e_a_entrada_guarda_esse() {
     assert_eq!(c.corpo["historico"][0]["canal"], "formulario");
     assert_eq!(c.corpo["historico"][0]["termo_versao"], 1);
 }
+
+// ------------------------------------------------------------------ titular
+
+#[tokio::test]
+async fn pedido_exportacao_e_anonimizacao_pela_api_cada_uma_com_a_sua_permissao() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena Prado", "documento": CPF, "contatos": [{"tipo": "email", "valor": "helena@exemplo.com.br"}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = r.corpo["id"].as_i64().unwrap();
+    let pedidos = format!("/api/v1/pessoas/{p}/pedidos");
+    // o vendedor atende a pessoa, mas o pedido do titular e' do gestor
+    let acesso = json!({"tipo": "acesso", "canal": "email"});
+    let r = api
+        .enviar("POST", &pedidos, Some(&vendedor), acesso.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api.enviar("POST", &pedidos, Some(&gestor), acesso).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["dias_restantes"], 15);
+    let acesso_id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &pedidos,
+            Some(&gestor),
+            json!({"tipo": "acesso", "recebido_em": "2999-01-01"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "titular.data_futura"
+    );
+    let r = api.get("/api/v1/titular/pedidos", Some(&gestor)).await;
+    assert_eq!(
+        (r.corpo["abertos"].as_i64(), r.corpo["prazo_dias"].as_i64()),
+        (Some(1), Some(15))
+    );
+    assert_eq!(
+        api.get("/api/v1/titular/pedidos", Some(&vendedor))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    // exportar: JSON e planilha, com o dado inteiro
+    let r = api
+        .get(&format!("/api/v1/pessoas/{p}/exportacao"), Some(&gestor))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        r.headers[header::CONTENT_DISPOSITION],
+        format!("attachment; filename=\"pessoa-{p}.json\"")
+    );
+    assert_eq!(r.corpo["tabelas"]["pessoa"][0]["documento"], CPF);
+    let (st, h, csv) = api
+        .pedir_texto(
+            Request::get(format!("/api/v1/pessoas/{p}/exportacao?formato=csv"))
+                .header(header::AUTHORIZATION, format!("Bearer {gestor}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(h[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/csv"));
+    assert!(csv.contains(&format!("pessoa;1;documento;{CPF}")));
+    let r = api
+        .get(&format!("/api/v1/pessoas/{p}/exportacao"), Some(&vendedor))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{p}/exportacao?formato=pdf"),
+            Some(&gestor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // responder
+    let rev = api.get(&pedidos, Some(&gestor)).await.corpo[0]["rev"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/titular/pedidos/{acesso_id}/resposta"),
+            Some(&gestor),
+            json!({"acao": "atender", "rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["estado"], "atendido");
+    // eliminacao: so' o administrador ve a previa e anonimiza
+    let r = api
+        .enviar(
+            "POST",
+            &pedidos,
+            Some(&gestor),
+            json!({"tipo": "eliminacao"}),
+        )
+        .await;
+    let elim = r.corpo["id"].as_i64().unwrap();
+    let previa = format!("/api/v1/pessoas/{p}/anonimizacao");
+    assert_eq!(
+        api.get(&previa, Some(&gestor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let v = api.get(&previa, Some(&admin)).await;
+    assert_eq!(v.status, StatusCode::OK, "{:?}", v.corpo);
+    assert_eq!(v.corpo["contatos"], 1);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/titular/pedidos/{elim}/resposta"),
+            Some(&gestor),
+            json!({"acao": "atender", "rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(
+        r.corpo["erro"]["codigo"],
+        "titular.eliminacao_pela_anonimizacao"
+    );
+    let r = api
+        .enviar(
+            "POST",
+            &previa,
+            Some(&admin),
+            json!({"pedido_id": elim, "hash": "0"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "titular.previa_mudou");
+    let r = api
+        .enviar(
+            "POST",
+            &previa,
+            Some(&admin),
+            json!({"pedido_id": elim, "hash": v.corpo["hash"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["fichas"], json!([p]));
+    assert_eq!(
+        api.get(&format!("/api/v1/pessoas/{p}"), Some(&admin))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // o prazo: o gestor muda, de 1 a 30
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/titular/prazo",
+            Some(&gestor),
+            json!({"dias": 31}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/titular/prazo",
+            Some(&gestor),
+            json!({"dias": 30}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.get("/api/v1/titular/prazo", Some(&gestor)).await.corpo["dias"],
+        30
+    );
+}

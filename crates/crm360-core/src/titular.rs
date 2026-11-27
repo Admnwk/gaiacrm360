@@ -224,6 +224,7 @@ struct LinhaPedido {
     id: i64,
     pessoa_id: i64,
     pessoa_nome: String,
+    ficha_aberta: bool,
     tipo: String,
     canal: String,
     recebido_em: String,
@@ -237,7 +238,8 @@ struct LinhaPedido {
     rev: i64,
 }
 
-const SELECAO_PEDIDO: &str = "SELECT d.id, d.pessoa_id, p.nome AS pessoa_nome, d.tipo, d.canal, d.recebido_em,
+const SELECAO_PEDIDO: &str = "SELECT d.id, d.pessoa_id, p.nome AS pessoa_nome,
+        p.excluido_em IS NULL AS ficha_aberta, d.tipo, d.canal, d.recebido_em,
         d.prazo, d.estado, d.motivo_recusa, d.resolvido_em, COALESCE(r.nome, '') AS resolvido_por, d.criado_em,
         COALESCE(c.nome, '') AS criado_por, d.rev
     FROM pedido_titular d
@@ -266,6 +268,7 @@ impl LinhaPedido {
             id: self.id,
             pessoa_id: self.pessoa_id,
             pessoa_nome: self.pessoa_nome,
+            ficha_aberta: self.ficha_aberta,
             canal: CanalPedido::do_codigo(&self.canal).unwrap_or_default(),
             recebido_em: self.recebido_em,
             prazo: self.prazo,
@@ -866,6 +869,18 @@ pub async fn anonimizar(
         .await?;
     }
     resolver(&mut tx, &pedido, AcaoPedido::Atender, None, autor, &em).await?;
+    // outro pedido de eliminacao da mesma pessoa, ainda aberto, fica atendido pela mesma anonimizacao
+    let outros: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM pedido_titular WHERE pessoa_id IN {} AND tipo = 'eliminacao' AND estado = 'aberto'
+         ORDER BY id",
+        lista(&g.pessoas)
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in outros {
+        let l = linha_pedido(&mut tx, id).await?;
+        resolver(&mut tx, &l, AcaoPedido::Atender, None, autor, &em).await?;
+    }
     tx.commit().await?;
     Ok(Anonimizacao {
         fichas: g.pessoas,

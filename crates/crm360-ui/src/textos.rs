@@ -866,6 +866,137 @@ const PT_BR: &[(&str, &str)] = &[
     ("base.tutela_da_saude", "Tutela da saúde, por profissional de saúde (art. 7, VIII)"),
     ("base.interesse_legitimo", "Interesse legítimo (art. 7, IX)"),
     ("base.protecao_do_credito", "Proteção do crédito (art. 7, X)"),
+    // direitos do titular
+    ("pedido.tipo.confirmacao", "Confirmar se há dados"),
+    ("pedido.tipo.acesso", "Acesso aos dados"),
+    ("pedido.tipo.correcao", "Correção de dados"),
+    ("pedido.tipo.eliminacao", "Eliminação dos dados"),
+    ("pedido.tipo.portabilidade", "Portabilidade (arquivo com os dados)"),
+    ("pedido.tipo.informacao", "Com quem os dados são compartilhados"),
+    ("pedido.tipo.revogacao", "Revogar o consentimento"),
+    ("pedido.tipo.oposicao", "Oposição a um uso dos dados"),
+    ("pedido.canal.presencial", "em pessoa"),
+    ("pedido.canal.telefone", "por telefone"),
+    ("pedido.canal.email", "por e-mail"),
+    ("pedido.canal.whatsapp", "por WhatsApp"),
+    ("pedido.canal.carta", "por carta"),
+    ("pedido.estado.aberto", "Em aberto"),
+    ("pedido.estado.atendido", "Atendido"),
+    ("pedido.estado.recusado", "Recusado"),
+    ("pedido.recusa.identidade", "não deu para confirmar a identidade"),
+    ("pedido.recusa.nao_e_titular", "quem pediu não é a pessoa nem a representa"),
+    ("pedido.recusa.retencao_legal", "a lei manda guardar"),
+    ("pedido.recusa.outro", "outro motivo, explicado à pessoa"),
+    ("pedido.atrasado", "atrasado {n} dias"),
+    ("pedido.atrasado_um_dia", "atrasado 1 dia"),
+    ("pedido.vence_hoje", "vence hoje"),
+    ("pedido.vence_amanha", "vence amanhã"),
+    ("pedido.vence_em", "vence em {n} dias"),
+    ("pedido.prazo_ate", "responder até {dia}"),
+    ("pedido.recebido", "chegou em {dia}"),
+    ("titular.cartao", "Direitos do titular"),
+    ("titular.todos", "Todos os pedidos"),
+    (
+        "titular.cartao_explica",
+        "O que a pessoa pede sobre os dados dela (LGPD art. 18). A resposta tem prazo: registre o pedido no dia em que chegou.",
+    ),
+    ("titular.sem_pedidos", "Nenhum pedido desta pessoa."),
+    ("titular.eliminar", "Eliminar os dados..."),
+    (
+        "titular.eliminar_e_do_admin",
+        "A eliminação é feita pelo administrador.",
+    ),
+    ("titular.atendido", "Marcar atendido"),
+    ("titular.eliminar_na_ficha", "Abrir a ficha para eliminar"),
+    ("titular.recusar", "Recusar"),
+    ("titular.registrar", "Registrar pedido"),
+    ("titular.exportar_json", "Baixar tudo (JSON)"),
+    ("titular.exportar_csv", "Baixar em planilha"),
+    ("titular.o_que_pediu", "O que a pessoa pediu"),
+    ("titular.por_onde", "Por onde chegou"),
+    ("titular.quando_chegou", "Quando chegou (vazio = hoje)"),
+    (
+        "titular.prazo_conta",
+        "O prazo conta do dia em que o pedido chegou, mesmo que ele seja registrado depois.",
+    ),
+    ("titular.confirmar_pedido", "Registrar"),
+    (
+        "titular.recusar_explica",
+        "Recusar é responder: diga à pessoa o motivo. O pedido fica registrado.",
+    ),
+    ("titular.motivo", "Motivo"),
+    ("titular.confirmar_recusa", "Recusar o pedido"),
+    ("titular.previa.titulo", "O que a eliminação faz, antes de fazer:"),
+    ("titular.previa.fichas", "São {n} fichas da mesma pessoa (mescladas):"),
+    ("titular.previa.somem", "Some de vez"),
+    ("titular.previa.sem_identificar", "Fica, sem nada que identifique a pessoa"),
+    ("titular.previa.guardados", "Fica guardado, e por quê"),
+    ("titular.previa.contatos", "{n} contato(s): telefone, e-mail, site"),
+    ("titular.previa.enderecos", "{n} endereço(s)"),
+    ("titular.previa.etiquetas", "{n} etiqueta(s)"),
+    ("titular.previa.vinculos", "{n} vínculo(s) com empresa ou pessoa"),
+    ("titular.previa.negocios_abertos", "{n} negócio(s) em andamento saem do funil"),
+    ("titular.previa.tarefas_abertas", "{n} tarefa(s) em aberto saem da agenda"),
+    (
+        "titular.previa.eventos",
+        "{n} acontecimento(s) da linha do tempo: o conteúdo é apagado, ficam o fato e a data",
+    ),
+    (
+        "titular.previa.negocios_fechados",
+        "{n} negócio(s) fechado(s): ficam valor, datas e etapa, sem o título",
+    ),
+    ("titular.previa.tarefas_feitas", "{n} tarefa(s) feita(s), sem título nem resultado"),
+    (
+        "titular.previa.entradas",
+        "{n} envio(s) do formulário ou de outro sistema, sem o conteúdo",
+    ),
+    (
+        "titular.previa.mesclas",
+        "{n} mescla(s): o registro do que passou é apagado e ela não se desfaz mais",
+    ),
+    (
+        "titular.previa.consentimentos",
+        "{n} registro(s) de consentimento: a prova do que a pessoa aceitou ou recusou (art. 8), sem dado pessoal",
+    ),
+    (
+        "titular.previa.pedidos",
+        "{n} pedido(s) do titular: a prova de que o pedido foi atendido",
+    ),
+    (
+        "titular.previa.impressoes",
+        "{n} impressão(ões) do documento e dos contatos na lista de supressão: a planilha não cadastra a pessoa de novo e um backup antigo restaurado não a traz de volta",
+    ),
+    ("titular.previa.entendi", "Entendi: a eliminação não tem volta."),
+    ("titular.previa.confirmar", "Eliminar agora"),
+    ("titular.sem_acesso", "Seu perfil não atende os pedidos do titular."),
+    ("titular.titulo", "Pedidos do titular"),
+    (
+        "titular.explica",
+        "Os pedidos que as pessoas fazem sobre os dados delas (LGPD art. 18), do prazo mais curto ao mais longo. A lei dá 15 dias para a resposta completa (art. 19).",
+    ),
+    ("titular.eliminada", "Pronto: {n} ficha(s) anonimizada(s). O pedido ficou como atendido."),
+    ("titular.filtro", "Estado dos pedidos"),
+    ("titular.filtro.aberto", "Em aberto"),
+    ("titular.filtro.atendido", "Atendidos"),
+    ("titular.filtro.recusado", "Recusados"),
+    ("titular.abertos", "Em aberto"),
+    ("titular.atrasados", "Atrasados"),
+    ("titular.nenhum", "Nenhum pedido aqui."),
+    ("titular.ficha_fechada", "Ficha anonimizada ou excluída"),
+    ("titular.respondido_em", "respondido em {dia}"),
+    ("titular.prazo", "Prazo para responder"),
+    (
+        "titular.prazo_explica",
+        "Dias corridos a partir do dia em que o pedido chega. A lei diz 15; 30 só para agente de pequeno porte (Resolução CD/ANPD 2/2022, art. 14). Vale para os pedidos registrados depois.",
+    ),
+    ("titular.dias", "Dias"),
+    ("titular.salvar_prazo", "Salvar"),
+    ("titular.prazo_gravado", "Prazo gravado."),
+    ("titular.aviso_abertos", "Pedidos do titular em aberto: {n}."),
+    (
+        "titular.aviso_atrasados",
+        "Pedidos do titular em aberto: {n}, {a} com o prazo vencido.",
+    ),
 ];
 
 #[cfg(test)]
@@ -987,6 +1118,32 @@ mod testes {
                 crm360_tipos::consentimento::EstadoConsentimento::TODOS
                     .iter()
                     .map(|e| format!("consentimento.estado.{}", e.codigo())),
+            )
+            // e os do titular tambem
+            .chain(
+                crm360_tipos::titular::TipoPedido::TODOS
+                    .iter()
+                    .map(|x| format!("pedido.tipo.{}", x.codigo())),
+            )
+            .chain(
+                crm360_tipos::titular::CanalPedido::TODOS
+                    .iter()
+                    .map(|x| format!("pedido.canal.{}", x.codigo())),
+            )
+            .chain(
+                crm360_tipos::titular::EstadoPedido::TODOS
+                    .iter()
+                    .flat_map(|x| {
+                        [
+                            format!("pedido.estado.{}", x.codigo()),
+                            format!("titular.filtro.{}", x.codigo()),
+                        ]
+                    }),
+            )
+            .chain(
+                crm360_tipos::titular::MotivoRecusa::TODOS
+                    .iter()
+                    .map(|x| format!("pedido.recusa.{}", x.codigo())),
             );
         for chave in montadas {
             assert_ne!(t(&chave), chave, "{chave} sem texto");

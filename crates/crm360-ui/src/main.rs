@@ -26,6 +26,7 @@ mod novo;
 mod pessoas;
 mod tarefa;
 mod textos;
+mod titular;
 
 use std::collections::BTreeMap;
 
@@ -47,6 +48,7 @@ use mesclar::Mesclar;
 use negocio::Negocio;
 use pessoas::Pessoas;
 use textos::t;
+use titular::Titular;
 
 const TOKENS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"));
 const ESTILO: &str = include_str!("../assets/app.css");
@@ -59,7 +61,7 @@ pub(crate) use rota::Rota;
 mod rota {
     use super::{
         Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
-        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas,
+        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
     };
     use dioxus::prelude::*;
 
@@ -92,6 +94,8 @@ mod rota {
         Backup {},
         #[route("/finalidades")]
         Finalidades {},
+        #[route("/titular")]
+        Titular {},
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -136,6 +140,7 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(tarefa::RascunhoTarefa::default()));
     use_context_provider(|| Signal::new(hoje::SoMinhas::default()));
     use_context_provider(|| Signal::new(entradas::RecargaEntradas::default()));
+    use_context_provider(|| Signal::new(titular::Eliminada::default()));
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
@@ -290,6 +295,7 @@ fn Casca() -> Element {
                 | Rota::Mesclar { .. }
                 | Rota::Backup {}
                 | Rota::Finalidades {}
+                | Rota::Titular {}
         );
     rsx! {
         header { class: "topo",
@@ -301,7 +307,7 @@ fn Casca() -> Element {
             }
             if eu.perfil.pode(Permissao::FinalidadeGerir) {
                 Link {
-                    class: if matches!(rota, Rota::Finalidades {}) { "redondo ativa" } else { "redondo" },
+                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {}) { "redondo ativa" } else { "redondo" },
                     id: "ir-finalidades",
                     to: Rota::Finalidades {},
                     {t("casca.finalidades")}

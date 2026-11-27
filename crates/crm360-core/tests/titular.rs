@@ -324,9 +324,23 @@ async fn a_anonimizacao_faz_com_cada_coluna_o_que_o_mapa_diz() {
     let id = helena(&b).await;
     let origem = canal(&b).await;
     let sem_ficha = enviar(&b, origem, "Helena P.", EMAIL, "Quero orcamento").await;
+    // vinculo nos dois sentidos: ela numa empresa, e outra pessoa ligada a ela
+    let loja = ficha(&b, "Prado Moveis").await;
+    let vizinha = ficha(&b, "Vizinha").await;
+    sqlx::query(
+        "INSERT INTO vinculo (pessoa_id, empresa_id, cargo) VALUES (?, ?, 'socia'), (?, ?, 'indicada pela Helena')",
+    )
+    .bind(id)
+    .bind(loja)
+    .bind(vizinha)
+    .bind(id)
+    .execute(b.pool())
+    .await
+    .unwrap();
     let g = grupo(&b, id).await;
     assert!(g.entradas.contains(&sem_ficha));
     let antes = retrato(&b, &g).await;
+    assert_eq!(antes["vinculo"].len(), 2);
     for t in [
         "pessoa",
         "pessoa_contato",
@@ -422,6 +436,7 @@ async fn o_pedido_tem_prazo_de_15_dias_contados_de_quando_chegou() {
         (p.estado, p.criado_por.as_str()),
         (EstadoPedido::Aberto, "ana")
     );
+    assert!(p.ficha_aberta);
     // chegou por carta ha' 20 dias: ja' esta' atrasado
     let n = NovoPedido {
         tipo: TipoPedido::Confirmacao,
@@ -914,13 +929,16 @@ async fn anonimizar_de_novo_ou_pedir_eliminacao_da_anonimizada_e_conflito() {
     assert_eq!(conflito(r), "titular.ja_anonimizada");
     let v = titular::previa(&b, id).await.unwrap();
     assert_eq!(v.bloqueio.as_deref(), Some("titular.ja_anonimizada"));
+    // o outro pedido de eliminacao aberto foi atendido pela mesma anonimizacao, e nao serve de novo
+    let s = titular::pedido(&b, sobra, AGORA).await.unwrap();
+    assert_eq!((s.estado, s.ficha_aberta), (EstadoPedido::Atendido, false));
     let p = PedidoAnonimizacao {
         pedido_id: sobra,
         hash: v.hash,
     };
     assert_eq!(
         conflito(titular::anonimizar(&b, id, &p, &eu, AGORA).await),
-        "titular.ja_anonimizada"
+        "titular.pedido_invalido"
     );
     // pedido de acesso depois da eliminacao vale: a exportacao mostra o que ficou
     titular::abrir_pedido(&b, id, &novo(TipoPedido::Acesso), &eu, AGORA)
@@ -1031,13 +1049,15 @@ async fn a_lista_guarda_so_impressoes_e_o_banco_nao_a_muda() {
         .unwrap();
     assert_eq!(impressoes.len(), 3);
     assert!(impressoes.iter().all(|i| i.len() == 64 && !i.contains(CPF)));
+    // o gatilho recusa (e nao so' a chave estrangeira: a lista sem as impressoes tambem nao se apaga)
     for sql in [
         "UPDATE supressao SET pessoas = '[]'",
         "DELETE FROM supressao",
         "DELETE FROM supressao_chave",
         "UPDATE supressao_chave SET impressao = 'x'",
     ] {
-        assert!(sqlx::query(sql).execute(b.pool()).await.is_err(), "{sql}");
+        let e = sqlx::query(sql).execute(b.pool()).await.unwrap_err();
+        assert!(e.to_string().contains("supressao_nao_se_"), "{sql}: {e}");
     }
 }
 
@@ -1150,5 +1170,32 @@ async fn a_ficha_nova_com_o_mesmo_id_depois_da_restauracao_nao_e_a_pessoa() {
         .await
         .unwrap();
     assert_eq!(nome, "Rita Alves");
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn a_lista_no_arquivo_de_outro_banco_nao_vale_aqui() {
+    let p = Pasta::nova("outro-banco");
+    let db = p.0.join("crm.db");
+    let s = Segredo::novo_em_arquivo(&p.0.join("crm.segredo")).unwrap();
+    let (chave, _) = cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let id = helena(&b).await;
+    b.fechar().await;
+    // uma linha de outro banco (outra impressao do banco) com o id desta ficha
+    let linha = format!(
+        "{{\"v\":1,\"banco\":\"0000000000000000\",\"marca\":\"x\",\"em\":\"2026-01-01T00:00:00Z\",\"pessoas\":[{id}],\"impressoes\":[]}}\n"
+    );
+    std::fs::write(titular::caminho_da_supressao(&db), linha).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(
+        contar(
+            &b,
+            "SELECT count(*) FROM pessoa WHERE anonimizada_em IS NOT NULL"
+        )
+        .await,
+        0
+    );
+    assert_eq!(contar(&b, "SELECT count(*) FROM supressao").await, 0);
     b.fechar().await;
 }
