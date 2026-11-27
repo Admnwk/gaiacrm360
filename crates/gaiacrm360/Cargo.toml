@@ -19,3 +19,7 @@ crm360-core.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# so' o exemplo `sql` (ferramenta de desenvolvimento)
+sqlx.workspace = true

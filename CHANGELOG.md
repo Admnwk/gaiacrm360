@@ -10,6 +10,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Banco cifrado por inteiro (SQLCipher) e cofre da chave: segredo do operador em arquivo, frase de recuperação
+  mostrada uma vez, troca de segredo e frase nova sem mexer no banco, recuperação pela frase, cópia conferida de um
+  banco em claro para um cifrado (`cofre frase`, `cofre trocar-segredo`, `cofre recuperar`, `cifrar-banco`).
 * Tarefas e a tela "Hoje", que passa a ser a tela inicial (Pessoas vai para `/pessoas`): tarefa com tipo
   (ligação, WhatsApp, e-mail, reunião, visita, outra), dia obrigatório e hora opcional no fuso da organização,
   pessoa e negócio opcionais e responsável; concluir com o que aconteceu e "concluir e agendar a próxima";
