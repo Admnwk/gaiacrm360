@@ -10,8 +10,8 @@ use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
 use crm360_core::pessoa::{self, Visao};
 use crm360_tipos::pessoa::{
-    BuscaPessoas, Contato, Endereco, Estagio, PessoaEntrada, TipoContato, TipoPessoa,
-    VinculoEntrada,
+    BuscaPessoas, Contato, Endereco, Estagio, GrupoEvento, PessoaEntrada, TipoContato,
+    TipoPessoa, VinculoEntrada,
 };
 use time::macros::datetime;
 use time::OffsetDateTime;
@@ -1086,4 +1086,183 @@ async fn lista_pagina_por_cursor() {
     let mut todos: Vec<i64> = p1.itens.iter().chain(&p2.itens).map(|p| p.id).collect();
     todos.dedup();
     assert_eq!(todos.len(), 5);
+}
+
+// ------------------------------------------------------------------ recortes para a edicao e os filtros
+
+#[tokio::test]
+async fn a_linha_do_tempo_recorta_por_grupo_com_contagem_e_cursor() {
+    let b = banco().await;
+    let g = pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    for t in ["nota a", "nota b", "nota c"] {
+        pessoa::nota(&b, g.id, t, &eu()).await.unwrap();
+    }
+    let g = pessoa::salvar(
+        &b,
+        Some(g.id),
+        PessoaEntrada {
+            rev: g.rev,
+            ..pf("Helena Prado Lima")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    // mudar o estagio grava a alteracao e a mudanca de estagio: 2 eventos
+    pessoa::salvar(
+        &b,
+        Some(g.id),
+        PessoaEntrada {
+            rev: g.rev,
+            estagio: Estagio::Cliente,
+            ..pf("Helena Prado Lima")
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+
+    let f = pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap();
+    assert_eq!(f.resumo.eventos, 7);
+    assert_eq!(f.resumo.notas, 3);
+    assert_eq!(f.resumo.mudancas, 4);
+
+    let n1 = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Notas), None, 2)
+        .await
+        .unwrap();
+    let textos: Vec<&str> = n1
+        .itens
+        .iter()
+        .map(|e| e.dados["texto"].as_str().unwrap())
+        .collect();
+    assert_eq!(textos, ["nota c", "nota b"]);
+    let n2 = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Notas), n1.proxima, 2)
+        .await
+        .unwrap();
+    assert_eq!(n2.itens.len(), 1);
+    assert_eq!(n2.itens[0].dados["texto"], "nota a");
+    assert_eq!(n2.proxima, None, "a ultima nota encerra o cursor");
+
+    let m = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Mudancas), None, 50)
+        .await
+        .unwrap();
+    let tipos: Vec<&str> = m.itens.iter().map(|e| e.tipo.as_str()).collect();
+    assert_eq!(
+        tipos,
+        [
+            "pessoa.estagio",
+            "pessoa.alterada",
+            "pessoa.alterada",
+            "pessoa.cadastrada"
+        ]
+    );
+    let tudo_ = pessoa::eventos_do_grupo(&b, g.id, None, None, 50)
+        .await
+        .unwrap();
+    assert_eq!(tudo_.itens.len(), 7);
+}
+
+#[tokio::test]
+async fn as_etiquetas_contam_so_fichas_vivas_da_mais_usada_para_a_menos() {
+    let b = banco().await;
+    let com = |nome: &str, tags: &[&str]| PessoaEntrada {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..pf(nome)
+    };
+    pessoa::salvar(&b, None, com("Ana", &["vip", "atacado"]), &eu())
+        .await
+        .unwrap();
+    pessoa::salvar(&b, None, com("Bia", &["VIP"]), &eu())
+        .await
+        .unwrap();
+    pessoa::salvar(&b, None, com("Caio", &["bairro"]), &eu())
+        .await
+        .unwrap();
+    let excluida = pessoa::salvar(&b, None, com("Davi", &["atacado", "zeta"]), &eu())
+        .await
+        .unwrap();
+    pessoa::excluir(&b, excluida.id, excluida.rev, &eu())
+        .await
+        .unwrap();
+    let e: Vec<(String, i64)> = pessoa::etiquetas(&b)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.nome, e.pessoas))
+        .collect();
+    assert_eq!(
+        e,
+        [
+            ("vip".to_string(), 2),
+            ("atacado".to_string(), 1),
+            ("bairro".to_string(), 1)
+        ],
+        "zeta so' esta na ficha excluida; empate em ordem alfabetica"
+    );
+}
+
+#[tokio::test]
+async fn a_lista_filtra_por_tipo_para_achar_a_empresa_do_vinculo() {
+    let b = banco().await;
+    let pj = PessoaEntrada {
+        tipo: TipoPessoa::Juridica,
+        ..pf("Padaria Prado")
+    };
+    let empresa = pessoa::salvar(&b, None, pj, &eu()).await.unwrap();
+    pessoa::salvar(&b, None, pf("Helena Prado"), &eu())
+        .await
+        .unwrap();
+    let busca = BuscaPessoas {
+        texto: "prado".into(),
+        tipo: Some(TipoPessoa::Juridica),
+        ..Default::default()
+    };
+    let r = pessoa::listar(&b, &busca, tudo(), agora()).await.unwrap();
+    assert_eq!(
+        r.itens.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [empresa.id]
+    );
+    let busca = BuscaPessoas {
+        tipo: Some(TipoPessoa::Fisica),
+        ..Default::default()
+    };
+    let r = pessoa::listar(&b, &busca, tudo(), agora()).await.unwrap();
+    assert_eq!(r.itens.len(), 1);
+    assert_eq!(r.itens[0].nome, "Helena Prado");
+}
+
+#[tokio::test]
+async fn responsaveis_sao_os_usuarios_ativos_em_ordem_de_nome() {
+    let b = banco().await;
+    let zeca = usuario(&b, "zeca", "Zeca Alves").await;
+    let marina = usuario(&b, "marina", "Marina Souza").await;
+    let saiu = usuario(&b, "saiu", "Ana Saiu").await;
+    crm360_core::usuario::alterar(
+        &b,
+        saiu,
+        crm360_tipos::acesso::AlteraUsuario {
+            nome: "Ana Saiu".into(),
+            perfil: crm360_tipos::acesso::Perfil::Vendedor,
+            ativo: false,
+            rev: 1,
+        },
+        &eu(),
+    )
+    .await
+    .unwrap();
+    let r: Vec<(i64, String)> = crm360_core::usuario::responsaveis(&b)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.id, r.nome))
+        .collect();
+    assert_eq!(
+        r,
+        [
+            (marina, "Marina Souza".to_string()),
+            (zeca, "Zeca Alves".to_string())
+        ]
+    );
 }

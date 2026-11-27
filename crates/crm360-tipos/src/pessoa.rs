@@ -357,6 +357,41 @@ pub struct Resumo360 {
     pub ultimo_contato: Option<String>,
     /// Dias desde o ultimo contato real, na data do fuso da organizacao.
     pub dias_sem_contato: Option<i64>,
+    /// Quantas notas.
+    pub notas: i64,
+    /// Quantas mudancas da ficha (cadastro, alteracao, estagio, exclusao).
+    pub mudancas: i64,
+}
+
+/// Um recorte da linha do tempo. Sem grupo, vem tudo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GrupoEvento {
+    /// O que se anotou sobre a pessoa.
+    Notas,
+    /// Cadastro, alteracao da ficha, mudanca de estagio e exclusao.
+    Mudancas,
+}
+
+/// Uma etiqueta em uso e em quantas fichas vivas ela esta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Etiqueta {
+    /// A etiqueta (minuscula).
+    pub nome: String,
+    /// Quantas fichas vivas a usam.
+    pub pessoas: i64,
+}
+
+/// Um usuario ativo que pode ser responsavel por uma pessoa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Responsavel {
+    /// Id do usuario.
+    pub id: i64,
+    /// Nome.
+    pub nome: String,
 }
 
 /// A ficha 360.
@@ -436,6 +471,8 @@ pub struct BuscaPessoas {
     pub estagio: Option<Estagio>,
     /// So' com esta etiqueta.
     pub tag: Option<String>,
+    /// So' pessoas fisicas ou so' empresas.
+    pub tipo: Option<TipoPessoa>,
     /// So' deste responsavel.
     pub responsavel_id: Option<i64>,
     /// O cursor devolvido pela pagina anterior.
@@ -470,6 +507,8 @@ pub struct NovaNota {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
 #[serde(default)]
 pub struct BuscaEventos {
+    /// So' este grupo; vazio = tudo.
+    pub grupo: Option<GrupoEvento>,
     /// O cursor devolvido pela pagina anterior.
     pub antes_de: Option<i64>,
     /// Quantos por pagina (1 a 200; 0 = 50).

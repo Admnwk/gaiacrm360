@@ -20,8 +20,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crm360_tipos::pessoa::{
-    BuscaPessoas, Contato, ContatoGravado, Endereco, Estagio, Evento, Ficha, Gravado, Pagina,
-    Parecida, Pessoa, PessoaEntrada, PessoaResumo, Resumo360, TipoContato, TipoPessoa, Vinculo,
+    BuscaPessoas, Contato, ContatoGravado, Endereco, Estagio, Etiqueta, Evento, Ficha, Gravado,
+    GrupoEvento, Pagina, Parecida, Pessoa, PessoaEntrada, PessoaResumo, Resumo360, TipoContato,
+    TipoPessoa, Vinculo,
 };
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
@@ -982,7 +983,7 @@ pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> R
             .unwrap_or_default(),
         None => String::new(),
     };
-    let eventos = pagina_de_eventos(&mut c, id, None, 20).await?;
+    let eventos = pagina_de_eventos(&mut c, id, None, None, 20).await?;
     let mut f = Ficha {
         contatos,
         enderecos: enderecos_de(&mut c, id).await?,
@@ -1026,19 +1027,20 @@ async fn resumo(
     fuso: time::UtcOffset,
     agora: OffsetDateTime,
 ) -> Resultado<Resumo360> {
-    let marcas = (2..2 + tipo::CONTATO_REAL.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    // os tipos sao constantes do codigo: entram como literais, e o unico marcador e' o id
     let sql = format!(
         "SELECT (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1),
-                (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({marcas}))"
+                (SELECT MAX(em) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({})),
+                (SELECT COUNT(*) FROM evento WHERE pessoa_id = ?1 AND tipo IN ({}))",
+        tipo::literais(tipo::CONTATO_REAL),
+        tipo::literais(tipo::NOTAS),
+        tipo::literais(tipo::MUDANCAS),
     );
-    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id);
-    for t in tipo::CONTATO_REAL {
-        q = q.bind(*t);
-    }
-    let r = q.fetch_one(c).await?;
+    let r = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_one(c)
+        .await?;
     let ultimo: Option<String> = r.get(1);
     let dias = ultimo
         .as_deref()
@@ -1048,18 +1050,25 @@ async fn resumo(
         eventos: r.get(0),
         ultimo_contato: ultimo,
         dias_sem_contato: dias,
+        notas: r.get(2),
+        mudancas: r.get(3),
     })
 }
 
 async fn pagina_de_eventos(
     c: &mut SqliteConnection,
     pessoa_id: i64,
+    grupo: Option<GrupoEvento>,
     antes_de: Option<i64>,
     limite: i64,
 ) -> Resultado<Pagina<Evento>> {
     let limite = limite.clamp(1, 200);
+    let do_grupo = match grupo {
+        Some(g) => format!("AND tipo IN ({})", tipo::literais(tipo::do_grupo(g))),
+        None => String::new(),
+    };
     let sql = format!(
-        "SELECT {} FROM evento WHERE pessoa_id = ? AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+        "SELECT {} FROM evento WHERE pessoa_id = ? AND (? IS NULL OR id < ?) {do_grupo} ORDER BY id DESC LIMIT ?",
         evento::COLUNAS
     );
     let mut linhas: Vec<evento::Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -1088,8 +1097,34 @@ pub async fn eventos(
     antes_de: Option<i64>,
     limite: i64,
 ) -> Resultado<Pagina<Evento>> {
+    eventos_do_grupo(b, pessoa_id, None, antes_de, limite).await
+}
+
+/// Como [`eventos`], so' com os tipos do `grupo` (vazio = tudo). O cursor anda dentro do grupo.
+pub async fn eventos_do_grupo(
+    b: &Banco,
+    pessoa_id: i64,
+    grupo: Option<GrupoEvento>,
+    antes_de: Option<i64>,
+    limite: i64,
+) -> Resultado<Pagina<Evento>> {
     let mut c = b.pool().acquire().await?;
-    pagina_de_eventos(&mut c, pessoa_id, antes_de, limite).await
+    pagina_de_eventos(&mut c, pessoa_id, grupo, antes_de, limite).await
+}
+
+/// As etiquetas das fichas vivas, da mais usada para a menos (empate em ordem alfabetica), para o filtro da
+/// lista e a sugestao da edicao.
+pub async fn etiquetas(b: &Banco) -> Resultado<Vec<Etiqueta>> {
+    let linhas: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT t.tag, COUNT(*) FROM pessoa_tag t JOIN pessoa p ON p.id = t.pessoa_id
+         WHERE p.excluido_em IS NULL GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag LIMIT 500",
+    )
+    .fetch_all(b.pool())
+    .await?;
+    Ok(linhas
+        .into_iter()
+        .map(|(nome, pessoas)| Etiqueta { nome, pessoas })
+        .collect())
 }
 
 /// A lista de pessoas vivas, das mais novas para as mais antigas, com filtro e cursor. `agora` define o "hoje" de
@@ -1142,6 +1177,10 @@ pub async fn listar(
         );
         binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
     }
+    if let Some(tp) = busca.tipo {
+        onde.push("p.tipo = ?".into());
+        binds.push(Valor::Texto(tp.codigo().into()));
+    }
     if let Some(r) = busca.responsavel_id {
         onde.push("p.responsavel_id = ?".into());
         binds.push(Valor::Inteiro(r));
@@ -1152,11 +1191,7 @@ pub async fn listar(
     }
     // os tipos de contato real sao constantes do codigo, nunca texto de quem pede: entram como literais e nao
     // misturam marcadores numerados com os `?` do filtro
-    let contato_real = tipo::CONTATO_REAL
-        .iter()
-        .map(|t| format!("'{t}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let contato_real = tipo::literais(tipo::CONTATO_REAL);
     let sql = format!(
         "SELECT p.id, p.tipo, p.nome, p.fantasia, p.estagio, p.responsavel_id, p.atualizado_em,
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id

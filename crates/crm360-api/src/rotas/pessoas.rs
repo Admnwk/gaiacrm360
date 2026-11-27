@@ -7,13 +7,13 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use crm360_core::pessoa;
 use crm360_core::tempo;
+use crm360_core::{pessoa, usuario};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{
-    BuscaEventos, BuscaPessoas, Evento, Ficha, Gravado, NovaNota, Pagina, Parecida,
-    PedidoParecidas, PessoaEntrada, PessoaResumo, Revisao,
+    BuscaEventos, BuscaPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota, Pagina, Parecida,
+    PedidoParecidas, PessoaEntrada, PessoaResumo, Responsavel, Revisao,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -30,6 +30,29 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(eventos))
         .routes(routes!(nota))
         .routes(routes!(parecidas))
+        .routes(routes!(etiquetas))
+        .routes(routes!(responsaveis))
+}
+
+/// As etiquetas em uso nas fichas vivas, da mais usada para a menos, com quantas fichas cada uma tem.
+#[utoipa::path(get, path = "/etiquetas", tag = "pessoas",
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Vec<Etiqueta>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn etiquetas(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Vec<Etiqueta>>> {
+    s.exigir(Permissao::PessoaLer)?;
+    Ok(Json(pessoa::etiquetas(&e.banco).await?))
+}
+
+/// Os usuarios ativos que podem ser responsaveis por uma pessoa (so' id e nome).
+#[utoipa::path(get, path = "/responsaveis", tag = "pessoas",
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Vec<Responsavel>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn responsaveis(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+) -> Res<Json<Vec<Responsavel>>> {
+    s.exigir(Permissao::PessoaLer)?;
+    Ok(Json(usuario::responsaveis(&e.banco).await?))
 }
 
 /// A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal.
@@ -133,7 +156,7 @@ async fn eventos(
     s.exigir(Permissao::PessoaLer)?;
     let limite = if b.limite <= 0 { 50 } else { b.limite };
     Ok(Json(
-        pessoa::eventos(&e.banco, id, b.antes_de, limite).await?,
+        pessoa::eventos_do_grupo(&e.banco, id, b.grupo, b.antes_de, limite).await?,
     ))
 }
 
