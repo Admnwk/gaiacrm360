@@ -29,6 +29,8 @@ pub struct Banco {
     pool: SqlitePool,
     pais: Arc<dyn RegrasDoPais>,
     fuso: UtcOffset,
+    /// O arquivo e a chave, quando o banco e' um arquivo cifrado (o backup precisa dos dois para conferir a copia).
+    arquivo: Option<Arc<(PathBuf, Chave)>>,
 }
 
 impl std::fmt::Debug for Banco {
@@ -74,7 +76,7 @@ impl Banco {
             pool.close().await;
             return Err(ErroCofre::SemCifra);
         }
-        let banco = match Self::preparar(pool.clone()).await {
+        let mut banco = match Self::preparar(pool.clone()).await {
             Ok(b) => b,
             Err(e) => {
                 pool.close().await;
@@ -85,6 +87,7 @@ impl Banco {
             banco.fechar().await;
             return Err(ErroCofre::SemCifra);
         }
+        banco.arquivo = Some(Arc::new((caminho.to_path_buf(), chave.duplicar())));
         Ok(banco)
     }
 
@@ -134,7 +137,13 @@ impl Banco {
             pool,
             pais: Arc::new(Brasil),
             fuso: FUSO_PADRAO,
+            arquivo: None,
         })
+    }
+
+    /// O arquivo do banco e a chave dele; `None` no banco em memoria.
+    pub(crate) fn arquivo(&self) -> Option<(&Path, &Chave)> {
+        self.arquivo.as_deref().map(|(p, c)| (p.as_path(), c))
     }
 
     /// Troca o fuso da organizacao (o que define "hoje" e "dias sem contato").
@@ -199,9 +208,14 @@ fn comuns(o: SqliteConnectOptions) -> SqliteConnectOptions {
     o.foreign_keys(true).busy_timeout(Duration::from_secs(5))
 }
 
+/// A ultima versao do banco que este programa conhece (a migracao mais nova embutida).
+pub(crate) fn versao_do_programa() -> i64 {
+    MIGRACOES.iter().map(|m| m.version).max().unwrap_or(0)
+}
+
 /// A chave vai no `PRAGMA key`, que o sqlx roda primeiro. O registro de comandos fica desligado nesta conexao: o
 /// sqlx registraria o PRAGMA com a chave em claro.
-fn com_chave(o: SqliteConnectOptions, chave: &Chave) -> SqliteConnectOptions {
+pub(crate) fn com_chave(o: SqliteConnectOptions, chave: &Chave) -> SqliteConnectOptions {
     o.pragma("key", chave.pragma()).disable_statement_logging()
 }
 
@@ -222,7 +236,7 @@ fn aspas(nome: &str) -> String {
     format!("\"{}\"", nome.replace('"', "\"\""))
 }
 
-async fn contagens(c: &mut SqliteConnection) -> Result<Vec<(String, i64)>, ErroCofre> {
+pub(crate) async fn contagens(c: &mut SqliteConnection) -> Result<Vec<(String, i64)>, ErroCofre> {
     let nomes: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     )

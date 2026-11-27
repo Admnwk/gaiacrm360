@@ -727,6 +727,44 @@ const PT_BR: &[(&str, &str)] = &[
     ("tarefa.nenhuma_agendada", "Nenhuma agendada"),
     ("funil.sem_tarefa", "sem próxima tarefa"),
     ("funil.sem_tarefa_explica", "Nenhuma tarefa aberta neste negócio: agende o próximo passo."),
+    // backup
+    ("casca.backup", "Backup"),
+    ("backup.titulo", "Backup"),
+    (
+        "backup.explica",
+        "Cada cópia sai cifrada, é conferida e leva o cofre da chave ao lado. Guarde uma cópia fora deste computador.",
+    ),
+    ("backup.sem_acesso", "Só o administrador cuida do backup."),
+    ("backup.automatico", "Backup automático a cada {n} h"),
+    ("backup.automatico_desligado", "Backup automático desligado neste servidor"),
+    ("backup.com_espelho", "Cada cópia vai também para a pasta espelho."),
+    (
+        "backup.sem_espelho",
+        "Sem pasta espelho: as cópias ficam no mesmo disco do banco. Configure uma no servidor (--backup-espelho).",
+    ),
+    ("backup.fazer", "Fazer backup agora"),
+    ("backup.fazendo", "Fazendo o backup..."),
+    ("backup.ultima", "Último backup, {quando}:"),
+    ("backup.rodada_ok", "conferido, {tabelas} tabelas, {linhas} linhas, {tamanho}."),
+    ("backup.removidos", "{n} cópia(s) antiga(s) apagada(s) pela regra."),
+    ("backup.copias", "Cópias guardadas"),
+    ("backup.nenhum", "Nenhuma cópia ainda."),
+    ("backup.sem_cofre", "sem o cofre: não abre"),
+    (
+        "backup.restaurar",
+        "Restaurar troca o banco inteiro: é feito na console do servidor, com ele parado (comando restaurar). O banco de antes fica guardado.",
+    ),
+    ("backup.regra", "Quantas cópias guardar"),
+    (
+        "backup.regra_explica",
+        "As cópias das últimas 24 horas ficam todas. Das mais velhas, fica a mais nova de cada um dos últimos dias, semanas e meses.",
+    ),
+    ("backup.dias", "Dias"),
+    ("backup.semanas", "Semanas"),
+    ("backup.meses", "Meses"),
+    ("backup.so_numero", "Use só números inteiros."),
+    ("backup.salvar_regra", "Salvar a regra"),
+    ("backup.regra_gravada", "Regra gravada."),
 ];
 
 #[cfg(test)]

@@ -767,6 +767,38 @@
         ],
         "type": "object"
       },
+      "CopiaFeita": {
+        "description": "Uma copia feita e conferida.",
+        "properties": {
+          "bytes": {
+            "description": "Tamanho em bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "linhas": {
+            "description": "Linhas conferidas, somadas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "O nome do arquivo.",
+            "type": "string"
+          },
+          "tabelas": {
+            "description": "Tabelas conferidas.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "nome",
+          "bytes",
+          "tabelas",
+          "linhas"
+        ],
+        "type": "object"
+      },
       "CorpoErro": {
         "description": "O que deu errado.",
         "properties": {
@@ -1771,6 +1803,36 @@
         "required": [
           "lote",
           "conta"
+        ],
+        "type": "object"
+      },
+      "ItemBackup": {
+        "description": "Um backup na pasta do servidor. So' o nome do arquivo: a pasta nao sai do servidor.",
+        "properties": {
+          "bytes": {
+            "description": "Tamanho em bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "com_cofre": {
+            "description": "O cofre da chave esta ao lado (sem ele a copia nao abre).",
+            "type": "boolean"
+          },
+          "em": {
+            "description": "Quando foi feito (UTC, ISO-8601).",
+            "type": "string"
+          },
+          "nome": {
+            "description": "O nome do arquivo.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "em",
+          "bytes",
+          "com_cofre"
         ],
         "type": "object"
       },
@@ -3401,6 +3463,35 @@
         ],
         "type": "object"
       },
+      "PoliticaBackup": {
+        "description": "Quantos backups guardar: o mais novo de cada um dos ultimos N dias, N semanas e N meses.",
+        "properties": {
+          "diarios": {
+            "description": "Dias (0 a 90).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mensais": {
+            "description": "Meses (0 a 120).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "semanais": {
+            "description": "Semanas (0 a 52).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "diarios",
+          "semanais",
+          "mensais"
+        ],
+        "type": "object"
+      },
       "Quadro": {
         "description": "O quadro de um funil.",
         "properties": {
@@ -3573,6 +3664,50 @@
         ],
         "type": "object"
       },
+      "RodadaBackup": {
+        "description": "A ultima rodada de backup desde que o servidor subiu.",
+        "properties": {
+          "aviso": {
+            "description": "O codigo do aviso, quando o backup saiu mas o espelho ou a rotacao falhou.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "copia": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CopiaFeita",
+                "description": "A copia; vazio = o backup falhou."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "em": {
+            "description": "Quando (UTC, ISO-8601).",
+            "type": "string"
+          },
+          "erro": {
+            "description": "O codigo do erro, quando falhou.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removidos": {
+            "description": "Backups antigos apagados pela regra.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "em",
+          "removidos"
+        ],
+        "type": "object"
+      },
       "Saude": {
         "description": "O servidor esta no ar.",
         "properties": {
@@ -3728,6 +3863,50 @@
           "duplicadas",
           "erros",
           "linhas"
+        ],
+        "type": "object"
+      },
+      "SituacaoBackup": {
+        "description": "A tela de backup.",
+        "properties": {
+          "espelho": {
+            "description": "O servidor copia cada backup tambem para uma segunda pasta (outro disco, pasta de rede).",
+            "type": "boolean"
+          },
+          "intervalo_horas": {
+            "description": "De quantas em quantas horas sai o backup automatico.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "itens": {
+            "description": "As copias, da mais nova a mais velha.",
+            "items": {
+              "$ref": "#/components/schemas/ItemBackup"
+            },
+            "type": "array"
+          },
+          "politica": {
+            "$ref": "#/components/schemas/PoliticaBackup",
+            "description": "A regra de rotacao."
+          },
+          "ultima": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RodadaBackup",
+                "description": "A ultima rodada (automatica ou pedida) desde que o servidor subiu."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "itens",
+          "espelho",
+          "intervalo_horas",
+          "politica"
         ],
         "type": "object"
       },
@@ -4067,6 +4246,171 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/backups": {
+      "get": {
+        "operationId": "situacao_do_backup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SituacaoBackup"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "As copias da pasta do servidor (so' o nome do arquivo), a ultima rodada e a regra de rotacao.",
+        "tags": [
+          "backup"
+        ]
+      },
+      "post": {
+        "operationId": "fazer_backup",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RodadaBackup"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Faz um backup agora: copia conferida, espelho e rotacao. Outro backup em andamento = 409.",
+        "tags": [
+          "backup"
+        ]
+      }
+    },
+    "/backups/politica": {
+      "put": {
+        "operationId": "mudar_politica_do_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PoliticaBackup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um).",
+        "tags": [
+          "backup"
+        ]
+      }
+    },
     "/canais": {
       "get": {
         "operationId": "canais",
@@ -9869,6 +10213,10 @@
     {
       "description": "Trilha de auditoria",
       "name": "trilha"
+    },
+    {
+      "description": "Backups do banco: lista, fazer agora e quantos guardar",
+      "name": "backup"
     },
     {
       "description": "Saude e catalogo de mensagens",

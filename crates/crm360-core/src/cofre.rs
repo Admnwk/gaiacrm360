@@ -154,6 +154,11 @@ impl Chave {
         Ok(Self(b))
     }
 
+    /// Uma segunda copia na memoria (o banco aberto guarda a sua para conferir o backup).
+    pub(crate) fn duplicar(&self) -> Self {
+        Self(self.0)
+    }
+
     /// O valor do `PRAGMA key` do SQLCipher: chave crua em hexadecimal, sem derivacao (ela ja' e' aleatoria).
     pub(crate) fn pragma(&self) -> String {
         format!("\"x'{}'\"", hex(&self.0))

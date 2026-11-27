@@ -16,6 +16,7 @@ workspace = true
 axum.workspace = true
 crm360-api.workspace = true
 crm360-core.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

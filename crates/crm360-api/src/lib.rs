@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use axum::Router;
+use crm360_core::backup::Agenda;
 use crm360_core::banco::Banco;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
@@ -40,6 +41,9 @@ pub struct Estado {
     pub(crate) limite_de_envio: Arc<limite::Janela>,
     pub(crate) limite_de_formulario: Arc<limite::Janela>,
     pub(crate) face: &'static [Arquivo],
+    /// A rotina de backup do servidor; sem ela, as rotas de backup respondem `backup.sem_pasta`.
+    pub(crate) backup: Option<Arc<Agenda>>,
+    pub(crate) intervalo_backup_horas: u32,
 }
 
 /// Envios do formulario publico por endereco IP por hora (conta toda tentativa, ate' a recusada).
@@ -87,12 +91,21 @@ impl Estado {
                 std::time::Duration::from_secs(3600),
             )),
             face: &[],
+            backup: None,
+            intervalo_backup_horas: 0,
         }
     }
 
     /// Serve tambem a interface, fora de `/api`. Sem ela, o que nao e' `/api` e' 404.
     pub fn com_face(mut self, face: &'static [Arquivo]) -> Self {
         self.face = face;
+        self
+    }
+
+    /// Liga as rotas de backup a rotina do servidor (a mesma que roda sozinha a cada `intervalo_horas`).
+    pub fn com_backup(mut self, agenda: Arc<Agenda>, intervalo_horas: u32) -> Self {
+        self.backup = Some(agenda);
+        self.intervalo_backup_horas = intervalo_horas;
         self
     }
 }
@@ -116,6 +129,7 @@ impl Estado {
         (name = "importacao", description = "Importacao de planilha (simular, importar, desfazer) e exportacao"),
         (name = "usuarios", description = "Usuarios e perfis"),
         (name = "trilha", description = "Trilha de auditoria"),
+        (name = "backup", description = "Backups do banco: lista, fazer agora e quantos guardar"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -149,6 +163,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::mescla::rotas())
         .merge(rotas::usuarios::rotas())
         .merge(rotas::trilha::rotas())
+        .merge(rotas::backup::rotas())
         .split_for_parts()
 }
 

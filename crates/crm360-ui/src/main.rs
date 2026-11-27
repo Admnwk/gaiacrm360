@@ -8,6 +8,7 @@
 //! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
 mod api;
+mod backup;
 mod canais;
 mod configurar;
 mod edicao;
@@ -31,6 +32,7 @@ use crm360_tipos::acesso::{Eu, Permissao};
 use dioxus::prelude::*;
 
 use api::{use_api, Api, Metodo, Situacao};
+use backup::Backup;
 use canais::Canais;
 use configurar::Configurar;
 use edicao::Editar;
@@ -54,7 +56,7 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, Importar, Mesclar,
+        Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, Importar, Mesclar,
         NaoEncontrado, Negocio, Pessoas,
     };
     use dioxus::prelude::*;
@@ -84,6 +86,8 @@ mod rota {
         Entradas {},
         #[route("/entradas/canais")]
         Canais {},
+        #[route("/backup")]
+        Backup {},
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -280,6 +284,7 @@ fn Casca() -> Element {
                 | Rota::Canais {}
                 | Rota::Importar {}
                 | Rota::Mesclar { .. }
+                | Rota::Backup {}
         );
     rsx! {
         header { class: "topo",
@@ -288,6 +293,14 @@ fn Casca() -> Element {
             div { class: "quem", id: "quem",
                 span { class: "rotulo", "{eu.nome}" }
                 span { class: "legenda", "{perfil}" }
+            }
+            if eu.perfil.pode(Permissao::BackupGerir) {
+                Link {
+                    class: if matches!(rota, Rota::Backup {}) { "redondo ativa" } else { "redondo" },
+                    id: "ir-backup",
+                    to: Rota::Backup {},
+                    {t("casca.backup")}
+                }
             }
             button {
                 class: "redondo",
