@@ -79,6 +79,27 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
         tipo if tipo.starts_with("negocio.") => detalhe_do_negocio(ev),
         tipo if tipo.starts_with("tarefa.") => detalhe_da_tarefa(ev),
         "entrada.aceita" | "entrada.juntada" => Some(detalhe_da_entrada(ev)),
+        "pessoa.mesclada" => ev.dados["saiu_nome"].as_str().map(|n| {
+            let campos: Vec<String> = ev.dados["campos"]
+                .as_array()
+                .map(|cs| {
+                    cs.iter()
+                        .filter_map(Value::as_str)
+                        .map(nome_do_campo)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if campos.is_empty() {
+                n.to_string()
+            } else {
+                t("ficha.mesclada_campos")
+                    .replace("{nome}", n)
+                    .replace("{campos}", &campos.join(", "))
+            }
+        }),
+        "pessoa.absorvida" => ev.dados["ficou_nome"]
+            .as_str()
+            .map(|n| t("ficha.absorvida_em").replace("{nome}", n)),
         _ => None,
     };
     (titulo, detalhe.filter(|d| !d.is_empty()))
@@ -376,6 +397,9 @@ fn Conteudo(
                 if let Some(m) = email {
                     a { class: "botao", href: "mailto:{m}", {t("ficha.escrever")} }
                 }
+                if eu.perfil.pode(Permissao::PessoaMesclar) {
+                    Link { class: "botao", id: "mesclar", to: Rota::Mesclar { id }, {t("ficha.mesclar")} }
+                }
             }
         }
 
@@ -401,6 +425,7 @@ fn Conteudo(
                 }
                 crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
+                crate::mesclar::MesclasDaFicha { id, recarregar }
             }
             div { class: "cartao", id: "linha-do-tempo",
                 div { class: "secao", style: "margin-bottom:14px", h2 { {t("ficha.linha_do_tempo")} } }
@@ -935,6 +960,31 @@ mod testes {
         );
         let (_, d) = descrever(&ev, &catalogo());
         assert_eq!(d.as_deref(), Some("de Interessado para Cliente"));
+    }
+
+    #[test]
+    fn mescla_diz_quem_veio_e_o_que_veio_dela() {
+        let d = |tipo: &str, dados: Value| descrever(&evento(tipo, dados), &catalogo()).1;
+        assert_eq!(
+            d(
+                "pessoa.mesclada",
+                json!({"saiu_nome": "Ana S.", "campos": ["nome", "documento"]})
+            )
+            .as_deref(),
+            Some("Ana S. (vieram dela: Nome, Documento)")
+        );
+        assert_eq!(
+            d(
+                "pessoa.mesclada",
+                json!({"saiu_nome": "Ana S.", "campos": []})
+            )
+            .as_deref(),
+            Some("Ana S.")
+        );
+        assert_eq!(
+            d("pessoa.absorvida", json!({"ficou_nome": "Ana Souza"})).as_deref(),
+            Some("mesclada em Ana Souza")
+        );
     }
 
     #[test]

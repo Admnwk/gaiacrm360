@@ -109,6 +109,12 @@ fn nome_que_soa_igual_e_parecido_e_nome_de_uma_palavra_nao_se_compara() {
             semelhanca_de_nomes(a, b) >= pessoa::NOME_PARECIDO,
             "{a} x {b}"
         );
+        // o som e' o mesmo: a forma fonetica e' igual, nao so' parecida
+        assert_eq!(
+            crm360_core::texto::fonetica(a),
+            crm360_core::texto::fonetica(b),
+            "{a} x {b}"
+        );
     }
     for (a, b) in [("Ana Souza", "Bia Lima"), ("Ana Souza", "Ana Santos Rocha")] {
         assert!(
