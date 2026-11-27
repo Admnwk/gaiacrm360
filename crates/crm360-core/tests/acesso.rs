@@ -246,6 +246,18 @@ async fn entrar_cria_sessao_e_o_banco_guarda_so_o_hash_do_token() {
     assert!(guardados.iter().all(|h| h.len() == 64));
     let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
     assert_eq!(s.eu.login, "ana");
+    // a interface mostra data e hora no fuso da organizacao (padrao: Brasilia)
+    assert_eq!(e.eu.fuso_minutos, -180);
+    assert_eq!(s.eu.fuso_minutos, -180);
+    let b2 = Banco::em_memoria()
+        .await
+        .unwrap()
+        .com_fuso(time::UtcOffset::from_hms(-4, 0, 0).unwrap());
+    pronto(&b2, "ana", Perfil::Vendedor).await;
+    let e2 = sessao::entrar(&b2, &entrar("ana", OUTRA), agora())
+        .await
+        .unwrap();
+    assert_eq!(e2.eu.fuso_minutos, -240);
     sessao::sair(&b, &e.token).await.unwrap();
     assert!(matches!(
         sessao::validar(&b, &e.token, agora()).await,

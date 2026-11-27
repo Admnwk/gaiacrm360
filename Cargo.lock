@@ -565,8 +565,15 @@ dependencies = [
 name = "crm360-ui"
 version = "0.1.0"
 dependencies = [
+ "crm360-tipos",
  "dioxus",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
+ "serde",
  "serde_json",
+ "time",
+ "wasm-bindgen",
  "web-sys",
 ]
 

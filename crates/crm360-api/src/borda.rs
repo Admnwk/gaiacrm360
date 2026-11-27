@@ -8,7 +8,7 @@
 //! ninguem escolher o que aparece no registro do servidor.
 
 use axum::extract::Request;
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, Method, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -68,6 +68,18 @@ pub(crate) async fn borda(req: Request, next: Next) -> Response {
     resp
 }
 
-pub(crate) async fn nao_encontrado() -> Response {
+/// O que nenhuma rota atendeu: a interface, fora de `/api` e so' para leitura; o resto e' 404 no formato unico.
+pub(crate) async fn nao_encontrado(
+    axum::extract::State(e): axum::extract::State<crate::Estado>,
+    metodo: Method,
+    uri: Uri,
+) -> Response {
+    let caminho = uri.path();
+    let da_api = caminho == "/api" || caminho.starts_with("/api/");
+    if !da_api && matches!(metodo, Method::GET | Method::HEAD) {
+        if let Some(r) = crate::face::servir(e.face, caminho) {
+            return r;
+        }
+    }
     ErroHttp(crm360_core::erro::Erro::NaoEncontrado).into_response()
 }

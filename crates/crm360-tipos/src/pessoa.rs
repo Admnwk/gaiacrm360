@@ -337,6 +337,8 @@ pub struct Evento {
     pub pessoa_id: Option<i64>,
     /// O usuario que fez, se foi uma pessoa.
     pub usuario_id: Option<i64>,
+    /// O nome de quem fez; vazio quando foi o sistema.
+    pub autor: String,
     /// Os valores do evento (o texto da nota, os campos alterados).
     pub dados: serde_json::Value,
     /// `humano`, `sistema`, `importacao` ou `api`.
@@ -363,6 +365,8 @@ pub struct Resumo360 {
 pub struct Ficha {
     /// A pessoa.
     pub pessoa: Pessoa,
+    /// O nome do responsavel; vazio sem responsavel.
+    pub responsavel_nome: String,
     /// Contatos, o principal de cada tipo primeiro.
     pub contatos: Vec<ContatoGravado>,
     /// Enderecos, o principal primeiro.
@@ -375,6 +379,8 @@ pub struct Ficha {
     pub resumo: Resumo360,
     /// Os eventos mais recentes (a pagina seguinte vem de `/pessoas/{id}/eventos`).
     pub eventos: Vec<Evento>,
+    /// O cursor dos mais antigos que `eventos`; vazio quando nao ha mais.
+    pub eventos_proxima: Option<i64>,
     /// `true` = documento, nascimento e contatos vieram mascarados.
     pub mascarado: bool,
 }
@@ -403,6 +409,10 @@ pub struct PessoaResumo {
     pub responsavel_id: Option<i64>,
     /// Ultima alteracao (UTC).
     pub atualizado_em: String,
+    /// O ultimo contato real (UTC); vazio se nunca houve.
+    pub ultimo_contato: Option<String>,
+    /// Dias desde o ultimo contato real, na data do fuso da organizacao.
+    pub dias_sem_contato: Option<i64>,
 }
 
 /// Uma pagina da lista.

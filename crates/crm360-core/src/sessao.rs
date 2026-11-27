@@ -103,8 +103,9 @@ struct LinhaUsuario {
 }
 
 impl LinhaUsuario {
-    fn eu(&self) -> Eu {
+    fn eu(&self, fuso: time::UtcOffset) -> Eu {
         Eu {
+            fuso_minutos: fuso.whole_minutes() as i32,
             id: self.id,
             login: self.login.clone(),
             nome: self.nome.clone(),
@@ -207,7 +208,10 @@ pub async fn entrar(b: &Banco, pedido: &Entrar, agora: OffsetDateTime) -> Result
     )
     .await?;
     tx.commit().await?;
-    Ok(Entrada { token, eu: u.eu() })
+    Ok(Entrada {
+        token,
+        eu: u.eu(b.fuso()),
+    })
 }
 
 pub(crate) fn alvo_usuario(
@@ -279,7 +283,7 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
             .await?;
     }
     Ok(Sessao {
-        eu: u.eu(),
+        eu: u.eu(b.fuso()),
         token_hash: h,
     })
 }

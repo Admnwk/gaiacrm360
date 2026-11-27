@@ -974,14 +974,25 @@ pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> R
             cargo,
         })
         .collect();
+    let responsavel_nome: String = match p.responsavel_id {
+        Some(r) => sqlx::query_scalar("SELECT nome FROM usuario WHERE id = ?")
+            .bind(r)
+            .fetch_optional(&mut *c)
+            .await?
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    let eventos = pagina_de_eventos(&mut c, id, None, 20).await?;
     let mut f = Ficha {
         contatos,
         enderecos: enderecos_de(&mut c, id).await?,
         tags: tags_de(&mut c, id).await?,
         vinculos,
         resumo: resumo(&mut c, id, b.fuso(), agora).await?,
-        eventos: pagina_de_eventos(&mut c, id, None, 20).await?.itens,
+        eventos: eventos.itens,
+        eventos_proxima: eventos.proxima,
         mascarado: false,
+        responsavel_nome,
         pessoa: p.pessoa(),
     };
     if !visao.ver_pii {
@@ -1081,11 +1092,13 @@ pub async fn eventos(
     pagina_de_eventos(&mut c, pessoa_id, antes_de, limite).await
 }
 
-/// A lista de pessoas vivas, das mais novas para as mais antigas, com filtro e cursor.
+/// A lista de pessoas vivas, das mais novas para as mais antigas, com filtro e cursor. `agora` define o "hoje" de
+/// "dias sem contato" (no fuso da organizacao), como na ficha.
 pub async fn listar(
     b: &Banco,
     busca: &BuscaPessoas,
     visao: Visao,
+    agora: OffsetDateTime,
 ) -> Resultado<Pagina<PessoaResumo>> {
     let limite = if busca.limite <= 0 {
         50
@@ -1137,16 +1150,25 @@ pub async fn listar(
         onde.push("p.id < ?".into());
         binds.push(Valor::Inteiro(a));
     }
+    // os tipos de contato real sao constantes do codigo, nunca texto de quem pede: entram como literais e nao
+    // misturam marcadores numerados com os `?` do filtro
+    let contato_real = tipo::CONTATO_REAL
+        .iter()
+        .map(|t| format!("'{t}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let sql = format!(
         "SELECT p.id, p.tipo, p.nome, p.fantasia, p.estagio, p.responsavel_id, p.atualizado_em,
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id
                       AND c.tipo IN ('telefone', 'whatsapp') ORDER BY c.principal DESC, c.id LIMIT 1), ''),
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'email'
                       ORDER BY c.principal DESC, c.id LIMIT 1), ''),
-            COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), '')
+            COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), ''),
+            (SELECT MAX(e.em) FROM evento e WHERE e.pessoa_id = p.id AND e.tipo IN ({contato_real}))
          FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
         onde.join(" AND ")
     );
+    let hoje = tempo::data_local(agora, b.fuso());
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
     for v in binds {
         q = match v {
@@ -1167,7 +1189,14 @@ pub async fn listar(
                 .map(str::to_string)
                 .collect();
             tags.sort();
+            let ultimo_contato: Option<String> = r.get(10);
+            let dias_sem_contato = ultimo_contato
+                .as_deref()
+                .and_then(tempo::ler)
+                .map(|u| (hoje - tempo::data_local(u, b.fuso())).whole_days());
             PessoaResumo {
+                ultimo_contato,
+                dias_sem_contato,
                 id: r.get(0),
                 tipo: TipoPessoa::do_codigo(&r.get::<String, _>(1)).unwrap_or_default(),
                 nome: r.get(2),

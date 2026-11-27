@@ -2,180 +2,251 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Tabela de pessoas: 500 linhas ficticias, com filtro por texto, ordenacao por coluna e paginas.
+//! A lista de pessoas e empresas: busca, estagio e "carregar mais" por cursor.
+//!
+//! A busca espera a pessoa parar de digitar (300 ms) e a resposta de uma busca antiga nunca aparece por cima da
+//! nova: o pedido antigo e' descartado quando o filtro muda, e a pagina seguinte so' entra se o filtro ainda for
+//! o mesmo de quando ela foi pedida.
 
-use crate::reais;
+use crm360_tipos::acesso::Permissao;
+use crm360_tipos::pessoa::{Estagio, Pagina, PessoaResumo, TipoPessoa};
 use dioxus::prelude::*;
 
-const POR_PAGINA: usize = 20;
-const NOMES: [&str; 10] = [
-    "Helena", "Caio", "Lívia", "Rafael", "Marina", "Otávio", "Bruna", "Tiago", "Sofia", "Davi",
-];
-const SOBRENOMES: [&str; 10] = [
-    "Prado", "Duarte", "Antunes", "Teles", "Moraes", "Lacerda", "Furtado", "Rezende", "Brandão",
-    "Queiroz",
-];
-const ESTAGIOS: [(&str, &str); 4] = [
-    ("Interessado", "p-int"),
-    ("Em negociação", "p-neg"),
-    ("Cliente", "p-cli"),
-    ("Inativo", "p-ina"),
-];
+use crate::api::{esperar, use_api, ErroApi};
+use crate::entrar::Falha;
+use crate::formato::{
+    classe_do_estagio, codificar, dias_sem_contato, iniciais, nome_do_estagio, tom_dos_dias,
+};
+use crate::textos::t;
+use crate::{use_eu, FolhaAberta, Rota};
 
-#[derive(Clone, PartialEq)]
-struct Pessoa {
-    nome: String,
-    estagio: usize,
-    dias_sem_contato: u32,
-    comprado_centavos: i64,
+/// O filtro da lista.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Filtro {
+    pub(crate) texto: String,
+    pub(crate) estagio: Option<Estagio>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Coluna {
-    Nome,
-    Estagio,
-    Dias,
-    Comprado,
+/// Quantas linhas por pedido.
+const POR_PAGINA: i64 = 30;
+
+/// O caminho da API para o filtro e o cursor.
+pub(crate) fn caminho(f: &Filtro, antes_de: Option<i64>) -> String {
+    let mut c = format!("/pessoas?limite={POR_PAGINA}");
+    let texto = f.texto.trim();
+    if !texto.is_empty() {
+        c.push_str(&format!("&texto={}", codificar(texto)));
+    }
+    if let Some(e) = f.estagio {
+        c.push_str(&format!("&estagio={}", e.codigo()));
+    }
+    if let Some(a) = antes_de {
+        c.push_str(&format!("&antes_de={a}"));
+    }
+    c
 }
 
-/// Gera as pessoas sempre na mesma ordem (sem acaso), para a tela ser a mesma em toda execucao.
-fn gerar(quantas: usize) -> Vec<Pessoa> {
-    (0..quantas)
-        .map(|i| {
-            let semente = (i * 7919 + 13) % 1009;
-            let estagio = semente % ESTAGIOS.len();
-            Pessoa {
-                nome: format!(
-                    "{} {} {:03}",
-                    NOMES[semente % NOMES.len()],
-                    SOBRENOMES[(semente / 10) % SOBRENOMES.len()],
-                    i + 1
-                ),
-                estagio,
-                dias_sem_contato: (semente % 97) as u32,
-                comprado_centavos: if estagio == 2 {
-                    (semente as i64 + 3) * 4_700
-                } else {
-                    0
-                },
+/// As paginas que vieram depois da primeira.
+///
+/// Cada troca de filtro abre uma geracao nova; a pagina pedida numa geracao anterior e' descartada quando chega.
+/// Comparar o filtro nao bastaria: "a" -> "ab" -> "a" volta ao mesmo filtro, e a pagina 3 pedida antes entraria
+/// sem a pagina 2.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Seguintes {
+    pub(crate) geracao: u32,
+    pub(crate) itens: Vec<PessoaResumo>,
+    pub(crate) proxima: Option<Option<i64>>,
+}
+
+impl Seguintes {
+    /// O filtro mudou: esquece as paginas e abre uma geracao nova.
+    pub(crate) fn recomecar(&mut self) {
+        *self = Seguintes {
+            geracao: self.geracao.wrapping_add(1),
+            ..Default::default()
+        };
+    }
+
+    /// Junta a pagina pedida na geracao `geracao`; de outra geracao, ela e' descartada.
+    pub(crate) fn juntar(&mut self, geracao: u32, p: Pagina<PessoaResumo>) {
+        if geracao != self.geracao {
+            return;
+        }
+        self.itens.extend(p.itens);
+        self.proxima = Some(p.proxima);
+    }
+
+    /// As linhas e o cursor, a partir da primeira pagina.
+    pub(crate) fn com_a_primeira(
+        &self,
+        primeira: &Pagina<PessoaResumo>,
+    ) -> (Vec<PessoaResumo>, Option<i64>) {
+        let mut linhas = primeira.itens.clone();
+        match self.proxima {
+            Some(cursor) => {
+                linhas.extend(self.itens.iter().cloned());
+                (linhas, cursor)
             }
-        })
-        .collect()
+            None => (linhas, primeira.proxima),
+        }
+    }
 }
 
 #[component]
 pub(crate) fn Pessoas() -> Element {
-    let todas = use_signal(|| gerar(500));
-    let mut filtro = use_signal(String::new);
-    let mut ordem = use_signal(|| (Coluna::Nome, true));
-    let mut pagina = use_signal(|| 0_usize);
+    let api = use_api();
+    let eu = use_eu();
+    let mut folha = use_context::<Signal<FolhaAberta>>();
+    let mut filtro = use_signal(Filtro::default);
+    let mut seguintes = use_signal(Seguintes::default);
+    let mut carregando_mais = use_signal(|| false);
+    let mut erro_mais = use_signal(|| None::<ErroApi>);
 
-    let visiveis = use_memo(move || {
-        let termo = filtro().to_lowercase();
-        let (coluna, crescente) = ordem();
-        let mut linhas: Vec<Pessoa> = todas()
-            .into_iter()
-            .filter(|p| termo.is_empty() || p.nome.to_lowercase().contains(&termo))
-            .collect();
-        linhas.sort_by(|a, b| {
-            let o = match coluna {
-                Coluna::Nome => a.nome.cmp(&b.nome),
-                Coluna::Estagio => a.estagio.cmp(&b.estagio),
-                Coluna::Dias => a.dias_sem_contato.cmp(&b.dias_sem_contato),
-                Coluna::Comprado => a.comprado_centavos.cmp(&b.comprado_centavos),
-            };
-            if crescente {
-                o
-            } else {
-                o.reverse()
-            }
-        });
-        linhas
+    let mut primeira = use_resource(move || async move {
+        let f = filtro();
+        if !f.texto.trim().is_empty() {
+            esperar(300).await;
+        }
+        api.ler::<Pagina<PessoaResumo>>(&caminho(&f, None)).await
     });
 
-    let total = visiveis().len();
-    let paginas = total.div_ceil(POR_PAGINA).max(1);
-    let atual = pagina().min(paginas - 1);
-    let da_pagina: Vec<Pessoa> = visiveis()
-        .into_iter()
-        .skip(atual * POR_PAGINA)
-        .take(POR_PAGINA)
-        .collect();
+    let carregar_mais = move |cursor: i64| async move {
+        if carregando_mais() {
+            return;
+        }
+        carregando_mais.set(true);
+        erro_mais.set(None);
+        let geracao = seguintes.peek().geracao;
+        match api
+            .ler::<Pagina<PessoaResumo>>(&caminho(&filtro.peek(), Some(cursor)))
+            .await
+        {
+            Ok(p) => seguintes.write().juntar(geracao, p),
+            Err(e) => erro_mais.set(Some(e)),
+        }
+        carregando_mais.set(false);
+    };
 
-    let mut ordenar = move |coluna: Coluna| {
-        let (antes, crescente) = ordem();
-        ordem.set((coluna, if antes == coluna { !crescente } else { true }));
-        pagina.set(0);
-    };
-    let seta = move |coluna: Coluna| match ordem() {
-        (c, true) if c == coluna => " ↑",
-        (c, false) if c == coluna => " ↓",
-        _ => "",
-    };
+    let f = filtro();
+    let chips: [(Option<Estagio>, &str); 5] = [
+        (None, t("pessoas.todas")),
+        (Some(Estagio::Interessado), t("estagio.interessados")),
+        (Some(Estagio::EmNegociacao), t("estagio.em_negociacao")),
+        (Some(Estagio::Cliente), t("estagio.clientes")),
+        (Some(Estagio::Inativo), t("estagio.inativos")),
+    ];
+    let pode_criar = eu.perfil.pode(Permissao::PessoaEscrever);
 
     rsx! {
-        div { class: "cabeca",
-            h1 { "Pessoas" }
-            span { class: "suave", id: "total", "{total} registros" }
-        }
-        label { class: "campo",
+        div { class: "cabeca", h1 { {t("pessoas.titulo")} } }
+        label { class: "campo busca-lista",
+            span { class: "so-leitor", {t("pessoas.buscar")} }
             input {
-                id: "filtro",
-                placeholder: "Filtrar pelo nome",
-                value: "{filtro}",
+                id: "buscar",
+                r#type: "search",
+                placeholder: t("pessoas.buscar_dica"),
+                autocomplete: "off",
+                value: "{f.texto}",
                 oninput: move |e| {
-                    filtro.set(e.value());
-                    pagina.set(0);
+                    filtro.write().texto = e.value();
+                    seguintes.write().recomecar();
                 },
             }
         }
-        div { class: "cartao rolar",
-            table {
-                thead {
-                    tr {
-                        th { id: "th-nome", onclick: move |_| ordenar(Coluna::Nome), "Nome{seta(Coluna::Nome)}" }
-                        th { onclick: move |_| ordenar(Coluna::Estagio), "Estágio{seta(Coluna::Estagio)}" }
-                        th {
-                            class: "num",
-                            id: "th-dias",
-                            onclick: move |_| ordenar(Coluna::Dias),
-                            "Dias sem contato{seta(Coluna::Dias)}"
-                        }
-                        th {
-                            class: "num",
-                            onclick: move |_| ordenar(Coluna::Comprado),
-                            "Total comprado{seta(Coluna::Comprado)}"
-                        }
-                    }
+        div { class: "chips", role: "group",
+            for (estagio, nome) in chips {
+                button {
+                    class: if f.estagio == estagio { "chip ativo" } else { "chip" },
+                    "aria-pressed": if f.estagio == estagio { "true" } else { "false" },
+                    onclick: move |_| {
+                        filtro.write().estagio = estagio;
+                        seguintes.write().recomecar();
+                    },
+                    "{nome}"
                 }
-                tbody {
-                    for p in da_pagina {
-                        tr { key: "{p.nome}",
-                            td { b { "{p.nome}" } }
-                            td {
-                                span { class: "pilula {ESTAGIOS[p.estagio].1}", "{ESTAGIOS[p.estagio].0}" }
+            }
+        }
+        match &*primeira.read() {
+            None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) => rsx! {
+                div { class: "cartao",
+                    Falha { erro: e.clone() }
+                    button { class: "botao", onclick: move |_| primeira.restart(), {t("geral.tentar_de_novo")} }
+                }
+            },
+            Some(Ok(p)) => {
+                let (linhas, proxima) = seguintes.read().com_a_primeira(p);
+                let filtrando = !f.texto.trim().is_empty() || f.estagio.is_some();
+                rsx! {
+                    if linhas.is_empty() {
+                        div { class: "cartao vazio", id: "vazio",
+                            if filtrando {
+                                p { {t("pessoas.nada_encontrado")} }
+                            } else {
+                                h2 { {t("pessoas.vazia")} }
+                                p { class: "suave", {t("pessoas.vazia_detalhe")} }
+                                if pode_criar {
+                                    button {
+                                        class: "botao cheio",
+                                        onclick: move |_| folha.set(FolhaAberta(true)),
+                                        {t("pessoas.cadastrar_primeira")}
+                                    }
+                                }
                             }
-                            td { class: "num", "{p.dias_sem_contato}" }
-                            td { class: "num", "{reais(p.comprado_centavos)}" }
+                        }
+                    } else {
+                        div { class: "cartao lista", id: "lista",
+                            for p in linhas {
+                                Linha { key: "{p.id}", p }
+                            }
+                        }
+                        if let Some(cursor) = proxima {
+                            div { class: "acoes centro-h",
+                                button {
+                                    class: "botao",
+                                    id: "mais",
+                                    disabled: carregando_mais(),
+                                    onclick: move |_| carregar_mais(cursor),
+                                    {t("pessoas.carregar_mais")}
+                                }
+                            }
+                        }
+                        if let Some(e) = erro_mais() {
+                            Falha { erro: e }
                         }
                     }
                 }
             }
         }
-        div { class: "acoes", style: "margin-top:12px;justify-content:flex-end",
-            span { class: "legenda", id: "pagina", "página {atual + 1} de {paginas}" }
-            button {
-                class: "botao",
-                disabled: atual == 0,
-                onclick: move |_| pagina.set(atual.saturating_sub(1)),
-                "Anterior"
+    }
+}
+
+#[component]
+fn Linha(p: PessoaResumo) -> Element {
+    let legenda = {
+        let mut partes: Vec<String> = Vec::new();
+        if !p.fantasia.is_empty() {
+            partes.push(p.fantasia.clone());
+        } else if p.tipo == TipoPessoa::Juridica {
+            partes.push(t("pessoas.empresa").into());
+        }
+        if !p.telefone.is_empty() {
+            partes.push(p.telefone.clone());
+        } else if !p.email.is_empty() {
+            partes.push(p.email.clone());
+        }
+        partes.join(" · ")
+    };
+    rsx! {
+        Link { class: "linha", to: Rota::Ficha { id: p.id },
+            div { class: "avatar", {iniciais(&p.nome)} }
+            div { class: "meio",
+                div { b { "{p.nome}" } }
+                div { class: "legenda", "{legenda}" }
             }
-            button {
-                class: "botao",
-                id: "proxima",
-                disabled: atual + 1 >= paginas,
-                onclick: move |_| pagina.set(atual + 1),
-                "Próxima"
+            div { class: "lado",
+                span { class: "pilula {classe_do_estagio(p.estagio)}", {nome_do_estagio(p.estagio)} }
+                div { class: "legenda {tom_dos_dias(p.dias_sem_contato)}", {dias_sem_contato(p.dias_sem_contato)} }
             }
         }
     }
@@ -183,23 +254,103 @@ pub(crate) fn Pessoas() -> Element {
 
 #[cfg(test)]
 mod testes {
-    use super::gerar;
+    use super::*;
 
-    #[test]
-    fn gerar_e_estavel_e_sem_nome_repetido() {
-        let a = gerar(500);
-        assert_eq!(a.len(), 500);
-        assert!(a == gerar(500), "duas geracoes dao a mesma lista");
-        let mut nomes: Vec<&str> = a.iter().map(|p| p.nome.as_str()).collect();
-        nomes.sort_unstable();
-        nomes.dedup();
-        assert_eq!(nomes.len(), 500);
+    fn pessoa(id: i64) -> PessoaResumo {
+        PessoaResumo {
+            id,
+            tipo: TipoPessoa::Fisica,
+            nome: format!("P{id}"),
+            fantasia: String::new(),
+            estagio: Estagio::Interessado,
+            telefone: String::new(),
+            email: String::new(),
+            tags: vec![],
+            responsavel_id: None,
+            atualizado_em: String::new(),
+            ultimo_contato: None,
+            dias_sem_contato: None,
+        }
+    }
+
+    fn pagina(ids: &[i64], proxima: Option<i64>) -> Pagina<PessoaResumo> {
+        Pagina {
+            itens: ids.iter().map(|i| pessoa(*i)).collect(),
+            proxima,
+        }
+    }
+
+    fn ids(linhas: &[PessoaResumo]) -> Vec<i64> {
+        linhas.iter().map(|p| p.id).collect()
     }
 
     #[test]
-    fn so_cliente_tem_total_comprado() {
-        for p in gerar(500) {
-            assert_eq!(p.comprado_centavos > 0, p.estagio == 2, "{}", p.nome);
-        }
+    fn o_caminho_leva_so_o_que_foi_filtrado() {
+        assert_eq!(caminho(&Filtro::default(), None), "/pessoas?limite=30");
+        let f = Filtro {
+            texto: "  são paulo ".into(),
+            estagio: Some(Estagio::EmNegociacao),
+        };
+        assert_eq!(
+            caminho(&f, Some(41)),
+            "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&antes_de=41"
+        );
+    }
+
+    #[test]
+    fn a_pagina_seguinte_entra_depois_da_primeira() {
+        let mut s = Seguintes::default();
+        let primeira = pagina(&[9, 8], Some(8));
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
+        assert_eq!(ids(&linhas), [9, 8]);
+        assert_eq!(proxima, Some(8), "sem seguintes, vale o cursor da primeira");
+        let g = s.geracao;
+        s.juntar(g, pagina(&[7, 6], Some(6)));
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
+        assert_eq!(ids(&linhas), [9, 8, 7, 6]);
+        assert_eq!(proxima, Some(6));
+        s.juntar(g, pagina(&[5], None));
+        let (linhas, proxima) = s.com_a_primeira(&primeira);
+        assert_eq!(linhas.len(), 5);
+        assert_eq!(proxima, None, "a ultima pagina encerra o cursor");
+    }
+
+    #[test]
+    fn pagina_pedida_antes_de_trocar_o_filtro_nao_entra() {
+        let mut s = Seguintes::default();
+        // pediu "mais" com o filtro "a"; antes da resposta, digitou "ab"
+        let pedida_em = s.geracao;
+        s.recomecar();
+        s.juntar(pedida_em, pagina(&[3, 2], Some(2)));
+        let (linhas, proxima) = s.com_a_primeira(&pagina(&[9], Some(9)));
+        assert_eq!(ids(&linhas), [9]);
+        assert_eq!(proxima, Some(9));
+    }
+
+    #[test]
+    fn voltar_ao_mesmo_filtro_nao_aceita_a_pagina_atrasada() {
+        // "a" -> "ab" -> "a": o filtro e' o mesmo de quando a pagina foi pedida, mas a primeira pagina foi
+        // pedida de novo; a pagina atrasada entraria sem a anterior a ela
+        let mut s = Seguintes::default();
+        let pedida_em = s.geracao;
+        s.recomecar();
+        s.recomecar();
+        s.juntar(pedida_em, pagina(&[3], None));
+        assert!(s.itens.is_empty());
+        assert_eq!(s.proxima, None);
+    }
+
+    #[test]
+    fn recomecar_esquece_as_paginas_ja_juntadas() {
+        let mut s = Seguintes::default();
+        let g = s.geracao;
+        s.juntar(g, pagina(&[3], None));
+        s.recomecar();
+        let (linhas, proxima) = s.com_a_primeira(&pagina(&[10, 9], Some(9)));
+        assert_eq!(ids(&linhas), [10, 9]);
+        assert_eq!(proxima, Some(9));
+        let g = s.geracao;
+        s.juntar(g, pagina(&[8], None));
+        assert_eq!(ids(&s.itens), [8]);
     }
 }

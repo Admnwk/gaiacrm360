@@ -169,10 +169,12 @@ pub(crate) struct Linha {
     dados: String,
     origem: String,
     anonimizado: i64,
+    autor: String,
 }
 
-/// As colunas de [`Linha`].
-pub(crate) const COLUNAS: &str = "id, em, tipo, pessoa_id, usuario_id, dados, origem, anonimizado";
+/// As colunas de [`Linha`], para `SELECT ... FROM evento`.
+pub(crate) const COLUNAS: &str = "id, em, tipo, pessoa_id, usuario_id, dados, origem, anonimizado,
+    COALESCE((SELECT u.nome FROM usuario u WHERE u.id = evento.usuario_id), '') AS autor";
 
 impl Linha {
     pub(crate) fn evento(self) -> Evento {
@@ -182,6 +184,7 @@ impl Linha {
             tipo: self.tipo,
             pessoa_id: self.pessoa_id,
             usuario_id: self.usuario_id,
+            autor: self.autor,
             dados: serde_json::from_str(&self.dados).unwrap_or(Value::Null),
             origem: self.origem,
             anonimizado: self.anonimizado == 1,

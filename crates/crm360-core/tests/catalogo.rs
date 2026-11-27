@@ -73,6 +73,53 @@ fn catalogo_sem_chave_repetida_nem_texto_vazio() {
     }
 }
 
+/// Palavras que, sem acento, denunciam texto escrito para o codigo e nao para a pessoa ler.
+const SEM_ACENTO: &[&str] = &[
+    "nao",
+    "sessao",
+    "invalido",
+    "invalida",
+    "invalidos",
+    "codigo",
+    "numero",
+    "voce",
+    "operacao",
+    "ja",
+    "ha",
+    "ate",
+    "estagio",
+    "juridica",
+    "fisica",
+    "excluida",
+    "responsavel",
+    "usuario",
+    "minusculas",
+    "digitos",
+    "endereco",
+    "versao",
+    "facil",
+    "repeticao",
+    "sequencia",
+    "alteracao",
+];
+
+#[test]
+fn o_texto_para_ler_tem_acento_e_nao_usa_apostrofo_no_lugar() {
+    let mut problemas = Vec::new();
+    for c in codigos() {
+        let t = texto(c, Idioma::PtBr);
+        if t.contains('\'') {
+            problemas.push(format!("{c}: apostrofo em \"{t}\""));
+        }
+        for palavra in t.split(|x: char| !x.is_alphabetic()).map(str::to_lowercase) {
+            if SEM_ACENTO.contains(&palavra.as_str()) {
+                problemas.push(format!("{c}: \"{palavra}\" sem acento"));
+            }
+        }
+    }
+    assert!(problemas.is_empty(), "{problemas:#?}");
+}
+
 #[test]
 fn o_teste_morde_codigo_inventado() {
     assert_eq!(

@@ -1,0 +1,283 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! O texto da tela, num lugar so'. Outro idioma e' outra tabela com as mesmas chaves.
+//!
+//! O texto que vem do servidor (erro, evento) sai do catalogo de `/api/v1/mensagens`; aqui fica o que e' so' da
+//! tela (rotulos, botoes, avisos). O teste confere que toda chave usada no codigo tem texto.
+
+use crm360_tipos::acesso::Perfil;
+
+/// O texto da chave; chave sem texto volta como veio (aparece na tela e o teste reprova antes).
+pub(crate) fn t(chave: &str) -> &str {
+    PT_BR
+        .iter()
+        .find(|(c, _)| *c == chave)
+        .map_or(chave, |(_, texto)| *texto)
+}
+
+/// O nome do perfil.
+pub(crate) fn nome_do_perfil(p: Perfil) -> &'static str {
+    match p {
+        Perfil::Administrador => t("perfil.administrador"),
+        Perfil::Gestor => t("perfil.gestor"),
+        Perfil::Vendedor => t("perfil.vendedor"),
+        Perfil::Consulta => t("perfil.consulta"),
+    }
+}
+
+const PT_BR: &[(&str, &str)] = &[
+    // geral
+    ("geral.carregando", "Carregando..."),
+    ("geral.tentar_de_novo", "Tentar de novo"),
+    ("geral.cancelar", "Cancelar"),
+    ("geral.fechar", "Fechar"),
+    ("geral.nao_encontrada", "Página não encontrada"),
+    (
+        "geral.nao_encontrada_detalhe",
+        "O endereço não existe ou mudou.",
+    ),
+    // erro
+    (
+        "erro.rede",
+        "Sem conexão com o servidor. Confira a rede e tente de novo.",
+    ),
+    (
+        "erro.resposta_estranha",
+        "O servidor respondeu de um jeito inesperado (código {n}). Tente de novo.",
+    ),
+    ("erro.sem_servidor", "O servidor não respondeu"),
+    ("erro.codigo", "código do erro: {id}"),
+    // casca
+    ("casca.pessoas", "Pessoas"),
+    ("casca.novo", "Novo"),
+    ("casca.sair", "Sair"),
+    ("casca.tema", "Tema claro ou escuro"),
+    ("casca.claro", "Claro"),
+    ("casca.escuro", "Escuro"),
+    // perfis
+    ("perfil.administrador", "administrador"),
+    ("perfil.gestor", "gestor"),
+    ("perfil.vendedor", "vendedor"),
+    ("perfil.consulta", "consulta"),
+    // entrada
+    ("entrar.titulo", "Entrar"),
+    ("entrar.login", "Login"),
+    ("entrar.senha", "Senha"),
+    ("entrar.entrar", "Entrar"),
+    ("entrar.entrando", "Entrando..."),
+    (
+        "entrar.esqueci",
+        "Esqueceu a senha? Peça ao administrador uma senha provisória.",
+    ),
+    // troca de senha
+    ("troca.titulo", "Crie a sua senha"),
+    (
+        "troca.explica",
+        "{nome}, a senha que você recebeu é provisória. Escolha a sua para continuar.",
+    ),
+    ("troca.atual", "Senha provisória"),
+    ("troca.nova", "Senha nova"),
+    ("troca.repetir", "Repita a senha nova"),
+    (
+        "troca.regra",
+        "Pelo menos 15 caracteres. Uma frase curta serve.",
+    ),
+    ("troca.nao_confere", "As duas senhas não são iguais."),
+    ("troca.trocar", "Salvar a senha"),
+    // estagios
+    ("estagio.interessado", "Interessado"),
+    ("estagio.em_negociacao", "Em negociação"),
+    ("estagio.cliente", "Cliente"),
+    ("estagio.inativo", "Inativo"),
+    ("estagio.interessados", "Interessados"),
+    ("estagio.clientes", "Clientes"),
+    ("estagio.inativos", "Inativos"),
+    // dias sem contato
+    ("dias.nunca", "sem contato"),
+    ("dias.hoje", "hoje"),
+    ("dias.ontem", "ontem"),
+    ("dias.ha_n", "há {n} dias"),
+    // contatos
+    ("contato.telefone", "Telefone"),
+    ("contato.whatsapp", "WhatsApp"),
+    ("contato.email", "E-mail"),
+    ("contato.site", "Site"),
+    ("contato.rede", "Rede social"),
+    // origens
+    ("origem.indicacao", "Indicação"),
+    ("origem.redes_sociais", "Redes sociais"),
+    ("origem.loja", "Passou na loja"),
+    ("origem.site", "Site"),
+    ("origem.outro", "Outro"),
+    // lista
+    ("pessoas.titulo", "Pessoas"),
+    ("pessoas.buscar", "Buscar"),
+    ("pessoas.buscar_dica", "Nome, telefone, e-mail ou documento"),
+    ("pessoas.todas", "Todas"),
+    ("pessoas.empresa", "empresa"),
+    ("pessoas.carregar_mais", "Carregar mais"),
+    (
+        "pessoas.nada_encontrado",
+        "Ninguém encontrado com este filtro.",
+    ),
+    ("pessoas.vazia", "Nenhuma pessoa cadastrada ainda"),
+    (
+        "pessoas.vazia_detalhe",
+        "Comece pelo nome e um contato: o resto vem com o tempo.",
+    ),
+    ("pessoas.cadastrar_primeira", "Cadastrar a primeira"),
+    // cadastro rapido
+    ("novo.titulo", "Nova pessoa"),
+    (
+        "novo.explica",
+        "Só o nome e um contato. O resto fica para depois.",
+    ),
+    ("novo.pessoa", "Pessoa"),
+    ("novo.empresa", "Empresa"),
+    ("novo.nome", "Nome"),
+    ("novo.nome_dica", "Nome da pessoa ou da empresa"),
+    ("novo.contato", "Telefone ou e-mail"),
+    (
+        "novo.contato_dica",
+        "(11) 90000-0000 ou nome@exemplo.com.br",
+    ),
+    ("novo.origem", "Como chegou"),
+    ("novo.origem_nao_sei", "Não sei"),
+    ("novo.ja_existe", "Já existe ficha com {motivo}:"),
+    ("novo.abrir", "Abrir {nome}"),
+    ("novo.outra_pessoa", "É outra pessoa: salvar assim mesmo"),
+    ("novo.salvar", "Salvar"),
+    // ficha
+    ("ficha.nao_existe", "Esta ficha não existe ou foi excluída."),
+    ("ficha.responsavel", "responsável: {nome}"),
+    ("ficha.anotar", "Anotar"),
+    ("ficha.ligar", "Ligar"),
+    ("ficha.escrever", "E-mail"),
+    ("ficha.sem_contato_ha", "Sem contato há"),
+    ("ficha.eventos", "Registros na linha do tempo"),
+    ("ficha.cadastrada_em", "Cadastrada em"),
+    ("ficha.contatos", "Contatos"),
+    ("ficha.sem_contatos", "Nenhum contato."),
+    (
+        "ficha.mascarado",
+        "Dados pessoais mascarados para o seu perfil.",
+    ),
+    ("ficha.cpf", "CPF"),
+    ("ficha.cnpj", "CNPJ"),
+    ("ficha.nascimento", "Nascimento"),
+    ("ficha.fundacao", "Fundação"),
+    ("ficha.enderecos", "Endereços"),
+    ("ficha.empresas", "Trabalha em"),
+    ("ficha.pessoas_da_empresa", "Pessoas da empresa"),
+    ("ficha.observacao", "Observação"),
+    ("ficha.linha_do_tempo", "Linha do tempo"),
+    ("ficha.nota", "Nota"),
+    (
+        "ficha.nota_dica",
+        "O que aconteceu? Uma ligação, uma visita, um combinado...",
+    ),
+    ("ficha.nota_atalho", "Ctrl+Enter anota"),
+    ("ficha.mais_antigos", "Mais antigos"),
+    ("ficha.anonimizado", "Conteúdo apagado a pedido do titular."),
+    ("ficha.de_para", "de {de} para {para}"),
+    ("ficha.excluir", "Excluir ficha"),
+    ("ficha.excluir_pergunta", "Excluir a ficha de {nome}?"),
+    (
+        "ficha.excluir_explica",
+        "Ela sai da lista. A linha do tempo continua guardada.",
+    ),
+    // nomes dos campos (o evento de alteracao guarda so' o nome do campo)
+    ("campo.tipo", "Tipo"),
+    ("campo.nome", "Nome"),
+    ("campo.fantasia", "Fantasia"),
+    ("campo.documento", "Documento"),
+    ("campo.nascimento", "Nascimento"),
+    ("campo.estagio", "Estágio"),
+    ("campo.origem", "Origem"),
+    ("campo.responsavel_id", "Responsável"),
+    ("campo.observacao", "Observação"),
+    ("campo.contatos", "Contatos"),
+    ("campo.enderecos", "Endereços"),
+    ("campo.tags", "Etiquetas"),
+    ("campo.vinculos", "Vínculos"),
+];
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// As chaves escritas como `t("...")` no codigo da interface.
+    fn chaves_usadas() -> Vec<String> {
+        let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut chaves = Vec::new();
+        for entrada in std::fs::read_dir(pasta).unwrap() {
+            let caminho = entrada.unwrap().path();
+            // este arquivo cita chaves de exemplo no proprio teste
+            let deste = caminho.file_name().is_some_and(|n| n == "textos.rs");
+            if !deste && caminho.extension().is_some_and(|e| e == "rs") {
+                let texto = std::fs::read_to_string(&caminho).unwrap();
+                let mut resto = texto.as_str();
+                while let Some(i) = resto.find("t(\"") {
+                    let depois = &resto[i + 3..];
+                    let fim = depois.find('"').unwrap();
+                    let chave = &depois[..fim];
+                    if chave.contains('.') && !chave.contains(' ') {
+                        chaves.push(chave.to_string());
+                    }
+                    resto = &depois[fim..];
+                }
+            }
+        }
+        chaves
+    }
+
+    #[test]
+    fn toda_chave_usada_tem_texto() {
+        let usadas = chaves_usadas();
+        assert!(usadas.len() > 50, "achou so' {} chaves", usadas.len());
+        let faltam: Vec<&String> = usadas
+            .iter()
+            .filter(|c| !PT_BR.iter().any(|(k, _)| k == c))
+            .collect();
+        assert!(faltam.is_empty(), "chaves sem texto: {faltam:?}");
+    }
+
+    #[test]
+    fn nenhuma_chave_repetida_e_nenhum_texto_vazio() {
+        let mut vistas = std::collections::HashSet::new();
+        for (c, texto) in PT_BR {
+            assert!(vistas.insert(*c), "chave repetida: {c}");
+            assert!(!texto.trim().is_empty(), "texto vazio: {c}");
+        }
+    }
+
+    #[test]
+    fn chave_sem_texto_volta_como_veio() {
+        assert_eq!(t("nao.existe"), "nao.existe");
+        assert_eq!(t("casca.sair"), "Sair");
+    }
+
+    #[test]
+    fn todo_campo_que_o_evento_de_alteracao_cita_tem_nome() {
+        for campo in [
+            "tipo",
+            "nome",
+            "fantasia",
+            "documento",
+            "nascimento",
+            "estagio",
+            "origem",
+            "responsavel_id",
+            "observacao",
+            "contatos",
+            "enderecos",
+            "tags",
+            "vinculos",
+        ] {
+            let chave = format!("campo.{campo}");
+            assert_ne!(t(&chave), chave, "{campo} sem nome");
+        }
+    }
+}

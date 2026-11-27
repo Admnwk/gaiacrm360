@@ -42,7 +42,9 @@ async fn listar_pessoas(
     Consulta(busca): Consulta<BuscaPessoas>,
 ) -> Res<Json<Pagina<PessoaResumo>>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(pessoa::listar(&e.banco, &busca, s.visao()).await?))
+    Ok(Json(
+        pessoa::listar(&e.banco, &busca, s.visao(), tempo::agora()).await?,
+    ))
 }
 
 /// Cadastra uma pessoa. Telefone ou e-mail de outra ficha devolve 409 com as parecidas; reenviar com
