@@ -1398,3 +1398,310 @@ async fn aceitar_com_ficha_parecida_e_409_com_as_parecidas() {
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(r.corpo["erro"]["parecidas"][0]["nome"], "Ana");
 }
+
+// ------------------------------------------------------------------ formulario publico
+
+impl Api {
+    /// Pedido cuja resposta e' HTML: status, cabecalhos e o texto.
+    async fn pedir_texto(&self, req: Request<Body>) -> (StatusCode, axum::http::HeaderMap, String) {
+        let r = self.app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let headers = r.headers().clone();
+        let bytes = r.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    /// Cria um canal de formulario ligado; devolve a chave.
+    async fn formulario(&self, t: &str, nome: &str, termo: &str, sites: &[&str]) -> String {
+        let r = self
+            .enviar(
+                "POST",
+                "/api/v1/canais",
+                Some(t),
+                json!({"tipo": "formulario", "nome": nome, "texto_termo": termo, "sites": sites}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+        let o = &r.corpo["origem"];
+        let r2 = self
+            .enviar(
+                "PUT",
+                &format!("/api/v1/canais/{}", o["id"]),
+                Some(t),
+                json!({"nome": nome, "ativo": true, "texto_termo": termo, "sites": sites, "rev": o["rev"]}),
+            )
+            .await;
+        assert_eq!(r2.status, StatusCode::OK, "{:?}", r2.corpo);
+        o["chave"].as_str().unwrap().to_string()
+    }
+
+    async fn contagem(&self, t: &str) -> i64 {
+        self.get("/api/v1/entradas/contagem", Some(t)).await.corpo["novas"]
+            .as_i64()
+            .unwrap()
+    }
+}
+
+fn pagina_do_canal(chave: &str) -> String {
+    format!("/f/{chave}")
+}
+
+fn envio_do_formulario(chave: &str, campos: &[(&str, &str)], par: &str) -> Request<Body> {
+    let corpo = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(campos)
+        .finish();
+    let mut req = Request::post(pagina_do_canal(chave))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(corpo))
+        .unwrap();
+    let par: SocketAddr = par.parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(par));
+    req
+}
+
+/// Um carimbo de pagina aberta ha' 10 segundos.
+async fn carimbo_de(api: &Api, chave: &str) -> String {
+    let antes = crm360_core::tempo::agora() - time::Duration::seconds(10);
+    crm360_core::entrada::carimbo(&api.banco, chave, antes)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn formulario_mostra_a_pagina_com_carimbo_campanha_e_a_politica_dos_sites() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api
+        .formulario(
+            &t,
+            "Loja <b>&",
+            "Aceito receber ofertas.",
+            &["https://www.exemplo.com.br"],
+        )
+        .await;
+    let req = Request::get(format!(
+        "{}?utm_source=insta&utm_campaign=natal&x=1",
+        pagina_do_canal(&chave)
+    ))
+    .header(header::REFERER, "https://www.exemplo.com.br/contato")
+    .body(Body::empty())
+    .unwrap();
+    let (st, h, html) = api.pedir_texto(req).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(h[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("text/html"));
+    let csp = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(csp.contains("default-src 'none'"), "{csp}");
+    assert!(csp.contains("form-action 'self'"), "{csp}");
+    assert!(
+        csp.ends_with("frame-ancestors https://www.exemplo.com.br"),
+        "{csp}"
+    );
+    assert!(h.get(header::X_FRAME_OPTIONS).is_none());
+    assert!(!html.contains("<script"));
+    assert!(html.contains("Loja &lt;b&gt;&amp;"));
+    assert!(!html.contains("Loja <b>&"));
+    assert!(html.contains("name=\"carimbo\" value=\""));
+    assert!(html.contains("name=\"utm_source\" value=\"insta\""));
+    assert!(html.contains("name=\"utm_campaign\" value=\"natal\""));
+    assert!(!html.contains("name=\"x\""));
+    assert!(html.contains("value=\"https://www.exemplo.com.br/contato\""));
+    assert!(html.contains("Aceito receber ofertas."));
+
+    // sem sites: so' o link direto
+    let outro = api.formulario(&t, "Site", "", &[]).await;
+    let (st, h, html) = api
+        .pedir_texto(
+            Request::get(pagina_do_canal(&outro))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(h[header::X_FRAME_OPTIONS], "DENY");
+    assert!(h[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .ends_with("frame-ancestors 'none'"));
+    assert!(!html.contains("name=\"marketing\""));
+}
+
+#[tokio::test]
+async fn formulario_desligado_inexistente_ou_de_webhook_e_indisponivel() {
+    let api = Api::nova().await;
+    let (webhook, _, t) = canal_ligado(&api).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/canais",
+            Some(&t),
+            json!({"tipo": "formulario", "nome": "Desligado"}),
+        )
+        .await;
+    let desligado = r.corpo["origem"]["chave"].as_str().unwrap().to_string();
+    for chave in [webhook.as_str(), desligado.as_str(), "nao-existe"] {
+        let (st, h, html) = api
+            .pedir_texto(
+                Request::get(pagina_do_canal(chave))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{chave}");
+        assert!(html.contains("Formulário indisponível"), "{chave}");
+        assert_eq!(h[header::X_FRAME_OPTIONS], "DENY");
+    }
+}
+
+#[tokio::test]
+async fn formulario_entra_uma_vez_pelo_carimbo_e_a_isca_nao_grava() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api
+        .formulario(&t, "Site", "Aceito receber ofertas.", &[])
+        .await;
+    let c = carimbo_de(&api, &chave).await;
+    let campos = [
+        ("nome", "Ana Souza"),
+        ("telefone", "(34) 99999-0000"),
+        ("mensagem", "Quero orçamento"),
+        ("utm_source", "insta"),
+        ("referencia", "https://www.exemplo.com.br/"),
+        ("marketing", "1"),
+        ("site", ""),
+        ("carimbo", c.as_str()),
+    ];
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Recebemos seu contato"));
+    // o mesmo envio de novo (duplo clique, voltar e reenviar): a mesma resposta, nada novo
+    let (st, _, _) = api
+        .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(api.contagem(&t).await, 1);
+    let e = &api.get("/api/v1/entradas", Some(&t)).await.corpo["itens"][0];
+    assert_eq!(e["nome"], "Ana Souza");
+    assert_eq!(e["campanha"]["source"], "insta");
+    assert_eq!(e["marketing"], true);
+    assert_eq!(e["versao_termo"], 1);
+    assert_eq!(e["referencia"], "https://www.exemplo.com.br/");
+
+    // o robo que preenche a isca recebe "obrigado" e nada e' gravado
+    let c2 = carimbo_de(&api, &chave).await;
+    let robo = [
+        ("nome", "Robo"),
+        ("email", "robo@spam.exemplo"),
+        ("site", "https://spam.exemplo.com.br"),
+        ("carimbo", c2.as_str()),
+    ];
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(&chave, &robo, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("Recebemos seu contato"));
+    assert_eq!(api.contagem(&t).await, 1);
+}
+
+#[tokio::test]
+async fn formulario_rapido_demais_ou_sem_contato_volta_com_o_que_foi_escrito() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api.formulario(&t, "Site", "", &[]).await;
+    let agora = crm360_core::entrada::carimbo(&api.banco, &chave, crm360_core::tempo::agora())
+        .await
+        .unwrap();
+    let campos = [
+        ("nome", "Ana \"A\" <Souza>"),
+        ("email", "ana@exemplo.com.br"),
+        ("carimbo", agora.as_str()),
+    ];
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("id=\"aviso\""));
+    assert!(html.contains("value=\"Ana &quot;A&quot; &lt;Souza&gt;\""));
+    let c = carimbo_de(&api, &chave).await;
+    let sem_contato = [
+        ("nome", "Ana"),
+        ("telefone", "123"),
+        ("carimbo", c.as_str()),
+    ];
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(&chave, &sem_contato, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("id=\"erro-telefone\""));
+    assert!(html.contains("value=\"123\""));
+    assert_eq!(api.contagem(&t).await, 0);
+}
+
+#[tokio::test]
+async fn formulario_limita_por_endereco_e_recusa_corpo_grande() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api.formulario(&t, "Site", "", &[]).await;
+    let grande = "x".repeat(20_000);
+    let req = envio_do_formulario(
+        &chave,
+        &[("nome", "Ana"), ("mensagem", grande.as_str())],
+        "192.0.2.50:1",
+    );
+    let (st, _, _) = api.pedir_texto(req).await;
+    assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+    for n in 0..crm360_api::FORMULARIOS_POR_HORA {
+        let (st, _, _) = api
+            .pedir_texto(envio_do_formulario(
+                &chave,
+                &[("nome", "Ana")],
+                "192.0.2.9:1",
+            ))
+            .await;
+        assert_ne!(st, StatusCode::TOO_MANY_REQUESTS, "envio {n}");
+    }
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(
+            &chave,
+            &[("nome", "Ana")],
+            "192.0.2.9:1",
+        ))
+        .await;
+    assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    assert!(html.contains("Muitos envios"));
+    assert_eq!(api.contagem(&t).await, 0);
+}
+
+#[tokio::test]
+async fn testar_canal_diz_se_um_envio_entraria_e_so_quem_configura_testa() {
+    let api = Api::nova().await;
+    let (_, _, t) = canal_ligado(&api).await;
+    let id = api.get("/api/v1/canais", Some(&t)).await.corpo[0]["id"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/canais/{id}/testar"),
+            Some(&t),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["ok"], true);
+    assert_eq!(r.corpo["codigo"], "entrada.teste_ok");
+    let vendedor = api.logado("vera", Perfil::Vendedor).await;
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/canais/{id}/testar"),
+            Some(&vendedor),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}

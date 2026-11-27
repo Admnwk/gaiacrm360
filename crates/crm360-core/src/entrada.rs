@@ -28,7 +28,7 @@ use base64::Engine as _;
 use crm360_tipos::entrada::{
     Aceitar, AlteraOrigem, BuscaEntradas, Campanha, ContagemEntradas, Decidida, Descartar,
     DescartarLote, Entrada, Envio, EstadoEntrada, ItemEntrada, Juntar, MotivoDescarte, NovaOrigem,
-    Origem, OrigemCriada, Recebida, SegredoGirado, TipoOrigem,
+    Origem, OrigemCriada, Recebida, SegredoGirado, TesteCanal, TipoOrigem,
 };
 use crm360_tipos::negocio::NovoNegocio;
 use crm360_tipos::pessoa::{
@@ -268,8 +268,12 @@ pub struct OrigemPublica {
     pub id: i64,
     /// Tipo.
     pub tipo: TipoOrigem,
+    /// Nome (o formulario mostra).
+    pub nome: String,
     /// O texto do consentimento de marketing (vazio = nao oferece).
     pub texto_termo: String,
+    /// Os sites que podem mostrar o formulario dentro da pagina deles.
+    pub sites: Vec<String>,
     segredo: String,
     segredo_anterior: Option<String>,
 }
@@ -295,8 +299,8 @@ pub async fn origem_publica(
     agora: OffsetDateTime,
 ) -> Resultado<Option<OrigemPublica>> {
     let linha = sqlx::query(
-        "SELECT id, tipo, texto_termo, segredo, segredo_anterior, segredo_anterior_ate FROM origem_entrada
-         WHERE chave = ? AND ativo = 1 AND excluido_em IS NULL",
+        "SELECT id, tipo, texto_termo, segredo, segredo_anterior, segredo_anterior_ate, nome, sites
+         FROM origem_entrada WHERE chave = ? AND ativo = 1 AND excluido_em IS NULL",
     )
     .bind(chave)
     .fetch_optional(b.pool())
@@ -310,13 +314,165 @@ pub async fn origem_publica(
     let anterior = (!anterior.is_empty() && ate.is_some_and(|a| a.as_str() > agora_texto.as_str()))
         .then_some(anterior);
     let tipo: String = r.get(1);
+    let sites: String = r.get(7);
     Ok(Some(OrigemPublica {
         id: r.get(0),
         tipo: TipoOrigem::do_codigo(&tipo).unwrap_or_default(),
+        nome: r.get(6),
         texto_termo: r.get(2),
+        sites: lista_de_sites(&sites),
         segredo: r.get(3),
         segredo_anterior: anterior,
     }))
+}
+
+// ------------------------------------------------------------------ formulario: sites e carimbo
+
+/// Quantos sites podem mostrar o mesmo formulario.
+pub const SITES_MAX: usize = 10;
+/// O formulario preenchido mais depressa que isto e' robo.
+pub const CARIMBO_MINIMO: Duration = Duration::seconds(3);
+/// O formulario aberto ha' mais que isto venceu (a pessoa recarrega a pagina).
+pub const CARIMBO_MAXIMO: Duration = Duration::hours(2);
+
+/// O endereco de um site como o navegador o compara (`https://www.exemplo.com.br`, sem caminho), ou `None` se nao
+/// serve: so' `https`, ou `http` no proprio computador (teste); nome com letras, digitos e traco; porta opcional.
+pub fn site_normalizado(texto: &str) -> Option<String> {
+    let t = texto.trim().trim_end_matches('/').to_ascii_lowercase();
+    let (esquema, resto) = t.split_once("://")?;
+    let (host, porta) = match resto.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (resto, None),
+    };
+    let local = matches!(host, "localhost" | "127.0.0.1");
+    if !(esquema == "https" || (esquema == "http" && local)) {
+        return None;
+    }
+    if let Some(p) = porta {
+        if p.is_empty() || p.len() > 5 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let rotulo_ok = |r: &str| {
+        !r.is_empty()
+            && r.len() <= 63
+            && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !r.starts_with('-')
+            && !r.ends_with('-')
+    };
+    let host_ok = !host.is_empty() && host.len() <= 253 && host.split('.').all(rotulo_ok);
+    host_ok.then_some(t)
+}
+
+/// Os sites conferidos, sem repetir; o que nao serve volta como problema do campo `sites.N`.
+fn conferir_sites(sites: &[String], problemas: &mut Vec<Problema>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for (i, s) in sites.iter().enumerate() {
+        if s.trim().is_empty() {
+            continue;
+        }
+        match site_normalizado(s) {
+            Some(n) if !v.contains(&n) => v.push(n),
+            Some(_) => {}
+            None => problemas.push(Problema::novo(
+                format!("sites.{i}"),
+                "entrada.site_invalido",
+            )),
+        }
+    }
+    if v.len() > SITES_MAX {
+        problemas.push(Problema::novo("sites", "entrada.sites_demais"));
+    }
+    v
+}
+
+fn lista_de_sites(gravado: &str) -> Vec<String> {
+    gravado
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// O segredo da instalacao que assina o carimbo do formulario; criado na primeira vez.
+async fn segredo_da_instalacao(b: &Banco) -> Resultado<Vec<u8>> {
+    const SQL: &str = "SELECT valor FROM instalacao WHERE chave = 'carimbo'";
+    if let Some(v) = sqlx::query_scalar::<_, String>(SQL)
+        .fetch_optional(b.pool())
+        .await?
+    {
+        return Ok(v.into_bytes());
+    }
+    let mut novo = [0u8; 32];
+    acaso::encher(&mut novo)?;
+    // dois pedidos ao mesmo tempo: o primeiro grava, o segundo ignora e le o do primeiro
+    sqlx::query("INSERT OR IGNORE INTO instalacao (chave, valor) VALUES ('carimbo', ?)")
+        .bind(acaso::hex(&novo))
+        .execute(b.pool())
+        .await?;
+    let v: String = sqlx::query_scalar(SQL).fetch_one(b.pool()).await?;
+    Ok(v.into_bytes())
+}
+
+fn mac_do_carimbo(segredo: &[u8], chave_canal: &str, horario: i64) -> Option<Hmac<Sha256>> {
+    let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(segredo).ok()?;
+    m.update(chave_canal.as_bytes());
+    m.update(b".");
+    m.update(horario.to_string().as_bytes());
+    Some(m)
+}
+
+fn de_hex(t: &str) -> Option<Vec<u8>> {
+    if !t.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..t.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// O carimbo que vai escondido no formulario: o horario em que a pagina foi montada e a assinatura dele com a chave
+/// do canal. Volta no envio; sem ele (ou mexido) e' robo.
+pub async fn carimbo(b: &Banco, chave_canal: &str, agora: OffsetDateTime) -> Resultado<String> {
+    let segredo = segredo_da_instalacao(b).await?;
+    let horario = agora.unix_timestamp();
+    let m = mac_do_carimbo(&segredo, chave_canal, horario)
+        .ok_or_else(|| Erro::Interno("chave do carimbo".into()))?;
+    Ok(format!(
+        "{horario}.{}",
+        acaso::hex(&m.finalize().into_bytes())
+    ))
+}
+
+/// `true` = o carimbo e' deste canal, foi assinado aqui, e a pagina ficou aberta entre [`CARIMBO_MINIMO`] e
+/// [`CARIMBO_MAXIMO`]. A assinatura e' comparada em tempo constante.
+pub async fn conferir_carimbo(
+    b: &Banco,
+    chave_canal: &str,
+    carimbo: &str,
+    agora: OffsetDateTime,
+) -> Resultado<bool> {
+    let Some((horario, assinatura)) = carimbo.trim().split_once('.') else {
+        return Ok(false);
+    };
+    let Ok(horario) = horario.parse::<i64>() else {
+        return Ok(false);
+    };
+    let Ok(quando) = OffsetDateTime::from_unix_timestamp(horario) else {
+        return Ok(false);
+    };
+    let idade = agora - quando;
+    if idade < CARIMBO_MINIMO || idade > CARIMBO_MAXIMO {
+        return Ok(false);
+    }
+    let Some(enviada) = de_hex(assinatura) else {
+        return Ok(false);
+    };
+    let segredo = segredo_da_instalacao(b).await?;
+    Ok(mac_do_carimbo(&segredo, chave_canal, horario)
+        .is_some_and(|m| m.verify_slice(&enviada).is_ok()))
 }
 
 /// Recebe um envio do canal `origem_id`. `ref_externa` = o id do envio dado por quem manda (vazio = sem id): o
@@ -410,6 +566,7 @@ struct LinhaOrigem {
     texto_termo: String,
     versao_termo: i64,
     segredo_anterior_ate: Option<String>,
+    sites: String,
     novas: i64,
     rev: i64,
     criado_em: String,
@@ -417,7 +574,7 @@ struct LinhaOrigem {
 
 const SELECAO_ORIGEM: &str =
     "SELECT o.id, o.tipo, o.nome, o.chave, o.ativo, o.texto_termo, o.versao_termo,
-        o.segredo_anterior_ate,
+        o.segredo_anterior_ate, o.sites,
         (SELECT count(*) FROM entrada e WHERE e.origem_id = o.id AND e.estado = 'nova') AS novas,
         o.rev, o.criado_em
     FROM origem_entrada o";
@@ -433,6 +590,7 @@ impl LinhaOrigem {
             texto_termo: self.texto_termo,
             versao_termo: self.versao_termo,
             segredo_anterior_ate: self.segredo_anterior_ate.filter(|a| a.as_str() > agora),
+            sites: lista_de_sites(&self.sites),
             novas: self.novas,
             rev: self.rev,
             criado_em: self.criado_em,
@@ -459,8 +617,14 @@ pub async fn origens(b: &Banco, agora: OffsetDateTime) -> Resultado<Vec<Origem>>
     Ok(linhas.into_iter().map(|l| l.origem(&agora)).collect())
 }
 
-fn conferir_origem(nome: &str, termo: &str) -> Resultado<(String, String)> {
+/// Nome, termo e sites conferidos (os sites, um por linha).
+fn conferir_origem(
+    nome: &str,
+    termo: &str,
+    sites: &[String],
+) -> Resultado<(String, String, String)> {
     let mut problemas = Vec::new();
+    let sites = conferir_sites(sites, &mut problemas).join("\n");
     let nome = texto::espacos_simples(nome);
     if nome.is_empty() {
         problemas.push(Problema::novo("nome", "geral.obrigatorio"));
@@ -472,7 +636,7 @@ fn conferir_origem(nome: &str, termo: &str) -> Resultado<(String, String)> {
         problemas.push(Problema::novo("texto_termo", "geral.muito_longo"));
     }
     if problemas.is_empty() {
-        Ok((nome, termo))
+        Ok((nome, termo, sites))
     } else {
         Err(Erro::Campos(problemas))
     }
@@ -509,7 +673,7 @@ pub async fn criar_origem(
     agora: OffsetDateTime,
 ) -> Resultado<OrigemCriada> {
     let em = tempo::texto(agora);
-    let (nome, termo) = conferir_origem(&n.nome, &n.texto_termo)?;
+    let (nome, termo, sites) = conferir_origem(&n.nome, &n.texto_termo, &n.sites)?;
     let mut chave = [0u8; 16];
     acaso::encher(&mut chave)?;
     let segredo = match n.tipo {
@@ -519,9 +683,9 @@ pub async fn criar_origem(
     let versao = i64::from(!termo.is_empty());
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let id = sqlx::query(
-        "INSERT INTO origem_entrada (tipo, nome, chave, ativo, segredo, texto_termo, versao_termo, criado_em,
+        "INSERT INTO origem_entrada (tipo, nome, chave, ativo, segredo, texto_termo, versao_termo, sites, criado_em,
                                      atualizado_em)
-         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
     )
     .bind(n.tipo.codigo())
     .bind(&nome)
@@ -529,6 +693,7 @@ pub async fn criar_origem(
     .bind(&segredo)
     .bind(&termo)
     .bind(versao)
+    .bind(&sites)
     .bind(&em)
     .bind(&em)
     .execute(&mut *tx)
@@ -556,7 +721,7 @@ pub async fn alterar_origem(
     agora: OffsetDateTime,
 ) -> Resultado<Gravado> {
     let em = tempo::texto(agora);
-    let (nome, termo) = conferir_origem(&a.nome, &a.texto_termo)?;
+    let (nome, termo, sites) = conferir_origem(&a.nome, &a.texto_termo, &a.sites)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let atual = origem_viva(&mut tx, id, &em).await?;
     if atual.rev != a.rev {
@@ -573,6 +738,9 @@ pub async fn alterar_origem(
     if termo_mudou {
         campos.push("texto_termo");
     }
+    if atual.sites.join("\n") != sites {
+        campos.push("sites");
+    }
     if campos.is_empty() {
         return Ok(Gravado { id, rev: atual.rev });
     }
@@ -583,14 +751,15 @@ pub async fn alterar_origem(
     };
     uma_linha(
         sqlx::query(
-            "UPDATE origem_entrada SET nome = ?, ativo = ?, texto_termo = ?, versao_termo = ?, rev = rev + 1,
-                    atualizado_em = ?
+            "UPDATE origem_entrada SET nome = ?, ativo = ?, texto_termo = ?, versao_termo = ?, sites = ?,
+                    rev = rev + 1, atualizado_em = ?
              WHERE id = ? AND rev = ?",
         )
         .bind(&nome)
         .bind(i64::from(a.ativo))
         .bind(&termo)
         .bind(versao)
+        .bind(&sites)
         .bind(&em)
         .bind(id)
         .bind(a.rev)
@@ -658,6 +827,64 @@ pub async fn girar_segredo(
         segredo: novo,
         anterior_ate: ate,
         rev: rev + 1,
+    })
+}
+
+/// O botao Testar: passa um envio de exemplo pelo mesmo caminho de um de verdade (assinatura do webhook com o segredo
+/// gravado; carimbo do formulario), sem gravar nada, e diz se agora entraria.
+pub async fn testar(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<TesteCanal> {
+    let em = tempo::texto(agora);
+    let linha = sqlx::query(
+        "SELECT tipo, chave, ativo, segredo, segredo_anterior, segredo_anterior_ate FROM origem_entrada
+         WHERE id = ? AND excluido_em IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(b.pool())
+    .await?
+    .ok_or(Erro::NaoEncontrado)?;
+    let tipo: String = linha.get(0);
+    let chave: String = linha.get(1);
+    let ativo: i64 = linha.get(2);
+    let resultado = |ok: bool, codigo: &str| TesteCanal {
+        ok,
+        codigo: codigo.into(),
+    };
+    match TipoOrigem::do_codigo(&tipo).unwrap_or_default() {
+        TipoOrigem::Webhook => {
+            let atual: String = linha.get(3);
+            let anterior: String = linha.get(4);
+            let ate: Option<String> = linha.get(5);
+            let mut segredos = vec![atual.as_str()];
+            if !anterior.is_empty() && ate.is_some_and(|a| a > em) {
+                segredos.push(anterior.as_str());
+            }
+            let corpo = br#"{"nome":"Teste do canal","email":"teste@exemplo.com.br"}"#;
+            let horario = agora.unix_timestamp();
+            let Some(assinatura) = assinar(&atual, "teste", horario, corpo) else {
+                return Ok(resultado(false, "entrada.assinatura_invalida"));
+            };
+            if let Err(c) = conferir_assinatura(
+                &segredos,
+                "teste",
+                &horario.to_string(),
+                corpo,
+                &assinatura,
+                agora,
+            ) {
+                return Ok(resultado(false, c));
+            }
+        }
+        TipoOrigem::Formulario => {
+            let c = carimbo(b, &chave, agora - Duration::seconds(10)).await?;
+            if !conferir_carimbo(b, &chave, &c, agora).await? {
+                return Ok(resultado(false, "entrada.carimbo_invalido"));
+            }
+        }
+    }
+    Ok(if ativo == 1 {
+        resultado(true, "entrada.teste_ok")
+    } else {
+        resultado(false, "entrada.canal_desligado")
     })
 }
 

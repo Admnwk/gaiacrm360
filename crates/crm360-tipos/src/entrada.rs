@@ -146,6 +146,9 @@ pub struct Origem {
     pub versao_termo: i64,
     /// Ate' quando o segredo anterior ainda vale (UTC), depois de girar; vazio = so' o atual.
     pub segredo_anterior_ate: Option<String>,
+    /// Formulario: os sites que podem mostra-lo dentro da pagina deles (`https://www.exemplo.com.br`); vazio = so'
+    /// o link direto.
+    pub sites: Vec<String>,
     /// Entradas novas esperando decisao.
     pub novas: i64,
     /// Revisao.
@@ -165,6 +168,8 @@ pub struct NovaOrigem {
     pub nome: String,
     /// Texto do consentimento de marketing (opcional).
     pub texto_termo: String,
+    /// Formulario: os sites que podem mostra-lo dentro da pagina deles.
+    pub sites: Vec<String>,
 }
 
 /// Mudanca de um canal.
@@ -178,8 +183,20 @@ pub struct AlteraOrigem {
     pub ativo: bool,
     /// Texto do consentimento de marketing; mudar o texto sobe a versao.
     pub texto_termo: String,
+    /// Formulario: os sites que podem mostra-lo dentro da pagina deles.
+    pub sites: Vec<String>,
     /// A revisao que a tela carregou.
     pub rev: i64,
+}
+
+/// O resultado do botao Testar de um canal: o mesmo caminho de um envio de verdade, sem gravar nada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TesteCanal {
+    /// `true` = um envio agora entraria.
+    pub ok: bool,
+    /// O codigo do catalogo que explica o resultado.
+    pub codigo: String,
 }
 
 /// O canal criado e, no webhook, o segredo, mostrado esta vez so'.
