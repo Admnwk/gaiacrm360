@@ -522,6 +522,106 @@ async fn cada_perfil_ve_e_faz_so_o_que_pode() {
 }
 
 #[tokio::test]
+async fn edicao_pede_etiquetas_responsaveis_empresas_e_o_recorte_da_linha_do_tempo() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"tipo": "pj", "nome": "Padaria Prado", "tags": ["atacado"]}),
+        )
+        .await;
+    let empresa = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena Prado", "tags": ["vip", "atacado"]}),
+        )
+        .await;
+    let helena = r.corpo["id"].as_i64().unwrap();
+    api.enviar(
+        "POST",
+        &format!("/api/v1/pessoas/{helena}/notas"),
+        Some(&vendedor),
+        json!({"texto": "Pediu proposta"}),
+    )
+    .await;
+
+    // o leitor tambem le: o filtro da lista usa as etiquetas
+    let r = api.get("/api/v1/etiquetas", Some(&leitor)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo[0], json!({"nome": "atacado", "pessoas": 2}));
+    assert_eq!(r.corpo[1], json!({"nome": "vip", "pessoas": 1}));
+
+    let r = api.get("/api/v1/responsaveis", Some(&vendedor)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let nomes: Vec<&str> = r
+        .corpo
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["nome"].as_str().unwrap())
+        .collect();
+    assert_eq!(nomes, ["leitor", "vendedor"]);
+    assert!(r.corpo[0].get("login").is_none(), "so' id e nome");
+
+    let r = api
+        .get("/api/v1/pessoas?tipo=pj&texto=prado", Some(&vendedor))
+        .await;
+    let ids: Vec<i64> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [empresa]);
+
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=notas"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["itens"].as_array().unwrap().len(), 1);
+    assert_eq!(r.corpo["itens"][0]["tipo"], "pessoa.nota");
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=mudancas"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.corpo["itens"][0]["tipo"], "pessoa.cadastrada");
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?grupo=outro"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "grupo");
+
+    let r = api
+        .get(&format!("/api/v1/pessoas/{helena}"), Some(&leitor))
+        .await;
+    assert_eq!(r.corpo["resumo"]["notas"], 1);
+    assert_eq!(r.corpo["resumo"]["mudancas"], 1);
+
+    for caminho in ["/api/v1/etiquetas", "/api/v1/responsaveis"] {
+        assert_eq!(
+            api.get(caminho, None).await.status,
+            StatusCode::UNAUTHORIZED,
+            "{caminho}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn administrador_cria_redefine_e_desbloqueia_usuario() {
     let api = Api::nova().await;
     let adm = api.logado("chefe", Perfil::Administrador).await;

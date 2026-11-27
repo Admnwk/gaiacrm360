@@ -128,6 +128,7 @@ const PT_BR: &[(&str, &str)] = &[
         "Comece pelo nome e um contato: o resto vem com o tempo.",
     ),
     ("pessoas.cadastrar_primeira", "Cadastrar a primeira"),
+    ("pessoas.limpar_filtros", "Limpar filtros"),
     // cadastro rapido
     ("novo.titulo", "Nova pessoa"),
     (
@@ -182,12 +183,96 @@ const PT_BR: &[(&str, &str)] = &[
     ("ficha.mais_antigos", "Mais antigos"),
     ("ficha.anonimizado", "Conteúdo apagado a pedido do titular."),
     ("ficha.de_para", "de {de} para {para}"),
+    ("ficha.editar", "Editar"),
+    ("ficha.ver_etiqueta", "Ver todas com esta etiqueta"),
+    ("ficha.aba_tudo", "Tudo"),
+    ("ficha.aba_notas", "Notas"),
+    ("ficha.aba_mudancas", "Mudanças"),
+    ("ficha.recorte_vazio", "Nada aqui ainda."),
     ("ficha.excluir", "Excluir ficha"),
     ("ficha.excluir_pergunta", "Excluir a ficha de {nome}?"),
     (
         "ficha.excluir_explica",
         "Ela sai da lista. A linha do tempo continua guardada.",
     ),
+    // dias da linha do tempo
+    ("dia.hoje", "Hoje"),
+    ("dia.ontem", "Ontem"),
+    ("dia.sem_data", "Sem data"),
+    ("mes.1", "janeiro"),
+    ("mes.2", "fevereiro"),
+    ("mes.3", "março"),
+    ("mes.4", "abril"),
+    ("mes.5", "maio"),
+    ("mes.6", "junho"),
+    ("mes.7", "julho"),
+    ("mes.8", "agosto"),
+    ("mes.9", "setembro"),
+    ("mes.10", "outubro"),
+    ("mes.11", "novembro"),
+    ("mes.12", "dezembro"),
+    // edicao da ficha
+    ("edicao.titulo", "Editar ficha"),
+    ("edicao.sem_permissao", "O seu perfil não altera fichas."),
+    ("edicao.voltar_ficha", "Voltar para a ficha"),
+    ("edicao.dados", "Dados"),
+    (
+        "edicao.continuando",
+        "Você continua de onde parou: as mudanças ainda não foram salvas.",
+    ),
+    (
+        "edicao.desatualizado",
+        "Outra pessoa alterou esta ficha depois que você começou.",
+    ),
+    ("edicao.descartar", "Descartar o que mudei"),
+    ("edicao.descartar_pergunta", "Descartar as mudanças?"),
+    ("edicao.continuar", "Continuar editando"),
+    ("edicao.salvar", "Salvar"),
+    ("edicao.razao_social", "Razão social"),
+    ("edicao.fantasia", "Nome fantasia"),
+    ("edicao.apelido", "Apelido"),
+    (
+        "edicao.mascarado",
+        "Documento, nascimento e contatos gravados aparecem mascarados para o seu perfil e não mudam aqui.",
+    ),
+    ("edicao.sem_responsavel", "Ninguém"),
+    ("edicao.responsavel_inativo", "{nome} (inativo)"),
+    (
+        "edicao.vinculos_saem",
+        "Empresa não tem vínculo de trabalho: ao salvar, {n} vínculo(s) desta ficha saem.",
+    ),
+    ("edicao.tipo", "Tipo"),
+    ("edicao.rotulo", "Rótulo"),
+    ("edicao.rotulo_dica", "comercial, casa..."),
+    ("edicao.principal", "Principal"),
+    ("edicao.remover", "Remover"),
+    ("edicao.mais_contato", "+ Contato"),
+    ("edicao.sem_enderecos", "Nenhum endereço."),
+    ("edicao.mais_endereco", "+ Endereço"),
+    ("edicao.cep", "CEP"),
+    ("edicao.logradouro", "Rua, avenida"),
+    ("edicao.numero", "Número"),
+    ("edicao.complemento", "Complemento"),
+    ("edicao.bairro", "Bairro"),
+    ("edicao.cidade", "Cidade"),
+    ("edicao.uf", "UF"),
+    ("edicao.nova_etiqueta", "Nova etiqueta"),
+    ("edicao.adicionar", "Adicionar"),
+    ("edicao.tirar_etiqueta", "Tirar a etiqueta"),
+    ("edicao.cargo", "Cargo"),
+    ("edicao.desvincular", "Desvincular"),
+    ("edicao.vincular", "Vincular a uma empresa"),
+    ("edicao.vincular_dica", "Nome da empresa"),
+    ("edicao.nenhuma_empresa", "Nenhuma empresa cadastrada com esse nome."),
+    (
+        "edicao.empresa_sem_vinculo",
+        "Quem trabalha nesta empresa aparece aqui quando a ficha da pessoa é vinculada a ela.",
+    ),
+    (
+        "edicao.conflito",
+        "Outra pessoa salvou esta ficha enquanto você editava. Recarregue para ver a versão nova.",
+    ),
+    ("edicao.recarregar", "Descartar e recarregar"),
     // nomes dos campos (o evento de alteracao guarda so' o nome do campo)
     ("campo.tipo", "Tipo"),
     ("campo.nome", "Nome"),
@@ -257,6 +342,28 @@ mod testes {
     fn chave_sem_texto_volta_como_veio() {
         assert_eq!(t("nao.existe"), "nao.existe");
         assert_eq!(t("casca.sair"), "Sair");
+    }
+
+    #[test]
+    fn chave_montada_no_codigo_tem_texto() {
+        // os meses e os campos do endereco nao aparecem como `t("...")` no codigo: o teste das chaves nao os ve
+        let montadas = (1..=12).map(|m| format!("mes.{m}")).chain(
+            [
+                "cep",
+                "rotulo",
+                "logradouro",
+                "numero",
+                "complemento",
+                "bairro",
+                "cidade",
+                "uf",
+            ]
+            .iter()
+            .map(|c| format!("edicao.{c}")),
+        );
+        for chave in montadas {
+            assert_ne!(t(&chave), chave, "{chave} sem texto");
+        }
     }
 
     #[test]

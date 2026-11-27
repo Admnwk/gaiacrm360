@@ -8,6 +8,7 @@
 //! Sempre sobra pelo menos um administrador ativo.
 
 use crm360_tipos::acesso::{AlteraUsuario, NovoUsuario, Perfil, TrocaSenha, Usuario};
+use crm360_tipos::pessoa::Responsavel;
 use serde_json::json;
 
 use crate::banco::Banco;
@@ -91,6 +92,18 @@ pub async fn listar(b: &Banco) -> Resultado<Vec<Usuario>> {
         .fetch_all(b.pool())
         .await?;
     Ok(l.into_iter().map(|x| x.usuario(&agora)).collect())
+}
+
+/// Os usuarios ativos que podem ser responsaveis por uma pessoa, por nome (so' id e nome: quem escolhe o
+/// responsavel nao precisa ver login nem perfil).
+pub async fn responsaveis(b: &Banco) -> Resultado<Vec<Responsavel>> {
+    let l: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, nome FROM usuario WHERE ativo = 1 ORDER BY nome, id")
+            .fetch_all(b.pool())
+            .await?;
+    Ok(l.into_iter()
+        .map(|(id, nome)| Responsavel { id, nome })
+        .collect())
 }
 
 fn nome_valido(nome: &str, problemas: &mut Vec<Problema>) -> String {

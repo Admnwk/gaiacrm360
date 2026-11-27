@@ -89,6 +89,34 @@ pub mod tipo {
     /// de estagio nao contam: nao sao conversa com ela.
     pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA];
 
+    /// O grupo "notas" da linha do tempo.
+    pub const NOTAS: &[Codigo] = &[PESSOA_NOTA];
+
+    /// O grupo "mudancas" da linha do tempo: o que mudou na ficha.
+    pub const MUDANCAS: &[Codigo] = &[
+        PESSOA_CADASTRADA,
+        PESSOA_ALTERADA,
+        PESSOA_ESTAGIO,
+        PESSOA_EXCLUIDA,
+    ];
+
+    /// Os tipos de um grupo da linha do tempo.
+    pub fn do_grupo(g: crm360_tipos::pessoa::GrupoEvento) -> &'static [Codigo] {
+        match g {
+            crm360_tipos::pessoa::GrupoEvento::Notas => NOTAS,
+            crm360_tipos::pessoa::GrupoEvento::Mudancas => MUDANCAS,
+        }
+    }
+
+    /// Os tipos como lista de literais SQL (`'a', 'b'`). So' para constantes do codigo, nunca texto de quem pede.
+    pub(crate) fn literais(tipos: &[Codigo]) -> String {
+        tipos
+            .iter()
+            .map(|t| format!("'{t}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Todos os tipos (o teste do catalogo confere o texto de cada um).
     pub const TODOS: &[Codigo] = &[
         PESSOA_CADASTRADA,
