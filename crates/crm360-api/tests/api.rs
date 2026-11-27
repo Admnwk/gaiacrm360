@@ -1480,7 +1480,7 @@ async fn formulario_mostra_a_pagina_com_carimbo_campanha_e_a_politica_dos_sites(
         )
         .await;
     let req = Request::get(format!(
-        "{}?utm_source=insta&utm_campaign=natal&x=1",
+        "{}?utm_source=insta&utm_campaign=natal&nome=Injetado&mensagem=Oi",
         pagina_do_canal(&chave)
     ))
     .header(header::REFERER, "https://www.exemplo.com.br/contato")
@@ -1506,8 +1506,16 @@ async fn formulario_mostra_a_pagina_com_carimbo_campanha_e_a_politica_dos_sites(
     assert!(html.contains("name=\"carimbo\" value=\""));
     assert!(html.contains("name=\"utm_source\" value=\"insta\""));
     assert!(html.contains("name=\"utm_campaign\" value=\"natal\""));
-    assert!(!html.contains("name=\"x\""));
+    // so' a campanha e a pagina vem do endereco: o link nao preenche o que a pessoa escreve
+    assert!(!html.contains("Injetado"));
+    assert!(!html.contains(">Oi<"));
     assert!(html.contains("value=\"https://www.exemplo.com.br/contato\""));
+    // sem `Referer`, a referencia tambem nao vem do endereco
+    let req = Request::get(format!("{}?referencia=forjada", pagina_do_canal(&chave)))
+        .body(Body::empty())
+        .unwrap();
+    let (_, _, html) = api.pedir_texto(req).await;
+    assert!(html.contains("name=\"referencia\" value=\"\""));
     assert!(html.contains("Aceito receber ofertas."));
 
     // sem sites: so' o link direto
@@ -1592,7 +1600,14 @@ async fn formulario_entra_uma_vez_pelo_carimbo_e_a_isca_nao_grava() {
     assert_eq!(e["referencia"], "https://www.exemplo.com.br/");
 
     // o robo que preenche a isca recebe "obrigado" e nada e' gravado
-    let c2 = carimbo_de(&api, &chave).await;
+    // outro carimbo (outra pagina aberta): o mesmo do envio acima seria barrado pela idempotencia, nao pela isca
+    let c2 = crm360_core::entrada::carimbo(
+        &api.banco,
+        &chave,
+        crm360_core::tempo::agora() - time::Duration::seconds(30),
+    )
+    .await
+    .unwrap();
     let robo = [
         ("nome", "Robo"),
         ("email", "robo@spam.exemplo"),
