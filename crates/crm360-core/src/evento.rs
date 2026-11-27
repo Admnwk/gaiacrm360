@@ -129,6 +129,13 @@ pub mod tipo {
     /// Canal de entrada criado ou alterado, ou segredo girado (trilha); `dados.acao` diz o que foi feito.
     pub const ENTRADA_CANAL: Codigo = "entrada.canal";
 
+    /// Planilha importada (trilha); `dados`: `arquivo`, `criadas`, `duplicadas`, `erros`.
+    pub const IMPORTACAO_FEITA: Codigo = "importacao.feita";
+    /// Importacao desfeita (trilha); `dados`: `arquivo`, `excluidas`, `mantidas`.
+    pub const IMPORTACAO_DESFEITA: Codigo = "importacao.desfeita";
+    /// Pessoas exportadas em planilha (trilha); `dados.linhas`.
+    pub const PESSOAS_EXPORTADAS: Codigo = "pessoas.exportadas";
+
     /// Os tipos que contam como contato real com a pessoa (para "dias sem contato"). Cadastro, alteracao e mudanca
     /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno. Agendar
     /// tarefa nao e' contato; a tarefa de conversa FEITA e'.
@@ -215,6 +222,9 @@ pub mod tipo {
         ENTRADA_DESCARTADA,
         ENTRADA_REABERTA,
         ENTRADA_CANAL,
+        IMPORTACAO_FEITA,
+        IMPORTACAO_DESFEITA,
+        PESSOAS_EXPORTADAS,
         crate::sessao::tipo::ENTRADA,
         crate::sessao::tipo::FALHA,
         crate::sessao::tipo::SAIDA,

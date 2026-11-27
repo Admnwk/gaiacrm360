@@ -113,6 +113,7 @@ impl Estado {
         (name = "negocios", description = "Funis, etapas, motivos de perda, quadro e negocios"),
         (name = "tarefas", description = "Tarefas, a tela Hoje e reprogramar em lote"),
         (name = "entradas", description = "Fila de entrada (formulario, outro sistema), triagem e canais"),
+        (name = "importacao", description = "Importacao de planilha (simular, importar, desfazer) e exportacao"),
         (name = "usuarios", description = "Usuarios e perfis"),
         (name = "trilha", description = "Trilha de auditoria"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
@@ -144,6 +145,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::negocios::rotas())
         .merge(rotas::tarefas::rotas())
         .merge(rotas::entradas::rotas())
+        .merge(rotas::importacao::rotas())
         .merge(rotas::usuarios::rotas())
         .merge(rotas::trilha::rotas())
         .split_for_parts()

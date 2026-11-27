@@ -565,6 +565,8 @@ fn matriz_de_permissao() {
         TarefaDeTodos,
         EntradaTriar,
         EntradaConfigurar,
+        PessoaImportar,
+        PessoaExportar,
     ];
     let pode = |p: Perfil| {
         todas
@@ -589,7 +591,9 @@ fn matriz_de_permissao() {
             TarefaEscrever,
             TarefaDeTodos,
             EntradaTriar,
-            EntradaConfigurar
+            EntradaConfigurar,
+            PessoaImportar,
+            PessoaExportar
         ]
     );
     // o vendedor toca o negocio do comeco ao fim (inclusive a fila de entrada), mas nao exclui nem muda o funil de

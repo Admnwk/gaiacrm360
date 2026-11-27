@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::erro::ErroHttp;
 
 pub(crate) mod entradas;
+pub(crate) mod importacao;
 pub(crate) mod negocios;
 pub(crate) mod pessoas;
 pub(crate) mod sessao;

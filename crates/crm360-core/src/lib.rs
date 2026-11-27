@@ -19,6 +19,7 @@ pub mod entrada;
 pub mod erro;
 pub mod evento;
 pub mod funil;
+pub mod importacao;
 pub mod mensagens;
 pub mod negocio;
 pub mod pais;
