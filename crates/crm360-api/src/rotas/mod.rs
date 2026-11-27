@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::erro::ErroHttp;
 
+pub(crate) mod entradas;
 pub(crate) mod negocios;
 pub(crate) mod pessoas;
 pub(crate) mod sessao;
@@ -57,6 +58,32 @@ impl<S: Send + Sync> FromRequestParts<S> for Ip {
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|c| c.0.ip())))
+    }
+}
+
+/// O endereco do cliente para o limite por endereco. Atras do tunel local (o par e' o proprio computador), o endereco
+/// verdadeiro vem do cabecalho `CF-Connecting-IP`, que o tunel escreve; de qualquer outro par, o cabecalho e'
+/// ignorado (quem fala direto com o servidor nao escolhe o proprio endereco). Nunca o `X-Forwarded-For`: o primeiro
+/// valor dele e' o que o cliente quiser.
+pub(crate) struct IpCliente(pub(crate) Option<IpAddr>);
+
+pub(crate) fn ip_do_cliente(par: Option<IpAddr>, cf: Option<&str>) -> Option<IpAddr> {
+    match par {
+        Some(p) if p.is_loopback() => cf.and_then(|v| v.trim().parse::<IpAddr>().ok()).or(Some(p)),
+        outro => outro,
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for IpCliente {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, s: &S) -> Result<Self, Self::Rejection> {
+        let Ok(Ip(par)) = Ip::from_request_parts(parts, s).await;
+        let cf = parts
+            .headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok());
+        Ok(IpCliente(ip_do_cliente(par, cf)))
     }
 }
 

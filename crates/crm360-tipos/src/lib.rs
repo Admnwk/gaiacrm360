@@ -9,6 +9,7 @@
 //! descricao dos tipos para o contrato da API.
 
 pub mod acesso;
+pub mod entrada;
 pub mod erro;
 pub mod negocio;
 pub mod pessoa;

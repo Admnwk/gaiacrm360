@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "Aceitar": {
+        "description": "Aceitar como ficha nova.",
+        "properties": {
+          "abrir_negocio": {
+            "default": false,
+            "description": "Abrir tambem um negocio na primeira etapa do primeiro funil.",
+            "type": "boolean"
+          },
+          "ignorar_parecidas": {
+            "default": false,
+            "description": "`true` = ja' viu as fichas parecidas e e' outra pessoa.",
+            "type": "boolean"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "AlteraEtapa": {
         "description": "Alteracao de etapa.",
         "properties": {
@@ -78,6 +100,33 @@
           "titulo",
           "rev"
         ],
+        "type": "object"
+      },
+      "AlteraOrigem": {
+        "description": "Mudanca de um canal.",
+        "properties": {
+          "ativo": {
+            "default": false,
+            "description": "Recebendo.",
+            "type": "boolean"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "texto_termo": {
+            "default": "",
+            "description": "Texto do consentimento de marketing; mudar o texto sobe a versao.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "AlteraTarefa": {
@@ -398,6 +447,39 @@
         ],
         "type": "object"
       },
+      "Campanha": {
+        "description": "Os parametros de campanha (UTM) da entrada.",
+        "properties": {
+          "campaign": {
+            "description": "`utm_campaign`.",
+            "type": "string"
+          },
+          "content": {
+            "description": "`utm_content`.",
+            "type": "string"
+          },
+          "medium": {
+            "description": "`utm_medium`.",
+            "type": "string"
+          },
+          "source": {
+            "description": "`utm_source`.",
+            "type": "string"
+          },
+          "term": {
+            "description": "`utm_term`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "medium",
+          "campaign",
+          "term",
+          "content"
+        ],
+        "type": "object"
+      },
       "Cartao": {
         "description": "Um cartao do quadro.",
         "properties": {
@@ -549,6 +631,20 @@
         ],
         "type": "object"
       },
+      "ContagemEntradas": {
+        "description": "Quantas entradas esperam decisao.",
+        "properties": {
+          "novas": {
+            "description": "Novas.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "novas"
+        ],
+        "type": "object"
+      },
       "Contato": {
         "description": "Um contato da pessoa.",
         "properties": {
@@ -668,6 +764,88 @@
         ],
         "type": "object"
       },
+      "Decidida": {
+        "description": "O resultado de uma decisao.",
+        "properties": {
+          "id": {
+            "description": "A entrada.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "negocio_id": {
+            "description": "O negocio aberto junto.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pessoa_id": {
+            "description": "A ficha criada ou que recebeu a entrada.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rev": {
+            "description": "A revisao nova da entrada.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "Descartar": {
+        "description": "Descartar.",
+        "properties": {
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDescarte",
+            "default": "spam",
+            "description": "Motivo."
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "texto": {
+            "default": "",
+            "description": "Texto (obrigatorio em \"outro\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "DescartarLote": {
+        "description": "Descartar varias de uma vez: todas ou nenhuma.",
+        "properties": {
+          "itens": {
+            "default": [],
+            "description": "As entradas (1 a 200).",
+            "items": {
+              "$ref": "#/components/schemas/ItemEntrada"
+            },
+            "type": "array"
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDescarte",
+            "default": "spam",
+            "description": "Motivo."
+          },
+          "texto": {
+            "default": "",
+            "description": "Texto (obrigatorio em \"outro\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Endereco": {
         "description": "Um endereco da pessoa.",
         "properties": {
@@ -710,6 +888,174 @@
         },
         "type": "object"
       },
+      "Entrada": {
+        "description": "Uma entrada da fila.",
+        "properties": {
+          "avisos": {
+            "description": "Codigos do catalogo dos campos que vieram mas nao servem (o envio entrou pelo resto).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "campanha": {
+            "$ref": "#/components/schemas/Campanha",
+            "description": "Campanha."
+          },
+          "decidida_em": {
+            "description": "Quando foi decidida (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidida_por": {
+            "description": "Quem decidiu.",
+            "type": "string"
+          },
+          "documento": {
+            "description": "Documento sem mascara (vazio se nao veio).",
+            "type": "string"
+          },
+          "email": {
+            "description": "E-mail como veio.",
+            "type": "string"
+          },
+          "empresa": {
+            "description": "Empresa.",
+            "type": "string"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoEntrada",
+            "description": "Estado."
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "marketing": {
+            "description": "Aceitou marketing.",
+            "type": "boolean"
+          },
+          "mensagem": {
+            "description": "Mensagem.",
+            "type": "string"
+          },
+          "motivo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MotivoDescarte",
+                "description": "Motivo do descarte."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "motivo_texto": {
+            "description": "Texto do descarte (\"outro\").",
+            "type": "string"
+          },
+          "negocio_id": {
+            "description": "O negocio aberto junto, se abriu.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "origem_id": {
+            "description": "O canal.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "origem_nome": {
+            "description": "O nome do canal.",
+            "type": "string"
+          },
+          "pagina": {
+            "description": "Pagina.",
+            "type": "string"
+          },
+          "parecidas": {
+            "description": "Fichas vivas com o mesmo documento, telefone ou e-mail (calculado agora, so' nas novas).",
+            "items": {
+              "$ref": "#/components/schemas/Parecida"
+            },
+            "type": "array"
+          },
+          "pessoa_id": {
+            "description": "A ficha criada ou a que recebeu a entrada.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pessoa_nome": {
+            "description": "O nome dessa ficha.",
+            "type": "string"
+          },
+          "recebida_em": {
+            "description": "Quando chegou (UTC).",
+            "type": "string"
+          },
+          "referencia": {
+            "description": "De onde veio.",
+            "type": "string"
+          },
+          "repetidas": {
+            "description": "Outras entradas novas com o mesmo telefone ou e-mail (so' nas novas).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "telefone": {
+            "description": "Telefone como veio.",
+            "type": "string"
+          },
+          "versao_termo": {
+            "description": "A versao do termo que a pessoa viu (0 = sem termo).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "origem_id",
+          "origem_nome",
+          "recebida_em",
+          "nome",
+          "documento",
+          "telefone",
+          "email",
+          "empresa",
+          "mensagem",
+          "campanha",
+          "pagina",
+          "referencia",
+          "marketing",
+          "versao_termo",
+          "avisos",
+          "estado",
+          "pessoa_nome",
+          "motivo_texto",
+          "decidida_por",
+          "parecidas",
+          "repetidas",
+          "rev"
+        ],
+        "type": "object"
+      },
       "Entrar": {
         "description": "Login e senha.",
         "properties": {
@@ -741,6 +1087,82 @@
         ],
         "type": "object"
       },
+      "Envio": {
+        "description": "O que chega de fora (formulario ou outro sistema). Tudo texto: a conferencia e' do servidor.",
+        "properties": {
+          "documento": {
+            "default": "",
+            "description": "CPF ou CNPJ (opcional).",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "description": "E-mail.",
+            "type": "string"
+          },
+          "empresa": {
+            "default": "",
+            "description": "Empresa, quando a pessoa disse.",
+            "type": "string"
+          },
+          "marketing": {
+            "default": false,
+            "description": "A pessoa marcou que aceita receber comunicacao de marketing.",
+            "type": "boolean"
+          },
+          "mensagem": {
+            "default": "",
+            "description": "O que a pessoa escreveu.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome (obrigatorio).",
+            "type": "string"
+          },
+          "pagina": {
+            "default": "",
+            "description": "A pagina em que a pessoa estava.",
+            "type": "string"
+          },
+          "referencia": {
+            "default": "",
+            "description": "De onde a pessoa veio (o endereco que trouxe a pessoa a pagina).",
+            "type": "string"
+          },
+          "telefone": {
+            "default": "",
+            "description": "Telefone ou celular, com DDD.",
+            "type": "string"
+          },
+          "utm_campaign": {
+            "default": "",
+            "description": "`utm_campaign`.",
+            "type": "string"
+          },
+          "utm_content": {
+            "default": "",
+            "description": "`utm_content`.",
+            "type": "string"
+          },
+          "utm_medium": {
+            "default": "",
+            "description": "`utm_medium`.",
+            "type": "string"
+          },
+          "utm_source": {
+            "default": "",
+            "description": "`utm_source`.",
+            "type": "string"
+          },
+          "utm_term": {
+            "default": "",
+            "description": "`utm_term`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ErroCampo": {
         "description": "Um campo a corrigir.",
         "properties": {
@@ -763,6 +1185,16 @@
           "mensagem"
         ],
         "type": "object"
+      },
+      "EstadoEntrada": {
+        "description": "Em que pe' esta a entrada.",
+        "enum": [
+          "nova",
+          "aceita",
+          "juntada",
+          "descartada"
+        ],
+        "type": "string"
       },
       "EstadoNegocio": {
         "description": "Em que pe' esta o negocio.",
@@ -1145,6 +1577,26 @@
         ],
         "type": "object"
       },
+      "ItemEntrada": {
+        "description": "Um item de lote: a entrada e a revisao que a tela carregou.",
+        "properties": {
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "rev"
+        ],
+        "type": "object"
+      },
       "ItemLote": {
         "description": "Uma tarefa de um lote, na revisao que a tela carregou.",
         "properties": {
@@ -1165,6 +1617,29 @@
         ],
         "type": "object"
       },
+      "Juntar": {
+        "description": "Juntar a uma ficha que ja' existe.",
+        "properties": {
+          "abrir_negocio": {
+            "default": false,
+            "description": "Abrir tambem um negocio para essa ficha.",
+            "type": "boolean"
+          },
+          "pessoa_id": {
+            "default": 0,
+            "description": "A ficha.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Lote": {
         "description": "O resultado de um lote: as revisoes novas.",
         "properties": {
@@ -1180,6 +1655,17 @@
           "itens"
         ],
         "type": "object"
+      },
+      "MotivoDescarte": {
+        "description": "Por que se descartou.",
+        "enum": [
+          "spam",
+          "teste",
+          "repetida",
+          "fora_do_perfil",
+          "outro"
+        ],
+        "type": "string"
       },
       "MotivoEntrada": {
         "description": "Motivo novo ou alterado.",
@@ -1415,6 +1901,27 @@
         ],
         "type": "object"
       },
+      "NovaOrigem": {
+        "description": "Canal novo.",
+        "properties": {
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "texto_termo": {
+            "default": "",
+            "description": "Texto do consentimento de marketing (opcional).",
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoOrigem",
+            "default": "formulario",
+            "description": "Formulario ou webhook."
+          }
+        },
+        "type": "object"
+      },
       "NovaTarefa": {
         "description": "Tarefa nova. Sem responsavel, e' de quem cria.",
         "properties": {
@@ -1581,6 +2088,282 @@
         "required": [
           "etapas",
           "rev"
+        ],
+        "type": "object"
+      },
+      "Origem": {
+        "description": "Um canal de entrada (um formulario, uma integracao).",
+        "properties": {
+          "ativo": {
+            "description": "Recebendo. Nasce desligado.",
+            "type": "boolean"
+          },
+          "chave": {
+            "description": "A chave publica do endereco de envio. Nao e' segredo: so' separa um canal do outro.",
+            "type": "string"
+          },
+          "criado_em": {
+            "description": "Quando foi criada (UTC).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome para a equipe (\"Site\", \"Loja virtual\").",
+            "type": "string"
+          },
+          "novas": {
+            "description": "Entradas novas esperando decisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "segredo_anterior_ate": {
+            "description": "Ate' quando o segredo anterior ainda vale (UTC), depois de girar; vazio = so' o atual.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "texto_termo": {
+            "description": "O texto do consentimento de marketing que a pessoa ve; vazio = o formulario nao oferece marketing.",
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoOrigem",
+            "description": "Formulario ou webhook."
+          },
+          "versao_termo": {
+            "description": "Sobe a cada mudanca do texto: cada envio guarda a versao que a pessoa viu.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "nome",
+          "chave",
+          "ativo",
+          "texto_termo",
+          "versao_termo",
+          "novas",
+          "rev",
+          "criado_em"
+        ],
+        "type": "object"
+      },
+      "OrigemCriada": {
+        "description": "O canal criado e, no webhook, o segredo, mostrado esta vez so'.",
+        "properties": {
+          "origem": {
+            "$ref": "#/components/schemas/Origem",
+            "description": "O canal."
+          },
+          "segredo": {
+            "description": "O segredo de assinatura (`whsec_...`); vazio no formulario.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "origem",
+          "segredo"
+        ],
+        "type": "object"
+      },
+      "Pagina_Entrada": {
+        "description": "Uma pagina da lista.",
+        "properties": {
+          "itens": {
+            "description": "Os itens.",
+            "items": {
+              "description": "Uma entrada da fila.",
+              "properties": {
+                "avisos": {
+                  "description": "Codigos do catalogo dos campos que vieram mas nao servem (o envio entrou pelo resto).",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "campanha": {
+                  "$ref": "#/components/schemas/Campanha",
+                  "description": "Campanha."
+                },
+                "decidida_em": {
+                  "description": "Quando foi decidida (UTC).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decidida_por": {
+                  "description": "Quem decidiu.",
+                  "type": "string"
+                },
+                "documento": {
+                  "description": "Documento sem mascara (vazio se nao veio).",
+                  "type": "string"
+                },
+                "email": {
+                  "description": "E-mail como veio.",
+                  "type": "string"
+                },
+                "empresa": {
+                  "description": "Empresa.",
+                  "type": "string"
+                },
+                "estado": {
+                  "$ref": "#/components/schemas/EstadoEntrada",
+                  "description": "Estado."
+                },
+                "id": {
+                  "description": "Id.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "marketing": {
+                  "description": "Aceitou marketing.",
+                  "type": "boolean"
+                },
+                "mensagem": {
+                  "description": "Mensagem.",
+                  "type": "string"
+                },
+                "motivo": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MotivoDescarte",
+                      "description": "Motivo do descarte."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "motivo_texto": {
+                  "description": "Texto do descarte (\"outro\").",
+                  "type": "string"
+                },
+                "negocio_id": {
+                  "description": "O negocio aberto junto, se abriu.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "nome": {
+                  "description": "Nome.",
+                  "type": "string"
+                },
+                "origem_id": {
+                  "description": "O canal.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "origem_nome": {
+                  "description": "O nome do canal.",
+                  "type": "string"
+                },
+                "pagina": {
+                  "description": "Pagina.",
+                  "type": "string"
+                },
+                "parecidas": {
+                  "description": "Fichas vivas com o mesmo documento, telefone ou e-mail (calculado agora, so' nas novas).",
+                  "items": {
+                    "$ref": "#/components/schemas/Parecida"
+                  },
+                  "type": "array"
+                },
+                "pessoa_id": {
+                  "description": "A ficha criada ou a que recebeu a entrada.",
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "pessoa_nome": {
+                  "description": "O nome dessa ficha.",
+                  "type": "string"
+                },
+                "recebida_em": {
+                  "description": "Quando chegou (UTC).",
+                  "type": "string"
+                },
+                "referencia": {
+                  "description": "De onde veio.",
+                  "type": "string"
+                },
+                "repetidas": {
+                  "description": "Outras entradas novas com o mesmo telefone ou e-mail (so' nas novas).",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "rev": {
+                  "description": "Revisao.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "telefone": {
+                  "description": "Telefone como veio.",
+                  "type": "string"
+                },
+                "versao_termo": {
+                  "description": "A versao do termo que a pessoa viu (0 = sem termo).",
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "origem_id",
+                "origem_nome",
+                "recebida_em",
+                "nome",
+                "documento",
+                "telefone",
+                "email",
+                "empresa",
+                "mensagem",
+                "campanha",
+                "pagina",
+                "referencia",
+                "marketing",
+                "versao_termo",
+                "avisos",
+                "estado",
+                "pessoa_nome",
+                "motivo_texto",
+                "decidida_por",
+                "parecidas",
+                "repetidas",
+                "rev"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "proxima": {
+            "description": "O cursor da proxima pagina; vazio na ultima.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "itens"
         ],
         "type": "object"
       },
@@ -2134,6 +2917,25 @@
         ],
         "type": "object"
       },
+      "Recebida": {
+        "description": "A resposta a quem enviou.",
+        "properties": {
+          "id": {
+            "description": "O id da entrada.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "repetida": {
+            "description": "`true` = este envio ja' tinha chegado (mesmo id); nada novo foi gravado.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "repetida"
+        ],
+        "type": "object"
+      },
       "Reprogramar": {
         "description": "Levar tarefas abertas para outro dia (a hora de cada uma fica). Tudo ou nada.",
         "properties": {
@@ -2263,6 +3065,30 @@
         "required": [
           "ok",
           "versao"
+        ],
+        "type": "object"
+      },
+      "SegredoGirado": {
+        "description": "O segredo novo, depois de girar. O anterior vale ate' `anterior_ate`, para o outro sistema trocar sem perder envio.",
+        "properties": {
+          "anterior_ate": {
+            "description": "Ate' quando o anterior ainda vale (UTC).",
+            "type": "string"
+          },
+          "rev": {
+            "description": "A revisao nova do canal.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "segredo": {
+            "description": "O segredo novo, mostrado esta vez so'.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "segredo",
+          "anterior_ate",
+          "rev"
         ],
         "type": "object"
       },
@@ -2417,6 +3243,14 @@
           "email",
           "site",
           "rede"
+        ],
+        "type": "string"
+      },
+      "TipoOrigem": {
+        "description": "Por onde a entrada chega.",
+        "enum": [
+          "formulario",
+          "webhook"
         ],
         "type": "string"
       },
@@ -2579,6 +3413,1080 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/canais": {
+      "get": {
+        "operationId": "canais",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Origem"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os canais de entrada.",
+        "tags": [
+          "entradas"
+        ]
+      },
+      "post": {
+        "operationId": "criar_canal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovaOrigem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrigemCriada"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um canal, DESLIGADO. No webhook, o segredo de assinatura vem nesta resposta e nao aparece de novo.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/canais/{id}": {
+      "put": {
+        "operationId": "alterar_canal",
+        "parameters": [
+          {
+            "description": "Id do canal",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraOrigem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Gravado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda nome, ligado e texto do consentimento (mudar o texto sobe a versao).",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/canais/{id}/segredo": {
+      "post": {
+        "operationId": "girar_segredo_do_canal",
+        "parameters": [
+          {
+            "description": "Id do canal",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegredoGirado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Gira o segredo do webhook: o novo vem nesta resposta; o anterior ainda vale 24 horas.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entrada/webhook/{chave}": {
+      "post": {
+        "operationId": "receber_webhook",
+        "parameters": [
+          {
+            "description": "Chave publica do canal",
+            "in": "path",
+            "name": "chave",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Id unico do envio",
+            "in": "header",
+            "name": "webhook-id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Horario do envio, segundos desde 1970 (UTC)",
+            "in": "header",
+            "name": "webhook-timestamp",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Uma ou mais `v1,<base64>` separadas por espaco",
+            "in": "header",
+            "name": "webhook-signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Envio"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recebida"
+                }
+              }
+            },
+            "description": "Envio repetido"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recebida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Recebe o envio de outro sistema, assinado no padrao Standard Webhooks: cabecalhos `webhook-id`,\n`webhook-timestamp` (segundos) e `webhook-signature` (`v1,<base64 do HMAC-SHA256 de id.timestamp.corpo>`). O\ncanal tem de estar ligado. O mesmo `webhook-id` entra uma vez so': repetido devolve 200 com a mesma entrada.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas": {
+      "get": {
+        "operationId": "fila_de_entradas",
+        "parameters": [
+          {
+            "description": "Estado; vazio = novas.",
+            "in": "path",
+            "name": "estado",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/EstadoEntrada"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "description": "O cursor devolvido pela pagina anterior.",
+            "in": "path",
+            "name": "antes_de",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Quantos por pagina (1 a 100; 0 = 30).",
+            "in": "path",
+            "name": "limite",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pagina_Entrada"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A fila: as entradas do estado pedido (sem filtro, as novas), da mais recente para a mais antiga. Nas novas, as\nfichas parecidas e as outras entradas com o mesmo contato.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/contagem": {
+      "get": {
+        "operationId": "contagem_de_entradas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContagemEntradas"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantas entradas esperam decisao (o numero do menu).",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/descartar": {
+      "post": {
+        "operationId": "descartar_entradas",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescartarLote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ItemEntrada"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Descarta varias com o mesmo motivo: todas ou nenhuma.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}": {
+      "get": {
+        "operationId": "uma_entrada",
+        "parameters": [
+          {
+            "description": "Id da entrada",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entrada"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A entrada.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}/aceitar": {
+      "post": {
+        "operationId": "aceitar_entrada",
+        "parameters": [
+          {
+            "description": "Id da entrada",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Aceitar"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decidida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Aceita como ficha nova (e abre o negocio, se pedido). Ficha parecida = 409 com as parecidas, salvo\n`ignorar_parecidas`; ja' decidida = 409 `entrada.ja_decidida`.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}/descartar": {
+      "post": {
+        "operationId": "descartar_entrada",
+        "parameters": [
+          {
+            "description": "Id da entrada",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Descartar"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decidida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Descarta com motivo (\"outro\" pede texto). Pode ser reaberta.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}/juntar": {
+      "post": {
+        "operationId": "juntar_entrada",
+        "parameters": [
+          {
+            "description": "Id da entrada",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Juntar"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decidida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Junta a uma ficha que ja' existe: acrescenta o telefone, o e-mail e o documento que faltam. Documento diferente do\nda ficha = 409 `entrada.documento_divergente`.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}/reabrir": {
+      "post": {
+        "operationId": "reabrir_entrada",
+        "parameters": [
+          {
+            "description": "Id da entrada",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decidida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Reabre uma descartada: volta para a fila.",
+        "tags": [
+          "entradas"
+        ]
+      }
+    },
     "/etapas/{id}": {
       "delete": {
         "operationId": "arquivar_etapa",
@@ -6614,6 +8522,10 @@
     {
       "description": "Tarefas, a tela Hoje e reprogramar em lote",
       "name": "tarefas"
+    },
+    {
+      "description": "Fila de entrada (formulario, outro sistema), triagem e canais",
+      "name": "entradas"
     },
     {
       "description": "Usuarios e perfis",

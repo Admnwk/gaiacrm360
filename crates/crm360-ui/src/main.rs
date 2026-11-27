@@ -10,6 +10,7 @@
 mod api;
 mod configurar;
 mod edicao;
+mod entradas;
 mod entrar;
 mod ficha;
 mod formato;
@@ -29,6 +30,7 @@ use dioxus::prelude::*;
 use api::{use_api, Api, Metodo, Situacao};
 use configurar::Configurar;
 use edicao::Editar;
+use entradas::Entradas;
 use ficha::Ficha;
 use funil::Funil;
 use hoje::Hoje;
@@ -45,7 +47,9 @@ pub(crate) use rota::Rota;
 /// do endereco, e o aviso so' se cala no modulo inteiro.
 #[allow(unreachable_code)]
 mod rota {
-    use super::{Casca, Configurar, Editar, Ficha, Funil, Hoje, NaoEncontrado, Negocio, Pessoas};
+    use super::{
+        Casca, Configurar, Editar, Entradas, Ficha, Funil, Hoje, NaoEncontrado, Negocio, Pessoas,
+    };
     use dioxus::prelude::*;
 
     #[derive(Routable, Clone, PartialEq)]
@@ -65,6 +69,8 @@ mod rota {
         Configurar {},
         #[route("/negocios/:id")]
         Negocio { id: i64 },
+        #[route("/entradas")]
+        Entradas {},
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -108,6 +114,7 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(tarefa::FolhaTarefa::default()));
     use_context_provider(|| Signal::new(tarefa::RascunhoTarefa::default()));
     use_context_provider(|| Signal::new(hoje::SoMinhas::default()));
+    use_context_provider(|| Signal::new(entradas::RecargaEntradas::default()));
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
@@ -218,6 +225,21 @@ fn Casca() -> Element {
         _ => (0, 0),
     };
     let no_menu = atrasadas + para_hoje;
+    // as entradas esperando decisao: relidas junto com o minuto e a cada decisao
+    let triar = eu.perfil.pode(Permissao::EntradaTriar);
+    let recarga_entradas = use_context::<Signal<entradas::RecargaEntradas>>();
+    let entradas_novas = use_resource(move || async move {
+        let _ = (minuto(), recarga_entradas());
+        if !triar {
+            return 0;
+        }
+        api.ler::<crm360_tipos::entrada::ContagemEntradas>("/entradas/contagem")
+            .await
+            .map(|c| c.novas)
+            .unwrap_or(0)
+    });
+    let novas = entradas_novas.read().unwrap_or(0);
+    let em_entradas = matches!(rota, Rota::Entradas {});
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
         .replace("{a}", &atrasadas.to_string());
@@ -234,7 +256,7 @@ fn Casca() -> Element {
     let pode_criar = pode_criar
         && !matches!(
             rota,
-            Rota::Editar { .. } | Rota::Funil {} | Rota::Configurar {}
+            Rota::Editar { .. } | Rota::Funil {} | Rota::Configurar {} | Rota::Entradas {}
         );
     rsx! {
         header { class: "topo",
@@ -288,6 +310,18 @@ fn Casca() -> Element {
                 id: "ir-pessoas",
                 to: Rota::Pessoas {},
                 {t("casca.pessoas")}
+            }
+            if triar {
+                Link {
+                    class: if em_entradas { "ativa" } else { "" },
+                    id: "ir-entradas",
+                    to: Rota::Entradas {},
+                    "aria-label": if novas > 0 { t("casca.entradas_contagem").replace("{n}", &novas.to_string()) } else { t("casca.entradas").to_string() },
+                    {t("casca.entradas")}
+                    if novas > 0 {
+                        span { class: "contador", id: "contador-entradas", "aria-hidden": "true", "{novas}" }
+                    }
+                }
             }
             if eu.perfil.pode(Permissao::NegocioLer) {
                 Link {

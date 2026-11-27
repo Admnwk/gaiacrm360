@@ -36,8 +36,13 @@ pub struct Estado {
     pub(crate) banco: Banco,
     pub(crate) config: Arc<Config>,
     pub(crate) limite_de_entrada: Arc<limite::Janela>,
+    pub(crate) limite_de_envio: Arc<limite::Janela>,
     pub(crate) face: &'static [Arquivo],
 }
+
+/// Envios de fora (webhook) por endereco IP por minuto. Folgado para a integracao que manda em rajada; segura quem
+/// testa chaves ou enche a fila.
+pub const ENVIOS_POR_MINUTO: usize = 120;
 
 /// Configuracao da borda.
 #[derive(Debug, Clone)]
@@ -68,6 +73,10 @@ impl Estado {
                 por_minuto,
                 std::time::Duration::from_secs(60),
             )),
+            limite_de_envio: Arc::new(limite::Janela::nova(
+                ENVIOS_POR_MINUTO,
+                std::time::Duration::from_secs(60),
+            )),
             face: &[],
         }
     }
@@ -94,6 +103,7 @@ impl Estado {
         (name = "pessoas", description = "Pessoas, empresas e a ficha 360"),
         (name = "negocios", description = "Funis, etapas, motivos de perda, quadro e negocios"),
         (name = "tarefas", description = "Tarefas, a tela Hoje e reprogramar em lote"),
+        (name = "entradas", description = "Fila de entrada (formulario, outro sistema), triagem e canais"),
         (name = "usuarios", description = "Usuarios e perfis"),
         (name = "trilha", description = "Trilha de auditoria"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
@@ -124,6 +134,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::pessoas::rotas())
         .merge(rotas::negocios::rotas())
         .merge(rotas::tarefas::rotas())
+        .merge(rotas::entradas::rotas())
         .merge(rotas::usuarios::rotas())
         .merge(rotas::trilha::rotas())
         .split_for_parts()

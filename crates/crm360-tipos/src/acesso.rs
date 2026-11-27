@@ -50,6 +50,10 @@ pub enum Permissao {
     TarefaEscrever,
     /// Dar tarefa a outro usuario e mexer em qualquer tarefa.
     TarefaDeTodos,
+    /// Ver a fila de entrada e decidir: aceitar, juntar a uma ficha, descartar, reabrir.
+    EntradaTriar,
+    /// Criar e mudar os canais de entrada (formulario, webhook), ligar e girar o segredo.
+    EntradaConfigurar,
 }
 
 impl Perfil {
@@ -90,6 +94,7 @@ impl Perfil {
                     | NegocioLer
                     | NegocioEscrever
                     | TarefaEscrever
+                    | EntradaTriar
             ),
             Perfil::Consulta => matches!(p, PessoaLer | NegocioLer),
         }

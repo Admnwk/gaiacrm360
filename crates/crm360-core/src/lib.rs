@@ -9,12 +9,13 @@
 //!
 //! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360; [`sessao`] e
 //! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`funil`] e [`negocio`] sao o funil de
-//! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`pais`] guarda a regra de pais e [`mensagens`], todo texto
+//! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem; [`pais`] guarda a regra de pais e [`mensagens`], todo texto
 //! que a pessoa le.
 
 mod acaso;
 pub mod banco;
 pub mod documento;
+pub mod entrada;
 pub mod erro;
 pub mod evento;
 pub mod funil;

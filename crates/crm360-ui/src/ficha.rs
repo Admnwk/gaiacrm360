@@ -78,9 +78,40 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
         "pessoa.cadastrada" => ev.dados["origem"].as_str().map(nome_da_origem),
         tipo if tipo.starts_with("negocio.") => detalhe_do_negocio(ev),
         tipo if tipo.starts_with("tarefa.") => detalhe_da_tarefa(ev),
+        "entrada.aceita" | "entrada.juntada" => Some(detalhe_da_entrada(ev)),
         _ => None,
     };
     (titulo, detalhe.filter(|d| !d.is_empty()))
+}
+
+/// O detalhe de uma entrada aceita ou juntada: o canal, a campanha e, na linha de baixo, o que a pessoa escreveu.
+fn detalhe_da_entrada(ev: &Evento) -> String {
+    let d = &ev.dados;
+    let texto = |chave: &str| d[chave].as_str().unwrap_or("").trim().to_string();
+    let campanha = crate::entradas::campanha_texto(&crm360_tipos::entrada::Campanha {
+        source: texto("utm_source"),
+        medium: texto("utm_medium"),
+        campaign: texto("utm_campaign"),
+        ..Default::default()
+    });
+    let origem = texto("origem");
+    let mut s = [
+        (!origem.is_empty()).then(|| t("entradas.veio_por").replace("{o}", &origem)),
+        campanha.map(|c| t("entradas.campanha").replace("{c}", &c)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let mensagem = texto("mensagem");
+    if !mensagem.is_empty() {
+        s = if s.is_empty() {
+            mensagem
+        } else {
+            format!("{s}\n{mensagem}")
+        };
+    }
+    s
 }
 
 /// O detalhe de um evento de tarefa: o que fazer e o que aconteceu (o dia, a mudanca de dia, o resultado).
@@ -904,6 +935,26 @@ mod testes {
         );
         let (_, d) = descrever(&ev, &catalogo());
         assert_eq!(d.as_deref(), Some("de Interessado para Cliente"));
+    }
+
+    #[test]
+    fn entrada_aceita_diz_o_canal_a_campanha_e_a_mensagem() {
+        let d = |dados: Value| descrever(&evento("entrada.aceita", dados), &catalogo()).1;
+        assert_eq!(
+            d(json!({"origem": "Site", "utm_source": "google", "utm_campaign": "natal", "mensagem": "Quero orçamento"}))
+                .as_deref(),
+            Some("pelo canal Site · Campanha: google · natal\nQuero orçamento")
+        );
+        assert_eq!(
+            d(json!({"origem": "Loja"})).as_deref(),
+            Some("pelo canal Loja")
+        );
+        let j = descrever(
+            &evento("entrada.juntada", json!({"mensagem": "Oi"})),
+            &catalogo(),
+        )
+        .1;
+        assert_eq!(j.as_deref(), Some("Oi"));
     }
 
     #[test]

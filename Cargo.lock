@@ -539,8 +539,10 @@ name = "crm360-core"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "base64 0.22.1",
  "crm360-tipos",
  "getrandom 0.4.3",
+ "hmac",
  "regex",
  "serde",
  "serde_json",

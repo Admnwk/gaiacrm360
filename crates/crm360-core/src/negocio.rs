@@ -301,8 +301,19 @@ async fn registrar(
 
 /// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.
 pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Gravado> {
-    let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let g = criar_em(&mut tx, n, autor).await?;
+    tx.commit().await?;
+    Ok(g)
+}
+
+/// O mesmo que [`criar`], dentro da transacao de quem chama (que ja' tem a trava de escrita).
+pub(crate) async fn criar_em(
+    tx: &mut SqliteConnection,
+    n: &NovoNegocio,
+    autor: &Autor,
+) -> Resultado<Gravado> {
+    let em = tempo::agora_texto();
     let mut problemas = Vec::new();
     let d = limpar(
         &n.titulo,
@@ -319,10 +330,10 @@ pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Grava
     if pessoa.is_none() {
         problemas.push(Problema::novo("pessoa_id", "negocio.pessoa_invalida"));
     }
-    conferir_responsavel(&mut tx, d.responsavel_id, None, &mut problemas).await?;
+    conferir_responsavel(&mut *tx, d.responsavel_id, None, &mut problemas).await?;
     let etapa = match n.etapa_id {
-        Some(id) => funil::etapa_ativa(&mut tx, id).await?,
-        None => funil::primeira_etapa(&mut tx, None).await?,
+        Some(id) => funil::etapa_ativa(&mut *tx, id).await?,
+        None => funil::primeira_etapa(&mut *tx, None).await?,
     };
     if etapa.is_none() {
         let codigo = if n.etapa_id.is_some() {
@@ -361,7 +372,7 @@ pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Grava
         "funil": funil_nome,
     });
     registrar(
-        &mut tx,
+        &mut *tx,
         autor,
         &em,
         tipo::NEGOCIO_ABERTO,
@@ -370,8 +381,7 @@ pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Grava
         dados,
     )
     .await?;
-    acertar_estagio(&mut tx, n.pessoa_id, false, autor, &em).await?;
-    tx.commit().await?;
+    acertar_estagio(&mut *tx, n.pessoa_id, false, autor, &em).await?;
     Ok(Gravado { id, rev: 1 })
 }
 

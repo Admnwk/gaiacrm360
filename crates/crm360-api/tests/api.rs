@@ -1042,6 +1042,8 @@ fn toda_operacao_com_sessao_declara_a_seguranca_e_o_erro() {
         "get /mensagens",
         "post /sessao",
         "delete /sessao",
+        // o envio de outro sistema se prova pela assinatura, nao por sessao
+        "post /entrada/webhook/{chave}",
     ];
     let mut operacoes = 0;
     let mut ids = std::collections::BTreeSet::new();
@@ -1075,4 +1077,324 @@ fn toda_operacao_com_sessao_declara_a_seguranca_e_o_erro() {
         operacoes >= 20,
         "so' {operacoes} operacoes: o teste nao esta olhando o contrato"
     );
+}
+
+// ------------------------------------------------------------------ entrada
+
+/// Cria um canal webhook pelo administrador, liga e devolve (chave, segredo, token do administrador).
+async fn canal_ligado(api: &Api) -> (String, String, String) {
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/canais",
+            Some(&t),
+            json!({"tipo": "webhook", "nome": "Loja"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["origem"]["ativo"], false);
+    let id = r.corpo["origem"]["id"].as_i64().unwrap();
+    let chave = r.corpo["origem"]["chave"].as_str().unwrap().to_string();
+    let segredo = r.corpo["segredo"].as_str().unwrap().to_string();
+    let rev = r.corpo["origem"]["rev"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/canais/{id}"),
+            Some(&t),
+            json!({"nome": "Loja", "ativo": true, "texto_termo": "", "rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    (chave, segredo, t)
+}
+
+/// O envio assinado como o outro sistema assina.
+fn envio_assinado(chave: &str, segredo: &str, id: &str, corpo: &str, par: &str) -> Request<Body> {
+    let ts = crm360_core::tempo::agora().unix_timestamp();
+    let ass = crm360_core::entrada::assinar(segredo, id, ts, corpo.as_bytes()).unwrap();
+    let mut req = Request::post(format!("/api/v1/entrada/webhook/{chave}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("webhook-id", id)
+        .header("webhook-timestamp", ts.to_string())
+        .header("webhook-signature", ass)
+        .body(Body::from(corpo.to_string()))
+        .unwrap();
+    let par: SocketAddr = par.parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(par));
+    req
+}
+
+const ENVIO: &str = r#"{"nome":"Ana Souza","telefone":"(34) 99999-0000","utm_source":"google"}"#;
+
+#[tokio::test]
+async fn envio_assinado_entra_na_fila_e_o_repetido_devolve_a_mesma_entrada() {
+    let api = Api::nova().await;
+    let (chave, segredo, t) = canal_ligado(&api).await;
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "msg_1",
+            ENVIO,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["repetida"], false);
+    let id = r.corpo["id"].clone();
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "msg_1",
+            ENVIO,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["repetida"], true);
+    assert_eq!(r.corpo["id"], id);
+    let f = api.get("/api/v1/entradas", Some(&t)).await;
+    assert_eq!(f.status, StatusCode::OK);
+    assert_eq!(f.corpo["itens"].as_array().unwrap().len(), 1);
+    assert_eq!(f.corpo["itens"][0]["campanha"]["source"], "google");
+    let c = api.get("/api/v1/entradas/contagem", Some(&t)).await;
+    assert_eq!(c.corpo["novas"], 1);
+}
+
+#[tokio::test]
+async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404() {
+    let api = Api::nova().await;
+    let (chave, segredo, t) = canal_ligado(&api).await;
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            "whsec_b3V0cm8tc2VncmVkby1xdWFscXVlcg==",
+            "m",
+            ENVIO,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.corpo["erro"]["codigo"], "entrada.assinatura_invalida");
+    let r = api
+        .pedir(envio_assinado(
+            "nao-existe",
+            &segredo,
+            "m",
+            ENVIO,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // desligado: a mesma resposta de canal inexistente, mesmo com a assinatura certa
+    let id = api.get("/api/v1/canais", Some(&t)).await.corpo[0]["id"]
+        .as_i64()
+        .unwrap();
+    let rev = api.get("/api/v1/canais", Some(&t)).await.corpo[0]["rev"]
+        .as_i64()
+        .unwrap();
+    api.enviar(
+        "PUT",
+        &format!("/api/v1/canais/{id}"),
+        Some(&t),
+        json!({"nome": "Loja", "ativo": false, "texto_termo": "", "rev": rev}),
+    )
+    .await;
+    let r = api
+        .pedir(envio_assinado(&chave, &segredo, "m", ENVIO, "192.0.2.1:1"))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // canal de formulario ligado nao recebe pela rota de outro sistema
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/canais",
+            Some(&t),
+            json!({"tipo": "formulario", "nome": "Site"}),
+        )
+        .await;
+    let (fid, fchave, frev) = (
+        r.corpo["origem"]["id"].as_i64().unwrap(),
+        r.corpo["origem"]["chave"].as_str().unwrap().to_string(),
+        r.corpo["origem"]["rev"].as_i64().unwrap(),
+    );
+    api.enviar(
+        "PUT",
+        &format!("/api/v1/canais/{fid}"),
+        Some(&t),
+        json!({"nome": "Site", "ativo": true, "texto_termo": "", "rev": frev}),
+    )
+    .await;
+    let r = api
+        .pedir(envio_assinado(&fchave, &segredo, "m", ENVIO, "192.0.2.1:1"))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let c = api.get("/api/v1/entradas/contagem", Some(&t)).await;
+    assert_eq!(c.corpo["novas"], 0);
+}
+
+#[tokio::test]
+async fn envio_grande_demais_e_413_sem_gravar_e_json_ruim_assinado_e_422() {
+    let api = Api::nova().await;
+    let (chave, segredo, t) = canal_ligado(&api).await;
+    let grande = format!(
+        r#"{{"nome":"Ana","telefone":"34999990000","mensagem":"{}"}}"#,
+        "x".repeat(70_000)
+    );
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "g",
+            &grande,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.campos");
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "j",
+            r#"{"nome": 5}"#,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "nome");
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "s",
+            r#"{"nome":"Ana"}"#,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "entrada.sem_contato"
+    );
+    let c = api.get("/api/v1/entradas/contagem", Some(&t)).await;
+    assert_eq!(c.corpo["novas"], 0);
+}
+
+#[tokio::test]
+async fn muitos_envios_do_mesmo_endereco_esperam_e_atras_do_tunel_vale_o_endereco_do_tunel() {
+    let api = Api::nova().await;
+    let (chave, segredo, _) = canal_ligado(&api).await;
+    let pedido = |par: &str, cf: Option<&str>, n: usize| {
+        let mut req = envio_assinado(&chave, &segredo, &format!("m{n}"), ENVIO, par);
+        if let Some(cf) = cf {
+            req.headers_mut()
+                .insert("cf-connecting-ip", cf.parse().unwrap());
+        }
+        req
+    };
+    // atras do tunel (par local), cada cliente tem o seu limite
+    for n in 0..crm360_api::ENVIOS_POR_MINUTO {
+        let r = api
+            .pedir(pedido("127.0.0.1:9", Some("198.51.100.1"), n))
+            .await;
+        assert_ne!(r.status, StatusCode::TOO_MANY_REQUESTS, "envio {n}");
+    }
+    let r = api
+        .pedir(pedido("127.0.0.1:9", Some("198.51.100.1"), 999))
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(r.corpo["erro"]["codigo"], "entrada.muitos_envios");
+    let r = api
+        .pedir(pedido("127.0.0.1:9", Some("198.51.100.2"), 1000))
+        .await;
+    assert_ne!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    // de outro par, o cabecalho e' ignorado: trocar o valor nao foge do limite
+    for n in 0..crm360_api::ENVIOS_POR_MINUTO {
+        api.pedir(pedido(
+            "192.0.2.9:1",
+            Some(&format!("203.0.113.{}", n % 250)),
+            2000 + n,
+        ))
+        .await;
+    }
+    let r = api
+        .pedir(pedido("192.0.2.9:1", Some("203.0.113.251"), 5000))
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn fila_e_canais_exigem_a_permissao_certa() {
+    let api = Api::nova().await;
+    let (chave, segredo, _) = canal_ligado(&api).await;
+    api.pedir(envio_assinado(&chave, &segredo, "m", ENVIO, "192.0.2.1:1"))
+        .await;
+    let consulta = api.logado("leitor", Perfil::Consulta).await;
+    let vendedor = api.logado("vera", Perfil::Vendedor).await;
+    assert_eq!(
+        api.get("/api/v1/entradas", Some(&consulta)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.get("/api/v1/canais", Some(&vendedor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let f = api.get("/api/v1/entradas", Some(&vendedor)).await;
+    assert_eq!(f.status, StatusCode::OK);
+    let id = f.corpo["itens"][0]["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/entradas/{id}/aceitar"),
+            Some(&vendedor),
+            json!({"rev": 1, "abrir_negocio": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert!(r.corpo["pessoa_id"].as_i64().is_some());
+    assert!(r.corpo["negocio_id"].as_i64().is_some());
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/entradas/{id}/aceitar"),
+            Some(&vendedor),
+            json!({"rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "entrada.ja_decidida");
+}
+
+#[tokio::test]
+async fn aceitar_com_ficha_parecida_e_409_com_as_parecidas() {
+    let api = Api::nova().await;
+    let (chave, segredo, t) = canal_ligado(&api).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({"nome": "Ana", "contatos": [{"tipo": "whatsapp", "valor": "34 9999-0000"}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    api.pedir(envio_assinado(&chave, &segredo, "m", ENVIO, "192.0.2.1:1"))
+        .await;
+    let id = api.get("/api/v1/entradas", Some(&t)).await.corpo["itens"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/entradas/{id}/aceitar"),
+            Some(&t),
+            json!({"rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["parecidas"][0]["nome"], "Ana");
 }
