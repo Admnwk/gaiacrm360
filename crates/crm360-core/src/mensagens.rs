@@ -394,4 +394,17 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("saida.motivo.falhas", "Dias seguidos sem nenhuma entrega."),
     ("evento.saida.destino", "Destino de avisos alterado"),
     ("evento.saida.desligado", "Destino de avisos desligado sozinho"),
+    // consulta de CNPJ e CEP
+    ("consulta.desligada", "A consulta de CNPJ e CEP está desligada. O administrador liga em Configurações."),
+    ("consulta.sem_provedor", "Escolha pelo menos um serviço de consulta."),
+    ("consulta.provedor_desconhecido", "Serviço de consulta desconhecido."),
+    ("consulta.so_cnpj", "A consulta é só de CNPJ: CPF não é consultado fora do sistema."),
+    ("consulta.cep_invalido", "CEP inválido. Confira os 8 dígitos."),
+    ("consulta.ok", "Dados encontrados. Confira antes de usar."),
+    ("consulta.nao_encontrado", "Não encontrado no serviço de consulta. Confira o número digitado."),
+    ("consulta.limite", "O serviço de consulta pediu para esperar. Tente de novo em um minuto."),
+    ("consulta.indisponivel", "Serviço de consulta fora do ar agora. Preencha à mão ou tente depois."),
+    ("consulta.limite_local", "Muitas consultas seguidas. Espere um minuto."),
+    ("consulta.sem_rede", "Este servidor foi aberto sem a consulta de CNPJ e CEP."),
+    ("evento.consulta.configurada", "Consulta de CNPJ e CEP configurada"),
 ];

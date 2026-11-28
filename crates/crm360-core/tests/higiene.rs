@@ -48,6 +48,10 @@ const URLS_ACEITAS: &[&str] = &[
     r"^https?://([a-z0-9-]+\.)+localhost([:/]|$)",
     r"^https?://169\.254\.[0-9.]+([:/]|$)",
     r"^https?://(0x7f\.1|127\.1)([:/]|$)",
+    // os servicos publicos da consulta de CNPJ e CEP: o endereco fixo de cada um no programa
+    r"^https://brasilapi\.com\.br/api/(cnpj/v1|cep/v2)/",
+    r"^https://api\.opencnpj\.org/",
+    r"^https://viacep\.com\.br/ws/",
     // endereco de teste na rede interna (RFC 1918) e de documentacao (RFC 5737), so' como numero
     r"^https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)[0-9.]+([:/]|$)",
 ];

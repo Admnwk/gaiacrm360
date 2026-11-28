@@ -731,7 +731,7 @@ async fn anonimizar_em(
     let e = lista(&g.entradas);
     let m = lista(&g.mesclas);
     // cada comando usa os primeiros N parametros: ?1 o marcador, ?2 a data, ?3 o usuario
-    let comandos: [(usize, String); 10] = [
+    let comandos: [(usize, String); 11] = [
         // os eventos primeiro: os desta anonimizacao vem depois e ficam
         (
             0,
@@ -782,6 +782,14 @@ async fn anonimizar_em(
             ),
         ),
         (0, format!("UPDATE mescla SET registro = '{{}}' WHERE id IN {m}")),
+        // a memoria da consulta do CNPJ da ficha, antes de o documento sumir dela
+        (
+            0,
+            format!(
+                "DELETE FROM consulta_cache WHERE assunto = 'cnpj'
+                     AND chave IN (SELECT documento FROM pessoa WHERE id IN {p} AND documento <> '')"
+            ),
+        ),
         (
             2,
             format!(
