@@ -582,6 +582,22 @@ pub const MAPA: &[Tabela] = &[
             ("duracao_ms", Fora),
         ],
     },
+    // a memoria da consulta de CNPJ: a do empresario individual tem o nome dele; sai junto com a ficha. A de CEP
+    // nao diz de quem e' o endereco e fica.
+    Tabela {
+        nome: "consulta_cache",
+        ancora: "assunto = 'cnpj' AND chave IN (SELECT documento FROM pessoa WHERE id IN {P} AND documento <> '')",
+        ordem: "assunto, chave",
+        colunas: &[
+            ("assunto", Apaga),
+            ("chave", Apaga),
+            ("situacao", Apaga),
+            ("dados", Apaga),
+            ("provedor", Apaga),
+            ("consultado_em", Apaga),
+            ("valido_ate", Apaga),
+        ],
+    },
 ];
 
 /// Colunas guardadas como JSON: vao para a exportacao como JSON, nao como texto.
@@ -590,6 +606,7 @@ const COLUNAS_JSON: &[(&str, &str)] = &[
     ("mescla", "registro"),
     ("entrada", "avisos"),
     ("importacao", "mapa"),
+    ("consulta_cache", "dados"),
 ];
 
 /// A lista de ids como literal SQL (`(1, 2)`; vazia = `(NULL)`, que nao casa com nada). So' ids do proprio banco.

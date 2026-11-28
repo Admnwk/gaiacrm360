@@ -343,3 +343,9 @@ details summary{cursor:pointer;padding:6px 0}
 .eventos-campo{min-width:0;border:0;padding:0;margin:0}
 .lista-eventos{display:flex;flex-wrap:wrap;gap:0 16px}
 .opcoes-destino{display:flex;flex-direction:column;align-items:flex-start}
+/* consulta de CNPJ e CEP: cada servico numa linha, o Subir ao lado; o Testar uma frase por linha */
+.linha-servico{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
+.linha-servico .legenda{font-weight:400;overflow-wrap:anywhere}
+#consulta-teste{flex-direction:column;align-items:flex-start;gap:4px}
+.consulta-externa{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:0 0 14px}
+.consulta-externa .achado{width:100%;margin:0}

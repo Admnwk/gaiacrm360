@@ -39,6 +39,12 @@ pub trait RegrasDoPais: Send + Sync {
     /// A sigla do estado em maiuscula, ou `None` se nao existir.
     fn uf_normalizada(&self, texto: &str) -> Option<String>;
 
+    /// O estado a que o codigo postal (ja' normalizado) pertence pela faixa do pais, ou `None` se esta fora de toda
+    /// faixa. Pais sem faixa conhecida devolve `None` sempre, e a consulta de endereco fica sem servico.
+    fn uf_do_cep(&self, _cep: &str) -> Option<&'static str> {
+        None
+    }
+
     /// `true` se a chave de telefone (a de [`RegrasDoPais::telefone_chave`]) e' de celular: o numero que costuma ter
     /// WhatsApp.
     fn celular(&self, chave: &str) -> bool;
@@ -83,6 +89,41 @@ pub const DDD_EM_USO: &[u8] = &[
 pub const UFS: &[&str] = &[
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE",
     "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
+];
+
+/// Faixas de CEP por estado (de, ate, UF), na tabela dos Correios. O Distrito Federal e Goias se alternam em quatro
+/// faixas; CEP fora de toda faixa (como `00100000`) nao existe.
+pub const FAIXAS_CEP: &[(&str, &str, &str)] = &[
+    ("01000000", "19999999", "SP"),
+    ("20000000", "28999999", "RJ"),
+    ("29000000", "29999999", "ES"),
+    ("30000000", "39999999", "MG"),
+    ("40000000", "48999999", "BA"),
+    ("49000000", "49999999", "SE"),
+    ("50000000", "56999999", "PE"),
+    ("57000000", "57999999", "AL"),
+    ("58000000", "58999999", "PB"),
+    ("59000000", "59999999", "RN"),
+    ("60000000", "63999999", "CE"),
+    ("64000000", "64999999", "PI"),
+    ("65000000", "65999999", "MA"),
+    ("66000000", "68899999", "PA"),
+    ("68900000", "68999999", "AP"),
+    ("69000000", "69299999", "AM"),
+    ("69300000", "69399999", "RR"),
+    ("69400000", "69899999", "AM"),
+    ("69900000", "69999999", "AC"),
+    ("70000000", "72799999", "DF"),
+    ("72800000", "72999999", "GO"),
+    ("73000000", "73699999", "DF"),
+    ("73700000", "76799999", "GO"),
+    ("76800000", "76999999", "RO"),
+    ("77000000", "77999999", "TO"),
+    ("78000000", "78899999", "MT"),
+    ("79000000", "79999999", "MS"),
+    ("80000000", "87999999", "PR"),
+    ("88000000", "89999999", "SC"),
+    ("90000000", "99999999", "RS"),
 ];
 
 impl RegrasDoPais for Brasil {
@@ -144,6 +185,16 @@ impl RegrasDoPais for Brasil {
     fn uf_normalizada(&self, texto: &str) -> Option<String> {
         let uf = texto.trim().to_ascii_uppercase();
         UFS.contains(&uf.as_str()).then_some(uf)
+    }
+
+    fn uf_do_cep(&self, cep: &str) -> Option<&'static str> {
+        if cep.len() != 8 || !cep.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        FAIXAS_CEP
+            .iter()
+            .find(|(de, ate, _)| *de <= cep && cep <= *ate)
+            .map(|f| f.2)
     }
 
     fn celular(&self, chave: &str) -> bool {

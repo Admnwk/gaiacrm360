@@ -12,6 +12,7 @@ mod backup;
 mod canais;
 mod configurar;
 mod consentimento;
+mod consulta;
 mod edicao;
 mod entradas;
 mod entrar;
@@ -41,6 +42,7 @@ use backup::Backup;
 use canais::Canais;
 use configurar::Configurar;
 use consentimento::Finalidades;
+use consulta::ConsultaExterna;
 use edicao::Editar;
 use entradas::Entradas;
 use ficha::Ficha;
@@ -66,9 +68,9 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Avisos, Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil,
-        Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
-        Trilha, TrilhaDaFicha,
+        Avisos, Backup, Canais, Casca, Configurar, ConsultaExterna, Editar, Entradas, Ficha,
+        Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
+        Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
     };
     use dioxus::prelude::*;
 
@@ -99,6 +101,8 @@ mod rota {
         Canais {},
         #[route("/entradas/avisos")]
         Avisos {},
+        #[route("/entradas/consulta")]
+        ConsultaExterna {},
         #[route("/backup")]
         Backup {},
         #[route("/finalidades")]
@@ -286,7 +290,10 @@ fn Casca() -> Element {
             .unwrap_or(0)
     });
     let novas = entradas_novas.read().unwrap_or(0);
-    let em_entradas = matches!(rota, Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {});
+    let em_entradas = matches!(
+        rota,
+        Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {} | Rota::ConsultaExterna {}
+    );
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
         .replace("{a}", &atrasadas.to_string());
@@ -309,6 +316,7 @@ fn Casca() -> Element {
                 | Rota::Entradas {}
                 | Rota::Canais {}
                 | Rota::Avisos {}
+                | Rota::ConsultaExterna {}
                 | Rota::Importar {}
                 | Rota::Mesclar { .. }
                 | Rota::Backup {}

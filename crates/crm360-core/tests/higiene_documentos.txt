@@ -1,5 +1,7 @@
 # CPF e CNPJ ficticios que os testes e os exemplos podem usar. Qualquer outro numero com digito verificador
 # valido em arquivo do repositorio reprova o teste de higiene: dado de pessoa ou empresa real nao entra aqui.
+# Excecao: o CNPJ publico do Testar da consulta de CNPJ (um banco publico, nao e' dado de pessoa).
+00000000000191
 11222333000181
 12ABC34501DE35
 52998224725

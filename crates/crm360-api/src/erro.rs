@@ -33,6 +33,7 @@ fn status(e: &Erro) -> StatusCode {
     match e {
         Erro::Campos(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Erro::NaoEncontrado => StatusCode::NOT_FOUND,
+        Erro::Conflito("consulta.limite_local") => StatusCode::TOO_MANY_REQUESTS,
         Erro::Conflito(_) | Erro::Duplicidade(_) => StatusCode::CONFLICT,
         Erro::NaoAutenticado("sessao.senha_provisoria") | Erro::SemPermissao => {
             StatusCode::FORBIDDEN

@@ -272,6 +272,7 @@ pub mod tipo {
         crate::incidente::tipo::DEVOLVIDO,
         crate::saida::tipo::DESTINO,
         crate::saida::tipo::DESLIGADO,
+        crate::consulta::tipo::CONFIGURADA,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,

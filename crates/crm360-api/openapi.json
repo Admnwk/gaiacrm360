@@ -1073,6 +1073,39 @@
         },
         "type": "object"
       },
+      "ConfigConsulta": {
+        "description": "Como a consulta esta configurada. Os servicos sao escolhidos de uma lista fixa (o endereco de cada um esta no\nprograma); a ordem da lista e' a ordem em que sao tentados.",
+        "properties": {
+          "ativa": {
+            "default": false,
+            "description": "Ligada. Nasce desligada.",
+            "type": "boolean"
+          },
+          "cep": {
+            "default": [
+              "viacep",
+              "brasilapi"
+            ],
+            "description": "Servicos de CEP, na ordem.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cnpj": {
+            "default": [
+              "brasilapi",
+              "opencnpj"
+            ],
+            "description": "Servicos de CNPJ, na ordem (codigos de `GET /consulta/provedores`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "ConfigIncidente": {
         "description": "Os dados da organizacao que entram na comunicacao (art. 6 par. 2 VIII e IX) e o calendario dos prazos.",
         "properties": {
@@ -1134,6 +1167,72 @@
           "cartoes",
           "historico"
         ],
+        "type": "object"
+      },
+      "ConsultaCep": {
+        "description": "O resultado da consulta de um CEP.",
+        "properties": {
+          "do_cache": {
+            "default": false,
+            "description": "Veio da memoria local, sem sair para a internet.",
+            "type": "boolean"
+          },
+          "endereco": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EnderecoConsultado",
+                "description": "O endereco, quando achou."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provedor": {
+            "default": "",
+            "description": "O servico que respondeu (vazio se nenhum).",
+            "type": "string"
+          },
+          "situacao": {
+            "$ref": "#/components/schemas/Situacao",
+            "default": "indisponivel",
+            "description": "O que achou."
+          }
+        },
+        "type": "object"
+      },
+      "ConsultaCnpj": {
+        "description": "O resultado da consulta de um CNPJ.",
+        "properties": {
+          "do_cache": {
+            "default": false,
+            "description": "Veio da memoria local, sem sair para a internet.",
+            "type": "boolean"
+          },
+          "empresa": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EmpresaConsultada",
+                "description": "A empresa, quando achou."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provedor": {
+            "default": "",
+            "description": "O servico que respondeu (vazio se nenhum).",
+            "type": "string"
+          },
+          "situacao": {
+            "$ref": "#/components/schemas/Situacao",
+            "default": "indisponivel",
+            "description": "O que achou."
+          }
+        },
         "type": "object"
       },
       "Contagem": {
@@ -1564,6 +1663,55 @@
         ],
         "type": "object"
       },
+      "EmpresaConsultada": {
+        "description": "A empresa que a consulta de CNPJ devolveu. O quadro de socios nao vem: nao se grava nem se mostra.",
+        "properties": {
+          "abertura": {
+            "default": "",
+            "description": "Inicio da atividade, `AAAA-MM-DD`.",
+            "type": "string"
+          },
+          "cnpj": {
+            "default": "",
+            "description": "CNPJ, sem mascara.",
+            "type": "string"
+          },
+          "endereco": {
+            "$ref": "#/components/schemas/EnderecoConsultado",
+            "default": {
+              "bairro": "",
+              "cep": "",
+              "cidade": "",
+              "complemento": "",
+              "logradouro": "",
+              "numero": "",
+              "uf": ""
+            },
+            "description": "Endereco."
+          },
+          "fantasia": {
+            "default": "",
+            "description": "Nome fantasia.",
+            "type": "string"
+          },
+          "natureza": {
+            "default": "",
+            "description": "Natureza juridica.",
+            "type": "string"
+          },
+          "razao_social": {
+            "default": "",
+            "description": "Razao social (do empresario individual, sem o CPF que a Receita poe no fim).",
+            "type": "string"
+          },
+          "situacao_cadastral": {
+            "default": "",
+            "description": "Situacao cadastral na Receita (`ATIVA`, `BAIXADA`...), como o servico escreve.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Endereco": {
         "description": "Um endereco da pessoa.",
         "properties": {
@@ -1601,6 +1749,47 @@
           },
           "uf": {
             "description": "UF.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EnderecoConsultado": {
+        "description": "O endereco que um servico devolveu.",
+        "properties": {
+          "bairro": {
+            "default": "",
+            "description": "Bairro.",
+            "type": "string"
+          },
+          "cep": {
+            "default": "",
+            "description": "CEP, so' digitos.",
+            "type": "string"
+          },
+          "cidade": {
+            "default": "",
+            "description": "Cidade.",
+            "type": "string"
+          },
+          "complemento": {
+            "default": "",
+            "description": "Complemento.",
+            "type": "string"
+          },
+          "logradouro": {
+            "default": "",
+            "description": "Logradouro.",
+            "type": "string"
+          },
+          "numero": {
+            "default": "",
+            "description": "Numero (so' na consulta de CNPJ).",
+            "type": "string"
+          },
+          "uf": {
+            "default": "",
+            "description": "Sigla do estado.",
             "type": "string"
           }
         },
@@ -1940,6 +2129,19 @@
           "renovar"
         ],
         "type": "string"
+      },
+      "EstadoConsulta": {
+        "description": "Se quem cadastra pode pedir a consulta.",
+        "properties": {
+          "ativa": {
+            "description": "A consulta esta ligada.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ativa"
+        ],
+        "type": "object"
       },
       "EstadoEntrada": {
         "description": "Em que pe' esta a entrada.",
@@ -4521,6 +4723,17 @@
         },
         "type": "object"
       },
+      "PedidoConsulta": {
+        "description": "O pedido de consulta: o CNPJ ou o CEP como foi digitado (com ou sem mascara). Vai no corpo, nao no endereco,\npara o numero nao ficar em registro de acesso.",
+        "properties": {
+          "valor": {
+            "default": "",
+            "description": "O CNPJ ou o CEP.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "PedidoImportacao": {
         "description": "O arquivo e, opcionalmente, o campo de cada coluna (sem `mapa`, o servidor sugere pelo cabecalho).",
         "properties": {
@@ -5232,6 +5445,34 @@
         ],
         "type": "object"
       },
+      "ProvedorConsulta": {
+        "description": "Um servico que a consulta sabe usar.",
+        "properties": {
+          "assunto": {
+            "description": "`cnpj` ou `cep`.",
+            "type": "string"
+          },
+          "codigo": {
+            "description": "Codigo.",
+            "type": "string"
+          },
+          "endereco": {
+            "description": "O endereco consultado (para a pessoa saber para onde vai a pergunta).",
+            "type": "string"
+          },
+          "nome": {
+            "description": "Nome para a tela.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "assunto",
+          "nome",
+          "endereco"
+        ],
+        "type": "object"
+      },
       "Quadro": {
         "description": "O quadro de um funil.",
         "properties": {
@@ -5777,6 +6018,16 @@
         ],
         "type": "object"
       },
+      "Situacao": {
+        "description": "O que a consulta achou.",
+        "enum": [
+          "ok",
+          "nao_encontrado",
+          "limite",
+          "indisponivel"
+        ],
+        "type": "string"
+      },
       "SituacaoBackup": {
         "description": "A tela de backup.",
         "properties": {
@@ -6060,6 +6311,37 @@
           "ok",
           "codigo"
         ],
+        "type": "object"
+      },
+      "TesteConsulta": {
+        "description": "O resultado do Testar: um CNPJ e um CEP publicos, consultados agora (sem a memoria local).",
+        "properties": {
+          "cep": {
+            "$ref": "#/components/schemas/Situacao",
+            "default": "indisponivel",
+            "description": "O que a consulta do CEP achou."
+          },
+          "cnpj": {
+            "$ref": "#/components/schemas/Situacao",
+            "default": "indisponivel",
+            "description": "O que a consulta do CNPJ achou."
+          },
+          "ok": {
+            "default": false,
+            "description": "Os dois responderam.",
+            "type": "boolean"
+          },
+          "provedor_cep": {
+            "default": "",
+            "description": "O servico que respondeu ao CEP.",
+            "type": "string"
+          },
+          "provedor_cnpj": {
+            "default": "",
+            "description": "O servico que respondeu ao CNPJ.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "TesteSaida": {
@@ -6962,6 +7244,431 @@
         "summary": "O botao Testar: um envio de exemplo pelo mesmo caminho de um de verdade (assinatura do webhook, carimbo do\nformulario), sem gravar nada. `ok` = um envio agora entraria; `codigo` explica.",
         "tags": [
           "entradas"
+        ]
+      }
+    },
+    "/consulta": {
+      "get": {
+        "operationId": "estado_da_consulta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoConsulta"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Se a consulta esta ligada (a tela de cadastro so' mostra o botao quando esta).",
+        "tags": [
+          "consulta"
+        ]
+      }
+    },
+    "/consulta/cep": {
+      "post": {
+        "operationId": "consultar_cep",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoConsulta"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultaCep"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Consulta um CEP (dentro da faixa de um estado).",
+        "tags": [
+          "consulta"
+        ]
+      }
+    },
+    "/consulta/cnpj": {
+      "post": {
+        "operationId": "consultar_cnpj",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoConsulta"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultaCnpj"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Consulta um CNPJ (numerico ou alfanumerico, com digito verificador valido; CPF nunca). Devolve o que o servico\nachou para a tela mostrar e a pessoa escolher usar; \"nao encontrado\", \"limite\" e \"indisponivel\" vem com 200.",
+        "tags": [
+          "consulta"
+        ]
+      }
+    },
+    "/consulta/config": {
+      "get": {
+        "operationId": "config_da_consulta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigConsulta"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A configuracao da consulta.",
+        "tags": [
+          "consulta"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_config_da_consulta",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigConsulta"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigConsulta"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Liga ou desliga a consulta e escolhe os servicos, na ordem em que sao tentados.",
+        "tags": [
+          "consulta"
+        ]
+      }
+    },
+    "/consulta/provedores": {
+      "get": {
+        "operationId": "provedores_da_consulta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProvedorConsulta"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os servicos que a consulta sabe usar, com o endereco de cada um.",
+        "tags": [
+          "consulta"
+        ]
+      }
+    },
+    "/consulta/testar": {
+      "post": {
+        "operationId": "testar_consulta",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TesteConsulta"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O botao Testar: consulta agora um CNPJ e um CEP publicos pelos servicos escolhidos (ligada ou nao, sem a memoria\nlocal).",
+        "tags": [
+          "consulta"
         ]
       }
     },
@@ -14853,6 +15560,10 @@
     {
       "description": "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio",
       "name": "saida"
+    },
+    {
+      "description": "Consulta de CNPJ e CEP num servico publico: consultar, ligar, escolher os servicos e Testar",
+      "name": "consulta"
     },
     {
       "description": "Saude e catalogo de mensagens",

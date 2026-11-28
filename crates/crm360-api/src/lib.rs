@@ -47,7 +47,15 @@ pub struct Estado {
     /// O envio dos avisos para outro sistema; sem ele, o Testar responde `saida.sem_rede` (a conferencia do endereco
     /// funciona igual).
     pub(crate) saida: Option<Arc<crm360_saida::Saida>>,
+    /// A consulta de CNPJ e CEP; sem ela, consultar e Testar respondem `consulta.sem_rede` e a tela de cadastro nao
+    /// mostra o botao.
+    pub(crate) consulta: Option<Arc<crm360_saida::consulta::Consulta>>,
+    pub(crate) limite_de_consulta: Arc<limite::Janela<i64>>,
 }
+
+/// Consultas de CNPJ e CEP por usuario por minuto (a memoria local conta tambem): folga para quem cadastra, segura
+/// quem tenta varrer numeros e fazer o servico publico bloquear este servidor.
+pub const CONSULTAS_POR_MINUTO: usize = 20;
 
 /// Envios do formulario publico por endereco IP por hora (conta toda tentativa, ate' a recusada).
 pub const FORMULARIOS_POR_HORA: usize = 20;
@@ -97,6 +105,11 @@ impl Estado {
             backup: None,
             intervalo_backup_horas: 0,
             saida: None,
+            consulta: None,
+            limite_de_consulta: Arc::new(limite::Janela::nova(
+                CONSULTAS_POR_MINUTO,
+                std::time::Duration::from_secs(60),
+            )),
         }
     }
 
@@ -116,6 +129,12 @@ impl Estado {
     /// Liga o envio dos avisos (o mesmo que a rotina do servidor usa).
     pub fn com_saida(mut self, saida: Arc<crm360_saida::Saida>) -> Self {
         self.saida = Some(saida);
+        self
+    }
+
+    /// Liga a consulta de CNPJ e CEP.
+    pub fn com_consulta(mut self, consulta: Arc<crm360_saida::consulta::Consulta>) -> Self {
+        self.consulta = Some(consulta);
         self
     }
 }
@@ -144,6 +163,7 @@ impl Estado {
         (name = "titular", description = "Pedidos do titular com prazo, exportacao de tudo da pessoa e anonimizacao"),
         (name = "incidente", description = "Livro de incidentes de seguranca, prazos, comunicado a ANPD e dados do controlador"),
         (name = "saida", description = "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio"),
+        (name = "consulta", description = "Consulta de CNPJ e CEP num servico publico: consultar, ligar, escolher os servicos e Testar"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -182,6 +202,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::titular::rotas())
         .merge(rotas::incidente::rotas())
         .merge(rotas::saidas::rotas())
+        .merge(rotas::consulta::rotas())
         .split_for_parts()
 }
 

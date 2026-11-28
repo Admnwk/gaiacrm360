@@ -639,6 +639,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustls",
  "serde_json",
+ "sqlx",
  "time",
  "tokio",
  "tracing",

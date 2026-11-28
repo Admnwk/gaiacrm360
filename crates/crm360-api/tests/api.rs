@@ -3387,3 +3387,272 @@ async fn testar_envia_de_verdade_e_fica_nas_tentativas() {
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(r.corpo["erro"]["codigo"], "saida.nao_reenvia");
 }
+
+// ------------------------------------------------------------------ consulta de CNPJ e CEP
+
+/// Servicos de consulta falsos neste computador: respondem a empresa e o endereco do Testar.
+async fn servicos_de_consulta() -> SocketAddr {
+    use axum::routing::get;
+    let app = Router::new()
+        .route(
+            "/cnpj/brasilapi/{chave}",
+            get(
+                |axum::extract::Path(chave): axum::extract::Path<String>| async move {
+                    axum::Json(
+                        json!({"cnpj": chave, "razao_social": "EMPRESA DE EXEMPLO LTDA",
+                                  "nome_fantasia": "EXEMPLO", "municipio": "SAO PAULO", "uf": "SP",
+                                  "descricao_situacao_cadastral": "ATIVA",
+                                  "qsa": [{"nome_socio": "SOCIA DE EXEMPLO"}]}),
+                    )
+                },
+            ),
+        )
+        .route(
+            "/cep/viacep/{chave}/json/",
+            get(|| async {
+                axum::Json(
+                    json!({"cep": "01001-000", "logradouro": "Praça da Sé", "bairro": "Sé",
+                                  "localidade": "São Paulo", "uf": "SP"}),
+                )
+            }),
+        );
+    let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let end = ouvinte.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(ouvinte, app).await.unwrap();
+    });
+    end
+}
+
+async fn api_com_consulta() -> Api {
+    let end = servicos_de_consulta().await;
+    let banco = Banco::em_memoria().await.unwrap();
+    let c = crm360_saida::consulta::Consulta::nova(true)
+        .unwrap()
+        .com_base_de_teste(&format!("http://{end}"));
+    let estado =
+        Estado::novo(banco.clone(), Config::default()).com_consulta(std::sync::Arc::new(c));
+    Api {
+        app: roteador(estado),
+        banco,
+    }
+}
+
+#[tokio::test]
+async fn consulta_quem_cadastra_e_so_o_administrador_liga_e_testa() {
+    let api = api_com_consulta().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let r = api.get("/api/v1/consulta", Some(&vendedor)).await;
+    assert_eq!(
+        (r.status, &r.corpo),
+        (StatusCode::OK, &json!({"ativa": false}))
+    );
+    assert_eq!(
+        api.get("/api/v1/consulta", Some(&leitor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    for uri in ["/api/v1/consulta/config", "/api/v1/consulta/provedores"] {
+        assert_eq!(
+            api.get(uri, Some(&vendedor)).await.status,
+            StatusCode::FORBIDDEN,
+            "{uri}"
+        );
+    }
+    for (metodo, uri, corpo) in [
+        ("PUT", "/api/v1/consulta/config", json!({"ativa": true})),
+        ("POST", "/api/v1/consulta/testar", json!({})),
+    ] {
+        let r = api.enviar(metodo, uri, Some(&vendedor), corpo).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cnpj",
+            Some(&leitor),
+            json!({"valor": "11222333000181"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // desligada: o documento errado e' apontado, o certo e' conflito
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cnpj",
+            Some(&vendedor),
+            json!({"valor": CPF}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"], "consulta.so_cnpj",
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cnpj",
+            Some(&vendedor),
+            json!({"valor": "11222333000181"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "consulta.desligada");
+    // o administrador testa antes de ligar
+    let r = api
+        .enviar("POST", "/api/v1/consulta/testar", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["ok"], true);
+    assert_eq!(r.corpo["provedor_cnpj"], "brasilapi");
+    assert_eq!(r.corpo["provedor_cep"], "viacep");
+    let r = api.get("/api/v1/consulta/provedores", Some(&admin)).await;
+    assert_eq!(r.corpo.as_array().unwrap().len(), 4);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/consulta/config",
+            Some(&admin),
+            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/consulta/config",
+            Some(&admin),
+            json!({"ativa": true, "cnpj": ["receitaws"], "cep": ["viacep"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "consulta.provedor_desconhecido"
+    );
+    let r = api.get("/api/v1/consulta", Some(&vendedor)).await;
+    assert_eq!(r.corpo, json!({"ativa": true}));
+    // ligada: consulta e devolve sem o quadro de socios
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cnpj",
+            Some(&vendedor),
+            json!({"valor": "11.222.333/0001-81"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["situacao"], "ok");
+    assert_eq!(
+        r.corpo["empresa"]["razao_social"],
+        "EMPRESA DE EXEMPLO LTDA"
+    );
+    assert!(!r.corpo.to_string().contains("SOCIA"));
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cep",
+            Some(&vendedor),
+            json!({"valor": "01001-000"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["endereco"]["cidade"], "São Paulo");
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cep",
+            Some(&vendedor),
+            json!({"valor": "00100-000"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "consulta.cep_invalido"
+    );
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM evento WHERE tipo = 'consulta.configurada'")
+            .fetch_one(api.banco.pool())
+            .await
+            .unwrap();
+    assert_eq!(n, 1, "so' a configuracao gravada vai para a trilha");
+}
+
+#[tokio::test]
+async fn muitas_consultas_do_mesmo_usuario_esperam_e_outro_usuario_segue() {
+    let api = api_com_consulta().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    api.enviar(
+        "PUT",
+        "/api/v1/consulta/config",
+        Some(&admin),
+        json!({"ativa": true}),
+    )
+    .await;
+    for i in 0..crm360_api::CONSULTAS_POR_MINUTO {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/consulta/cnpj",
+                Some(&vendedor),
+                json!({"valor": "11222333000181"}),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::OK,
+            "{i}: a memoria local conta, mas ainda cabe"
+        );
+    }
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cep",
+            Some(&vendedor),
+            json!({"valor": "01001000"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(r.corpo["erro"]["codigo"], "consulta.limite_local");
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/consulta/cep",
+            Some(&admin),
+            json!({"valor": "01001000"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn servidor_sem_a_consulta_nao_oferece_o_botao_nem_consulta() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    api.enviar(
+        "PUT",
+        "/api/v1/consulta/config",
+        Some(&admin),
+        json!({"ativa": true}),
+    )
+    .await;
+    let r = api.get("/api/v1/consulta", Some(&admin)).await;
+    assert_eq!(r.corpo, json!({"ativa": false}));
+    for uri in ["/api/v1/consulta/testar", "/api/v1/consulta/cnpj"] {
+        let r = api
+            .enviar(
+                "POST",
+                uri,
+                Some(&admin),
+                json!({"valor": "11222333000181"}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(r.corpo["erro"]["codigo"], "consulta.sem_rede");
+    }
+}

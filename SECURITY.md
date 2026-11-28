@@ -143,6 +143,27 @@ medida que entrarem no código.
   dele está fora do alcance deste servidor. A fila entrega pelo menos uma vez, sem ordem garantida: o outro sistema
   descarta a repetida pelo `webhook-id`.
 
+### Consulta de CNPJ e CEP
+
+* Nasce desligada. Só o administrador liga, escolhe os serviços (BrasilAPI e OpenCNPJ para CNPJ, ViaCEP e BrasilAPI
+  para CEP; a ordem é a ordem em que são tentados) e testa. O endereço de cada serviço está no programa: a tela
+  escolhe, não digita.
+* Só sai deste servidor o CNPJ com dígito verificador válido (numérico ou alfanumérico) ou o CEP dentro da faixa de
+  um estado, no corpo do pedido e nunca no endereço da página. CPF nunca é consultado.
+* A consulta vai só para a internet, só por `https`, pela mesma rede segura dos avisos (a resolução do nome recusa a
+  rede interna e o próprio servidor), sem seguir redirecionamento, sem proxy, com 6 segundos para responder e lendo
+  no máximo 256 KB da resposta. Cada campo que volta é limpo (sem caractere de controle, até 200 caracteres) e a
+  resposta tem de ser do CNPJ ou do CEP pedido, e do estado da faixa do CEP.
+* "Não existe" só quando todo serviço perguntado disse que não existe com certeza; um que caiu ou pediu para esperar
+  faz a resposta ser "indisponível" ou "limite". O cadastro funciona sem a consulta.
+* Do que volta, entram só razão social, fantasia, situação, abertura, natureza e endereço: o quadro de sócios não é
+  guardado nem mostrado, e a razão social do empresário individual sai sem o CPF que a Receita põe no fim. A memória
+  local guarda "achou" por 30 dias e "não existe" por 1 dia; a do CNPJ de uma ficha anonimizada sai junto.
+* A consulta não grava nada no cadastro: a tela mostra o que veio e quem cadastra escolhe usar, e só os campos vazios
+  são preenchidos. Cada usuário faz no máximo 20 consultas por minuto, para o servidor não virar ferramenta de
+  varredura e o serviço público não bloquear quem usa.
+* `servir --saida-local --consulta-base URL` troca os serviços por um servidor de teste: é só para teste.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha
