@@ -114,6 +114,8 @@ pub struct PlanoMescla {
     pub tarefas: i64,
     /// Entradas que passam.
     pub entradas: i64,
+    /// Anexos que passam (o mesmo arquivo nas duas fichas fica na que sai).
+    pub anexos: i64,
     /// Eventos da linha do tempo da que sai (aparecem na da que fica).
     pub eventos: i64,
     /// Por que nao da' para mesclar (`mescla.documentos_diferentes`, `mescla.tipos_diferentes`); vazio = da'.

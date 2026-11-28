@@ -595,6 +595,14 @@ fn csv(doc: &Value) -> String {
         for (nome, linhas) in tabelas {
             for (n, l) in linhas.as_array().into_iter().flatten().enumerate() {
                 for (campo, v) in l.as_object().into_iter().flatten() {
+                    // o arquivo nao cabe numa celula: a planilha diz o tamanho e manda ao JSON
+                    if mapa::COLUNAS_BYTES.contains(&(nome.as_str(), campo.as_str())) {
+                        let bytes = v.as_str().map_or(0, |b| b.len() / 4 * 3);
+                        let aviso = msg("titular.csv_arquivo", Idioma::PtBr)
+                            .replace("{bytes}", &bytes.to_string());
+                        linha(nome, n + 1, campo, &Value::String(aviso));
+                        continue;
+                    }
                     linha(nome, n + 1, campo, v);
                 }
             }
@@ -686,6 +694,7 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
             format!("SELECT count(*) FROM mescla WHERE id IN {m} AND registro <> '{{}}'"),
         )
         .await?,
+        anexos: contar(c, format!("SELECT count(*) FROM anexo WHERE pessoa_id IN {p}")).await?,
         consentimentos: contar(c, format!("SELECT count(*) FROM consentimento WHERE pessoa_id IN {p}")).await?,
         pedidos: contar(c, format!("SELECT count(*) FROM pedido_titular WHERE pessoa_id IN {p}")).await?,
         impressoes: g.chaves.len() as i64,
@@ -705,7 +714,7 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
         "chaves": g.chaves,
         "contas": [v.contatos, v.enderecos, v.etiquetas, v.vinculos, v.eventos, v.negocios_fechados,
                    v.negocios_abertos, v.tarefas_feitas, v.tarefas_abertas, v.entradas, v.mesclas,
-                   v.consentimentos, v.pedidos],
+                   v.consentimentos, v.pedidos, v.anexos],
     });
     v.hash = acaso::hex(&Sha256::digest(base.to_string().as_bytes()));
     Ok(v)
@@ -731,7 +740,7 @@ async fn anonimizar_em(
     let e = lista(&g.entradas);
     let m = lista(&g.mesclas);
     // cada comando usa os primeiros N parametros: ?1 o marcador, ?2 a data, ?3 o usuario
-    let comandos: [(usize, String); 11] = [
+    let comandos: [(usize, String); 13] = [
         // os eventos primeiro: os desta anonimizacao vem depois e ficam
         (
             0,
@@ -782,6 +791,12 @@ async fn anonimizar_em(
             ),
         ),
         (0, format!("UPDATE mescla SET registro = '{{}}' WHERE id IN {m}")),
+        // os anexos: os bytes e a linha
+        (
+            0,
+            format!("DELETE FROM anexo_conteudo WHERE anexo_id IN (SELECT id FROM anexo WHERE pessoa_id IN {p})"),
+        ),
+        (0, format!("DELETE FROM anexo WHERE pessoa_id IN {p}")),
         // a memoria da consulta do CNPJ da ficha, antes de o documento sumir dela
         (
             0,

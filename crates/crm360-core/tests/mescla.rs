@@ -595,3 +595,83 @@ async fn desfazer_recusa_quando_o_documento_que_voltaria_esta_em_outra_ficha() {
         1
     );
 }
+
+// ------------------------------------------------------------------ anexos
+
+fn anexo_pdf(nome: &str, n: u32) -> crm360_tipos::anexo::NovoAnexo {
+    use base64::Engine as _;
+    crm360_tipos::anexo::NovoAnexo {
+        nome: nome.into(),
+        conteudo: base64::engine::general_purpose::STANDARD
+            .encode(format!("%PDF-1.7\n% {n}\n").as_bytes()),
+    }
+}
+
+async fn dono_do_anexo(b: &Banco, a: i64) -> i64 {
+    sqlx::query_scalar("SELECT pessoa_id FROM anexo WHERE id = ?")
+        .bind(a)
+        .fetch_one(b.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn o_anexo_passa_para_a_que_fica_o_repetido_fica_na_que_sai_e_desfazer_devolve() {
+    use crm360_core::anexo;
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    let sistema = Autor::sistema();
+    let so_dela = anexo::anexar(&b, s, &anexo_pdf("RG.pdf", 1), &sistema)
+        .await
+        .unwrap()
+        .id;
+    let nas_duas = anexo::anexar(&b, s, &anexo_pdf("contrato.pdf", 2), &sistema)
+        .await
+        .unwrap()
+        .id;
+    anexo::anexar(&b, f, &anexo_pdf("contrato assinado.pdf", 2), &sistema)
+        .await
+        .unwrap();
+    let plano = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    assert_eq!(plano.anexos, 1, "o repetido nao passa");
+    let id = mesclar(&b, f, s, vec![]).await;
+    assert_eq!(dono_do_anexo(&b, so_dela).await, f);
+    assert_eq!(
+        dono_do_anexo(&b, nas_duas).await,
+        s,
+        "a que fica ja' tem o arquivo"
+    );
+    let na_que_fica = anexo::listar(&b, f, Visao { ver_pii: true }).await.unwrap();
+    assert_eq!(na_que_fica.itens.len(), 2);
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    mescla::desfazer(&b, id, rev, &sistema, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(dono_do_anexo(&b, so_dela).await, s, "desfazer devolve");
+    assert_eq!(dono_do_anexo(&b, nas_duas).await, s);
+    assert_eq!(
+        contar(&b, "SELECT count(*) FROM anexo_conteudo").await,
+        3,
+        "nada foi copiado nem apagado"
+    );
+}
+
+#[tokio::test]
+async fn anexo_novo_depois_do_plano_muda_o_hash() {
+    use crm360_core::anexo;
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    let visto = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    anexo::anexar(&b, s, &anexo_pdf("RG.pdf", 1), &Autor::sistema())
+        .await
+        .unwrap();
+    let mut p = pedido(f, s);
+    p.hash = visto.hash;
+    let r = mescla::mesclar(&b, &p, &Autor::sistema(), tempo::agora()).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("mescla.plano_mudou"))),
+        "{r:?}"
+    );
+}
