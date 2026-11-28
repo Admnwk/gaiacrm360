@@ -389,6 +389,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("saida.tempo_esgotado", "O outro sistema demorou demais para responder."),
     ("saida.rede_recusada", "O endereço passou a apontar para uma rede que não recebe avisos."),
     ("saida.redirecionou", "O outro sistema mandou para outro endereço; avisos não seguem redirecionamento."),
+    ("saida.sem_rede", "Este servidor foi aberto sem o envio de avisos."),
     ("saida.motivo.removido", "O outro sistema disse que o endereço não existe mais."),
     ("saida.motivo.falhas", "Dias seguidos sem nenhuma entrega."),
     ("evento.saida.destino", "Destino de avisos alterado"),

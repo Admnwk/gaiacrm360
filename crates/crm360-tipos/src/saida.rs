@@ -124,3 +124,17 @@ pub struct Tentativa {
     /// Quanto levou, em milissegundos.
     pub duracao_ms: i64,
 }
+
+/// O resultado do botao Testar: um aviso `teste` de verdade, assinado, uma tentativa so'.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TesteSaida {
+    /// `true` = o outro sistema aceitou.
+    pub ok: bool,
+    /// O numero que o outro sistema respondeu; `None` = sem resposta.
+    pub resposta: Option<i64>,
+    /// O codigo do catalogo do resultado.
+    pub codigo: String,
+    /// Quanto levou, em milissegundos.
+    pub duracao_ms: i64,
+}

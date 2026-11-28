@@ -48,6 +48,51 @@
         },
         "type": "object"
       },
+      "AlteraDestino": {
+        "description": "Mudanca de um destino.",
+        "properties": {
+          "ativo": {
+            "default": false,
+            "description": "Enviando.",
+            "type": "boolean"
+          },
+          "com_contato": {
+            "default": false,
+            "description": "O corpo leva nome, e-mail, telefone e titulos.",
+            "type": "boolean"
+          },
+          "eventos": {
+            "default": [],
+            "description": "Os tipos de evento assinados.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "rede_interna": {
+            "default": false,
+            "description": "O destino pode estar na rede interna.",
+            "type": "boolean"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "default": "",
+            "description": "O endereco que recebe os avisos.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AlteraEtapa": {
         "description": "Alteracao de etapa.",
         "properties": {
@@ -1403,6 +1448,122 @@
         ],
         "type": "object"
       },
+      "Destino": {
+        "description": "Um destino.",
+        "properties": {
+          "ativo": {
+            "description": "Enviando.",
+            "type": "boolean"
+          },
+          "com_contato": {
+            "description": "O corpo leva nome, e-mail, telefone e titulos.",
+            "type": "boolean"
+          },
+          "criado_em": {
+            "description": "Quando foi criado (UTC).",
+            "type": "string"
+          },
+          "desligado_em": {
+            "description": "Quando foi desligado (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "desligado_motivo": {
+            "description": "Por que foi desligado sozinho: `removido` (o outro sistema disse que o endereco nao existe mais) ou `falhas`\n(dias sem nenhuma entrega). `None` = ligado, ou desligado pelo administrador.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "eventos": {
+            "description": "Os tipos de evento assinados.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "falhas_seguidas": {
+            "description": "Tentativas seguidas sem sucesso.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "Nome.",
+            "type": "string"
+          },
+          "pendentes": {
+            "description": "Entregas esperando a vez.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rede_interna": {
+            "description": "Pode estar na rede interna.",
+            "type": "boolean"
+          },
+          "rev": {
+            "description": "A revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "segredo_anterior_ate": {
+            "description": "Ate' quando o segredo anterior ainda vale (UTC), depois de girar.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ultimo_sucesso_em": {
+            "description": "A ultima entrega aceita (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "O endereco.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "url",
+          "eventos",
+          "com_contato",
+          "rede_interna",
+          "ativo",
+          "falhas_seguidas",
+          "pendentes",
+          "rev",
+          "criado_em"
+        ],
+        "type": "object"
+      },
+      "DestinoCriado": {
+        "description": "O destino criado e o segredo de assinatura, mostrado esta vez so'.",
+        "properties": {
+          "destino": {
+            "$ref": "#/components/schemas/Destino",
+            "description": "O destino."
+          },
+          "segredo": {
+            "description": "O segredo (`whsec_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "destino",
+          "segredo"
+        ],
+        "type": "object"
+      },
       "Endereco": {
         "description": "Um endereco da pessoa.",
         "properties": {
@@ -2001,6 +2162,24 @@
           "dados",
           "origem",
           "anonimizado"
+        ],
+        "type": "object"
+      },
+      "EventoAssinavel": {
+        "description": "Um tipo de evento que um destino pode assinar.",
+        "properties": {
+          "texto": {
+            "description": "O texto para a tela.",
+            "type": "string"
+          },
+          "tipo": {
+            "description": "O codigo (`negocio.ganho`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tipo",
+          "texto"
         ],
         "type": "object"
       },
@@ -3330,6 +3509,40 @@
               "integer",
               "null"
             ]
+          }
+        },
+        "type": "object"
+      },
+      "NovoDestino": {
+        "description": "Destino novo. Nasce desligado.",
+        "properties": {
+          "com_contato": {
+            "default": false,
+            "description": "O corpo leva nome, e-mail, telefone e titulos.",
+            "type": "boolean"
+          },
+          "eventos": {
+            "default": [],
+            "description": "Os tipos de evento assinados (ver `GET /saidas/eventos`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nome": {
+            "default": "",
+            "description": "Nome.",
+            "type": "string"
+          },
+          "rede_interna": {
+            "default": false,
+            "description": "O destino pode estar na rede interna (endereco privado, sem https).",
+            "type": "boolean"
+          },
+          "url": {
+            "default": "",
+            "description": "O endereco que recebe os avisos (`https://...`).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -5720,6 +5933,66 @@
         ],
         "type": "object"
       },
+      "Tentativa": {
+        "description": "Uma tentativa de entrega.",
+        "properties": {
+          "codigo": {
+            "description": "O codigo do catalogo do resultado.",
+            "type": "string"
+          },
+          "duracao_ms": {
+            "description": "Quanto levou, em milissegundos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "em": {
+            "description": "Quando (UTC).",
+            "type": "string"
+          },
+          "entrega_id": {
+            "description": "A entrega.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "estado": {
+            "description": "O estado da entrega agora.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "numero": {
+            "description": "A tentativa (1 = a primeira).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "resposta": {
+            "description": "O numero que o outro sistema respondeu; `None` = sem resposta.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tipo": {
+            "description": "O tipo do evento (`teste` no botao Testar).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "entrega_id",
+          "tipo",
+          "estado",
+          "numero",
+          "em",
+          "codigo",
+          "duracao_ms"
+        ],
+        "type": "object"
+      },
       "Termo": {
         "description": "Uma versao do texto de uma finalidade. Nunca muda depois de publicada.",
         "properties": {
@@ -5786,6 +6059,38 @@
         "required": [
           "ok",
           "codigo"
+        ],
+        "type": "object"
+      },
+      "TesteSaida": {
+        "description": "O resultado do botao Testar: um aviso `teste` de verdade, assinado, uma tentativa so'.",
+        "properties": {
+          "codigo": {
+            "description": "O codigo do catalogo do resultado.",
+            "type": "string"
+          },
+          "duracao_ms": {
+            "description": "Quanto levou, em milissegundos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ok": {
+            "description": "`true` = o outro sistema aceitou.",
+            "type": "boolean"
+          },
+          "resposta": {
+            "description": "O numero que o outro sistema respondeu; `None` = sem resposta.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "codigo",
+          "duracao_ms"
         ],
         "type": "object"
       },
@@ -12240,6 +12545,694 @@
         ]
       }
     },
+    "/saidas": {
+      "get": {
+        "operationId": "destinos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Destino"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os destinos.",
+        "tags": [
+          "saida"
+        ]
+      },
+      "post": {
+        "operationId": "criar_destino",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoDestino"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DestinoCriado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um destino, DESLIGADO. O segredo de assinatura vem nesta resposta e nao aparece de novo.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/entregas/{id}/reenviar": {
+      "post": {
+        "operationId": "reenviar_entrega",
+        "parameters": [
+          {
+            "description": "Id da entrega",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Poe de novo na fila uma entrega que falhou ou foi cancelada (o mesmo id de mensagem: o outro sistema descarta a\nrepetida). So' com o destino ligado.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/eventos": {
+      "get": {
+        "operationId": "eventos_assinaveis",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EventoAssinavel"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os tipos de evento que um destino pode assinar, com o texto da tela.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/{id}": {
+      "delete": {
+        "operationId": "excluir_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A revisao.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Exclui o destino e cancela o que esperava.",
+        "tags": [
+          "saida"
+        ]
+      },
+      "get": {
+        "operationId": "um_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Destino"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Um destino.",
+        "tags": [
+          "saida"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraDestino"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Destino"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda o destino. Ligar de novo zera as falhas e comeca do evento mais novo; desligar cancela o que esperava.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/{id}/segredo": {
+      "post": {
+        "operationId": "girar_segredo_do_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Revisao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SegredoGirado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Gira o segredo: o novo vem nesta resposta; o anterior ainda assina junto por 24 horas.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/{id}/tentativas": {
+      "get": {
+        "operationId": "tentativas_do_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Tentativa"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "As tentativas mais novas do destino (as 200 que o registro guarda, no maximo).",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/{id}/testar": {
+      "post": {
+        "operationId": "testar_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TesteSaida"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O botao Testar: envia agora um aviso `teste` de verdade, assinado, uma tentativa so' (mesmo com o destino\ndesligado). A tentativa fica no registro do destino.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
     "/saude": {
       "get": {
         "operationId": "saude",
@@ -13856,6 +14849,10 @@
     {
       "description": "Livro de incidentes de seguranca, prazos, comunicado a ANPD e dados do controlador",
       "name": "incidente"
+    },
+    {
+      "description": "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio",
+      "name": "saida"
     },
     {
       "description": "Saude e catalogo de mensagens",

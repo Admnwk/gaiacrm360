@@ -18,7 +18,8 @@
 //!
 //! O `servir` faz backup sozinho (`--backup-horas`, padrao 24; 0 desliga) em `<pasta do banco>/backup`
 //! (`--backup-pasta`), com copia opcional para outra pasta (`--backup-espelho`). Ele segura a trava do banco: com ele
-//! no ar, `restaurar` (e um segundo `servir` no mesmo banco) e' recusado.
+//! no ar, `restaurar` (e um segundo `servir` no mesmo banco) e' recusado. Ele tambem anda a fila dos avisos para
+//! outro sistema (a cada 5 segundos); `--saida-local` e' so' para teste.
 //!
 //! Sem `--banco`, o banco fica em `dados/gaiacrm360.db`, ao lado do executavel. O banco e' cifrado; a chave fica no
 //! cofre `<banco>.cofre`, aberto pelo SEGREDO (`--segredo`, ou a variavel `GAIACRM360_SEGREDO`, ou
@@ -56,6 +57,8 @@ const AJUDA: &str = "uso:
 servir, backup automatico: [--backup-pasta PASTA] [--backup-espelho PASTA] [--backup-horas N]
   PASTA padrao: <pasta do banco>/backup. N padrao: 24 (0 desliga o automatico; a tela continua fazendo).
   O espelho recebe cada copia (outro disco, pendrive, pasta de rede). Quantos guardar muda na tela de backup.
+  --saida-local         SO' PARA TESTE: os avisos para outro sistema aceitam este computador como destino
+                        (sem a opcao, o endereco local e' sempre recusado).
   restaurar             com o servidor PARADO: confere o backup (--de) e a versao dele, guarda o banco atual em
                         antes_da_restauracao_<data> e troca. O --segredo e' o que abria o banco quando o backup
                         foi feito.
@@ -85,6 +88,7 @@ struct Opcoes {
     backup_pasta: Option<PathBuf>,
     backup_espelho: Option<PathBuf>,
     backup_horas: u32,
+    saida_local: bool,
 }
 
 fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
@@ -101,6 +105,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         backup_pasta: None,
         backup_espelho: None,
         backup_horas: 24,
+        saida_local: false,
     };
     let mut i = 1;
     while i < args.len() {
@@ -150,6 +155,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
             }
             "--cookie-seguro" => o.cookie_seguro = Some(true),
             "--sem-cookie-seguro" => o.cookie_seguro = Some(false),
+            "--saida-local" => o.saida_local = true,
             outro if !outro.starts_with("--") && o.comando == "cofre" && o.sub.is_none() => {
                 o.sub = Some(outro.to_string())
             }
@@ -304,6 +310,13 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         o.backup_espelho,
     ));
     rotina_de_backup(banco.clone(), agenda.clone(), o.backup_horas);
+    let envio = Arc::new(crm360_saida::Saida::nova(o.saida_local)?);
+    if o.saida_local {
+        tracing::warn!(
+            "--saida-local: os avisos aceitam este computador como destino (so' para teste)"
+        );
+    }
+    let _fila_de_avisos = crm360_saida::iniciar(banco.clone(), envio.clone());
     if let Some(senha) = usuario::semear_administrador(&banco)
         .await
         .map_err(|e| e.to_string())?
@@ -320,7 +333,8 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         },
     )
     .com_face(FACE)
-    .com_backup(agenda, o.backup_horas);
+    .com_backup(agenda, o.backup_horas)
+    .com_saida(envio);
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await

@@ -22,6 +22,7 @@ pub(crate) mod incidente;
 pub(crate) mod mescla;
 pub(crate) mod negocios;
 pub(crate) mod pessoas;
+pub(crate) mod saidas;
 pub(crate) mod sessao;
 pub(crate) mod sistema;
 pub(crate) mod tarefas;

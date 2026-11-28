@@ -3132,3 +3132,258 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
         .collect();
     assert_eq!(tipos.len(), 3, "{tipos:?}");
 }
+
+// ------------------------------------------------------------------ avisos para outro sistema
+
+/// Um recebedor de avisos neste computador: responde 204 e guarda os ids recebidos.
+async fn recebedor_de_avisos() -> (SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use axum::routing::post;
+    let caixa: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let c = caixa.clone();
+    let app = Router::new().route(
+        "/ok",
+        post(move |h: axum::http::HeaderMap| {
+            let c = c.clone();
+            async move {
+                let id = h
+                    .get("webhook-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                c.lock().unwrap().push(id);
+                StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let end = ouvinte.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(ouvinte, app).await.unwrap();
+    });
+    (end, caixa)
+}
+
+fn destino_novo(url: &str, rede_interna: bool) -> Value {
+    json!({"nome": "ERP", "url": url, "eventos": ["negocio.ganho"], "rede_interna": rede_interna})
+}
+
+#[tokio::test]
+async fn avisos_so_o_administrador() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    for quem in [&gestor, &vendedor, &leitor] {
+        for uri in ["/api/v1/saidas", "/api/v1/saidas/eventos"] {
+            assert_eq!(
+                api.get(uri, Some(quem)).await.status,
+                StatusCode::FORBIDDEN,
+                "{uri}"
+            );
+        }
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/saidas",
+                Some(quem),
+                destino_novo("https://erp.exemplo.com.br/a", false),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api.get("/api/v1/saidas/eventos", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let ganho = r
+        .corpo
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tipo"] == "negocio.ganho")
+        .unwrap();
+    assert_ne!(
+        ganho["texto"], "evento.negocio.ganho",
+        "o texto vem do catalogo"
+    );
+}
+
+#[tokio::test]
+async fn endereco_do_destino_e_conferido_antes_de_gravar() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    for (url, interna, codigo) in [
+        ("https://localhost/a", true, "saida.rede_proibida"),
+        ("https://127.0.0.1/a", true, "saida.rede_proibida"),
+        (
+            "https://169.254.169.254/latest/meta-data",
+            true,
+            "saida.rede_proibida",
+        ),
+        ("https://[::ffff:127.0.0.1]/a", true, "saida.rede_proibida"),
+        ("https://2130706433/a", true, "saida.rede_proibida"),
+        ("https://192.168.0.10/a", false, "saida.rede_interna"),
+        ("http://erp.exemplo.com.br/a", false, "saida.url_sem_https"),
+        (
+            "https://u:s@erp.exemplo.com.br/a",
+            false,
+            "saida.url_com_senha",
+        ),
+    ] {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/saidas",
+                Some(&admin),
+                destino_novo(url, interna),
+            )
+            .await;
+        assert_eq!(
+            r.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{url}: {:?}",
+            r.corpo
+        );
+        assert_eq!(
+            r.corpo["erro"]["campos"][0]["codigo"], codigo,
+            "{url}: {:?}",
+            r.corpo
+        );
+    }
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM saida_destino")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 0, "nada gravado");
+}
+
+#[tokio::test]
+async fn destino_pela_api_do_cadastro_a_exclusao() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/saidas",
+            Some(&admin),
+            destino_novo("https://erp.exemplo.com.br/avisos", false),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let segredo = r.corpo["segredo"].as_str().unwrap().to_string();
+    assert!(segredo.starts_with("whsec_"));
+    let id = r.corpo["destino"]["id"].as_i64().unwrap();
+    assert_eq!(r.corpo["destino"]["ativo"], false);
+    let lista = api.get("/api/v1/saidas", Some(&admin)).await;
+    assert!(
+        !lista.corpo.to_string().contains(&segredo),
+        "o segredo nao volta"
+    );
+    let mut d = api
+        .get(&format!("/api/v1/saidas/{id}"), Some(&admin))
+        .await
+        .corpo;
+    d["ativo"] = json!(true);
+    let r = api
+        .enviar("PUT", &format!("/api/v1/saidas/{id}"), Some(&admin), d)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["ativo"], true);
+    let rev = r.corpo["rev"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/saidas/{id}/segredo"),
+            Some(&admin),
+            json!({"rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_ne!(r.corpo["segredo"], segredo.as_str());
+    let rev = r.corpo["rev"].as_i64().unwrap();
+    // sem o envio ligado (o servidor de teste), o Testar avisa em vez de fingir
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/saidas/{id}/testar"),
+            Some(&admin),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "saida.sem_rede");
+    let r = api
+        .pedir(
+            Request::delete(format!("/api/v1/saidas/{id}?rev={rev}"))
+                .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    assert_eq!(
+        api.get(&format!("/api/v1/saidas/{id}"), Some(&admin))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let trilha: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM evento WHERE tipo = 'saida.destino'")
+            .fetch_one(api.banco.pool())
+            .await
+            .unwrap();
+    assert_eq!(trilha, 4, "criado, alterado, segredo, excluido");
+}
+
+#[tokio::test]
+async fn testar_envia_de_verdade_e_fica_nas_tentativas() {
+    let (end, caixa) = recebedor_de_avisos().await;
+    let banco = Banco::em_memoria().await.unwrap();
+    let estado = Estado::novo(banco.clone(), Config::default()).com_saida(std::sync::Arc::new(
+        crm360_saida::Saida::nova(true).unwrap(),
+    ));
+    let api = Api {
+        app: roteador(estado),
+        banco,
+    };
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/saidas",
+            Some(&admin),
+            destino_novo(&format!("http://{end}/ok"), true),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["destino"]["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/saidas/{id}/testar"),
+            Some(&admin),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["ok"], true);
+    assert_eq!(r.corpo["resposta"], 204);
+    assert_eq!(caixa.lock().unwrap().len(), 1);
+    let r = api
+        .get(&format!("/api/v1/saidas/{id}/tentativas"), Some(&admin))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo[0]["tipo"], "teste");
+    assert_eq!(r.corpo[0]["codigo"], "saida.entregue");
+    // o teste nao se reenvia
+    let entrega = r.corpo[0]["entrega_id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/saidas/entregas/{entrega}/reenviar"),
+            Some(&admin),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "saida.nao_reenvia");
+}
