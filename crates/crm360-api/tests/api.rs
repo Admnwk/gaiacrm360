@@ -3031,7 +3031,12 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
             );
         }
         let r = api
-            .enviar("PUT", "/api/v1/controlador", Some(quem), json!({"controlador": "x"}))
+            .enviar(
+                "PUT",
+                "/api/v1/controlador",
+                Some(quem),
+                json!({"controlador": "x"}),
+            )
             .await;
         assert_eq!(r.status, StatusCode::FORBIDDEN);
     }
