@@ -181,9 +181,16 @@ async fn sem_etapa_o_negocio_nasce_na_primeira_e_a_pessoa_passa_a_em_negociacao(
     assert_eq!(estagio(&b, p).await, Estagio::EmNegociacao);
     assert_eq!(tipos_do_negocio(&b, id).await, ["negocio.aberto"]);
     // o evento esta na linha do tempo da pessoa, no grupo de negocios, e conta no resumo
-    let g = pessoa::eventos_do_grupo(&b, p, Some(GrupoEvento::Negocios), None, 50)
-        .await
-        .unwrap();
+    let g = pessoa::eventos_do_grupo(
+        &b,
+        p,
+        Some(GrupoEvento::Negocios),
+        None,
+        50,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     assert_eq!(g.itens.len(), 1);
     assert_eq!(g.itens[0].dados["titulo"], "Kit de inauguração");
     let f = pessoa::ficha(&b, p, pessoa::Visao { ver_pii: true }, agora())
@@ -805,9 +812,16 @@ async fn o_estagio_mudado_pelo_negocio_aparece_como_mudanca_da_ficha() {
     let p = pessoa(&b, "Helena").await;
     let id = abrir(&b, p, "A", 0).await;
     negocio::ganhar(&b, id, 1, &eu()).await.unwrap();
-    let m = pessoa::eventos_do_grupo(&b, p, Some(GrupoEvento::Mudancas), None, 50)
-        .await
-        .unwrap();
+    let m = pessoa::eventos_do_grupo(
+        &b,
+        p,
+        Some(GrupoEvento::Mudancas),
+        None,
+        50,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     let estagios: Vec<(String, String)> = m
         .itens
         .iter()

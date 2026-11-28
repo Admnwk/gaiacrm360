@@ -77,6 +77,25 @@ medida que entrarem no código.
 * Limites: o cadastro manual de alguém com o mesmo documento não é barrado (a pessoa pode voltar a ser cliente); o
   pedido precisa de uma ficha (pedido de quem não está cadastrado se responde fora do sistema).
 
+### Máscara e trilha de acesso
+
+* O perfil consulta recebe o dado pessoal mascarado pelo servidor, nunca pela tela: a resposta da API já sai com o
+  documento (`529.***.***-25`), o telefone (DDD e os quatro últimos), o e-mail (primeira letra do nome e do domínio)
+  e o endereço (cidade, UF e começo do CEP) em parte, o nascimento escondido, e sem o texto livre (observação,
+  notas, mensagem da entrada, resultado de tarefa, motivo escrito da perda). Dos valores de cada evento, só passam
+  as chaves de uma lista no código; chave nova nasce escondida. Um teste percorre toda rota de leitura do contrato
+  com o perfil consulta e reprova a que entrega um valor da ficha de teste.
+* A busca só casa documento, telefone e e-mail inteiros: um pedaço nunca acha, então não dá para adivinhar o valor
+  aos poucos. Conferir fichas parecidas (o nome a partir do documento ou do telefone) exige permissão de cadastrar.
+* Quem vê o dado pessoal deixa rastro: cada ficha aberta (usuário, ficha, dia, quantas vezes, primeira e última) e
+  cada página da lista de pessoas (usuário, dia, quantas páginas e linhas). Se o registro falha, a resposta não sai.
+  O banco recusa diminuir as contas, mudar o usuário, a ficha ou o dia e apagar antes de um ano do registro mais
+  novo; depois de um ano o registro sai. A trilha de acesso (gestão e administração) mostra isso e as operações que
+  tiram dado do sistema (exportar, anonimizar, backup).
+* Limites: a ficha mascarada não serve para editar (endereço e observação voltariam vazios); hoje nenhum perfil
+  cadastra sem ver o dado pessoal, e um teste reprova o perfil que fizer isso. A fila de entradas mostra o contato
+  de quem mandou para quem tria e ainda não deixa rastro na trilha de acesso.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha

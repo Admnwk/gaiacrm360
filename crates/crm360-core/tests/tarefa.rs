@@ -300,9 +300,16 @@ async fn criar_grava_o_evento_na_linha_do_tempo_da_pessoa_e_agendar_nao_e_contat
     n.pessoa_id = Some(helena);
     let id = criar(&b, n, &de(u)).await;
     assert_eq!(tipos_do_alvo(&b, id).await, ["tarefa.criada"]);
-    let g = pessoa::eventos_do_grupo(&b, helena, Some(GrupoEvento::Tarefas), None, 50)
-        .await
-        .unwrap();
+    let g = pessoa::eventos_do_grupo(
+        &b,
+        helena,
+        Some(GrupoEvento::Tarefas),
+        None,
+        50,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     assert_eq!(g.itens.len(), 1);
     assert_eq!(g.itens[0].dados["titulo"], "Ligar");
     let f = pessoa::ficha(&b, helena, pessoa::Visao { ver_pii: true }, agora())

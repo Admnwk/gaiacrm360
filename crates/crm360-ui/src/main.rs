@@ -27,6 +27,7 @@ mod pessoas;
 mod tarefa;
 mod textos;
 mod titular;
+mod trilha;
 
 use std::collections::BTreeMap;
 
@@ -49,6 +50,7 @@ use negocio::Negocio;
 use pessoas::Pessoas;
 use textos::t;
 use titular::Titular;
+use trilha::{Trilha, TrilhaDaFicha};
 
 const TOKENS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"));
 const ESTILO: &str = include_str!("../assets/app.css");
@@ -61,7 +63,7 @@ pub(crate) use rota::Rota;
 mod rota {
     use super::{
         Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
-        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
+        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
     };
     use dioxus::prelude::*;
 
@@ -96,6 +98,10 @@ mod rota {
         Finalidades {},
         #[route("/titular")]
         Titular {},
+        #[route("/trilha")]
+        Trilha {},
+        #[route("/trilha/pessoa/:id")]
+        TrilhaDaFicha { id: i64 },
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }
@@ -296,6 +302,8 @@ fn Casca() -> Element {
                 | Rota::Backup {}
                 | Rota::Finalidades {}
                 | Rota::Titular {}
+                | Rota::Trilha {}
+                | Rota::TrilhaDaFicha { .. }
         );
     rsx! {
         header { class: "topo",
@@ -307,7 +315,7 @@ fn Casca() -> Element {
             }
             if eu.perfil.pode(Permissao::FinalidadeGerir) {
                 Link {
-                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {}) { "redondo ativa" } else { "redondo" },
+                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {} | Rota::Trilha {} | Rota::TrilhaDaFicha { .. }) { "redondo ativa" } else { "redondo" },
                     id: "ir-finalidades",
                     to: Rota::Finalidades {},
                     {t("casca.finalidades")}

@@ -314,6 +314,33 @@ pub const MAPA: &[Tabela] = &[
         ],
     },
     Tabela {
+        // quem viu a ficha: so' ids, dias e contas; e' a prova de quem acessou e vai na exportacao do titular
+        nome: "visto_ficha",
+        ancora: "pessoa_id IN {P}",
+        ordem: "dia, usuario_id, pessoa_id",
+        colunas: &[
+            ("dia", Fica),
+            ("usuario_id", Fica),
+            ("pessoa_id", Fica),
+            ("vezes", Fica),
+            ("primeiro_em", Fica),
+            ("ultimo_em", Fica),
+        ],
+    },
+    Tabela {
+        nome: "visto_lista",
+        ancora: "",
+        ordem: "dia, usuario_id",
+        colunas: &[
+            ("dia", Fora),
+            ("usuario_id", Fora),
+            ("consultas", Fora),
+            ("linhas", Fora),
+            ("primeiro_em", Fora),
+            ("ultimo_em", Fora),
+        ],
+    },
+    Tabela {
         nome: "usuario",
         ancora: "",
         ordem: "id",

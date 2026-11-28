@@ -147,6 +147,17 @@ pub mod tipo {
     /// tarefa nao e' contato; a tarefa de conversa FEITA e'.
     pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA, TAREFA_FEITA];
 
+    /// O que tira dado pessoal do sistema ou o troca inteiro (o filtro `sensivel` da trilha): exportar a planilha ou
+    /// o titular, anonimizar, reaplicar a anonimizacao, fazer e restaurar backup.
+    pub const SENSIVEIS: &[Codigo] = &[
+        PESSOAS_EXPORTADAS,
+        crate::titular::tipo::EXPORTADO,
+        crate::titular::tipo::ANONIMIZADA,
+        crate::titular::tipo::REAPLICADA,
+        crate::backup::tipo::FEITO,
+        crate::backup::tipo::RESTAURADO,
+    ];
+
     /// O grupo "notas" da linha do tempo.
     pub const NOTAS: &[Codigo] = &[PESSOA_NOTA];
 
@@ -350,6 +361,7 @@ impl Linha {
             dados: serde_json::from_str(&self.dados).unwrap_or(Value::Null),
             origem: self.origem,
             anonimizado: self.anonimizado == 1,
+            oculto: false,
         }
     }
 }
@@ -364,10 +376,12 @@ pub async fn trilha(
     } else {
         busca.limite.min(200)
     };
+    let sensiveis = format!("AND tipo IN ({})", tipo::literais(tipo::SENSIVEIS));
     let alvo = match busca.alvo.as_deref() {
         None | Some("") => "",
         Some("usuario") => "AND alvo = 'usuario'",
         Some("pessoa") => "AND pessoa_id IS NOT NULL",
+        Some("sensivel") => sensiveis.as_str(),
         Some(_) => {
             return Err(crate::erro::Erro::campo(
                 "alvo",

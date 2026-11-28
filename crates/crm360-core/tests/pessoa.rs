@@ -1185,25 +1185,46 @@ async fn a_linha_do_tempo_recorta_por_grupo_com_contagem_e_cursor() {
     assert_eq!(f.resumo.notas, 3);
     assert_eq!(f.resumo.mudancas, 4);
 
-    let n1 = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Notas), None, 2)
-        .await
-        .unwrap();
+    let n1 = pessoa::eventos_do_grupo(
+        &b,
+        g.id,
+        Some(GrupoEvento::Notas),
+        None,
+        2,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     let textos: Vec<&str> = n1
         .itens
         .iter()
         .map(|e| e.dados["texto"].as_str().unwrap())
         .collect();
     assert_eq!(textos, ["nota c", "nota b"]);
-    let n2 = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Notas), n1.proxima, 2)
-        .await
-        .unwrap();
+    let n2 = pessoa::eventos_do_grupo(
+        &b,
+        g.id,
+        Some(GrupoEvento::Notas),
+        n1.proxima,
+        2,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     assert_eq!(n2.itens.len(), 1);
     assert_eq!(n2.itens[0].dados["texto"], "nota a");
     assert_eq!(n2.proxima, None, "a ultima nota encerra o cursor");
 
-    let m = pessoa::eventos_do_grupo(&b, g.id, Some(GrupoEvento::Mudancas), None, 50)
-        .await
-        .unwrap();
+    let m = pessoa::eventos_do_grupo(
+        &b,
+        g.id,
+        Some(GrupoEvento::Mudancas),
+        None,
+        50,
+        pessoa::Visao { ver_pii: true },
+    )
+    .await
+    .unwrap();
     let tipos: Vec<&str> = m.itens.iter().map(|e| e.tipo.as_str()).collect();
     assert_eq!(
         tipos,
@@ -1214,7 +1235,7 @@ async fn a_linha_do_tempo_recorta_por_grupo_com_contagem_e_cursor() {
             "pessoa.cadastrada"
         ]
     );
-    let tudo_ = pessoa::eventos_do_grupo(&b, g.id, None, None, 50)
+    let tudo_ = pessoa::eventos_do_grupo(&b, g.id, None, None, 50, pessoa::Visao { ver_pii: true })
         .await
         .unwrap();
     assert_eq!(tudo_.itens.len(), 7);

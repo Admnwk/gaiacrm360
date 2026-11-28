@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::tempo;
-use crm360_core::{pessoa, usuario};
+use crm360_core::{pessoa, usuario, visto};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{
@@ -52,7 +52,8 @@ async fn responsaveis(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Ve
     Ok(Json(usuario::responsaveis(&e.banco).await?))
 }
 
-/// A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal.
+/// A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal; para
+/// quem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas).
 #[utoipa::path(get, path = "/pessoas", tag = "pessoas", params(BuscaPessoas),
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Pagina<PessoaResumo>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -62,9 +63,12 @@ async fn listar_pessoas(
     Consulta(busca): Consulta<BuscaPessoas>,
 ) -> Res<Json<Pagina<PessoaResumo>>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(
-        pessoa::listar(&e.banco, &busca, s.visao(), tempo::agora()).await?,
-    ))
+    let agora = tempo::agora();
+    let p = pessoa::listar(&e.banco, &busca, s.visao(), agora).await?;
+    if s.visao().ver_pii {
+        visto::lista(&e.banco, s.eu.id, p.itens.len() as i64, agora).await?;
+    }
+    Ok(Json(p))
 }
 
 /// Cadastra uma pessoa. Telefone ou e-mail de outra ficha devolve 409 com as parecidas; reenviar com
@@ -86,7 +90,8 @@ async fn criar_pessoa(
     Ok((StatusCode::CREATED, Json(g)))
 }
 
-/// A ficha 360.
+/// A ficha 360. Para quem nao ve dado pessoal, mascarada e sem o texto livre; para quem ve, fica na trilha de quem
+/// viu (usuario, ficha, dia).
 #[utoipa::path(get, path = "/pessoas/{id}", tag = "pessoas", params(("id" = i64, Path, description = "Id da pessoa")),
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Ficha), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -96,9 +101,12 @@ async fn ficha(
     Path(id): Path<i64>,
 ) -> Res<Json<Ficha>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(
-        pessoa::ficha(&e.banco, id, s.visao(), tempo::agora()).await?,
-    ))
+    let agora = tempo::agora();
+    let f = pessoa::ficha(&e.banco, id, s.visao(), agora).await?;
+    if !f.mascarado {
+        visto::ficha(&e.banco, s.eu.id, id, agora).await?;
+    }
+    Ok(Json(f))
 }
 
 /// Altera a ficha. `rev` = a revisao que a tela carregou: se outra pessoa gravou antes, 409 e nada muda.
@@ -153,7 +161,7 @@ async fn eventos(
     s.exigir(Permissao::PessoaLer)?;
     let limite = if b.limite <= 0 { 50 } else { b.limite };
     Ok(Json(
-        pessoa::eventos_do_grupo(&e.banco, id, b.grupo, b.antes_de, limite).await?,
+        pessoa::eventos_do_grupo(&e.banco, id, b.grupo, b.antes_de, limite, s.visao()).await?,
     ))
 }
 
@@ -176,7 +184,8 @@ async fn nota(
 
 /// Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto
 /// a pessoa digita; depois delas, as de nome parecido pelo som (`duplicidade.nome`), so' como aviso: nome nunca
-/// barra o cadastro.
+/// barra o cadastro. So' para quem cadastra: para quem so' le, devolver o nome a partir do documento ou do telefone
+/// desfaria a mascara.
 #[utoipa::path(post, path = "/pessoas/parecidas", tag = "pessoas", request_body = PedidoParecidas,
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Vec<Parecida>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -185,7 +194,7 @@ async fn parecidas(
     Logado(s): Logado,
     Corpo(p): Corpo<PedidoParecidas>,
 ) -> Res<Json<Vec<Parecida>>> {
-    s.exigir(Permissao::PessoaLer)?;
+    s.exigir(Permissao::PessoaEscrever)?;
     let mut v = pessoa::parecidas(&e.banco, &p.documento, &p.contatos, p.excluir).await?;
     for n in pessoa::nomes_parecidos(&e.banco, &p.nome, p.excluir).await? {
         if !v.iter().any(|x| x.id == n.id) {
