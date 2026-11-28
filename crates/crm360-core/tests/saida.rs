@@ -647,3 +647,45 @@ fn espera_tem_folga_de_dez_por_cento_e_acaba() {
     }
     assert_eq!(espera(RETENTATIVAS.len() as i64 + 1), None);
 }
+
+#[tokio::test]
+async fn destino_desligado_nao_sai_nem_com_entrega_esperando() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    saida::enfileirar(&b, agora()).await.unwrap();
+    // desligado por fora da regra (banco restaurado, edicao manual): a fila confere o destino na hora de sair
+    sqlx::query("UPDATE saida_destino SET ativo = 0 WHERE id = ?")
+        .bind(d.id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert!(saida::reservar(&b, agora(), 100).await.unwrap().is_empty());
+    assert_eq!(estado(&b, 1).await.0, "pendente");
+}
+
+#[tokio::test]
+async fn reenviar_com_o_destino_desligado_e_recusado() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let mut t = agora();
+    let mut p = uma_rodada(&b, t).await.remove(0);
+    for _ in 0..TENTATIVAS_MAX {
+        saida::registrar(&b, p.entrega_id, resposta(500), t)
+            .await
+            .unwrap();
+        t += Duration::hours(11);
+        if let Some(x) = saida::reservar(&b, t, 100).await.unwrap().pop() {
+            p = x;
+        }
+    }
+    assert_eq!(estado(&b, p.entrega_id).await.0, "falhou");
+    let mut a = altera(&saida::por_id(&b, d.id, agora()).await.unwrap());
+    a.ativo = false;
+    saida::alterar(&b, d.id, &a, &eu(), agora()).await.unwrap();
+    assert_eq!(
+        conflito(saida::reenviar(&b, p.entrega_id, t).await),
+        "saida.nao_reenvia"
+    );
+}

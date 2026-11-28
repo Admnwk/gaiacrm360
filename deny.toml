@@ -21,6 +21,9 @@ confidence-threshold = 0.8
 # crate leva as duas.
 exceptions = [
     { name = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+    # Os certificados raiz da Mozilla que o verificador de TLS do cliente de avisos usa: licenca de DADOS permissiva
+    # (Community Data License Agreement Permissive 2.0). So' este crate a leva.
+    { name = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [bans]

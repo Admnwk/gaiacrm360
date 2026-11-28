@@ -25,6 +25,7 @@ mod mesclar;
 mod negocio;
 mod novo;
 mod pessoas;
+mod saidas;
 mod tarefa;
 mod textos;
 mod titular;
@@ -50,6 +51,7 @@ use incidente::{IncidenteDetalhe, Livro};
 use mesclar::Mesclar;
 use negocio::Negocio;
 use pessoas::Pessoas;
+use saidas::Avisos;
 use textos::t;
 use titular::Titular;
 use trilha::{Trilha, TrilhaDaFicha};
@@ -64,8 +66,8 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
-        Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
+        Avisos, Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil,
+        Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
         Trilha, TrilhaDaFicha,
     };
     use dioxus::prelude::*;
@@ -95,6 +97,8 @@ mod rota {
         Entradas {},
         #[route("/entradas/canais")]
         Canais {},
+        #[route("/entradas/avisos")]
+        Avisos {},
         #[route("/backup")]
         Backup {},
         #[route("/finalidades")]
@@ -282,7 +286,7 @@ fn Casca() -> Element {
             .unwrap_or(0)
     });
     let novas = entradas_novas.read().unwrap_or(0);
-    let em_entradas = matches!(rota, Rota::Entradas {} | Rota::Canais {});
+    let em_entradas = matches!(rota, Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {});
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
         .replace("{a}", &atrasadas.to_string());
@@ -304,6 +308,7 @@ fn Casca() -> Element {
                 | Rota::Configurar {}
                 | Rota::Entradas {}
                 | Rota::Canais {}
+                | Rota::Avisos {}
                 | Rota::Importar {}
                 | Rota::Mesclar { .. }
                 | Rota::Backup {}

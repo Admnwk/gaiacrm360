@@ -118,6 +118,31 @@ medida que entrarem no código.
   de titular; esse texto não passa pela anonimização do titular. A Sexta-Feira da Paixão e os feriados da cidade não
   entram sozinhos (são por lei local): sem eles o prazo calculado sai mais cedo, nunca mais tarde.
 
+### Avisos para outro sistema
+
+* Só o administrador cria, muda, testa e liga um destino de aviso (webhook de saída). Todo destino nasce desligado.
+* Antes de gravar e a cada envio, o endereço é conferido: `https` (http só para destino marcado como rede interna),
+  sem usuário nem senha no endereço, porta padrão para fora. Nunca recebe aviso o próprio servidor (127.0.0.0/8,
+  `::1`, `localhost`), o enlace local (169.254.0.0/16, onde ficam os metadados de nuvem; `fe80::/10`), multicast,
+  faixas reservadas e de documentação, e os formatos que escondem um IPv4 dentro do IPv6 (mapeado, NAT64, 6to4) com
+  essas classes. A rede interna (RFC 1918, 100.64.0.0/10, `fc00::/7`) só com a marca do administrador. O endereço é
+  lido como o navegador lê (`2130706433` e `0x7f.1` são 127.0.0.1).
+* O nome do destino é resolvido pelo próprio envio, e a conexão vai para o endereço conferido: um nome que passa a
+  apontar para dentro (DNS rebinding) é recusado na hora; um endereço proibido entre os devolvidos recusa o nome
+  inteiro. O envio não segue redirecionamento e não usa proxy do sistema.
+* Cada aviso vai assinado no formato Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature` com
+  HMAC-SHA256 de `id.timestamp.corpo`). Depois de girar o segredo, o anterior assina junto por 24 horas.
+* Por padrão o aviso não leva nome, contato nem título: só ids, códigos, estágio, etapa, valor e motivo da perda.
+  Levar o contato é uma escolha do administrador por destino, com aviso na tela. O corpo é montado na hora do envio
+  e nunca é guardado; evento ou ficha anonimizados a pedido do titular cancelam a entrega sem sair nada. O registro
+  das tentativas guarda só o número da resposta e o código do resultado, nunca o que o outro sistema respondeu.
+* A resposta 410 desliga o destino na hora; 5 dias seguidos sem nenhuma entrega aceita também. Desligar cancela o
+  que esperava, e o desligamento fica na trilha.
+* `servir --saida-local` aceita o próprio computador como destino: é só para teste e o servidor avisa no registro.
+* Limites: a conferência é por endereço, não por serviço; um destino na internet que encaminha para dentro da rede
+  dele está fora do alcance deste servidor. A fila entrega pelo menos uma vez, sem ordem garantida: o outro sistema
+  descarta a repetida pelo `webhook-id`.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha

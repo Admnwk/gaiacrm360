@@ -7,7 +7,9 @@
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use crm360_saida::rede::{classe, conferir_url, permitido, Classe, Recusa, Resolvedor};
+use crm360_saida::rede::{
+    classe, conferir_enderecos, conferir_url, permitido, Classe, Recusa, Resolvedor,
+};
 use reqwest::dns::{Name, Resolve};
 
 fn c(ip: &str) -> Classe {
@@ -220,5 +222,24 @@ async fn resolucao_recusa_nome_que_aponta_para_dentro() {
     assert!(
         !v.is_empty() && v.iter().all(|a| a.ip().is_loopback()),
         "{v:?}"
+    );
+}
+
+#[test]
+fn lista_misturada_recusa_o_nome_inteiro() {
+    let a = |s: &str| std::net::SocketAddr::new(IpAddr::from_str(s).unwrap(), 443);
+    assert_eq!(conferir_enderecos(&[a("8.8.8.8")], false, false), Ok(()));
+    assert_eq!(
+        conferir_enderecos(&[a("8.8.8.8"), a("10.0.0.5")], false, false),
+        Err("saida.rede_interna"),
+        "um endereco de dentro no meio recusa tudo"
+    );
+    assert_eq!(
+        conferir_enderecos(&[a("1.1.1.1"), a("169.254.169.254")], true, true),
+        Err("saida.rede_proibida")
+    );
+    assert_eq!(
+        conferir_enderecos(&[], false, false),
+        Err("saida.nome_nao_resolve")
     );
 }

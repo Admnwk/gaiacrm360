@@ -30,8 +30,8 @@ p{margin:0 0 12px}
 .marca.grande{margin-bottom:16px}
 .marca.grande b{width:48px;height:48px;border-radius:14px;font-size:16px}
 .espaco{flex:1}
-.quem{display:flex;flex-direction:column;align-items:flex-end;min-width:0;text-align:right}
-.quem .rotulo{max-width:40vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quem{display:flex;flex-direction:column;align-items:flex-end;min-width:0;overflow:hidden;text-align:right}
+.quem .rotulo{max-width:min(40vw,100%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .redondo{flex:none;height:44px;padding:0 14px;border-radius:999px;background:var(--superficie);
   border:1px solid var(--contorno);font-weight:600;font-size:13px}
 a.redondo{display:inline-flex;align-items:center;text-decoration:none;color:inherit}
@@ -336,3 +336,10 @@ details summary{cursor:pointer;padding:6px 0}
 }
 /* topo do administrador no celular: cinco botoes cabem em 390 px */
 @media (max-width:479px){.topo{gap:6px;padding:12px}.redondo{padding:0 10px}.quem .legenda{display:none}}
+/* avisos para outro sistema: a lista das tentativas */
+.entregas{margin-top:12px;border-top:1px solid var(--contorno);padding-top:10px}
+.lista-simples{list-style:none;padding:0;margin:0;display:grid;gap:6px;font-size:13px}
+.lista-simples li{overflow-wrap:anywhere}
+.eventos-campo{min-width:0;border:0;padding:0;margin:0}
+.lista-eventos{display:flex;flex-wrap:wrap;gap:0 16px}
+.opcoes-destino{display:flex;flex-direction:column;align-items:flex-start}

@@ -21,6 +21,9 @@ cargo test -p crm360-core --test acesso       # usuarios, senha, sessao, bloquei
 cargo test -p crm360-core --test catalogo     # todo codigo de mensagem tem texto
 cargo test -p crm360-core --test arquitetura  # o nucleo nao fala de transporte
 cargo test -p crm360-core --test higiene      # o que nao pode entrar no repositorio
+cargo test -p crm360-core --test saida        # avisos para outro sistema: fila, corpo, tentativas
+cargo test -p crm360-saida --test rede        # rede segura: para onde um aviso pode ir
+cargo test -p crm360-saida --test envio       # envio assinado para um recebedor local
 cargo test -p crm360-api --test api           # a API de ponta a ponta e o contrato OpenAPI
 cargo test -p crm360-ui                       # regras das telas (funil, tabela, rascunho)
 ```
