@@ -195,10 +195,11 @@ pub enum Preparo<T> {
     Perguntar(Pergunta),
 }
 
-/// A resposta de um servico, como a borda leu: o codigo HTTP e o corpo, se era JSON e coube em [`BYTES_MAX`].
+/// A resposta de um servico, como a borda leu: o numero da resposta (200, 404, 429...) e o corpo, se era JSON e coube
+/// em [`BYTES_MAX`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resposta {
-    /// O codigo HTTP.
+    /// O numero da resposta.
     pub status: u16,
     /// O corpo, ou `None` (vazio, grande demais ou nao era JSON).
     pub corpo: Option<Value>,
