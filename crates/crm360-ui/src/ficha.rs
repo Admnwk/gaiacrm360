@@ -103,6 +103,16 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
         tipo if tipo.starts_with("titular.pedido_") => {
             crate::titular::detalhe_do_evento(tipo, &ev.dados)
         }
+        "anexo.adicionado" | "anexo.removido" => {
+            let tipo = ev.dados["tipo"]
+                .as_str()
+                .and_then(crm360_tipos::anexo::TipoAnexo::do_codigo)
+                .map(crate::anexos::nome_do_tipo);
+            tipo.map(|t_| match ev.dados["bytes"].as_i64() {
+                Some(b) => format!("{t_} · {}", crate::formato::tamanho(b)),
+                None => t_.to_string(),
+            })
+        }
         "pessoa.absorvida" => ev.dados["ficou_nome"]
             .as_str()
             .map(|n| t("ficha.absorvida_em").replace("{nome}", n)),
@@ -441,6 +451,7 @@ fn Conteudo(
                 }
                 crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
+                crate::anexos::AnexosDaFicha { pessoa_id: id, recarregar }
                 crate::consentimento::CartaoDaFicha { pessoa_id: id, recarregar }
                 crate::titular::CartaoDaFicha { pessoa_id: id, recarregar }
                 crate::mesclar::MesclasDaFicha { id, recarregar }

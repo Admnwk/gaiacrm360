@@ -124,6 +124,7 @@ pub fn endereco(e: &mut Endereco) {
 /// Toda outra chave sai, inclusive a que um evento novo trouxer amanha: o texto livre (nota, mensagem, resultado,
 /// motivo escrito), a empresa e a pagina que a pessoa digitou ou de onde veio.
 pub const DADOS_VISIVEIS: &[&str] = &[
+    "bytes",
     "campos",
     "canal",
     "de",

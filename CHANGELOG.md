@@ -18,6 +18,14 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Anexos na ficha: PDF e imagens PNG, JPEG e WebP, até 10 MB cada e 25 por ficha. O tipo é conferido pelos bytes (o
+  arquivo com a extensão trocada é recusado com o motivo), o mesmo arquivo entra uma vez e o nome perde caminho e
+  caractere perigoso. O arquivo fica dentro do banco cifrado e vai no backup. Baixar é sempre download e só para quem
+  vê dado pessoal, e conta em "quem viu"; o perfil consulta vê que há anexo, o tipo e o tamanho, sem o nome. A linha
+  do tempo registra anexar e remover com o tipo e o tamanho, nunca o nome. A mescla leva os anexos (o desfazer
+  devolve), a anonimização apaga e a exportação do titular leva o arquivo em base64. Rotas `/pessoas/{id}/anexos` e
+  `/anexos/{id}`.
+* Pedido maior que o aceito pela rota responde 413 (`geral.corpo_grande`) no formato único.
 * Consulta de CNPJ e CEP num serviço público, desligada até o administrador ligar: na edição da ficha, "Buscar dados
   do CNPJ" mostra razão social, fantasia, situação e endereço para quem cadastra escolher usar, e "Buscar endereço do
   CEP" preenche a linha do endereço; só os campos vazios mudam e nada é gravado sem o Salvar. Serviços escolhidos e

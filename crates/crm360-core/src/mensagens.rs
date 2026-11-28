@@ -49,6 +49,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("geral.muito_longo", "Texto longo demais."),
     ("geral.duplicidade", "Já existe ficha com o mesmo telefone ou e-mail. Abra a ficha existente ou confirme que é outra pessoa."),
     ("geral.sem_permissao", "Seu perfil não permite esta operação."),
+    ("geral.corpo_grande", "Pedido grande demais. Envie um arquivo menor."),
     // pessoa
     ("pessoa.tipo_invalido", "Pessoa física ou jurídica."),
     ("pessoa.cpf_invalido", "CPF inválido: confira os dígitos."),
@@ -279,6 +280,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("titular.pedido_invalido", "Escolha um pedido de eliminação em aberto desta pessoa."),
     ("titular.previa_mudou", "A ficha mudou depois da prévia. Veja a prévia de novo antes de confirmar; nada foi feito."),
     ("titular.csv_cabecalho", "Tabela;Linha;Campo;Valor"),
+    ("titular.csv_arquivo", "(arquivo de cerca de {bytes} bytes: o conteúdo vai só na exportação em JSON)"),
     ("evento.titular.pedido_aberto", "Pedido do titular registrado"),
     ("evento.titular.pedido_atendido", "Pedido do titular atendido"),
     ("evento.titular.pedido_recusado", "Pedido do titular recusado"),
@@ -407,4 +409,13 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("consulta.limite_local", "Muitas consultas seguidas. Espere um minuto."),
     ("consulta.sem_rede", "Este servidor foi aberto sem a consulta de CNPJ e CEP."),
     ("evento.consulta.configurada", "Consulta de CNPJ e CEP configurada"),
+    // anexos
+    ("anexo.nome", "O arquivo precisa de um nome."),
+    ("anexo.vazio", "O arquivo está vazio."),
+    ("anexo.grande", "Arquivo grande demais: até 10 MB."),
+    ("anexo.tipo", "Tipo de arquivo não aceito. Anexe PDF ou imagem PNG, JPEG ou WebP."),
+    ("anexo.conteudo_invalido", "Não foi possível ler o arquivo. Escolha de novo."),
+    ("anexo.limite", "A ficha já tem 25 anexos. Remova um antes de anexar outro."),
+    ("evento.anexo.adicionado", "Anexo adicionado"),
+    ("evento.anexo.removido", "Anexo removido"),
 ];

@@ -582,6 +582,29 @@ pub const MAPA: &[Tabela] = &[
             ("duracao_ms", Fora),
         ],
     },
+    // os anexos da ficha: o arquivo e o nome somem com ela (o hash identifica o arquivo, entao nada da linha fica); o
+    // fato fica no evento `anexo.*`
+    Tabela {
+        nome: "anexo",
+        ancora: "pessoa_id IN {P}",
+        ordem: "id",
+        colunas: &[
+            ("id", Apaga),
+            ("pessoa_id", Apaga),
+            ("nome", Apaga),
+            ("tipo", Apaga),
+            ("bytes", Apaga),
+            ("sha256", Apaga),
+            ("criado_em", Apaga),
+            ("criado_por", Apaga),
+        ],
+    },
+    Tabela {
+        nome: "anexo_conteudo",
+        ancora: "anexo_id IN (SELECT id FROM anexo WHERE pessoa_id IN {P})",
+        ordem: "anexo_id",
+        colunas: &[("anexo_id", Apaga), ("dados", Apaga)],
+    },
     // a memoria da consulta de CNPJ: a do empresario individual tem o nome dele; sai junto com a ficha. A de CEP
     // nao diz de quem e' o endereco e fica.
     Tabela {
@@ -608,6 +631,9 @@ const COLUNAS_JSON: &[(&str, &str)] = &[
     ("importacao", "mapa"),
     ("consulta_cache", "dados"),
 ];
+
+/// Colunas de bytes: vao para a exportacao em base64 (JSON nao guarda bytes).
+pub(super) const COLUNAS_BYTES: &[(&str, &str)] = &[("anexo_conteudo", "dados")];
 
 /// A lista de ids como literal SQL (`(1, 2)`; vazia = `(NULL)`, que nao casa com nada). So' ids do proprio banco.
 pub(super) fn lista(ids: &[i64]) -> String {
@@ -643,6 +669,8 @@ impl Tabela {
             .map(|(col, _)| {
                 if COLUNAS_JSON.contains(&(self.nome, col)) {
                     format!("'{col}', json({col})")
+                } else if COLUNAS_BYTES.contains(&(self.nome, col)) {
+                    format!("'{col}', hex({col})")
                 } else {
                     format!("'{col}', {col}")
                 }
@@ -659,7 +687,28 @@ impl Tabela {
             .await?;
         linhas
             .iter()
-            .map(|l| serde_json::from_str(l).map_err(Erro::from))
+            .map(|l| {
+                let mut v: Value = serde_json::from_str(l)?;
+                for (t, col) in COLUNAS_BYTES {
+                    if *t == self.nome {
+                        if let Some(campo) = v.get_mut(*col) {
+                            *campo = Value::String(base64_do_hex(campo.as_str().unwrap_or(""))?);
+                        }
+                    }
+                }
+                Ok(v)
+            })
             .collect()
     }
+}
+
+/// O texto hexadecimal do banco em base64.
+fn base64_do_hex(h: &str) -> Resultado<String> {
+    use base64::Engine as _;
+    let bytes = (0..h.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(h.get(i..i + 2).unwrap_or("-"), 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|_| Erro::Interno("hex invalido na exportacao".into()))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }

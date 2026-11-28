@@ -34,6 +34,7 @@ fn status(e: &Erro) -> StatusCode {
         Erro::Campos(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Erro::NaoEncontrado => StatusCode::NOT_FOUND,
         Erro::Conflito("consulta.limite_local") => StatusCode::TOO_MANY_REQUESTS,
+        Erro::Conflito("geral.corpo_grande") => StatusCode::PAYLOAD_TOO_LARGE,
         Erro::Conflito(_) | Erro::Duplicidade(_) => StatusCode::CONFLICT,
         Erro::NaoAutenticado("sessao.senha_provisoria") | Erro::SemPermissao => {
             StatusCode::FORBIDDEN
@@ -101,9 +102,14 @@ where
         if !tipo_ok {
             return Err(ErroHttp(Erro::campo("", "geral.requisicao_invalida")));
         }
-        let bytes = Bytes::from_request(req, estado)
-            .await
-            .map_err(|_| ErroHttp(Erro::campo("", "geral.requisicao_invalida")))?;
+        let bytes = Bytes::from_request(req, estado).await.map_err(|r| {
+            // acima do teto da rota: 413 no formato unico, com o motivo certo
+            if r.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ErroHttp(Erro::Conflito("geral.corpo_grande"))
+            } else {
+                ErroHttp(Erro::campo("", "geral.requisicao_invalida"))
+            }
+        })?;
         let mut de = serde_json::Deserializer::from_slice(&bytes);
         match serde_path_to_error::deserialize(&mut de) {
             Ok(v) => Ok(Corpo(v)),

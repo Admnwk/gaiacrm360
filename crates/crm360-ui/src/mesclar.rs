@@ -71,6 +71,7 @@ pub(crate) fn o_que_passa(p: &PlanoMescla) -> String {
         (p.negocios, "mesclar.negocios"),
         (p.tarefas, "mesclar.tarefas"),
         (p.entradas, "mesclar.entradas"),
+        (p.anexos, "mesclar.anexos"),
         (p.eventos, "mesclar.eventos"),
     ]
     .into_iter()
@@ -387,6 +388,7 @@ mod testes {
             negocios: 1,
             tarefas: 0,
             entradas: 0,
+            anexos: 0,
             eventos: 3,
             bloqueio: None,
             hash: "h".into(),

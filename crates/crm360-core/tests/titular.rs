@@ -64,7 +64,10 @@ async fn ficha(b: &Banco, nome: &str) -> i64 {
         .id
 }
 
-/// A titular com tudo: documento, contatos, endereco, etiqueta, nota, negocio aberto e ganho, tarefas.
+/// O PDF anexado a Helena (o nome do arquivo tem o nome dela).
+const PDF_HELENA: &[u8] = b"%PDF-1.7\n% RG da titular\n%%EOF\n";
+
+/// A titular com tudo: documento, contatos, endereco, etiqueta, nota, anexo, negocio aberto e ganho, tarefas.
 async fn helena(b: &Banco) -> i64 {
     let e = PessoaEntrada {
         nome: "Helena Prado".into(),
@@ -95,6 +98,17 @@ async fn helena(b: &Banco) -> i64 {
     pessoa::nota(b, id, "Falou que o marido Joao decide", &Autor::sistema())
         .await
         .unwrap();
+    crm360_core::anexo::anexar(
+        b,
+        id,
+        &crm360_tipos::anexo::NovoAnexo {
+            nome: "RG Helena Prado.pdf".into(),
+            conteudo: BASE64.encode(PDF_HELENA),
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     for titulo in ["Cozinha planejada", "Armario Helena"] {
         negocio::criar(
             b,
@@ -350,6 +364,8 @@ async fn a_anonimizacao_faz_com_cada_coluna_o_que_o_mapa_diz() {
         "negocio",
         "tarefa",
         "entrada",
+        "anexo",
+        "anexo_conteudo",
     ] {
         assert!(!antes[t].is_empty(), "o teste precisa de linha em {t}");
     }
@@ -406,6 +422,7 @@ async fn depois_de_anonimizar_o_documento_os_contatos_e_os_textos_nao_aparecem_n
         "HYPERLINK",
         "Feira do bairro",
         "1990-05-04",
+        "RG Helena",
     ];
     assert!(
         !titular::varrer(&b, CPF).await.unwrap().is_empty(),
@@ -715,6 +732,9 @@ async fn exportar_leva_tudo_o_que_o_sistema_tem_da_pessoa_e_nada_da_equipe() {
     assert_eq!(t["negocio"].as_array().unwrap().len(), 2);
     assert_eq!(t["tarefa"].as_array().unwrap().len(), 2);
     assert_eq!(t["pedido_titular"][0]["tipo"], "portabilidade");
+    // o anexo, com o arquivo em base64
+    assert_eq!(t["anexo"][0]["nome"], "RG Helena Prado.pdf");
+    assert_eq!(t["anexo_conteudo"][0]["dados"], BASE64.encode(PDF_HELENA));
     // a linha do tempo das duas fichas, com o conteudo como JSON
     let notas: Vec<&Value> = t["evento"]
         .as_array()
@@ -766,6 +786,16 @@ async fn a_planilha_da_pessoa_tem_uma_linha_por_campo_e_neutraliza_formula() {
         "{csv}"
     );
     assert!(csv.contains("finalidade;1;nome;Atendimento\r\n"));
+    // o arquivo nao entra na celula: a planilha diz o tamanho
+    assert!(
+        csv.contains("anexo;1;nome;RG Helena Prado.pdf\r\n"),
+        "{csv}"
+    );
+    assert!(!csv.contains(&BASE64.encode(PDF_HELENA)));
+    assert!(
+        csv.contains("anexo_conteudo;1;dados;(arquivo de cerca de"),
+        "{csv}"
+    );
 }
 
 #[tokio::test]
@@ -793,6 +823,7 @@ async fn a_previa_conta_o_que_some_o_que_fica_e_nao_grava_nada() {
     assert_eq!((v.negocios_abertos, v.negocios_fechados), (1, 1));
     assert_eq!((v.tarefas_abertas, v.tarefas_feitas), (1, 1));
     assert_eq!(v.entradas, 1);
+    assert_eq!(v.anexos, 1);
     assert!(v.eventos >= 5, "{v:?}");
     // documento, whatsapp e e-mail
     assert_eq!(v.impressoes, 3);

@@ -164,6 +164,22 @@ medida que entrarem no código.
   varredura e o serviço público não bloquear quem usa.
 * `servir --saida-local --consulta-base URL` troca os serviços por um servidor de teste: é só para teste.
 
+### Anexos
+
+* O arquivo fica dentro do banco (cifrado como o resto e levado pelo backup); nada vai para pasta ao lado, e nenhum
+  arquivo do disco usa o nome que veio.
+* Entram só PDF, PNG, JPEG e WebP, conferidos pelos primeiros bytes: SVG, HTML, executável, planilha e arquivo com a
+  extensão trocada são recusados. Arquivo vazio e acima de 10 MB também. A rota de anexar aceita até 15 MB de pedido
+  (o arquivo em base64); as outras seguem com o limite comum.
+* O nome é só para mostrar: sai sem caminho, sem caractere de controle nem de inversão de texto, sem os caracteres
+  que o Windows recusa, sem nome reservado do Windows e com até 200 caracteres.
+* Baixar exige ver dado pessoal, registra em "quem viu" e entrega sempre como download (`attachment`, nome em
+  `filename` só com ASCII e em `filename*`), com `X-Content-Type-Options: nosniff`, `Cache-Control: private,
+  no-store` e `Content-Security-Policy: sandbox`. O perfil consulta não recebe o nome.
+* Uma ficha guarda até 25 anexos, contados na mesma transação que grava. O evento de anexar e de remover guarda o tipo
+  e o tamanho, nunca o nome do arquivo (costuma levar o nome da pessoa). Remover apaga o arquivo.
+* A anonimização apaga os anexos da pessoa (arquivo, nome e hash); a exportação do titular leva o arquivo.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha
