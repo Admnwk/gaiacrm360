@@ -13,6 +13,10 @@
 
 use std::collections::BTreeMap;
 
+use crm360_tipos::consulta::{
+    ConsultaCep, ConsultaCnpj, EmpresaConsultada, EnderecoConsultado, EstadoConsulta,
+    PedidoConsulta,
+};
 use crm360_tipos::pessoa::{
     Contato, Endereco, Estagio, Etiqueta, Ficha as DadosFicha, Gravado, Pagina, PessoaEntrada,
     PessoaResumo, Responsavel, TipoContato, TipoPessoa, VinculoEntrada,
@@ -140,6 +144,34 @@ impl Edicao {
     /// Pode salvar quando ha' nome.
     pub(crate) fn pode_salvar(&self) -> bool {
         !self.nome.trim().is_empty()
+    }
+
+    /// Usa o que a consulta do CNPJ achou, so' nos campos vazios: razao social, fantasia e o endereco (na linha do
+    /// mesmo CEP ou numa linha vazia; sem nenhuma das duas, numa linha nova). Devolve quantos campos mudaram.
+    pub(crate) fn usar_empresa(&mut self, e: &EmpresaConsultada) -> usize {
+        let mut n =
+            encher(&mut self.nome, &e.razao_social) + encher(&mut self.fantasia, &e.fantasia);
+        let en = &e.endereco;
+        if en.cidade.is_empty() && en.logradouro.is_empty() {
+            return n;
+        }
+        let linha = self
+            .enderecos
+            .iter()
+            .position(|x| so_digitos(&x.cep) == en.cep)
+            .or_else(|| self.enderecos.iter().position(endereco_vazio));
+        match linha {
+            Some(i) => n += usar_endereco(&mut self.enderecos[i], en),
+            None => {
+                let mut novo = Endereco {
+                    principal: self.enderecos.is_empty(),
+                    ..Endereco::default()
+                };
+                n += usar_endereco(&mut novo, en);
+                self.enderecos.push(novo);
+            }
+        }
+        n
     }
 
     /// A etiqueta digitada entra minuscula, com espacos simples, sem repetir. `false` = nao entrou.
@@ -299,6 +331,50 @@ pub(crate) fn opcoes_de_responsavel(ativos: &[Responsavel], ed: &Edicao) -> Vec<
     v
 }
 
+fn so_digitos(s: &str) -> String {
+    s.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// Poe `valor` no campo se o campo esta vazio; 1 = mudou.
+fn encher(campo: &mut String, valor: &str) -> usize {
+    if campo.trim().is_empty() && !valor.trim().is_empty() {
+        *campo = valor.trim().to_string();
+        1
+    } else {
+        0
+    }
+}
+
+fn endereco_vazio(e: &Endereco) -> bool {
+    [
+        &e.cep,
+        &e.logradouro,
+        &e.numero,
+        &e.complemento,
+        &e.bairro,
+        &e.cidade,
+        &e.uf,
+    ]
+    .iter()
+    .all(|c| c.trim().is_empty())
+}
+
+/// Usa o endereco que a consulta achou, so' nos campos vazios da linha. Devolve quantos campos mudaram.
+pub(crate) fn usar_endereco(linha: &mut Endereco, e: &EnderecoConsultado) -> usize {
+    let cep = if e.cep.len() == 8 && e.cep.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{}-{}", &e.cep[..5], &e.cep[5..])
+    } else {
+        e.cep.clone()
+    };
+    encher(&mut linha.cep, &cep)
+        + encher(&mut linha.logradouro, &e.logradouro)
+        + encher(&mut linha.numero, &e.numero)
+        + encher(&mut linha.complemento, &e.complemento)
+        + encher(&mut linha.bairro, &e.bairro)
+        + encher(&mut linha.cidade, &e.cidade)
+        + encher(&mut linha.uf, &e.uf)
+}
+
 /// As origens oferecidas: as conhecidas e, se a gravada for outra, ela tambem.
 pub(crate) fn opcoes_de_origem(origem: &str) -> Vec<String> {
     let mut v: Vec<String> = ORIGENS.iter().map(|o| o.to_string()).collect();
@@ -399,6 +475,13 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
             .await
             .unwrap_or_default()
     });
+    // a consulta de CNPJ e CEP: so' aparece ligada (e nunca para quem ve o documento mascarado)
+    let estado_consulta = use_resource(move || async move {
+        api.ler::<EstadoConsulta>("/consulta")
+            .await
+            .map(|e| e.ativa)
+            .unwrap_or(false)
+    });
 
     let r = rascunhos
         .read()
@@ -463,6 +546,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let todas_etiquetas = etiquetas.read().clone().unwrap_or_default();
     let mudou = r.mudou();
     let cat = catalogo();
+    let consulta = estado_consulta.read().unwrap_or(false) && !ed.mascarado;
 
     rsx! {
         div { class: "cabeca",
@@ -530,6 +614,9 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     if ed.mascarado {
                         p { class: "legenda", id: "ed-mascarado", {t("edicao.mascarado")} }
                     }
+                    if pj && consulta {
+                        BuscaCnpj { documento: ed.documento.clone(), rascunhos, base }
+                    }
                     div { class: "lado-a-lado",
                         Campo { rotulo: t("campo.estagio"), erro: do_campo("estagio"),
                             select { id: "ed-estagio",
@@ -596,7 +683,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                         p { class: "suave", {t("edicao.sem_enderecos")} }
                     }
                     for (i, en) in ed.enderecos.iter().cloned().enumerate() {
-                        LinhaEndereco { key: "{i}", i, en, rascunhos, base,
+                        LinhaEndereco { key: "{i}", i, en, rascunhos, base, consulta,
                             erro_cep: do_campo(&format!("enderecos.{i}.cep")),
                             erro_uf: do_campo(&format!("enderecos.{i}.uf")) }
                     }
@@ -672,6 +759,117 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     disabled: enviando() || !mudou || !ed.pode_salvar(),
                     onclick: move |_| salvar(false),
                     {t("edicao.salvar")}
+                }
+            }
+        }
+    }
+}
+
+/// "Buscar dados do CNPJ": mostra o que o servico achou e a pessoa escolhe usar (so' os campos vazios mudam). Nada
+/// e' gravado ate' o Salvar.
+#[component]
+fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edicao>) -> Element {
+    let api = use_api();
+    let mut achado = use_signal(|| None::<ConsultaCnpj>);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut buscando = use_signal(|| false);
+    let mut usados = use_signal(|| None::<usize>);
+    let doc = documento.clone();
+    let buscar = move |_| {
+        let valor = doc.clone();
+        async move {
+            if buscando() {
+                return;
+            }
+            buscando.set(true);
+            erro.set(None);
+            achado.set(None);
+            usados.set(None);
+            match api
+                .enviar::<ConsultaCnpj, _>(
+                    Metodo::Post,
+                    "/consulta/cnpj",
+                    &PedidoConsulta { valor },
+                )
+                .await
+            {
+                Ok(r) => achado.set(Some(r)),
+                Err(e) => erro.set(Some(e)),
+            }
+            buscando.set(false);
+        }
+    };
+    let resultado = achado();
+    rsx! {
+        div { class: "consulta-externa", id: "ed-consulta-cnpj",
+            button { r#type: "button", class: "botao contorno pequeno", id: "ed-buscar-cnpj",
+                disabled: buscando() || documento.trim().is_empty(),
+                onclick: buscar,
+                if buscando() { {t("consultar.buscando")} } else { {t("consultar.buscar_cnpj")} }
+            }
+            if let Some(e) = erro() {
+                small { class: "erro-campo", id: "ed-consulta-erro", role: "alert", "{e.mensagem}" }
+            }
+            if let Some(n) = usados() {
+                small { class: "legenda", id: "ed-consulta-usados", role: "status",
+                    if n == 0 { {t("consultar.nada_a_usar")} } else { {t("consultar.usados").replace("{n}", &n.to_string())} }
+                }
+            }
+            match resultado {
+                None => rsx! {},
+                Some(ConsultaCnpj { empresa: None, situacao, .. }) => rsx! {
+                    small { class: "legenda", id: "ed-consulta-situacao", role: "status",
+                        {crate::consulta::nome_da_situacao(situacao)}
+                    }
+                },
+                Some(ConsultaCnpj { empresa: Some(emp), provedor, do_cache, .. }) => {
+                    let ativa = emp.situacao_cadastral.is_empty() || emp.situacao_cadastral == "ATIVA";
+                    let en = &emp.endereco;
+                    let linha = [en.logradouro.as_str(), en.numero.as_str(), en.bairro.as_str()]
+                        .iter()
+                        .filter(|x| !x.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let cidade = [en.cidade.as_str(), en.uf.as_str()]
+                        .iter()
+                        .filter(|x| !x.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    let usar = emp.clone();
+                    rsx! {
+                        div { class: "cartao suave achado", id: "ed-achado-cnpj",
+                            p { class: "legenda",
+                                {t("consultar.de_onde").replace("{p}", &provedor)}
+                                if do_cache { " " {t("consultar.da_memoria")} }
+                            }
+                            b { id: "ed-achado-razao", "{emp.razao_social}" }
+                            if !emp.fantasia.is_empty() { span { class: "suave", " ({emp.fantasia})" } }
+                            if !emp.situacao_cadastral.is_empty() {
+                                p { class: if ativa { "legenda" } else { "erro-campo" }, id: "ed-achado-situacao",
+                                    {t("consultar.situacao").replace("{s}", &emp.situacao_cadastral)}
+                                }
+                            }
+                            if !linha.is_empty() || !cidade.is_empty() {
+                                p { class: "legenda", "{linha} {cidade}" }
+                            }
+                            p { class: "legenda", {t("consultar.so_vazios")} }
+                            div { class: "acoes",
+                                button { r#type: "button", class: "botao cheio pequeno", id: "ed-usar-cnpj",
+                                    onclick: move |_| {
+                                        let mut n = 0;
+                                        mexer(rascunhos, base, |e| n = e.usar_empresa(&usar));
+                                        usados.set(Some(n));
+                                        achado.set(None);
+                                    },
+                                    {t("consultar.usar")}
+                                }
+                                button { r#type: "button", class: "botao contorno pequeno", id: "ed-fechar-cnpj",
+                                    onclick: move |_| achado.set(None), {t("consultar.fechar")} }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -754,9 +952,54 @@ fn LinhaEndereco(
     en: Endereco,
     rascunhos: Signal<Rascunhos>,
     base: Signal<Edicao>,
+    consulta: bool,
     erro_cep: Option<String>,
     erro_uf: Option<String>,
 ) -> Element {
+    let api = use_api();
+    let mut aviso = use_signal(|| None::<String>);
+    let mut buscando = use_signal(|| false);
+    let cep_digitado = en.cep.clone();
+    let buscar_cep = move |_| {
+        let cep = cep_digitado.clone();
+        async move {
+            if buscando() {
+                return;
+            }
+            buscando.set(true);
+            aviso.set(None);
+            let r = api
+                .enviar::<ConsultaCep, _>(
+                    Metodo::Post,
+                    "/consulta/cep",
+                    &PedidoConsulta { valor: cep },
+                )
+                .await;
+            let texto = match r {
+                Ok(ConsultaCep {
+                    endereco: Some(achado),
+                    provedor,
+                    ..
+                }) => {
+                    let mut n = 0;
+                    mexer(rascunhos, base, |e| {
+                        if let Some(linha) = e.enderecos.get_mut(i) {
+                            n = usar_endereco(linha, &achado);
+                        }
+                    });
+                    if n == 0 {
+                        t("consultar.nada_a_usar").to_string()
+                    } else {
+                        t("consultar.cep_usado").replace("{p}", &provedor)
+                    }
+                }
+                Ok(r) => crate::consulta::nome_da_situacao(r.situacao).to_string(),
+                Err(e) => e.mensagem,
+            };
+            aviso.set(Some(texto));
+            buscando.set(false);
+        }
+    };
     // cada campo do endereco escreve no proprio pedaco da linha `i`
     let campo =
         move |nome: &'static str, valor: String, rotulo: &'static str, classe: &'static str| {
@@ -789,6 +1032,16 @@ fn LinhaEndereco(
                 {campo("rotulo", en.rotulo.clone(), "edicao.rotulo", "")}
             }
             if let Some(m) = erro_cep { small { class: "erro-campo", "{m}" } }
+            if consulta {
+                div { class: "acoes",
+                    button { r#type: "button", class: "botao contorno pequeno ed-buscar-cep",
+                        disabled: buscando() || so_digitos(&en.cep).len() != 8,
+                        onclick: buscar_cep,
+                        if buscando() { {t("consultar.buscando")} } else { {t("consultar.buscar_cep")} }
+                    }
+                    if let Some(m) = aviso() { small { class: "legenda ed-aviso-cep", role: "status", "{m}" } }
+                }
+            }
             {campo("logradouro", en.logradouro.clone(), "edicao.logradouro", "")}
             div { class: "lado-a-lado",
                 {campo("numero", en.numero.clone(), "edicao.numero", "")}
@@ -1247,5 +1500,110 @@ mod testes {
         assert!(ed.pode_salvar());
         ed.nome = "   ".into();
         assert!(!ed.pode_salvar());
+    }
+
+    fn achada() -> EmpresaConsultada {
+        EmpresaConsultada {
+            cnpj: "11222333000181".into(),
+            razao_social: "EMPRESA DE EXEMPLO LTDA".into(),
+            fantasia: "EXEMPLO".into(),
+            situacao_cadastral: "ATIVA".into(),
+            abertura: "2001-01-01".into(),
+            natureza: String::new(),
+            endereco: EnderecoConsultado {
+                cep: "01001000".into(),
+                logradouro: "Praça da Sé".into(),
+                numero: "100".into(),
+                complemento: String::new(),
+                bairro: "Sé".into(),
+                cidade: "São Paulo".into(),
+                uf: "SP".into(),
+            },
+        }
+    }
+
+    fn empresa_sem_endereco() -> Edicao {
+        let mut ed = Edicao::da_ficha(&ficha(TipoPessoa::Juridica));
+        ed.nome = "Loja da Esquina".into();
+        ed.enderecos.clear();
+        ed
+    }
+
+    #[test]
+    fn usar_a_empresa_so_enche_o_vazio_e_o_endereco_vai_numa_linha_nova() {
+        let mut ed = empresa_sem_endereco();
+        let n = ed.usar_empresa(&achada());
+        assert_eq!(ed.nome, "Loja da Esquina", "o nome digitado fica");
+        assert_eq!(ed.fantasia, "EXEMPLO");
+        assert_eq!(ed.enderecos.len(), 1);
+        let en = &ed.enderecos[0];
+        assert!(en.principal, "a unica linha e' a principal");
+        assert_eq!(
+            (
+                en.cep.as_str(),
+                en.logradouro.as_str(),
+                en.numero.as_str(),
+                en.cidade.as_str(),
+                en.uf.as_str()
+            ),
+            ("01001-000", "Praça da Sé", "100", "São Paulo", "SP")
+        );
+        assert_eq!(n, 7, "fantasia + 6 campos do endereco");
+        // de novo: nada a preencher
+        assert_eq!(ed.usar_empresa(&achada()), 0);
+        assert_eq!(
+            ed.enderecos.len(),
+            1,
+            "a linha do mesmo CEP e' reaproveitada"
+        );
+    }
+
+    #[test]
+    fn a_linha_do_mesmo_cep_ou_a_vazia_recebe_so_os_campos_vazios() {
+        let mut ed = empresa_sem_endereco();
+        ed.enderecos = vec![
+            Endereco {
+                cep: "38400-123".into(),
+                cidade: "Uberlandia".into(),
+                principal: true,
+                ..Default::default()
+            },
+            Endereco {
+                cep: "01001-000".into(),
+                numero: "12A".into(),
+                ..Default::default()
+            },
+        ];
+        ed.usar_empresa(&achada());
+        assert_eq!(ed.enderecos.len(), 2);
+        assert_eq!(ed.enderecos[0].cidade, "Uberlandia", "outro CEP nao muda");
+        assert_eq!(ed.enderecos[1].numero, "12A", "o numero digitado fica");
+        assert_eq!(ed.enderecos[1].logradouro, "Praça da Sé");
+        // sem linha do mesmo CEP, a vazia e' usada
+        let mut ed = empresa_sem_endereco();
+        ed.enderecos = vec![Endereco::default()];
+        ed.usar_empresa(&achada());
+        assert_eq!(ed.enderecos.len(), 1);
+        assert_eq!(ed.enderecos[0].bairro, "Sé");
+        // a empresa sem endereco nao cria linha
+        let mut ed = empresa_sem_endereco();
+        let mut e = achada();
+        e.endereco = EnderecoConsultado::default();
+        assert_eq!(ed.usar_empresa(&e), 1);
+        assert!(ed.enderecos.is_empty());
+    }
+
+    #[test]
+    fn usar_o_endereco_do_cep_nao_apaga_o_que_foi_digitado() {
+        let mut linha = Endereco {
+            cep: "01001000".into(),
+            logradouro: "Praca da Se, lado par".into(),
+            ..Default::default()
+        };
+        let n = usar_endereco(&mut linha, &achada().endereco);
+        assert_eq!(linha.cep, "01001000", "o CEP digitado fica como estava");
+        assert_eq!(linha.logradouro, "Praca da Se, lado par");
+        assert_eq!((linha.bairro.as_str(), linha.uf.as_str()), ("Sé", "SP"));
+        assert_eq!(n, 4, "numero, bairro, cidade e uf");
     }
 }

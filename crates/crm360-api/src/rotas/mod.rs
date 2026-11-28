@@ -16,6 +16,7 @@ use crate::erro::ErroHttp;
 
 pub(crate) mod backup;
 pub(crate) mod consentimento;
+pub(crate) mod consulta;
 pub(crate) mod entradas;
 pub(crate) mod importacao;
 pub(crate) mod incidente;

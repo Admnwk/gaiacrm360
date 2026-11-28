@@ -1,6 +1,6 @@
 [package]
 name = "crm360-saida"
-description = "A borda dos avisos para outro sistema do gaiacrm360: rede segura, envio assinado e a rotina da fila."
+description = "A rede de saida do gaiacrm360: avisos para outro sistema (rede segura, envio assinado e a rotina da fila) e a consulta de CNPJ e CEP."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,9 @@ workspace = true
 
 [dependencies]
 crm360-core.workspace = true
+crm360-tipos.workspace = true
 reqwest = { workspace = true }
+serde_json.workspace = true
 rustls = { workspace = true }
 time.workspace = true
 tokio.workspace = true
@@ -23,5 +25,5 @@ url = { workspace = true }
 
 [dev-dependencies]
 axum.workspace = true
-serde_json.workspace = true
-crm360-tipos.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["io-util"] }

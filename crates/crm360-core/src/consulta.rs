@@ -700,7 +700,7 @@ pub fn ler(provedor: Provedor, resposta: Option<&Resposta>, p: &Pergunta) -> Lei
 pub fn decidir(leituras: &[Leitura]) -> Situacao {
     if leituras.iter().any(Leitura::achou) {
         Situacao::Ok
-    } else if leituras.iter().any(|l| *l == Leitura::Limite) {
+    } else if leituras.contains(&Leitura::Limite) {
         Situacao::Limite
     } else if !leituras.is_empty() && leituras.iter().all(|l| *l == Leitura::NaoExiste) {
         Situacao::NaoEncontrado

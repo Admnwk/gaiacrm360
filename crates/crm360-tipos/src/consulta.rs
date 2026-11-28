@@ -147,6 +147,16 @@ pub struct EstadoConsulta {
     pub ativa: bool,
 }
 
+/// O pedido de consulta: o CNPJ ou o CEP como foi digitado (com ou sem mascara). Vai no corpo, nao no endereco,
+/// para o numero nao ficar em registro de acesso.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PedidoConsulta {
+    /// O CNPJ ou o CEP.
+    pub valor: String,
+}
+
 /// O resultado do Testar: um CNPJ e um CEP publicos, consultados agora (sem a memoria local).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

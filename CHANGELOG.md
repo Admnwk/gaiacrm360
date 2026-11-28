@@ -18,6 +18,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Consulta de CNPJ e CEP num serviço público, desligada até o administrador ligar: na edição da ficha, "Buscar dados
+  do CNPJ" mostra razão social, fantasia, situação e endereço para quem cadastra escolher usar, e "Buscar endereço do
+  CEP" preenche a linha do endereço; só os campos vazios mudam e nada é gravado sem o Salvar. Serviços escolhidos e
+  ordenados pelo administrador (BrasilAPI e OpenCNPJ; ViaCEP e BrasilAPI), com Testar por um CNPJ e um CEP públicos.
+  Só CNPJ com dígito válido e CEP dentro da faixa de um estado saem; CPF nunca. "Não existe" só quando todos dizem que
+  não; memória local de 30 dias (1 dia para "não existe"); quadro de sócios fora; razão do empresário individual sem
+  o CPF; até 20 consultas por usuário por minuto. Rotas `/consulta` e a opção de teste `servir --consulta-base`.
 * Avisos para outro sistema (webhook de saída), só para o administrador: destinos com os eventos escolhidos (cadastro,
   estágio, negócio aberto, mudou de etapa, ganho, perdido, reaberto, tarefa agendada e feita, chegou pela entrada),
   assinados no formato Standard Webhooks, com segredo mostrado uma vez e giro em que o anterior assina junto por 24
