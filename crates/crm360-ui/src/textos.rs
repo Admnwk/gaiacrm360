@@ -213,7 +213,10 @@ const PT_BR: &[(&str, &str)] = &[
         "Quantas páginas da lista cada pessoa da equipe pediu no dia e quantas linhas vieram com telefone e e-mail à mostra.",
     ),
     ("trilha.nenhuma_lista", "Ninguém abriu a lista neste filtro."),
-    ("trilha.paginas_linhas", "{p} páginas, {l} linhas"),
+    ("trilha.uma_pagina", "1 página"),
+    ("trilha.paginas", "{n} páginas"),
+    ("trilha.uma_linha", "1 linha"),
+    ("trilha.linhas_n", "{n} linhas"),
     ("trilha.sensiveis", "Operações sensíveis"),
     (
         "trilha.sensiveis_explica",

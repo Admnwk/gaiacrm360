@@ -54,6 +54,22 @@ fn vezes(n: i64) -> String {
     }
 }
 
+/// `1 pagina, 1 linha` ou `3 paginas, 57 linhas`.
+fn paginas_e_linhas(p: i64, l: i64) -> String {
+    let um = |n: i64, singular: &str, plural: &str| {
+        if n == 1 {
+            t(singular).to_string()
+        } else {
+            t(plural).replace("{n}", &n.to_string())
+        }
+    };
+    format!(
+        "{}, {}",
+        um(p, "trilha.uma_pagina", "trilha.paginas"),
+        um(l, "trilha.uma_linha", "trilha.linhas_n")
+    )
+}
+
 /// O intervalo do dia: `9h05` ou `9h05 a 17h40`.
 fn das_as(primeiro: &str, ultimo: &str, fuso: i32) -> String {
     let (a, b) = (hora(primeiro, fuso), hora(ultimo, fuso));
@@ -193,7 +209,7 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
                                     b { "{x.usuario_nome}" }
                                     div { class: "legenda",
                                         {data_do_dia(&x.dia)} " · " {das_as(&x.primeiro_em, &x.ultimo_em, fuso)} " · "
-                                        {t("trilha.paginas_linhas").replace("{p}", &x.consultas.to_string()).replace("{l}", &x.linhas.to_string())}
+                                        {paginas_e_linhas(x.consultas, x.linhas)}
                                     }
                                 }
                             }
@@ -253,6 +269,8 @@ mod testes {
     fn vezes_e_horario_em_palavras() {
         assert_eq!(vezes(1), "1 vez");
         assert_eq!(vezes(3), "3 vezes");
+        assert_eq!(paginas_e_linhas(1, 1), "1 página, 1 linha");
+        assert_eq!(paginas_e_linhas(3, 57), "3 páginas, 57 linhas");
         assert_eq!(
             das_as("2026-11-26T12:05:00Z", "2026-11-26T12:05:00Z", -180),
             "9h05"
