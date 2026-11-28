@@ -123,7 +123,12 @@ pub(crate) fn Canais() -> Element {
                 h1 { {t("canais.titulo")} }
                 p { class: "suave", {t("canais.explica")} }
             }
-            Link { class: "botao contorno pequeno", id: "voltar-entradas", to: Rota::Entradas {}, {t("canais.voltar")} }
+            div { class: "acoes",
+                if eu.perfil.pode(Permissao::IntegracaoGerir) {
+                    Link { class: "botao contorno pequeno", id: "ir-avisos", to: Rota::Avisos {}, {t("canais.avisos")} }
+                }
+                Link { class: "botao contorno pequeno", id: "voltar-entradas", to: Rota::Entradas {}, {t("canais.voltar")} }
+            }
         }
         NovoCanal { recarga }
         match estado {

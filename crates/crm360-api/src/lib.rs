@@ -44,6 +44,9 @@ pub struct Estado {
     /// A rotina de backup do servidor; sem ela, as rotas de backup respondem `backup.sem_pasta`.
     pub(crate) backup: Option<Arc<Agenda>>,
     pub(crate) intervalo_backup_horas: u32,
+    /// O envio dos avisos para outro sistema; sem ele, o Testar responde `saida.sem_rede` (a conferencia do endereco
+    /// funciona igual).
+    pub(crate) saida: Option<Arc<crm360_saida::Saida>>,
 }
 
 /// Envios do formulario publico por endereco IP por hora (conta toda tentativa, ate' a recusada).
@@ -93,6 +96,7 @@ impl Estado {
             face: &[],
             backup: None,
             intervalo_backup_horas: 0,
+            saida: None,
         }
     }
 
@@ -106,6 +110,12 @@ impl Estado {
     pub fn com_backup(mut self, agenda: Arc<Agenda>, intervalo_horas: u32) -> Self {
         self.backup = Some(agenda);
         self.intervalo_backup_horas = intervalo_horas;
+        self
+    }
+
+    /// Liga o envio dos avisos (o mesmo que a rotina do servidor usa).
+    pub fn com_saida(mut self, saida: Arc<crm360_saida::Saida>) -> Self {
+        self.saida = Some(saida);
         self
     }
 }
@@ -133,6 +143,7 @@ impl Estado {
         (name = "consentimento", description = "Finalidades, base legal, texto do consentimento e o consentimento da pessoa"),
         (name = "titular", description = "Pedidos do titular com prazo, exportacao de tudo da pessoa e anonimizacao"),
         (name = "incidente", description = "Livro de incidentes de seguranca, prazos, comunicado a ANPD e dados do controlador"),
+        (name = "saida", description = "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -170,6 +181,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::consentimento::rotas())
         .merge(rotas::titular::rotas())
         .merge(rotas::incidente::rotas())
+        .merge(rotas::saidas::rotas())
         .split_for_parts()
 }
 

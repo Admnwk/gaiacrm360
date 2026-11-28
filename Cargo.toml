@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/crm360-api", "crates/crm360-core", "crates/crm360-tipos", "crates/crm360-ui", "crates/gaiacrm360"]
+members = ["crates/crm360-api", "crates/crm360-core", "crates/crm360-saida", "crates/crm360-tipos", "crates/crm360-ui", "crates/gaiacrm360"]
 
 [workspace.package]
 version = "0.1.0"
@@ -26,17 +26,23 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 # O SQLite que o sqlx usa passa a ser o SQLCipher: o arquivo do banco inteiro fica cifrado. Declarado so' para unificar
 # a feature. No Windows o OpenSSL vem embutido (sem ele o build pede um OpenSSL instalado).
 libsqlite3-sys = { version = "0.40.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+# O unico cliente de rede do workspace (avisos para outro sistema). rustls com o provedor ring (o padrao do reqwest
+# 0.13 e' o aws-lc-rs, que pede CMake e NASM no build); sem proxy do sistema e sem HTTP/2: so' o que o aviso usa.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.4", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
+url = "2.5"
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 crm360-tipos = { path = "crates/crm360-tipos" }
 crm360-core = { path = "crates/crm360-core" }
 crm360-api = { path = "crates/crm360-api" }
+crm360-saida = { path = "crates/crm360-saida" }
 
 # O hash de senha e' caro de proposito; sem otimizacao, cada teste de login levaria segundos.
 [profile.dev.package.argon2]

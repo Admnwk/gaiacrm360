@@ -71,7 +71,7 @@ mod limite {
 // ------------------------------------------------------------------ assinatura (Standard Webhooks)
 
 /// Um segredo novo: `whsec_` + 32 bytes aleatorios em base64.
-fn segredo_novo() -> Resultado<String> {
+pub(crate) fn segredo_novo() -> Resultado<String> {
     let mut b = [0u8; 32];
     acaso::encher(&mut b)?;
     Ok(format!("whsec_{}", BASE64.encode(b)))

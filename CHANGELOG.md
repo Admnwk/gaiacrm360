@@ -18,6 +18,15 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Avisos para outro sistema (webhook de saída), só para o administrador: destinos com os eventos escolhidos (cadastro,
+  estágio, negócio aberto, mudou de etapa, ganho, perdido, reaberto, tarefa agendada e feita, chegou pela entrada),
+  assinados no formato Standard Webhooks, com segredo mostrado uma vez e giro em que o anterior assina junto por 24
+  horas. A fila nasce da linha do tempo: o aviso só sai de mudança gravada. Sem contato por padrão; o corpo é montado
+  na hora do envio e a ficha anonimizada não sai. Tentativas em 5 s, 5 min, 30 min, 2 h, 5 h, 10 h e 10 h; resposta
+  410 ou 5 dias sem entrega desligam o destino. Testar envia um aviso de verdade; as entregas mostram cada tentativa
+  e reenviam a que falhou. O endereço é conferido contra o próprio servidor, a rede interna e os metadados de nuvem
+  no cadastro, a cada envio e na resolução do nome; sem redirecionamento e sem proxy. Rotas `/saidas`, permissão
+  nova `integracao_gerir` e a opção de teste `servir --saida-local`.
 * Livro de incidentes de segurança (gestão e administração): registro de todo incidente, comunicado ou não, guardado
   no mínimo 5 anos do registro e só de inserção; avaliação com o teste cumulativo do regulamento da ANPD (afeta
   direitos e ao menos um critério); prazos em dias úteis com os feriados nacionais e os locais (ANPD e titulares,

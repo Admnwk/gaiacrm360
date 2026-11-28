@@ -70,6 +70,9 @@ pub enum Permissao {
     TitularAnonimizar,
     /// Ler e escrever o livro de incidentes de seguranca e os dados do controlador que vao na comunicacao.
     IncidenteGerir,
+    /// Criar e mudar os avisos para outro sistema (webhook de saida), ligar, girar o segredo, testar e ver as
+    /// entregas. So' o administrador: o endereco e' escolhido por quem cadastra e o aviso leva dado para fora.
+    IntegracaoGerir,
 }
 
 impl Perfil {
@@ -101,7 +104,10 @@ impl Perfil {
         use Permissao::*;
         match self {
             Perfil::Administrador => true,
-            Perfil::Gestor => !matches!(p, UsuarioGerir | BackupGerir | TitularAnonimizar),
+            Perfil::Gestor => !matches!(
+                p,
+                UsuarioGerir | BackupGerir | TitularAnonimizar | IntegracaoGerir
+            ),
             Perfil::Vendedor => matches!(
                 p,
                 PessoaLer
