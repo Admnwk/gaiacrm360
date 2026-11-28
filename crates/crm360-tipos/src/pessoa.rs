@@ -345,6 +345,9 @@ pub struct Evento {
     pub origem: String,
     /// O conteudo foi apagado por pedido do titular.
     pub anonimizado: bool,
+    /// Parte dos valores (o texto livre) ficou de fora porque o perfil de quem pediu nao ve dado pessoal.
+    #[serde(default)]
+    pub oculto: bool,
 }
 
 /// O resumo da ficha 360: so' numeros que existem de verdade.
@@ -429,7 +432,8 @@ pub struct Ficha {
     pub eventos: Vec<Evento>,
     /// O cursor dos mais antigos que `eventos`; vazio quando nao ha mais.
     pub eventos_proxima: Option<i64>,
-    /// `true` = documento, nascimento e contatos vieram mascarados.
+    /// `true` = documento, nascimento, contatos e endereco vieram mascarados e o texto livre (observacao, notas,
+    /// mensagens) ficou de fora.
     pub mascarado: bool,
 }
 

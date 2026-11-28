@@ -2578,3 +2578,413 @@ async fn pedido_exportacao_e_anonimizacao_pela_api_cada_uma_com_a_sua_permissao(
         30
     );
 }
+
+// ------------------------------------------------------------------ mascara e quem viu
+
+/// O que a ficha de teste guarda e o perfil consulta nunca pode receber, em resposta nenhuma.
+const SEGREDOS: &[&str] = &[
+    "52998224725",
+    "9822472",
+    "99911-2233",
+    "999112233",
+    "helena.prado@",
+    "zarquel",
+    "Rua das Acacias",
+    "apto 51",
+    "Bairro Sigiloso",
+    "Casa Sigilosa",
+    "1990-05-12",
+    "OBSERVACAO SIGILOSA",
+    "NOTA SIGILOSA",
+    "RESULTADO SIGILOSO",
+    "PERDA SIGILOSA",
+    "MENSAGEM SIGILOSA",
+    "98888-7766",
+];
+
+/// Os ids que a catraca usa para preencher os caminhos.
+struct Semeado {
+    pessoa: i64,
+    negocio: i64,
+    tarefa: i64,
+    funil: i64,
+    entrada: i64,
+}
+
+/// Uma ficha com todo tipo de dado pessoal e texto livre: nota, tarefa feita, negocio perdido e uma entrada aceita
+/// com mensagem.
+async fn semear_segredos(api: &Api, quem: &str, admin: &str) -> Semeado {
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(quem),
+            json!({"nome": "Helena Prado", "documento": CPF, "nascimento": "1990-05-12",
+                   "observacao": "OBSERVACAO SIGILOSA",
+                   "contatos": [{"tipo": "whatsapp", "valor": "(34) 99911-2233"},
+                                {"tipo": "email", "valor": "helena.prado@zarquel.com.br"}],
+                   "enderecos": [{"cep": "38400-123", "logradouro": "Rua das Acacias", "numero": "Casa Sigilosa",
+                                  "complemento": "apto 51", "bairro": "Bairro Sigiloso", "cidade": "Uberlandia",
+                                  "uf": "MG"}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let pessoa = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{pessoa}/notas"),
+            Some(quem),
+            json!({"texto": "NOTA SIGILOSA"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let hoje = crm360_core::tempo::data_local(crm360_core::tempo::agora(), api.banco.fuso());
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/tarefas",
+            Some(quem),
+            json!({"titulo": "Ligar", "dia": hoje.to_string(), "pessoa_id": pessoa}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let tarefa = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/tarefas/{tarefa}/concluir"),
+            Some(quem),
+            json!({"rev": 1, "resultado": "RESULTADO SIGILOSO"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(quem),
+            json!({"pessoa_id": pessoa, "titulo": "Kit"}),
+        )
+        .await;
+    let negocio = r.corpo["id"].as_i64().unwrap();
+    let motivo = api.get("/api/v1/motivos-perda", Some(quem)).await.corpo[0]["id"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/negocios/{negocio}/perder"),
+            Some(quem),
+            json!({"motivo_id": motivo, "texto": "PERDA SIGILOSA", "rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let funil = api.get("/api/v1/funis", Some(quem)).await.corpo[0]["id"]
+        .as_i64()
+        .unwrap();
+    // a entrada: chega pelo canal, a mensagem vai para a linha do tempo da ficha que nasce dela
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/canais",
+            Some(admin),
+            json!({"tipo": "webhook", "nome": "Loja"}),
+        )
+        .await;
+    let canal = r.corpo["origem"]["id"].as_i64().unwrap();
+    let chave = r.corpo["origem"]["chave"].as_str().unwrap().to_string();
+    let segredo = r.corpo["segredo"].as_str().unwrap().to_string();
+    let rev = r.corpo["origem"]["rev"].as_i64().unwrap();
+    api.enviar(
+        "PUT",
+        &format!("/api/v1/canais/{canal}"),
+        Some(admin),
+        json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "rev": rev}),
+    )
+    .await;
+    let corpo =
+        r#"{"nome":"Bia Lopes","telefone":"(34) 98888-7766","mensagem":"MENSAGEM SIGILOSA"}"#;
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "msg_seg",
+            corpo,
+            "192.0.2.9:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.corpo);
+    let entrada = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/entradas/{entrada}/aceitar"),
+            Some(admin),
+            json!({"rev": 1, "ignorar_parecidas": true, "abrir_negocio": false}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    Semeado {
+        pessoa,
+        negocio,
+        tarefa,
+        funil,
+        entrada,
+    }
+}
+
+/// Todas as rotas GET do contrato, com os ids da semente no lugar de `{id}`.
+fn rotas_de_leitura(s: &Semeado) -> Vec<String> {
+    let contrato: Value = serde_json::from_str(include_str!("../openapi.json")).unwrap();
+    let mut v = Vec::new();
+    for (caminho, ops) in contrato["paths"].as_object().unwrap() {
+        if ops.get("get").is_none() {
+            continue;
+        }
+        let id = if caminho.starts_with("/negocios/") {
+            s.negocio
+        } else if caminho.starts_with("/tarefas/") {
+            s.tarefa
+        } else if caminho.starts_with("/funis/") {
+            s.funil
+        } else if caminho.starts_with("/entradas/") {
+            s.entrada
+        } else if caminho.starts_with("/finalidades/") || caminho.starts_with("/usuarios/") {
+            1
+        } else {
+            s.pessoa
+        };
+        v.push(format!(
+            "/api/v1{}",
+            caminho.replace("{id}", &id.to_string())
+        ));
+    }
+    v
+}
+
+#[tokio::test]
+async fn consulta_nao_recebe_dado_pessoal_nem_texto_livre_em_rota_nenhuma() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let s = semear_segredos(&api, &gestor, &admin).await;
+    let rotas = rotas_de_leitura(&s);
+    assert!(rotas.len() >= 39, "{}", rotas.len());
+
+    let mut lidas_pelo_leitor = Vec::new();
+    let mut tudo_do_gestor = String::new();
+    for uri in &rotas {
+        for (token, de_quem) in [(&leitor, "leitor"), (&gestor, "gestor")] {
+            let req = Request::get(uri.as_str())
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+            let (st, _, corpo) = api.pedir_texto(req).await;
+            if de_quem == "gestor" {
+                tudo_do_gestor.push_str(&corpo);
+                continue;
+            }
+            for segredo in SEGREDOS {
+                assert!(
+                    !corpo.contains(segredo),
+                    "{uri} entregou {segredo:?} ao perfil consulta: {corpo}"
+                );
+            }
+            if st == StatusCode::OK {
+                lidas_pelo_leitor.push(uri.clone());
+            }
+        }
+    }
+    // a catraca morde: as mesmas rotas, para quem ve, trazem cada segredo
+    for segredo in SEGREDOS {
+        assert!(
+            tudo_do_gestor.contains(segredo),
+            "a semente nao chegou ao gestor: {segredo:?}"
+        );
+    }
+    // e o leitor leu de verdade as rotas da ficha, do negocio e da tarefa
+    for esperada in [
+        format!("/api/v1/pessoas/{}", s.pessoa),
+        format!("/api/v1/pessoas/{}/eventos", s.pessoa),
+        format!("/api/v1/pessoas/{}/tarefas", s.pessoa),
+        format!("/api/v1/pessoas/{}/negocios", s.pessoa),
+        format!("/api/v1/negocios/{}", s.negocio),
+        format!("/api/v1/negocios/{}/eventos", s.negocio),
+        format!("/api/v1/tarefas/{}", s.tarefa),
+        "/api/v1/hoje".to_string(),
+        "/api/v1/pessoas".to_string(),
+    ] {
+        assert!(
+            lidas_pelo_leitor.contains(&esperada),
+            "{esperada} nao respondeu 200 ao leitor"
+        );
+    }
+    // a ficha da entrada tambem: a mensagem nao aparece na linha do tempo dela
+    let lista = api.get("/api/v1/pessoas?texto=Bia", Some(&leitor)).await;
+    let bia = lista.corpo["itens"][0]["id"].as_i64().unwrap();
+    let (st, _, corpo) = api
+        .pedir_texto(
+            Request::get(format!("/api/v1/pessoas/{bia}"))
+                .header(header::AUTHORIZATION, format!("Bearer {leitor}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(
+        !corpo.contains("MENSAGEM SIGILOSA") && !corpo.contains("98888-7766"),
+        "{corpo}"
+    );
+    assert!(corpo.contains("\"oculto\":true"), "{corpo}");
+}
+
+#[tokio::test]
+async fn parecidas_so_para_quem_cadastra() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    api.enviar(
+        "POST",
+        "/api/v1/pessoas",
+        Some(&gestor),
+        json!({"nome": "Helena Prado", "documento": CPF}),
+    )
+    .await;
+    let pedido = json!({"documento": CPF});
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/parecidas",
+            Some(&leitor),
+            pedido.clone(),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "o leitor nao descobre o nome pelo documento"
+    );
+    let r = api
+        .enviar("POST", "/api/v1/pessoas/parecidas", Some(&vendedor), pedido)
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo[0]["nome"], "Helena Prado");
+}
+
+#[tokio::test]
+async fn ficha_e_lista_abertas_sem_mascara_ficam_em_quem_viu() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let p = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&gestor),
+            json!({"nome": "Helena Prado", "documento": CPF}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    let ficha = format!("/api/v1/pessoas/{p}");
+    assert_eq!(
+        api.get(&ficha, Some(&vendedor)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        api.get(&ficha, Some(&vendedor)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(api.get(&ficha, Some(&leitor)).await.status, StatusCode::OK);
+    assert_eq!(
+        api.get("/api/v1/pessoas/999999", Some(&vendedor))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api.get("/api/v1/pessoas", Some(&vendedor)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        api.get("/api/v1/pessoas", Some(&leitor)).await.status,
+        StatusCode::OK
+    );
+
+    assert_eq!(
+        api.get("/api/v1/trilha/vistos", Some(&vendedor))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let r = api.get("/api/v1/trilha/vistos", Some(&gestor)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let fichas = r.corpo["fichas"].as_array().unwrap();
+    // so' a vendedora: a mascarada do leitor nao conta, o 404 nao conta
+    assert_eq!(fichas.len(), 1, "{fichas:?}");
+    assert_eq!(fichas[0]["usuario_nome"], "vendedor");
+    assert_eq!(fichas[0]["pessoa_id"], p);
+    assert_eq!(fichas[0]["vezes"], 2);
+    let listas = r.corpo["listas"].as_array().unwrap();
+    assert_eq!(listas.len(), 1, "{listas:?}");
+    assert_eq!(
+        (
+            listas[0]["consultas"].as_i64(),
+            listas[0]["linhas"].as_i64()
+        ),
+        (Some(1), Some(1))
+    );
+    let r = api
+        .get(
+            &format!("/api/v1/trilha/vistos?pessoa_id={p}"),
+            Some(&gestor),
+        )
+        .await;
+    assert_eq!(r.corpo["fichas"].as_array().unwrap().len(), 1);
+    assert!(r.corpo["listas"].as_array().unwrap().is_empty());
+    let r = api
+        .get("/api/v1/trilha/vistos?desde=ontem", Some(&gestor))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "desde");
+}
+
+#[tokio::test]
+async fn trilha_sensivel_mostra_o_que_tira_dado_do_sistema() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    api.enviar(
+        "POST",
+        "/api/v1/pessoas",
+        Some(&gestor),
+        json!({"nome": "Helena Prado"}),
+    )
+    .await;
+    let (st, _, _) = api
+        .pedir_texto(
+            Request::get("/api/v1/pessoas/exportar")
+                .header(header::AUTHORIZATION, format!("Bearer {gestor}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let r = api.get("/api/v1/trilha?alvo=sensivel", Some(&gestor)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let tipos: Vec<&str> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["tipo"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tipos,
+        ["pessoas.exportadas"],
+        "nem a entrada na sessao nem o cadastro"
+    );
+}

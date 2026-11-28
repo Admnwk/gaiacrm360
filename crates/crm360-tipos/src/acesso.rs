@@ -228,7 +228,8 @@ pub struct SessaoAberta {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
 #[serde(default)]
 pub struct BuscaTrilha {
-    /// `usuario` (acessos e mudancas de usuario) ou `pessoa` (fichas); vazio = tudo.
+    /// `usuario` (acessos e mudancas de usuario), `pessoa` (fichas) ou `sensivel` (o que tira dado pessoal do sistema
+    /// ou o troca inteiro: exportar, anonimizar, fazer e restaurar backup); vazio = tudo.
     pub alvo: Option<String>,
     /// So' o que este usuario fez.
     pub usuario_id: Option<i64>,
@@ -236,4 +237,73 @@ pub struct BuscaTrilha {
     pub antes_de: Option<i64>,
     /// Quantos por pagina (1 a 200; 0 = 50).
     pub limite: i64,
+}
+
+/// O filtro de quem viu dado pessoal sem mascara.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaVistos {
+    /// So' o que este usuario viu.
+    pub usuario_id: Option<i64>,
+    /// So' quem viu esta ficha.
+    pub pessoa_id: Option<i64>,
+    /// Desde este dia, `AAAA-MM-DD` (no fuso da organizacao).
+    pub desde: Option<String>,
+    /// Ate' este dia, `AAAA-MM-DD`.
+    pub ate: Option<String>,
+}
+
+/// Uma ficha vista sem mascara por um usuario num dia.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VistoFicha {
+    /// O dia, `AAAA-MM-DD`, no fuso da organizacao.
+    pub dia: String,
+    /// Quem viu.
+    pub usuario_id: i64,
+    /// O nome de quem viu.
+    pub usuario_nome: String,
+    /// A ficha.
+    pub pessoa_id: i64,
+    /// O nome da ficha (o marcador, se ela foi anonimizada depois).
+    pub pessoa_nome: String,
+    /// Quantas vezes abriu a ficha no dia.
+    pub vezes: i64,
+    /// A primeira vez no dia (UTC).
+    pub primeiro_em: String,
+    /// A ultima vez no dia (UTC).
+    pub ultimo_em: String,
+}
+
+/// A lista de pessoas vista sem mascara por um usuario num dia.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VistoLista {
+    /// O dia, `AAAA-MM-DD`, no fuso da organizacao.
+    pub dia: String,
+    /// Quem viu.
+    pub usuario_id: i64,
+    /// O nome de quem viu.
+    pub usuario_nome: String,
+    /// Quantas paginas da lista pediu.
+    pub consultas: i64,
+    /// Quantas linhas, somadas, vieram com contato sem mascara.
+    pub linhas: i64,
+    /// A primeira vez no dia (UTC).
+    pub primeiro_em: String,
+    /// A ultima vez no dia (UTC).
+    pub ultimo_em: String,
+}
+
+/// Quem viu dado pessoal sem mascara, do dia mais novo para o mais antigo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Vistos {
+    /// As fichas abertas (ate' 500 linhas).
+    pub fichas: Vec<VistoFicha>,
+    /// A lista de pessoas (ate' 500 linhas); vazia quando o filtro e' por ficha.
+    pub listas: Vec<VistoLista>,
+    /// `true` = havia mais linhas que o limite: estreite o filtro.
+    pub cortado: bool,
 }

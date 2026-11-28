@@ -7,7 +7,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use crm360_core::{evento, funil, negocio, tempo};
+use crm360_core::{evento, funil, mascara, negocio, tempo};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::negocio::{
@@ -276,7 +276,11 @@ async fn um_negocio(
     Path(id): Path<i64>,
 ) -> Res<Json<Negocio>> {
     s.exigir(Permissao::NegocioLer)?;
-    Ok(Json(negocio::por_id(&e.banco, id, tempo::agora()).await?))
+    let mut n = negocio::por_id(&e.banco, id, tempo::agora()).await?;
+    if !s.visao().ver_pii {
+        mascara::negocio(&mut n);
+    }
+    Ok(Json(n))
 }
 
 /// Altera titulo, valor, previsao e responsavel.
@@ -395,9 +399,11 @@ async fn eventos_do_negocio(
     // o negocio tem de existir para quem pede: o de ficha excluida nao conta a historia aqui
     negocio::por_id(&e.banco, id, tempo::agora()).await?;
     let limite = if c.limite <= 0 { 50 } else { c.limite };
-    Ok(Json(
-        evento::do_alvo(&e.banco, "negocio", id, c.antes_de, limite).await?,
-    ))
+    let mut p = evento::do_alvo(&e.banco, "negocio", id, c.antes_de, limite).await?;
+    if !s.visao().ver_pii {
+        p.itens.iter_mut().for_each(mascara::evento);
+    }
+    Ok(Json(p))
 }
 
 /// Os negocios da pessoa: os abertos primeiro, depois os fechados.
@@ -411,7 +417,9 @@ async fn negocios_da_pessoa(
     Path(id): Path<i64>,
 ) -> Res<Json<Vec<Negocio>>> {
     s.exigir(Permissao::NegocioLer)?;
-    Ok(Json(
-        negocio::da_pessoa(&e.banco, id, tempo::agora()).await?,
-    ))
+    let mut v = negocio::da_pessoa(&e.banco, id, tempo::agora()).await?;
+    if !s.visao().ver_pii {
+        v.iter_mut().for_each(mascara::negocio);
+    }
+    Ok(Json(v))
 }

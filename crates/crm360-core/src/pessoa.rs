@@ -31,7 +31,7 @@ use time::OffsetDateTime;
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
-use crate::{documento, tempo, texto};
+use crate::{documento, mascara, tempo, texto};
 
 /// O que quem pede pode ver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,21 +224,24 @@ fn limpar(
     let observacao = e.observacao.trim().to_string();
     maximo(problemas, "observacao", &observacao, limite::OBSERVACAO);
 
-    // valor mascarado devolvido sem mexer = o gravado
-    let restaurar = |vindo: &str, gravado: &str| -> Option<String> {
-        (!gravado.is_empty() && vindo == texto::mascarar(gravado)).then(|| gravado.to_string())
+    // valor mascarado devolvido sem mexer = o gravado (a mascara e' a mesma que a ficha mostrou)
+    let restaurar = |vindo: &str, gravado: &str, mascara: fn(&str) -> String| -> Option<String> {
+        (!gravado.is_empty() && vindo == mascara(gravado)).then(|| gravado.to_string())
     };
-    let documento = match atual.and_then(|a| restaurar(e.documento.trim(), &a.documento)) {
-        Some(d) => d,
-        None => match pais.documento_normalizado(e.tipo, &e.documento) {
-            Ok(d) => d,
-            Err(codigo) => {
-                problemas.push(Problema::novo("documento", codigo));
-                String::new()
-            }
-        },
-    };
-    let nascimento = match atual.and_then(|a| restaurar(e.nascimento.trim(), &a.nascimento)) {
+    let documento =
+        match atual.and_then(|a| restaurar(e.documento.trim(), &a.documento, mascara::documento)) {
+            Some(d) => d,
+            None => match pais.documento_normalizado(e.tipo, &e.documento) {
+                Ok(d) => d,
+                Err(codigo) => {
+                    problemas.push(Problema::novo("documento", codigo));
+                    String::new()
+                }
+            },
+        };
+    let nascimento = match atual
+        .and_then(|a| restaurar(e.nascimento.trim(), &a.nascimento, mascara::nascimento))
+    {
         Some(n) => n,
         None => {
             let n = e.nascimento.trim().to_string();
@@ -261,8 +264,8 @@ fn limpar(
                 .iter()
                 .find(|o| o.id == id && o.tipo == c.tipo.codigo())
             {
-                if let Some(v) = restaurar(&valor, &orig.valor) {
-                    valor = v;
+                if !orig.valor.is_empty() && valor == mascara::contato(c.tipo, &orig.valor) {
+                    valor = orig.valor.clone();
                 }
             }
         }
@@ -1032,22 +1035,22 @@ pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> R
 }
 
 fn mascarar_ficha(f: &mut Ficha) {
-    f.pessoa.documento = mascarar_se(&f.pessoa.documento);
-    f.pessoa.nascimento = mascarar_se(&f.pessoa.nascimento);
+    f.pessoa.documento = mascara::documento(&f.pessoa.documento);
+    f.pessoa.nascimento = mascara::nascimento(&f.pessoa.nascimento);
+    f.pessoa.observacao.clear();
     for c in &mut f.contatos {
-        if c.tipo.e_telefone() || c.tipo == TipoContato::Email {
-            c.valor = mascarar_se(&c.valor);
-        }
+        c.valor = mascara::contato(c.tipo, &c.valor);
+    }
+    for e in &mut f.enderecos {
+        mascara::endereco(e);
+    }
+    for e in &mut f.eventos {
+        mascara::evento(e);
+    }
+    if let Some(t) = &mut f.resumo.proxima_tarefa {
+        mascara::tarefa(t);
     }
     f.mascarado = true;
-}
-
-fn mascarar_se(v: &str) -> String {
-    if v.is_empty() {
-        String::new()
-    } else {
-        texto::mascarar(v)
-    }
 }
 
 /// Os ids cujos eventos sao da ficha `?1`: ela e as fichas que ela absorveu numa mescla valendo (em cadeia). O evento
@@ -1140,19 +1143,33 @@ pub async fn eventos(
     antes_de: Option<i64>,
     limite: i64,
 ) -> Resultado<Pagina<Evento>> {
-    eventos_do_grupo(b, pessoa_id, None, antes_de, limite).await
+    eventos_do_grupo(
+        b,
+        pessoa_id,
+        None,
+        antes_de,
+        limite,
+        Visao { ver_pii: true },
+    )
+    .await
 }
 
-/// Como [`eventos`], so' com os tipos do `grupo` (vazio = tudo). O cursor anda dentro do grupo.
+/// Como [`eventos`], so' com os tipos do `grupo` (vazio = tudo), para quem pede: sem ver dado pessoal, o texto livre
+/// dos eventos fica de fora ([`mascara::evento`]). O cursor anda dentro do grupo.
 pub async fn eventos_do_grupo(
     b: &Banco,
     pessoa_id: i64,
     grupo: Option<GrupoEvento>,
     antes_de: Option<i64>,
     limite: i64,
+    visao: Visao,
 ) -> Resultado<Pagina<Evento>> {
     let mut c = b.pool().acquire().await?;
-    pagina_de_eventos(&mut c, pessoa_id, grupo, antes_de, limite).await
+    let mut p = pagina_de_eventos(&mut c, pessoa_id, grupo, antes_de, limite).await?;
+    if !visao.ver_pii {
+        p.itens.iter_mut().for_each(mascara::evento);
+    }
+    Ok(p)
 }
 
 /// As etiquetas das fichas vivas, da mais usada para a menos (empate em ordem alfabetica), para o filtro da
@@ -1293,8 +1310,8 @@ pub async fn listar(
         .collect();
     if !visao.ver_pii {
         for p in &mut itens {
-            p.telefone = mascarar_se(&p.telefone);
-            p.email = mascarar_se(&p.email);
+            p.telefone = mascara::telefone(&p.telefone);
+            p.email = mascara::email(&p.email);
         }
     }
     let proxima = if mais {

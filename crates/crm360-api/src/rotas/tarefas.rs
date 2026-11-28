@@ -7,7 +7,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use crm360_core::{tarefa, tempo};
+use crm360_core::{mascara, tarefa, tempo};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{Gravado, Revisao};
@@ -46,7 +46,11 @@ async fn tela_hoje(
     Consulta(b): Consulta<BuscaHoje>,
 ) -> Res<Json<Hoje>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(tarefa::hoje(&e.banco, &b, tempo::agora()).await?))
+    let mut h = tarefa::hoje(&e.banco, &b, tempo::agora()).await?;
+    if !s.visao().ver_pii {
+        mascara::hoje(&mut h);
+    }
+    Ok(Json(h))
 }
 
 /// As tarefas abertas de quem pede que ja' venceram ou vencem hoje (o numero do menu).
@@ -100,7 +104,18 @@ async fn uma_tarefa(
     Path(id): Path<i64>,
 ) -> Res<Json<Tarefa>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(tarefa::por_id(&e.banco, id, tempo::agora()).await?))
+    let mut t = tarefa::por_id(&e.banco, id, tempo::agora()).await?;
+    if !s.visao().ver_pii {
+        mascara::tarefa(&mut t);
+    }
+    Ok(Json(t))
+}
+
+fn tarefas_para(s: &crm360_core::sessao::Sessao, mut v: Vec<Tarefa>) -> Vec<Tarefa> {
+    if !s.visao().ver_pii {
+        v.iter_mut().for_each(mascara::tarefa);
+    }
+    v
 }
 
 /// Muda titulo, tipo, dia, hora e responsavel da tarefa aberta.
@@ -185,7 +200,8 @@ async fn tarefas_da_pessoa(
     Path(id): Path<i64>,
 ) -> Res<Json<Vec<Tarefa>>> {
     s.exigir(Permissao::PessoaLer)?;
-    Ok(Json(tarefa::da_pessoa(&e.banco, id, tempo::agora()).await?))
+    let v = tarefa::da_pessoa(&e.banco, id, tempo::agora()).await?;
+    Ok(Json(tarefas_para(&s, v)))
 }
 
 /// As tarefas do negocio: as abertas primeiro, pelo dia; depois as feitas.
@@ -199,7 +215,6 @@ async fn tarefas_do_negocio(
     Path(id): Path<i64>,
 ) -> Res<Json<Vec<Tarefa>>> {
     s.exigir(Permissao::NegocioLer)?;
-    Ok(Json(
-        tarefa::do_negocio(&e.banco, id, tempo::agora()).await?,
-    ))
+    let v = tarefa::do_negocio(&e.banco, id, tempo::agora()).await?;
+    Ok(Json(tarefas_para(&s, v)))
 }

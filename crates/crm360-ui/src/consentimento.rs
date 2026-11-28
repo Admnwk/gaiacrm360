@@ -375,6 +375,9 @@ pub(crate) fn Finalidades() -> Element {
                 if eu.perfil.pode(Permissao::TitularAtender) {
                     Link { class: "botao contorno pequeno", id: "ir-titular", to: crate::Rota::Titular {}, {t("titular.titulo")} }
                 }
+                if eu.perfil.pode(Permissao::TrilhaLer) {
+                    Link { class: "botao contorno pequeno", id: "ir-trilha", to: crate::Rota::Trilha {}, {t("trilha.titulo")} }
+                }
                 button { class: "botao contorno pequeno", id: "imprimir", onclick: move |_| imprimir(), {t("finalidades.imprimir")} }
             }
         }

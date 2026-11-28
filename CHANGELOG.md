@@ -9,8 +9,18 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * O texto da caixa de ofertas sai do canal de entrada e passa a ser o da finalidade Marketing: o canal só diz se
   pede o consentimento. A migração leva os textos que os canais já mostraram para as versões do Marketing.
 * `rust-version` do workspace passa a 1.94 (exigido pelo sqlx 0.9).
+* Máscara do perfil consulta, no servidor e por tipo: CPF `529.***.***-25`, CNPJ `11.***.***/****-81`, telefone
+  com o DDD e os quatro últimos, e-mail com a primeira letra do nome e do domínio, nascimento escondido, endereço só
+  com cidade, UF e o começo do CEP. Observação, texto das notas, mensagem da entrada, resultado da tarefa e motivo
+  escrito da perda ficam de fora da resposta (a linha do tempo diz "texto oculto"), em toda rota de leitura.
+* Conferir fichas parecidas passa a pedir permissão de cadastrar: devolver o nome a partir do documento desfaria a
+  máscara de quem só lê.
 
 ### Adicionado
+
+* Trilha de acesso (gestão e administração): quem abriu ficha e lista de pessoas com o dado pessoal à mostra, por
+  pessoa da equipe e dia, guardada por um ano, e as operações sensíveis (exportar, anonimizar, backup). Filtro por
+  pessoa da equipe e período; "Quem viu" na ficha abre só a dela. A exportação do titular leva quem viu a ficha.
 
 * Direitos do titular (LGPD arts. 16, 18 e 19): pedido registrado na ficha com o tipo, o canal e o dia em que
   chegou, prazo de 15 dias (de 1 a 30 pela tela), página "Pedidos do titular" com os abertos do prazo mais curto ao

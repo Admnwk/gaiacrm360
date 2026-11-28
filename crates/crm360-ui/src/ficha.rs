@@ -108,7 +108,14 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
             .map(|n| t("ficha.absorvida_em").replace("{nome}", n)),
         _ => None,
     };
-    (titulo, detalhe.filter(|d| !d.is_empty()))
+    let detalhe = detalhe.filter(|d| !d.is_empty());
+    // o servidor tirou o texto livre (perfil que nao ve dado pessoal): diz que tem, sem mostrar
+    let detalhe = match (ev.oculto, detalhe) {
+        (true, Some(d)) => Some(format!("{d}\n{}", t("ficha.oculto"))),
+        (true, None) => Some(t("ficha.oculto").into()),
+        (false, d) => d,
+    };
+    (titulo, detalhe)
 }
 
 /// O detalhe de uma entrada aceita ou juntada: o canal, a campanha e, na linha de baixo, o que a pessoa escreveu.
@@ -405,6 +412,9 @@ fn Conteudo(
                 }
                 if eu.perfil.pode(Permissao::PessoaMesclar) {
                     Link { class: "botao", id: "mesclar", to: Rota::Mesclar { id }, {t("ficha.mesclar")} }
+                }
+                if eu.perfil.pode(Permissao::TrilhaLer) {
+                    Link { class: "botao", id: "quem-viu", to: Rota::TrilhaDaFicha { id }, {t("ficha.quem_viu")} }
                 }
             }
         }
@@ -922,6 +932,7 @@ mod testes {
             dados,
             origem: "humano".into(),
             anonimizado: false,
+            oculto: false,
         }
     }
 
@@ -947,6 +958,18 @@ mod testes {
         );
         assert_eq!(t, "Nota");
         assert_eq!(d.as_deref(), Some("Ligou"));
+    }
+
+    #[test]
+    fn texto_oculto_pelo_servidor_diz_que_tem_sem_mostrar() {
+        let mut nota = evento("pessoa.nota", json!({}));
+        nota.oculto = true;
+        let (_, d) = descrever(&nota, &catalogo());
+        assert_eq!(d.as_deref(), Some("Texto oculto para o seu perfil."));
+        let mut feita = evento("tarefa.feita", json!({"titulo": "Ligar"}));
+        feita.oculto = true;
+        let (_, d) = descrever(&feita, &catalogo());
+        assert_eq!(d.as_deref(), Some("Ligar\nTexto oculto para o seu perfil."));
     }
 
     #[test]

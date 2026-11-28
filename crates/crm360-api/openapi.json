@@ -1711,6 +1711,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "oculto": {
+            "description": "Parte dos valores (o texto livre) ficou de fora porque o perfil de quem pediu nao ve dado pessoal.",
+            "type": "boolean"
+          },
           "origem": {
             "description": "`humano`, `sistema`, `importacao` ou `api`.",
             "type": "string"
@@ -1780,7 +1784,7 @@
             ]
           },
           "mascarado": {
-            "description": "`true` = documento, nascimento e contatos vieram mascarados.",
+            "description": "`true` = documento, nascimento, contatos e endereco vieram mascarados e o texto livre (observacao, notas,\nmensagens) ficou de fora.",
             "type": "boolean"
           },
           "pessoa": {
@@ -3296,6 +3300,10 @@
                   "description": "Id (cresce com o tempo: serve de cursor).",
                   "format": "int64",
                   "type": "integer"
+                },
+                "oculto": {
+                  "description": "Parte dos valores (o texto livre) ficou de fora porque o perfil de quem pediu nao ve dado pessoal.",
+                  "type": "boolean"
                 },
                 "origem": {
                   "description": "`humano`, `sistema`, `importacao` ou `api`.",
@@ -5146,6 +5154,132 @@
         },
         "required": [
           "empresa_id"
+        ],
+        "type": "object"
+      },
+      "VistoFicha": {
+        "description": "Uma ficha vista sem mascara por um usuario num dia.",
+        "properties": {
+          "dia": {
+            "description": "O dia, `AAAA-MM-DD`, no fuso da organizacao.",
+            "type": "string"
+          },
+          "pessoa_id": {
+            "description": "A ficha.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoa_nome": {
+            "description": "O nome da ficha (o marcador, se ela foi anonimizada depois).",
+            "type": "string"
+          },
+          "primeiro_em": {
+            "description": "A primeira vez no dia (UTC).",
+            "type": "string"
+          },
+          "ultimo_em": {
+            "description": "A ultima vez no dia (UTC).",
+            "type": "string"
+          },
+          "usuario_id": {
+            "description": "Quem viu.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "usuario_nome": {
+            "description": "O nome de quem viu.",
+            "type": "string"
+          },
+          "vezes": {
+            "description": "Quantas vezes abriu a ficha no dia.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dia",
+          "usuario_id",
+          "usuario_nome",
+          "pessoa_id",
+          "pessoa_nome",
+          "vezes",
+          "primeiro_em",
+          "ultimo_em"
+        ],
+        "type": "object"
+      },
+      "VistoLista": {
+        "description": "A lista de pessoas vista sem mascara por um usuario num dia.",
+        "properties": {
+          "consultas": {
+            "description": "Quantas paginas da lista pediu.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "dia": {
+            "description": "O dia, `AAAA-MM-DD`, no fuso da organizacao.",
+            "type": "string"
+          },
+          "linhas": {
+            "description": "Quantas linhas, somadas, vieram com contato sem mascara.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "primeiro_em": {
+            "description": "A primeira vez no dia (UTC).",
+            "type": "string"
+          },
+          "ultimo_em": {
+            "description": "A ultima vez no dia (UTC).",
+            "type": "string"
+          },
+          "usuario_id": {
+            "description": "Quem viu.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "usuario_nome": {
+            "description": "O nome de quem viu.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dia",
+          "usuario_id",
+          "usuario_nome",
+          "consultas",
+          "linhas",
+          "primeiro_em",
+          "ultimo_em"
+        ],
+        "type": "object"
+      },
+      "Vistos": {
+        "description": "Quem viu dado pessoal sem mascara, do dia mais novo para o mais antigo.",
+        "properties": {
+          "cortado": {
+            "description": "`true` = havia mais linhas que o limite: estreite o filtro.",
+            "type": "boolean"
+          },
+          "fichas": {
+            "description": "As fichas abertas (ate' 500 linhas).",
+            "items": {
+              "$ref": "#/components/schemas/VistoFicha"
+            },
+            "type": "array"
+          },
+          "listas": {
+            "description": "A lista de pessoas (ate' 500 linhas); vazia quando o filtro e' por ficha.",
+            "items": {
+              "$ref": "#/components/schemas/VistoLista"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "fichas",
+          "listas",
+          "cortado"
         ],
         "type": "object"
       }
@@ -9447,7 +9581,7 @@
             "token": []
           }
         ],
-        "summary": "A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal.",
+        "summary": "A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal; para\nquem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas).",
         "tags": [
           "pessoas"
         ]
@@ -9622,7 +9756,7 @@
             "token": []
           }
         ],
-        "summary": "Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto\na pessoa digita; depois delas, as de nome parecido pelo som (`duplicidade.nome`), so' como aviso: nome nunca\nbarra o cadastro.",
+        "summary": "Fichas que parecem ser a mesma pessoa (documento, telefone em qualquer grafia, e-mail), para avisar enquanto\na pessoa digita; depois delas, as de nome parecido pelo som (`duplicidade.nome`), so' como aviso: nome nunca\nbarra o cadastro. So' para quem cadastra: para quem so' le, devolver o nome a partir do documento ou do telefone\ndesfaria a mascara.",
         "tags": [
           "pessoas"
         ]
@@ -9765,7 +9899,7 @@
             "token": []
           }
         ],
-        "summary": "A ficha 360.",
+        "summary": "A ficha 360. Para quem nao ve dado pessoal, mascarada e sem o texto livre; para quem ve, fica na trilha de quem\nviu (usuario, ficha, dia).",
         "tags": [
           "pessoas"
         ]
@@ -11799,7 +11933,7 @@
         "operationId": "trilha",
         "parameters": [
           {
-            "description": "`usuario` (acessos e mudancas de usuario) ou `pessoa` (fichas); vazio = tudo.",
+            "description": "`usuario` (acessos e mudancas de usuario), `pessoa` (fichas) ou `sensivel` (o que tira dado pessoal do sistema\nou o troca inteiro: exportar, anonimizar, fazer e restaurar backup); vazio = tudo.",
             "in": "path",
             "name": "alvo",
             "required": true,
@@ -11894,6 +12028,113 @@
           }
         ],
         "summary": "Todos os eventos, do mais novo para o mais antigo: acessos, mudancas de usuario e de fichas.",
+        "tags": [
+          "trilha"
+        ]
+      }
+    },
+    "/trilha/vistos": {
+      "get": {
+        "operationId": "vistos",
+        "parameters": [
+          {
+            "description": "So' o que este usuario viu.",
+            "in": "path",
+            "name": "usuario_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' quem viu esta ficha.",
+            "in": "path",
+            "name": "pessoa_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Desde este dia, `AAAA-MM-DD` (no fuso da organizacao).",
+            "in": "path",
+            "name": "desde",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Ate' este dia, `AAAA-MM-DD`.",
+            "in": "path",
+            "name": "ate",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vistos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quem abriu ficha e lista de pessoas com o dado pessoal sem mascara, por usuario e dia, do dia mais novo para o\nmais antigo (ate' 500 linhas de cada; `cortado` pede filtro mais estreito). Guarda de um ano.",
         "tags": [
           "trilha"
         ]

@@ -11,7 +11,8 @@
 //! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`funil`] e [`negocio`] sao o funil de
 //! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem;
 //! [`consentimento`] e [`titular`] sao a LGPD (finalidades, consentimento, pedidos do titular, exportar e
-//! anonimizar); [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le.
+//! anonimizar); [`mascara`] e' o que o perfil consulta ve e [`visto`], quem viu dado pessoal sem mascara;
+//! [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le.
 
 mod acaso;
 pub mod backup;
@@ -24,6 +25,7 @@ pub mod erro;
 pub mod evento;
 pub mod funil;
 pub mod importacao;
+pub mod mascara;
 pub mod mensagens;
 pub mod mescla;
 pub mod negocio;
@@ -36,3 +38,4 @@ pub mod tempo;
 pub mod texto;
 pub mod titular;
 pub mod usuario;
+pub mod visto;
