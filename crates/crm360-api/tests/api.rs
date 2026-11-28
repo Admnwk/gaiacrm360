@@ -3019,6 +3019,22 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
     assert_eq!(r.corpo["pendencias"], json!(["avaliar"]));
     // 05/01/2026 (segunda) + 3 dias uteis
     assert_eq!(r.corpo["prazos"]["anpd"], "2026-01-08");
+    for quem in [&vendedor, &leitor] {
+        for caminho in [
+            format!("/api/v1/incidentes/{id}"),
+            format!("/api/v1/incidentes/{id}/formulario"),
+        ] {
+            assert_eq!(
+                api.get(&caminho, Some(quem)).await.status,
+                StatusCode::FORBIDDEN,
+                "{caminho}"
+            );
+        }
+        let r = api
+            .enviar("PUT", "/api/v1/controlador", Some(quem), json!({"controlador": "x"}))
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
     let passos = format!("/api/v1/incidentes/{id}/passos");
     let avaliacao = json!({"rev": 0, "passo": {"tipo": "avaliacao", "dados": {
         "circunstancias": "Planilha com 40 clientes enviada a outro destinatario.",
