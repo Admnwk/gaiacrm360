@@ -36,6 +36,7 @@ pub mod consentimento;
 pub mod entrada;
 pub mod erro;
 pub mod importacao;
+pub mod incidente;
 pub mod mescla;
 pub mod negocio;
 pub mod pessoa;

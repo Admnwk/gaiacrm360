@@ -68,6 +68,8 @@ pub enum Permissao {
     TitularAtender,
     /// Anonimizar a pessoa a pedido dela (eliminacao). So' o administrador: nao tem volta.
     TitularAnonimizar,
+    /// Ler e escrever o livro de incidentes de seguranca e os dados do controlador que vao na comunicacao.
+    IncidenteGerir,
 }
 
 impl Perfil {

@@ -572,6 +572,7 @@ fn matriz_de_permissao() {
         FinalidadeGerir,
         TitularAtender,
         TitularAnonimizar,
+        IncidenteGerir,
     ];
     let pode = |p: Perfil| {
         todas
@@ -601,7 +602,8 @@ fn matriz_de_permissao() {
             PessoaExportar,
             PessoaMesclar,
             FinalidadeGerir,
-            TitularAtender
+            TitularAtender,
+            IncidenteGerir
         ]
     );
     // o backup leva o banco inteiro e a anonimizacao nao tem volta: so' o administrador (o gestor tambem nao gere

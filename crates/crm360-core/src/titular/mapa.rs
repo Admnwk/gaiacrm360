@@ -486,6 +486,38 @@ pub const MAPA: &[Tabela] = &[
         ordem: "impressao, supressao_id",
         colunas: &[("impressao", Fora), ("supressao_id", Fora)],
     },
+    // o livro de incidentes nao tem ficha: o texto e' de quem registra, que a tela avisa para nao escrever nome nem
+    // documento de titular; o registro e' de 5 anos e nao se apaga
+    Tabela {
+        nome: "incidente",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("marca", Fora),
+            ("titulo", Fora),
+            ("conhecido_em", Fora),
+            ("ocorrido_em", Fora),
+            ("pequeno_porte", Fora),
+            ("guardar_ate", Fora),
+            ("registrado_em", Fora),
+            ("registrado_por", Fora),
+        ],
+    },
+    Tabela {
+        nome: "incidente_passo",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("marca", Fora),
+            ("incidente_id", Fora),
+            ("tipo", Fora),
+            ("dados", Fora),
+            ("em", Fora),
+            ("por", Fora),
+        ],
+    },
 ];
 
 /// Colunas guardadas como JSON: vao para a exportacao como JSON, nao como texto.

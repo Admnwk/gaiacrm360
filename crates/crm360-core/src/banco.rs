@@ -101,6 +101,12 @@ impl Banco {
             banco.fechar().await;
             return Err(ErroCofre::Banco(e.to_string()));
         }
+        // o livro de incidentes do arquivo ao lado volta inteiro (o registro e' de 5 anos, backup restaurado nao o
+        // encurta)
+        if let Err(e) = crate::incidente::sincronizar(&banco).await {
+            banco.fechar().await;
+            return Err(ErroCofre::Banco(e.to_string()));
+        }
         Ok(banco)
     }
 

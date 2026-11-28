@@ -25,6 +25,7 @@ pub mod erro;
 pub mod evento;
 pub mod funil;
 pub mod importacao;
+pub mod incidente;
 pub mod mascara;
 pub mod mensagens;
 pub mod mescla;
