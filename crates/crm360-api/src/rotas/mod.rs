@@ -18,6 +18,7 @@ pub(crate) mod backup;
 pub(crate) mod consentimento;
 pub(crate) mod entradas;
 pub(crate) mod importacao;
+pub(crate) mod incidente;
 pub(crate) mod mescla;
 pub(crate) mod negocios;
 pub(crate) mod pessoas;

@@ -96,6 +96,28 @@ medida que entrarem no código.
   cadastra sem ver o dado pessoal, e um teste reprova o perfil que fizer isso. A fila de entradas mostra o contato
   de quem mandou para quem tria e ainda não deixa rastro na trilha de acesso.
 
+### Livro de incidentes
+
+* Todo incidente de segurança com dado pessoal é registrado, comunicado ou não (regulamento de comunicação de
+  incidente da ANPD, Res. CD/ANPD 15/2024, art. 10), e fica no mínimo 5 anos contados do registro. O livro é só de
+  inserção: avaliação, comunicados, declaração, complemento, decisão de não comunicar e encerramento são linhas
+  novas, e o banco recusa mudar ou apagar qualquer linha. Não há expurgo: 5 anos é o mínimo.
+* Os prazos são contados pelo sistema em dias úteis (fora sábado, domingo, os feriados nacionais de data fixa e os
+  feriados locais que a organização cadastra), sem contar o dia de partida: ANPD e titulares em 3 dias do
+  conhecimento, complemento em 20 dias do comunicado, declaração de que os titulares foram avisados em 3 dias do fim
+  do prazo deles. Pequeno porte, declarado pela organização, conta em dobro os prazos de comunicar e de complementar.
+  Comunicado depois do prazo pede o motivo da demora.
+* "Tem de ser comunicado" é o teste cumulativo do art. 5: pode afetar significativamente direitos E envolve ao menos
+  um dos seis critérios. Com a avaliação vigente dizendo que tem, "não comunicar" é recusado.
+* O sistema monta os 12 itens do comunicado à ANPD e diz o que falta, mas não envia nada: o envio é pelo formulário
+  da ANPD. O livro é só de quem gere (gestão e administração).
+* Um backup antigo não encurta o registro: cada linha do livro vai também, cifrada com uma chave derivada da chave do
+  banco (AES-256-GCM), para um arquivo ao lado do banco que a restauração não troca. Ao abrir o banco restaurado, o
+  que foi registrado depois do backup volta, e a volta fica na trilha.
+* Limites: o livro tem texto livre escrito pela equipe, e a tela avisa para não escrever nome, documento nem contato
+  de titular; esse texto não passa pela anonimização do titular. A Sexta-Feira da Paixão e os feriados da cidade não
+  entram sozinhos (são por lei local): sem eles o prazo calculado sai mais cedo, nunca mais tarde.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha

@@ -20,6 +20,7 @@ mod formato;
 mod funil;
 mod hoje;
 mod importar;
+mod incidente;
 mod mesclar;
 mod negocio;
 mod novo;
@@ -45,6 +46,7 @@ use ficha::Ficha;
 use funil::Funil;
 use hoje::Hoje;
 use importar::Importar;
+use incidente::{IncidenteDetalhe, Livro};
 use mesclar::Mesclar;
 use negocio::Negocio;
 use pessoas::Pessoas;
@@ -63,7 +65,8 @@ pub(crate) use rota::Rota;
 mod rota {
     use super::{
         Backup, Canais, Casca, Configurar, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
-        Importar, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
+        Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Titular,
+        Trilha, TrilhaDaFicha,
     };
     use dioxus::prelude::*;
 
@@ -98,6 +101,10 @@ mod rota {
         Finalidades {},
         #[route("/titular")]
         Titular {},
+        #[route("/incidentes")]
+        Livro {},
+        #[route("/incidentes/:id")]
+        IncidenteDetalhe { id: i64 },
         #[route("/trilha")]
         Trilha {},
         #[route("/trilha/pessoa/:id")]
@@ -302,6 +309,8 @@ fn Casca() -> Element {
                 | Rota::Backup {}
                 | Rota::Finalidades {}
                 | Rota::Titular {}
+                | Rota::Livro {}
+                | Rota::IncidenteDetalhe { .. }
                 | Rota::Trilha {}
                 | Rota::TrilhaDaFicha { .. }
         );
@@ -315,7 +324,7 @@ fn Casca() -> Element {
             }
             if eu.perfil.pode(Permissao::FinalidadeGerir) {
                 Link {
-                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {} | Rota::Trilha {} | Rota::TrilhaDaFicha { .. }) { "redondo ativa" } else { "redondo" },
+                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {} | Rota::Livro {} | Rota::IncidenteDetalhe { .. } | Rota::Trilha {} | Rota::TrilhaDaFicha { .. }) { "redondo ativa" } else { "redondo" },
                     id: "ir-finalidades",
                     to: Rota::Finalidades {},
                     {t("casca.finalidades")}

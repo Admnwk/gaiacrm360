@@ -303,6 +303,98 @@
         ],
         "type": "object"
       },
+      "Avaliacao": {
+        "description": "A avaliacao do incidente e do risco (art. 6 par. 2 e art. 10 par. 1).",
+        "properties": {
+          "adolescentes": {
+            "default": 0,
+            "description": "Destes, adolescentes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "afeta_direitos": {
+            "default": false,
+            "description": "O incidente pode afetar significativamente interesses e direitos dos titulares (art. 5 par. 1).",
+            "type": "boolean"
+          },
+          "categorias": {
+            "default": [],
+            "description": "Categorias dos dados afetados.",
+            "items": {
+              "$ref": "#/components/schemas/Categoria"
+            },
+            "type": "array"
+          },
+          "causa": {
+            "default": "",
+            "description": "A causa principal, se ja' se sabe.",
+            "type": "string"
+          },
+          "circunstancias": {
+            "default": "",
+            "description": "O que aconteceu e em que circunstancias.",
+            "type": "string"
+          },
+          "criancas": {
+            "default": 0,
+            "description": "Destes, criancas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "criterios": {
+            "default": [],
+            "description": "Os criterios do art. 5 presentes.",
+            "items": {
+              "$ref": "#/components/schemas/Criterio"
+            },
+            "type": "array"
+          },
+          "idosos": {
+            "default": 0,
+            "description": "Destes, idosos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "medidas_antes": {
+            "default": "",
+            "description": "Medidas de seguranca que ja' havia antes do incidente.",
+            "type": "string"
+          },
+          "medidas_depois": {
+            "default": "",
+            "description": "Medidas tomadas ou a tomar para reverter ou mitigar os efeitos.",
+            "type": "string"
+          },
+          "natureza": {
+            "$ref": "#/components/schemas/Natureza",
+            "default": "gerais",
+            "description": "Natureza dos dados."
+          },
+          "operador": {
+            "default": "",
+            "description": "O operador envolvido, se houver.",
+            "type": "string"
+          },
+          "riscos": {
+            "default": "",
+            "description": "Os riscos e os possiveis danos aos titulares.",
+            "type": "string"
+          },
+          "titulares": {
+            "default": 0,
+            "description": "Titulares afetados (estimativa, se ainda nao se sabe ao certo).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_tratados": {
+            "default": 0,
+            "description": "Total de titulares tratados nas atividades afetadas (0 = nao informado).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "BaseLegal": {
         "description": "A base legal do tratamento (LGPD art. 7, incisos I a X).",
         "enum": [
@@ -789,6 +881,21 @@
         ],
         "type": "object"
       },
+      "Categoria": {
+        "description": "Categoria de dado afetado.",
+        "enum": [
+          "identificacao",
+          "documento",
+          "contato",
+          "endereco",
+          "nascimento",
+          "financeiro",
+          "autenticacao",
+          "relacionamento",
+          "outra"
+        ],
+        "type": "string"
+      },
       "Coluna": {
         "description": "Uma coluna do quadro. Os numeros contam TODOS os negocios abertos da etapa, nao so' os cartoes que vieram.",
         "properties": {
@@ -828,6 +935,82 @@
         ],
         "type": "object"
       },
+      "Complemento": {
+        "description": "Um complemento do comunicado a ANPD.",
+        "properties": {
+          "conteudo": {
+            "default": "",
+            "description": "O que foi complementado.",
+            "type": "string"
+          },
+          "em": {
+            "default": "",
+            "description": "O dia do envio (AAAA-MM-DD).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ComunicadoAnpd": {
+        "description": "O comunicado a ANPD.",
+        "properties": {
+          "conteudo": {
+            "default": "",
+            "description": "O que foi informado (resumo ou o texto enviado).",
+            "type": "string"
+          },
+          "em": {
+            "default": "",
+            "description": "O dia do envio (AAAA-MM-DD).",
+            "type": "string"
+          },
+          "motivo_demora": {
+            "default": "",
+            "description": "Por que passou do prazo (obrigatorio quando passou).",
+            "type": "string"
+          },
+          "protocolo": {
+            "default": "",
+            "description": "O numero do protocolo ou do processo.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ComunicadoTitulares": {
+        "description": "O comunicado aos titulares.",
+        "properties": {
+          "conteudo": {
+            "default": "",
+            "description": "O texto enviado.",
+            "type": "string"
+          },
+          "em": {
+            "default": "",
+            "description": "O dia do envio (AAAA-MM-DD).",
+            "type": "string"
+          },
+          "individual": {
+            "default": false,
+            "description": "Foi direto a cada titular (art. 9 par. 1 II); `false` = divulgacao ampla (par. 3).",
+            "type": "boolean"
+          },
+          "meios": {
+            "default": [],
+            "description": "Os meios usados.",
+            "items": {
+              "$ref": "#/components/schemas/Meio"
+            },
+            "type": "array"
+          },
+          "motivo_demora": {
+            "default": "",
+            "description": "Por que passou do prazo (obrigatorio quando passou).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Concluir": {
         "description": "Concluir, com o que aconteceu (opcional).",
         "properties": {
@@ -841,6 +1024,45 @@
             "description": "A revisao que a tela carregou.",
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ConfigIncidente": {
+        "description": "Os dados da organizacao que entram na comunicacao (art. 6 par. 2 VIII e IX) e o calendario dos prazos.",
+        "properties": {
+          "contato_encarregado": {
+            "default": "",
+            "description": "O contato do encarregado (e-mail ou telefone).",
+            "type": "string"
+          },
+          "controlador": {
+            "default": "",
+            "description": "Razao social (ou nome) do controlador.",
+            "type": "string"
+          },
+          "documento": {
+            "default": "",
+            "description": "CNPJ ou CPF do controlador.",
+            "type": "string"
+          },
+          "encarregado": {
+            "default": "",
+            "description": "O encarregado (ou quem representa o controlador).",
+            "type": "string"
+          },
+          "feriados": {
+            "default": [],
+            "description": "Feriados locais (AAAA-MM-DD), alem dos nacionais, que o calculo ja' conhece.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pequeno_porte": {
+            "default": false,
+            "description": "A organizacao se declara agente de tratamento de pequeno porte: os prazos contam em dobro. Vale para os\nincidentes registrados depois da mudanca; cada incidente guarda o que estava declarado no dia.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -1054,6 +1276,18 @@
         ],
         "type": "object"
       },
+      "Criterio": {
+        "description": "Os criterios do art. 5 do regulamento: com o efeito significativo sobre direitos, basta UM para o incidente ter de\nser comunicado.",
+        "enum": [
+          "sensiveis",
+          "vulneraveis",
+          "financeiros",
+          "autenticacao",
+          "sigilo",
+          "larga_escala"
+        ],
+        "type": "string"
+      },
       "Decidida": {
         "description": "O resultado de uma decisao.",
         "properties": {
@@ -1088,6 +1322,17 @@
           "id",
           "rev"
         ],
+        "type": "object"
+      },
+      "Declaracao": {
+        "description": "A declaracao a ANPD de que os titulares foram avisados.",
+        "properties": {
+          "em": {
+            "default": "",
+            "description": "O dia do envio (AAAA-MM-DD).",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Descartar": {
@@ -1545,6 +1790,14 @@
         ],
         "type": "string"
       },
+      "EstadoIncidente": {
+        "description": "Em que pe' esta o incidente.",
+        "enum": [
+          "aberto",
+          "encerrado"
+        ],
+        "type": "string"
+      },
       "EstadoNegocio": {
         "description": "Em que pe' esta o negocio.",
         "enum": [
@@ -1958,6 +2211,27 @@
         ],
         "type": "object"
       },
+      "FormularioAnpd": {
+        "description": "Os 12 itens do comunicado, montados do livro, para copiar no formulario da ANPD. O sistema nao envia nada.",
+        "properties": {
+          "completo": {
+            "description": "Nenhum item falta.",
+            "type": "boolean"
+          },
+          "itens": {
+            "description": "Os itens, na ordem do regulamento.",
+            "items": {
+              "$ref": "#/components/schemas/ItemFormulario"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "itens",
+          "completo"
+        ],
+        "type": "object"
+      },
       "Funil": {
         "description": "Um funil com as etapas, na ordem.",
         "properties": {
@@ -2154,6 +2428,180 @@
         ],
         "type": "object"
       },
+      "Incidente": {
+        "description": "Um incidente, com a historia inteira.",
+        "properties": {
+          "avaliacao": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Avaliacao",
+                "description": "A avaliacao vigente."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "complementos": {
+            "description": "Os complementos, do mais antigo ao mais novo.",
+            "items": {
+              "$ref": "#/components/schemas/Complemento"
+            },
+            "type": "array"
+          },
+          "comunicado_anpd": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComunicadoAnpd",
+                "description": "O comunicado a ANPD."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comunicado_titulares": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComunicadoTitulares",
+                "description": "O comunicado aos titulares."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conhecido_em": {
+            "description": "O dia do conhecimento.",
+            "type": "string"
+          },
+          "declaracao": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Declaracao",
+                "description": "A declaracao de que os titulares foram avisados."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encerrado_em": {
+            "description": "Quando foi encerrado (UTC).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoIncidente",
+            "description": "Estado."
+          },
+          "guardar_ate": {
+            "description": "Ate' quando o registro tem de ficar guardado, no minimo (5 anos do registro).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ocorrido_em": {
+            "description": "O dia em que aconteceu (vazio = nao se sabe).",
+            "type": "string"
+          },
+          "passos": {
+            "description": "Todos os passos, do mais antigo ao mais novo.",
+            "items": {
+              "$ref": "#/components/schemas/PassoGravado"
+            },
+            "type": "array"
+          },
+          "pendencias": {
+            "description": "O que falta.",
+            "items": {
+              "$ref": "#/components/schemas/Pendencia"
+            },
+            "type": "array"
+          },
+          "pequeno_porte": {
+            "description": "Os prazos contam em dobro (pequeno porte declarado no dia do registro).",
+            "type": "boolean"
+          },
+          "prazos": {
+            "$ref": "#/components/schemas/Prazos",
+            "description": "Os prazos."
+          },
+          "registrado_em": {
+            "description": "Quando foi registrado (UTC).",
+            "type": "string"
+          },
+          "registrado_por": {
+            "description": "Quem registrou.",
+            "type": "string"
+          },
+          "relevante": {
+            "description": "Pela avaliacao vigente, o incidente tem de ser comunicado; `None` = ainda nao avaliado.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "rev": {
+            "description": "Revisao (quantos passos).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sem_comunicacao": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SemComunicacao",
+                "description": "A decisao de nao comunicar."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "titulo": {
+            "description": "Nome curto.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "titulo",
+          "conhecido_em",
+          "ocorrido_em",
+          "pequeno_porte",
+          "registrado_em",
+          "registrado_por",
+          "guardar_ate",
+          "estado",
+          "complementos",
+          "prazos",
+          "pendencias",
+          "passos",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "Incidentes": {
+        "description": "O livro.",
+        "properties": {
+          "itens": {
+            "description": "Os incidentes, abertos primeiro e o mais novo antes.",
+            "items": {
+              "$ref": "#/components/schemas/ResumoIncidente"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "itens"
+        ],
+        "type": "object"
+      },
       "ItemBackup": {
         "description": "Um backup na pasta do servidor. So' o nome do arquivo: a pasta nao sai do servidor.",
         "properties": {
@@ -2201,6 +2649,34 @@
         "required": [
           "id",
           "rev"
+        ],
+        "type": "object"
+      },
+      "ItemFormulario": {
+        "description": "Um item do formulario da ANPD (art. 6 par. 2).",
+        "properties": {
+          "falta": {
+            "description": "O livro nao tem o que o inciso pede.",
+            "type": "boolean"
+          },
+          "inciso": {
+            "description": "O inciso (I a XII).",
+            "type": "string"
+          },
+          "rotulo": {
+            "description": "O que o inciso pede.",
+            "type": "string"
+          },
+          "valor": {
+            "description": "O que o livro tem.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "inciso",
+          "rotulo",
+          "valor",
+          "falta"
         ],
         "type": "object"
       },
@@ -2328,6 +2804,20 @@
           "itens"
         ],
         "type": "object"
+      },
+      "Meio": {
+        "description": "Por onde os titulares foram avisados (art. 9 pars. 2 e 3).",
+        "enum": [
+          "telefone",
+          "email",
+          "mensagem",
+          "carta",
+          "site",
+          "aplicativo",
+          "redes_sociais",
+          "atendimento"
+        ],
+        "type": "string"
       },
       "Mescla": {
         "description": "Uma mescla feita.",
@@ -2505,6 +2995,14 @@
           "rev"
         ],
         "type": "object"
+      },
+      "Natureza": {
+        "description": "Natureza dos dados afetados (art. 3 XV do regulamento).",
+        "enum": [
+          "gerais",
+          "sensiveis"
+        ],
+        "type": "string"
       },
       "Negocio": {
         "description": "Um negocio.",
@@ -2857,6 +3355,27 @@
         ],
         "type": "object"
       },
+      "NovoIncidente": {
+        "description": "Registrar um incidente.",
+        "properties": {
+          "conhecido_em": {
+            "default": "",
+            "description": "O dia em que a organizacao soube que o incidente afetou dados pessoais (AAAA-MM-DD). Os prazos contam dele.",
+            "type": "string"
+          },
+          "ocorrido_em": {
+            "default": "",
+            "description": "O dia em que aconteceu, se ja' se sabe (AAAA-MM-DD; vazio = nao se sabe).",
+            "type": "string"
+          },
+          "titulo": {
+            "default": "",
+            "description": "Um nome curto para achar o incidente na lista (sem nome nem documento de titular).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "NovoNegocio": {
         "description": "Negocio novo.",
         "properties": {
@@ -2898,6 +3417,25 @@
         "required": [
           "pessoa_id",
           "titulo"
+        ],
+        "type": "object"
+      },
+      "NovoPasso": {
+        "description": "Acrescentar um passo.",
+        "properties": {
+          "passo": {
+            "$ref": "#/components/schemas/Passo",
+            "description": "O passo."
+          },
+          "rev": {
+            "description": "A revisao do incidente que a tela mostrava (quantos passos ele tinha): outra = alguem mexeu no meio.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "passo"
         ],
         "type": "object"
       },
@@ -3482,6 +4020,175 @@
         ],
         "type": "object"
       },
+      "Passo": {
+        "description": "Um passo do livro, com os dados dele.",
+        "oneOf": [
+          {
+            "description": "Avaliacao.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/Avaliacao",
+                "description": "Avaliacao."
+              },
+              "tipo": {
+                "enum": [
+                  "avaliacao"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Comunicado a ANPD.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/ComunicadoAnpd",
+                "description": "Comunicado a ANPD."
+              },
+              "tipo": {
+                "enum": [
+                  "comunicado_anpd"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Comunicado aos titulares.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/ComunicadoTitulares",
+                "description": "Comunicado aos titulares."
+              },
+              "tipo": {
+                "enum": [
+                  "comunicado_titulares"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Declaracao de que os titulares foram avisados.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/Declaracao",
+                "description": "Declaracao de que os titulares foram avisados."
+              },
+              "tipo": {
+                "enum": [
+                  "declaracao_titulares"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Complemento a ANPD.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/Complemento",
+                "description": "Complemento a ANPD."
+              },
+              "tipo": {
+                "enum": [
+                  "complemento_anpd"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Nao sera' comunicado.",
+            "properties": {
+              "dados": {
+                "$ref": "#/components/schemas/SemComunicacao",
+                "description": "Nao sera' comunicado."
+              },
+              "tipo": {
+                "enum": [
+                  "sem_comunicacao"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "dados",
+              "tipo"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Encerrar.",
+            "properties": {
+              "tipo": {
+                "enum": [
+                  "encerrado"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "tipo"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PassoGravado": {
+        "description": "Um passo gravado.",
+        "properties": {
+          "em": {
+            "description": "Quando (UTC).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "passo": {
+            "$ref": "#/components/schemas/Passo",
+            "description": "O passo."
+          },
+          "por": {
+            "description": "Quem.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "em",
+          "por",
+          "passo"
+        ],
+        "type": "object"
+      },
       "Pedido": {
         "description": "Um pedido do titular.",
         "properties": {
@@ -3732,6 +4439,18 @@
           "prazo_dias"
         ],
         "type": "object"
+      },
+      "Pendencia": {
+        "description": "O que ainda falta no incidente.",
+        "enum": [
+          "avaliar",
+          "comunicar_anpd",
+          "comunicar_titulares",
+          "declarar",
+          "justificar",
+          "encerrar"
+        ],
+        "type": "string"
       },
       "Perder": {
         "description": "Perder o negocio.",
@@ -4152,6 +4871,42 @@
         ],
         "type": "object"
       },
+      "Prazos": {
+        "description": "Os prazos, em dias uteis, contados como manda o regulamento.",
+        "properties": {
+          "anpd": {
+            "description": "O ultimo dia para comunicar a ANPD (art. 6).",
+            "type": "string"
+          },
+          "complemento": {
+            "description": "O ultimo dia para complementar o comunicado (art. 6 par. 3), depois de comunicar.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declaracao": {
+            "description": "O ultimo dia para declarar a ANPD que os titulares foram avisados (art. 9 par. 4).",
+            "type": "string"
+          },
+          "dias_uteis": {
+            "description": "Dias uteis para comunicar (3, ou 6 em dobro).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "titulares": {
+            "description": "O ultimo dia para comunicar os titulares (art. 9).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dias_uteis",
+          "anpd",
+          "titulares",
+          "declaracao"
+        ],
+        "type": "object"
+      },
       "PreviaAnonimizacao": {
         "description": "O que a anonimizacao vai fazer, antes de fazer: o que some, o que fica sem identificar a pessoa e o que fica\nguardado (e por que, art. 16).",
         "properties": {
@@ -4523,6 +5278,65 @@
         ],
         "type": "object"
       },
+      "ResumoIncidente": {
+        "description": "Um incidente na lista.",
+        "properties": {
+          "conhecido_em": {
+            "description": "O dia do conhecimento.",
+            "type": "string"
+          },
+          "dias_restantes": {
+            "description": "Dias corridos ate' esse prazo (0 = vence hoje; negativo = atrasado).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoIncidente",
+            "description": "Estado."
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pendencias": {
+            "description": "O que falta.",
+            "items": {
+              "$ref": "#/components/schemas/Pendencia"
+            },
+            "type": "array"
+          },
+          "proximo_prazo": {
+            "description": "O prazo da proxima comunicacao que falta (AAAA-MM-DD).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "relevante": {
+            "description": "Tem de ser comunicado; `None` = ainda nao avaliado.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "titulo": {
+            "description": "Nome curto.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "titulo",
+          "conhecido_em",
+          "estado",
+          "pendencias"
+        ],
+        "type": "object"
+      },
       "Revisao": {
         "description": "A revisao que a tela carregou, para excluir.",
         "properties": {
@@ -4621,6 +5435,17 @@
           "anterior_ate",
           "rev"
         ],
+        "type": "object"
+      },
+      "SemComunicacao": {
+        "description": "A decisao de nao comunicar.",
+        "properties": {
+          "motivo": {
+            "default": "",
+            "description": "Por que o incidente nao foi comunicado.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "SenhaProvisoria": {
@@ -5832,6 +6657,115 @@
         "summary": "O botao Testar: um envio de exemplo pelo mesmo caminho de um de verdade (assinatura do webhook, carimbo do\nformulario), sem gravar nada. `ok` = um envio agora entraria; `codigo` explica.",
         "tags": [
           "entradas"
+        ]
+      }
+    },
+    "/controlador": {
+      "get": {
+        "operationId": "ler_controlador",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigIncidente"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os dados do controlador que entram no comunicado e o calendario dos prazos (feriados locais).",
+        "tags": [
+          "incidente"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_controlador",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigIncidente"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigIncidente"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Grava os dados do controlador e os feriados locais. O pequeno porte vale para os incidentes registrados depois.",
+        "tags": [
+          "incidente"
         ]
       }
     },
@@ -8174,6 +9108,344 @@
         "summary": "Desfaz o lote: exclui as fichas dele sem movimento depois da importacao; as com movimento ficam e voltam na\nresposta.",
         "tags": [
           "importacao"
+        ]
+      }
+    },
+    "/incidentes": {
+      "get": {
+        "operationId": "listar",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incidentes"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O livro: todo incidente registrado, os abertos primeiro, com o que falta e o proximo prazo.",
+        "tags": [
+          "incidente"
+        ]
+      },
+      "post": {
+        "operationId": "registrar",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoIncidente"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incidente"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Registra um incidente. Os prazos contam do dia do conhecimento; o pequeno porte e' o declarado agora.",
+        "tags": [
+          "incidente"
+        ]
+      }
+    },
+    "/incidentes/{id}": {
+      "get": {
+        "operationId": "ler",
+        "parameters": [
+          {
+            "description": "O incidente",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incidente"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Um incidente, com a historia inteira, os prazos e as pendencias.",
+        "tags": [
+          "incidente"
+        ]
+      }
+    },
+    "/incidentes/{id}/formulario": {
+      "get": {
+        "operationId": "formulario",
+        "parameters": [
+          {
+            "description": "O incidente",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormularioAnpd"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os 12 itens do comunicado a ANPD, montados do livro, com o que falta. Nao envia nada: o envio e' pelo formulario\nda ANPD.",
+        "tags": [
+          "incidente"
+        ]
+      }
+    },
+    "/incidentes/{id}/passos": {
+      "post": {
+        "operationId": "acrescentar",
+        "parameters": [
+          {
+            "description": "O incidente",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoPasso"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incidente"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Acrescenta um passo (avaliacao, comunicados, declaracao, complemento, nao comunicar, encerrar). Nada se apaga:\na avaliacao nova vale e a anterior fica na historia. `rev` velha = conflito (409).",
+        "tags": [
+          "incidente"
         ]
       }
     },
@@ -12580,6 +13852,10 @@
     {
       "description": "Pedidos do titular com prazo, exportacao de tudo da pessoa e anonimizacao",
       "name": "titular"
+    },
+    {
+      "description": "Livro de incidentes de seguranca, prazos, comunicado a ANPD e dados do controlador",
+      "name": "incidente"
     },
     {
       "description": "Saude e catalogo de mensagens",
