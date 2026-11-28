@@ -18,6 +18,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Livro de incidentes de segurança (gestão e administração): registro de todo incidente, comunicado ou não, guardado
+  no mínimo 5 anos do registro e só de inserção; avaliação com o teste cumulativo do regulamento da ANPD (afeta
+  direitos e ao menos um critério); prazos em dias úteis com os feriados nacionais e os locais (ANPD e titulares,
+  declaração, complemento), em dobro para pequeno porte; motivo da demora quando passa do prazo; os 12 itens do
+  comunicado à ANPD montados com o que falta; dados do controlador e do encarregado. O livro volta inteiro ao banco
+  restaurado de um backup de antes, por um arquivo cifrado ao lado do banco.
+
 * Trilha de acesso (gestão e administração): quem abriu ficha e lista de pessoas com o dado pessoal à mostra, por
   pessoa da equipe e dia, guardada por um ano, e as operações sensíveis (exportar, anonimizar, backup). Filtro por
   pessoa da equipe e período; "Quem viu" na ficha abre só a dela. A exportação do titular leva quem viu a ficha.

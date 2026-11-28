@@ -2988,3 +2988,126 @@ async fn trilha_sensivel_mostra_o_que_tira_dado_do_sistema() {
         "nem a entrada na sessao nem o cadastro"
     );
 }
+
+#[tokio::test]
+async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let novo = json!({"titulo": "Planilha enviada ao e-mail errado", "conhecido_em": "2026-01-05"});
+    for quem in [&vendedor, &leitor] {
+        let r = api
+            .enviar("POST", "/api/v1/incidentes", Some(quem), novo.clone())
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            api.get("/api/v1/incidentes", Some(quem)).await.status,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            api.get("/api/v1/controlador", Some(quem)).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let r = api
+        .enviar("POST", "/api/v1/incidentes", Some(&gestor), novo)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    assert_eq!(r.corpo["registrado_por"], "gestora");
+    assert_eq!(r.corpo["pendencias"], json!(["avaliar"]));
+    // 05/01/2026 (segunda) + 3 dias uteis
+    assert_eq!(r.corpo["prazos"]["anpd"], "2026-01-08");
+    let passos = format!("/api/v1/incidentes/{id}/passos");
+    let avaliacao = json!({"rev": 0, "passo": {"tipo": "avaliacao", "dados": {
+        "circunstancias": "Planilha com 40 clientes enviada a outro destinatario.",
+        "categorias": ["identificacao", "contato"], "titulares": 40, "riscos": "Contato indevido.",
+        "afeta_direitos": true, "criterios": ["financeiros"]}}});
+    let r = api
+        .enviar("POST", &passos, Some(&gestor), avaliacao.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["relevante"], true);
+    assert_eq!(
+        r.corpo["pendencias"],
+        json!(["comunicar_anpd", "comunicar_titulares"])
+    );
+    // a tela que ainda mostrava a revisao 0
+    let r = api.enviar("POST", &passos, Some(&gestor), avaliacao).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "incidente.mudou");
+    // fora do prazo, sem o motivo
+    let anpd = json!({"rev": 1, "passo": {"tipo": "comunicado_anpd", "dados": {
+        "em": "2026-01-20", "conteudo": "Formulario enviado."}}});
+    let r = api.enviar("POST", &passos, Some(&gestor), anpd).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "motivo_demora");
+    let r = api
+        .enviar(
+            "POST",
+            &passos,
+            Some(&gestor),
+            json!({"rev": 1, "passo": {"tipo": "encerrado"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "incidente.pendente");
+    assert_eq!(
+        api.enviar(
+            "POST",
+            &passos,
+            Some(&vendedor),
+            json!({"rev": 1, "passo": {"tipo": "encerrado"}})
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    // controlador e formulario
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/controlador",
+            Some(&gestor),
+            json!({"controlador": "Loja Exemplo Ltda", "documento": "11.222.333/0001-81",
+                   "encarregado": "Maria", "contato_encarregado": "privacidade@exemplo.com.br",
+                   "feriados": ["2026-01-20"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        api.get("/api/v1/controlador", Some(&gestor)).await.corpo["controlador"],
+        "Loja Exemplo Ltda"
+    );
+    let r = api
+        .get(
+            &format!("/api/v1/incidentes/{id}/formulario"),
+            Some(&gestor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let itens = r.corpo["itens"].as_array().unwrap();
+    assert_eq!(itens.len(), 12);
+    assert_eq!(itens[8]["valor"], "Loja Exemplo Ltda 11.222.333/0001-81");
+    assert_eq!(r.corpo["completo"], false);
+    assert_eq!(
+        api.get("/api/v1/incidentes/999", Some(&gestor))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let r = api.get("/api/v1/incidentes", Some(&gestor)).await;
+    assert_eq!(r.corpo["itens"][0]["id"], id);
+    assert_eq!(r.corpo["itens"][0]["proximo_prazo"], "2026-01-08");
+    // a trilha guarda o registro, o passo e a mudanca do controlador
+    let r = api.get("/api/v1/trilha", Some(&gestor)).await;
+    let tipos: Vec<&str> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["tipo"].as_str().unwrap())
+        .filter(|t| t.starts_with("incidente."))
+        .collect();
+    assert_eq!(tipos.len(), 3, "{tipos:?}");
+}

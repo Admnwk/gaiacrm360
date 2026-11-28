@@ -670,7 +670,9 @@ async fn lista_poe_os_abertos_primeiro_com_o_proximo_prazo() {
     assert_eq!(n.proximo_prazo.as_deref(), Some("2026-11-25"));
     // vencido ha' 3 dias
     assert_eq!(n.dias_restantes, Some(-3));
-    assert_eq!(l.itens[1].proximo_prazo, None);
+    // sem avaliacao o prazo ja' corre: domingo 01/11, 02/11 feriado, 3 dias uteis = 05/11
+    assert_eq!(l.itens[1].proximo_prazo.as_deref(), Some("2026-11-05"));
+    assert_eq!(l.itens[1].dias_restantes, Some(-23));
     assert_eq!(l.itens[2].estado, EstadoIncidente::Encerrado);
     assert!(l.itens[2].pendencias.is_empty());
 }
@@ -745,7 +747,7 @@ async fn formulario_monta_os_12_itens_e_diz_o_que_falta() {
     assert_eq!(valor("V"), "Esperamos a pericia.");
     assert_eq!(
         valor("VII"),
-        "Ocorrência: não se sabe; Conhecimento: 2026-11-19"
+        "Ocorrência: não se sabe; Conhecimento: 19/11/2026"
     );
     assert_eq!(valor("IX"), "Loja Exemplo Ltda 11.222.333/0001-81");
     assert_eq!(valor("X"), "Não se aplica.");
@@ -784,7 +786,15 @@ async fn backup_de_antes_restaurado_recebe_o_livro_de_volta_e_cifrado_no_arquivo
     let c = backup::fazer(&b, &p.0.join("backup"), AGORA, &Autor::sistema())
         .await
         .unwrap();
-    let depois = registrar(&b, "2026-11-19").await;
+    // quem registra depois do backup nao existe no banco restaurado
+    let bia = usuario(&b, "bia").await;
+    let n = NovoIncidente {
+        titulo: "Notebook da recepcao furtado".into(),
+        conhecido_em: "2026-11-19".into(),
+        ocorrido_em: String::new(),
+    };
+    let depois = incidente::registrar(&b, &n, &bia, AGORA).await.unwrap();
+    assert_eq!(depois.registrado_por, "bia");
     let depois = passo(
         &b,
         &depois,
@@ -818,6 +828,7 @@ async fn backup_de_antes_restaurado_recebe_o_livro_de_volta_e_cifrado_no_arquivo
     assert_eq!(volta.relevante, Some(true));
     assert_eq!(volta.comunicado_anpd.unwrap().em, "2026-11-23");
     assert_eq!(volta.guardar_ate, depois.guardar_ate);
+    assert_eq!(volta.registrado_por, "");
     assert!(l.itens.iter().any(|i| i.id == antes.id));
     let devolvido: Vec<String> =
         sqlx::query_scalar("SELECT dados FROM evento WHERE tipo = 'incidente.devolvido'")

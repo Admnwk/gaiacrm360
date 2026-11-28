@@ -438,6 +438,8 @@ pub async fn ler(b: &Banco, id: i64) -> Resultado<Incidente> {
 /// O prazo da proxima comunicacao que falta.
 fn proximo_prazo(i: &Incidente) -> Option<String> {
     i.pendencias.iter().find_map(|p| match p {
+        // sem avaliacao o prazo ja' corre: o da ANPD, se ainda nao foi comunicada
+        Pendencia::Avaliar if i.comunicado_anpd.is_none() => Some(i.prazos.anpd.clone()),
         Pendencia::ComunicarAnpd => Some(i.prazos.anpd.clone()),
         Pendencia::ComunicarTitulares => Some(i.prazos.titulares.clone()),
         Pendencia::Declarar => Some(i.prazos.declaracao.clone()),
@@ -809,6 +811,14 @@ pub async fn acrescentar(
 
 // ------------------------------------------------------------------ formulario da ANPD
 
+/// `AAAA-MM-DD` como `DD/MM/AAAA` (o formulario e' lido por gente); texto que nao e' data volta como veio.
+fn dia_br(iso: &str) -> String {
+    tempo::ler_data(iso).map_or_else(
+        || iso.to_string(),
+        |d| format!("{:02}/{:02}/{}", d.day(), u8::from(d.month()), d.year()),
+    )
+}
+
 fn nomes<T: Copy>(v: &[T], grupo: &str, codigo: impl Fn(T) -> &'static str) -> String {
     v.iter()
         .map(|x| msg(&format!("incidente.{grupo}.{}", codigo(*x)), Idioma::PtBr).to_string())
@@ -918,10 +928,10 @@ pub async fn formulario(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<
             if i.ocorrido_em.is_empty() {
                 t("incidente.nao_se_sabe")
             } else {
-                i.ocorrido_em.clone()
+                dia_br(&i.ocorrido_em)
             },
             t("incidente.conhecimento"),
-            i.conhecido_em
+            dia_br(&i.conhecido_em)
         ),
         false,
     );
@@ -1113,34 +1123,33 @@ async fn usuario_que_existe(c: &mut SqliteConnection, id: Option<i64>) -> Result
 
 async fn linhas_do_banco(c: &mut SqliteConnection) -> Resultado<Vec<Linha>> {
     let mut v = Vec::new();
-    let incidentes: Vec<(String, String, String, Option<String>, bool, String, String, Option<i64>)> =
-        sqlx::query_as(
-            "SELECT marca, titulo, conhecido_em, ocorrido_em, pequeno_porte, guardar_ate, registrado_em,
-                    registrado_por
-             FROM incidente ORDER BY id",
-        )
-        .fetch_all(&mut *c)
-        .await?;
-    for (
-        marca,
-        titulo,
-        conhecido_em,
-        ocorrido_em,
-        pequeno_porte,
-        guardar_ate,
-        registrado_em,
-        registrado_por,
-    ) in incidentes
-    {
+    #[derive(sqlx::FromRow)]
+    struct L {
+        marca: String,
+        titulo: String,
+        conhecido_em: String,
+        ocorrido_em: Option<String>,
+        pequeno_porte: bool,
+        guardar_ate: String,
+        registrado_em: String,
+        registrado_por: Option<i64>,
+    }
+    let incidentes: Vec<L> = sqlx::query_as(
+        "SELECT marca, titulo, conhecido_em, ocorrido_em, pequeno_porte, guardar_ate, registrado_em, registrado_por
+         FROM incidente ORDER BY id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for l in incidentes {
         v.push(Linha::Incidente {
-            marca,
-            titulo,
-            conhecido_em,
-            ocorrido_em,
-            pequeno_porte,
-            guardar_ate,
-            registrado_em,
-            registrado_por,
+            marca: l.marca,
+            titulo: l.titulo,
+            conhecido_em: l.conhecido_em,
+            ocorrido_em: l.ocorrido_em,
+            pequeno_porte: l.pequeno_porte,
+            guardar_ate: l.guardar_ate,
+            registrado_em: l.registrado_em,
+            registrado_por: l.registrado_por,
         });
     }
     let passos: Vec<(String, String, String, String, String, Option<i64>)> = sqlx::query_as(
