@@ -252,8 +252,16 @@ async fn resposta_maior_que_o_teto_e_descartada() {
     assert_eq!(r.situacao, Situacao::Ok);
 }
 
-/// Um servico que responde em pedacos, sem dizer o tamanho, `n` bytes no total.
+/// Um servico que responde em pedacos, sem dizer o tamanho: a empresa do Testar em JSON valido com `n` bytes no total
+/// (o campo `lixo` enche). Sem o teto, a resposta seria lida inteira e aceita.
 async fn sem_tamanho(n: usize) -> SocketAddr {
+    let inicio = format!(
+        r#"{{"cnpj":"{CNPJ_DE_TESTE}","razao_social":"BANCO DO BRASIL SA","municipio":"BRASILIA","uf":"DF","lixo":""#
+    );
+    let mut corpo = inicio.into_bytes();
+    corpo.resize(n - 2, b'x');
+    corpo.extend_from_slice(b"\"}");
+    let corpo = Arc::new(corpo);
     let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let end = ouvinte.local_addr().unwrap();
     tokio::spawn(async move {
@@ -261,24 +269,21 @@ async fn sem_tamanho(n: usize) -> SocketAddr {
             let Ok((mut s, _)) = ouvinte.accept().await else {
                 return;
             };
+            let corpo = Arc::clone(&corpo);
             tokio::spawn(async move {
                 let mut lido = [0u8; 2048];
                 let _ = s.read(&mut lido).await;
                 let _ = s
                     .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n")
                     .await;
-                let pedaco = vec![b' '; 16 * 1024];
-                let mut enviado = 0;
-                while enviado < n {
-                    let k = pedaco.len().min(n - enviado);
-                    let cabeca = format!("{k:x}\r\n");
+                for pedaco in corpo.chunks(16 * 1024) {
+                    let cabeca = format!("{:x}\r\n", pedaco.len());
                     if s.write_all(cabeca.as_bytes()).await.is_err()
-                        || s.write_all(&pedaco[..k]).await.is_err()
+                        || s.write_all(pedaco).await.is_err()
                         || s.write_all(b"\r\n").await.is_err()
                     {
                         return;
                     }
-                    enviado += k;
                 }
                 let _ = s.write_all(b"0\r\n\r\n").await;
             });
@@ -287,20 +292,24 @@ async fn sem_tamanho(n: usize) -> SocketAddr {
     end
 }
 
-#[tokio::test]
-async fn resposta_sem_tamanho_que_passa_do_teto_para_de_ser_lida() {
-    let end = sem_tamanho(4 * BYTES_MAX).await;
-    let b = banco(true).await;
-    let c = consulta_em(end);
-    let p = consulta::Pergunta {
+fn pergunta_do_teste() -> consulta::Pergunta {
+    consulta::Pergunta {
         assunto: consulta::Assunto::Cnpj,
         chave: CNPJ_DE_TESTE.into(),
         uf: None,
         provedores: vec![Provedor::BrasilApiCnpj],
-    };
-    let l = c.ler(&p).await;
+    }
+}
+
+#[tokio::test]
+async fn resposta_sem_tamanho_que_passa_do_teto_para_de_ser_lida() {
+    // abaixo do teto a mesma resposta vale: o que muda e' so' o tamanho
+    let c = consulta_em(sem_tamanho(BYTES_MAX - 100).await);
+    let l = c.ler(&pergunta_do_teste()).await;
+    assert!(l[0].1.achou(), "{l:?}");
+    let c = consulta_em(sem_tamanho(BYTES_MAX + 100).await);
+    let l = c.ler(&pergunta_do_teste()).await;
     assert_eq!(l, vec![(Provedor::BrasilApiCnpj, consulta::Leitura::Caiu)]);
-    drop(b);
 }
 
 #[tokio::test]

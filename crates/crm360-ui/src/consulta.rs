@@ -69,6 +69,20 @@ pub(crate) fn nome_da_situacao(s: Situacao) -> &'static str {
     }
 }
 
+/// A frase de um lado do Testar: com o servico que respondeu, quando algum respondeu.
+pub(crate) fn frase_do_teste(chave: &str, s: Situacao, provedor: &str) -> String {
+    let base = if provedor.is_empty() {
+        t(chave).to_string()
+    } else {
+        format!(
+            "{}{}",
+            t(chave),
+            t("consulta_cfg.pelo").replace("{p}", provedor)
+        )
+    };
+    format!("{base}: {}", nome_da_situacao(s))
+}
+
 #[component]
 pub(crate) fn ConsultaExterna() -> Element {
     let api = use_api();
@@ -244,9 +258,9 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
                 Some(Ok(r)) => rsx! {
                     div { class: if r.ok { "aviso ok" } else { "falha" }, id: "consulta-teste", role: "status",
                         span { "data-ok": if r.ok { "sim" } else { "nao" },
-                            {t("consulta_cfg.teste_cnpj").replace("{s}", nome_da_situacao(r.cnpj)).replace("{p}", &r.provedor_cnpj)}
+                            {frase_do_teste("consulta_cfg.teste_cnpj", r.cnpj, &r.provedor_cnpj)}
                         }
-                        span { {t("consulta_cfg.teste_cep").replace("{s}", nome_da_situacao(r.cep)).replace("{p}", &r.provedor_cep)} }
+                        span { {frase_do_teste("consulta_cfg.teste_cep", r.cep, &r.provedor_cep)} }
                     }
                 },
             }
@@ -302,6 +316,18 @@ mod testes {
             .map(|p| p.codigo)
             .collect();
         assert_eq!(o, v(&["viacep"]));
+    }
+
+    #[test]
+    fn a_frase_do_testar_diz_o_servico_so_quando_algum_respondeu() {
+        assert_eq!(
+            frase_do_teste("consulta_cfg.teste_cnpj", Situacao::Ok, "brasilapi"),
+            "CNPJ de teste, pelo serviço brasilapi: Encontrado."
+        );
+        assert_eq!(
+            frase_do_teste("consulta_cfg.teste_cep", Situacao::Indisponivel, ""),
+            format!("CEP de teste: {}", t("consultar.indisponivel"))
+        );
     }
 
     #[test]
