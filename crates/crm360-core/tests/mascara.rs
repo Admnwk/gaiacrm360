@@ -519,6 +519,10 @@ async fn quem_viu_a_ficha_conta_uma_linha_por_dia_com_as_vezes() {
     visto::ficha(&b, bia, q, datetime!(2026-11-27 14:00 UTC))
         .await
         .unwrap();
+    // a lista do dia: aparece sem filtro e some no filtro por ficha
+    visto::lista(&b, bia, 3, datetime!(2026-11-27 14:01 UTC))
+        .await
+        .unwrap();
 
     let r = visto::relatorio(&b, &BuscaVistos::default()).await.unwrap();
     let linhas: Vec<(String, i64, i64, i64)> = r
@@ -540,6 +544,7 @@ async fn quem_viu_a_ficha_conta_uma_linha_por_dia_com_as_vezes() {
     assert_eq!(dia26.usuario_nome, "Usuario ana");
     assert_eq!(dia26.pessoa_nome, "Helena Prado");
     assert!(!r.cortado);
+    assert_eq!(r.listas.len(), 1);
 
     let so_ana = visto::relatorio(
         &b,
@@ -631,16 +636,17 @@ async fn registro_de_quem_viu_so_cresce_e_guarda_um_ano() {
             .unwrap(),
         0
     );
-    // passou um ano do registro: o primeiro registro do dia novo leva os vencidos
+    // passou um ano do registro: o primeiro registro do dia novo leva os vencidos (a ficha sozinha, sem a lista)
     visto::ficha(&b, ana, p, datetime!(2026-11-26 12:00 UTC))
-        .await
-        .unwrap();
-    visto::lista(&b, ana, 1, datetime!(2026-11-26 12:00 UTC))
         .await
         .unwrap();
     let r = visto::relatorio(&b, &BuscaVistos::default()).await.unwrap();
     assert_eq!(r.fichas.len(), 1, "{:?}", r.fichas);
     assert_eq!(r.fichas[0].dia, "2026-11-26");
+    visto::lista(&b, ana, 1, datetime!(2026-11-26 12:00 UTC))
+        .await
+        .unwrap();
+    let r = visto::relatorio(&b, &BuscaVistos::default()).await.unwrap();
     assert_eq!(r.listas.len(), 1);
     assert_eq!(r.listas[0].dia, "2026-11-26");
 }
