@@ -259,6 +259,26 @@ pub(crate) fn reais_para_editar(centavos: i64) -> String {
     }
 }
 
+/// O tamanho de arquivo para ler: `820 B`, `12 KB`, `1,5 MB` (KB e MB de 1024; arredonda para cima, entao um byte a
+/// mais que o limite nunca aparece igual ao limite).
+pub(crate) fn tamanho(bytes: i64) -> String {
+    let b = bytes.max(0) as u64;
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if b < KB {
+        format!("{b} B")
+    } else if b < MB {
+        format!("{} KB", b.div_ceil(KB))
+    } else {
+        let decimos = (b * 10).div_ceil(MB);
+        if decimos.is_multiple_of(10) {
+            format!("{} MB", decimos / 10)
+        } else {
+            format!("{},{} MB", decimos / 10, decimos % 10)
+        }
+    }
+}
+
 /// `AAAA-MM-DD` como `DD/MM/AAAA`; outro texto, como veio.
 pub(crate) fn data_do_dia(dia: &str) -> String {
     match crate::formato::ler_dia(dia) {
@@ -288,6 +308,17 @@ pub(crate) fn dias_na_etapa(dias: i64) -> String {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn tamanho_de_arquivo_arredonda_para_cima() {
+        assert_eq!(tamanho(0), "0 B");
+        assert_eq!(tamanho(1023), "1023 B");
+        assert_eq!(tamanho(1024), "1 KB");
+        assert_eq!(tamanho(1025), "2 KB");
+        assert_eq!(tamanho(1536 * 1024), "1,5 MB");
+        assert_eq!(tamanho(10 * 1024 * 1024), "10 MB");
+        assert_eq!(tamanho(10 * 1024 * 1024 + 1), "10,1 MB");
+    }
 
     #[test]
     fn reais_com_milhar_e_centavos() {

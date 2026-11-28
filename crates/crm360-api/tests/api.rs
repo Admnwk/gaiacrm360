@@ -3656,3 +3656,228 @@ async fn servidor_sem_a_consulta_nao_oferece_o_botao_nem_consulta() {
         assert_eq!(r.corpo["erro"]["codigo"], "consulta.sem_rede");
     }
 }
+
+// ------------------------------------------------------------------ anexos
+
+/// Um PDF de `tamanho` bytes (o cabecalho e espacos); `n` muda o conteudo.
+fn pdf_de(tamanho: usize, n: u32) -> Vec<u8> {
+    let mut v = format!("%PDF-1.7\n% {n}\n").into_bytes();
+    v.resize(tamanho.max(v.len()), b' ');
+    v
+}
+
+async fn ficha_nova(api: &Api, t: &str, nome: &str) -> i64 {
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(t),
+            json!({"nome": nome, "ignorar_parecidas": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    r.corpo["id"].as_i64().unwrap()
+}
+
+impl Api {
+    /// Pedido cuja resposta sao bytes.
+    async fn pedir_bytes(
+        &self,
+        req: Request<Body>,
+    ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let r = self.app.clone().oneshot(req).await.unwrap();
+        let status = r.status();
+        let headers = r.headers().clone();
+        let bytes = r.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, bytes.to_vec())
+    }
+
+    async fn baixar(&self, uri: &str, t: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let req = Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {t}"))
+            .body(Body::empty())
+            .unwrap();
+        self.pedir_bytes(req).await
+    }
+}
+
+#[tokio::test]
+async fn anexo_pela_api_anexa_lista_baixa_como_download_e_remove() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    let id = ficha_nova(&api, &t, "Helena Prado").await;
+    // 3 MB: passa do limite comum de corpo e chega ao nucleo
+    let arquivo = pdf_de(3 * 1024 * 1024, 1);
+    let uri = format!("/api/v1/pessoas/{id}/anexos");
+    let pedido = json!({"nome": "Contrato São \"1\".pdf", "conteudo": em_base64(&arquivo)});
+    let r = api.enviar("POST", &uri, Some(&t), pedido.clone()).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["repetido"], false);
+    let anexo_id = r.corpo["id"].as_i64().unwrap();
+    let de_novo = api.enviar("POST", &uri, Some(&t), pedido).await;
+    assert_eq!(de_novo.status, StatusCode::OK);
+    assert_eq!(de_novo.corpo["repetido"], true);
+    assert_eq!(de_novo.corpo["id"], anexo_id);
+    let lista = api.get(&uri, Some(&t)).await;
+    assert_eq!(lista.status, StatusCode::OK);
+    assert_eq!(lista.corpo["itens"][0]["nome"], "Contrato São _1_.pdf");
+    assert_eq!(lista.corpo["itens"][0]["tipo"], "pdf");
+    assert_eq!(lista.corpo["itens"][0]["bytes"], arquivo.len());
+    assert_eq!(lista.corpo["teto_bytes"], 10 * 1024 * 1024);
+    assert_eq!(lista.corpo["mascarado"], false);
+    let (st, h, bytes) = api.baixar(&format!("/api/v1/anexos/{anexo_id}"), &t).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bytes, arquivo);
+    assert_eq!(h[header::CONTENT_TYPE], "application/pdf");
+    let disp = h[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(
+        disp.starts_with("attachment; filename=\"Contrato S_o _1_.pdf\""),
+        "{disp}"
+    );
+    assert!(
+        disp.contains("filename*=UTF-8''Contrato%20S%C3%A3o%20_1_.pdf"),
+        "{disp}"
+    );
+    assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(h[header::CACHE_CONTROL], "private, no-store");
+    assert!(h[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap()
+        .contains("sandbox"));
+    // baixar e' ver dado pessoal: fica em quem viu
+    let vistos: i64 = sqlx::query_scalar("SELECT count(*) FROM visto_ficha WHERE pessoa_id = ?")
+        .bind(id)
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(vistos, 1);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/anexos/{anexo_id}"),
+            Some(&t),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let (st, _, _) = api.baixar(&format!("/api/v1/anexos/{anexo_id}"), &t).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let eventos = api
+        .get(&format!("/api/v1/pessoas/{id}/eventos"), Some(&t))
+        .await;
+    let tipos: Vec<&str> = eventos.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["tipo"].as_str())
+        .collect();
+    assert!(
+        tipos.contains(&"anexo.adicionado") && tipos.contains(&"anexo.removido"),
+        "{tipos:?}"
+    );
+    assert!(
+        !eventos.corpo.to_string().contains("Contrato"),
+        "o evento nao leva o nome"
+    );
+}
+
+#[tokio::test]
+async fn anexo_acima_de_10_mb_e_422_e_corpo_acima_do_teto_da_rota_e_413() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    let id = ficha_nova(&api, &t, "Helena").await;
+    let uri = format!("/api/v1/pessoas/{id}/anexos");
+    let acima = pdf_de(10 * 1024 * 1024 + 1, 1);
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&t),
+            json!({"nome": "a.pdf", "conteudo": em_base64(&acima)}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "anexo.grande");
+    let enorme = "A".repeat(16 * 1024 * 1024);
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&t),
+            json!({"nome": "b.pdf", "conteudo": enorme}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.corpo_grande");
+    assert!(r.corpo["erro"]["id"].is_string());
+    let html = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&t),
+            json!({"nome": "foto.png", "conteudo": em_base64(b"<html><script></script>")}),
+        )
+        .await;
+    assert_eq!(html.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(html.corpo["erro"]["campos"][0]["codigo"], "anexo.tipo");
+    // nas outras rotas o teto comum continua
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{id}/notas"),
+            Some(&t),
+            json!({"texto": "x".repeat(3 * 1024 * 1024)}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn consulta_ve_que_ha_anexo_sem_o_nome_e_nao_baixa_nem_anexa_nem_remove() {
+    let api = Api::nova().await;
+    let t = api.logado("gestora", Perfil::Gestor).await;
+    let c = api.logado("consulta", Perfil::Consulta).await;
+    let id = ficha_nova(&api, &t, "Helena").await;
+    let uri = format!("/api/v1/pessoas/{id}/anexos");
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&t),
+            json!({"nome": "RG Helena.pdf", "conteudo": em_base64(&pdf_de(10, 1))}),
+        )
+        .await;
+    let anexo_id = r.corpo["id"].as_i64().unwrap();
+    let lista = api.get(&uri, Some(&c)).await;
+    assert_eq!(lista.status, StatusCode::OK);
+    assert_eq!(lista.corpo["mascarado"], true);
+    assert_eq!(lista.corpo["itens"][0]["nome"], "");
+    assert!(!lista.corpo.to_string().contains("Helena"));
+    let (st, _, _) = api.baixar(&format!("/api/v1/anexos/{anexo_id}"), &c).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "POST",
+            &uri,
+            Some(&c),
+            json!({"nome": "x.pdf", "conteudo": em_base64(&pdf_de(10, 2))}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/anexos/{anexo_id}"),
+            Some(&c),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // e sem sessao, nada
+    assert_eq!(api.get(&uri, None).await.status, StatusCode::UNAUTHORIZED);
+    let vistos: i64 = sqlx::query_scalar("SELECT count(*) FROM visto_ficha")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(vistos, 0, "a lista mascarada nao e' ver dado pessoal");
+}

@@ -326,6 +326,92 @@
         ],
         "type": "object"
       },
+      "Anexado": {
+        "description": "O resultado de anexar.",
+        "properties": {
+          "id": {
+            "default": 0,
+            "description": "O id do anexo.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "repetido": {
+            "default": false,
+            "description": "`true` = o mesmo arquivo ja' estava na ficha: nada foi gravado e o id e' o do que ja' havia.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "Anexo": {
+        "description": "Um anexo, sem o arquivo.",
+        "properties": {
+          "bytes": {
+            "default": 0,
+            "description": "O tamanho, em bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "criado_em": {
+            "default": "",
+            "description": "Quando foi anexado (UTC).",
+            "type": "string"
+          },
+          "criado_por_nome": {
+            "default": "",
+            "description": "Quem anexou (vazio = o sistema).",
+            "type": "string"
+          },
+          "id": {
+            "default": 0,
+            "description": "O id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome para mostrar (vazio para quem nao ve dado pessoal: o nome do arquivo costuma ter o da pessoa).",
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoAnexo",
+            "default": "pdf",
+            "description": "O tipo."
+          }
+        },
+        "type": "object"
+      },
+      "Anexos": {
+        "description": "Os anexos de uma ficha e os limites, para a tela dizer antes de enviar.",
+        "properties": {
+          "itens": {
+            "default": [],
+            "description": "Do mais novo para o mais antigo.",
+            "items": {
+              "$ref": "#/components/schemas/Anexo"
+            },
+            "type": "array"
+          },
+          "mascarado": {
+            "default": false,
+            "description": "`true` = os nomes sairam ocultos (perfil sem dado pessoal; o arquivo nao se baixa).",
+            "type": "boolean"
+          },
+          "por_ficha": {
+            "default": 0,
+            "description": "Quantos anexos cabem numa ficha.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "teto_bytes": {
+            "default": 0,
+            "description": "O maior arquivo aceito, em bytes.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "Anonimizacao": {
         "description": "O que a anonimizacao fez.",
         "properties": {
@@ -3672,6 +3758,22 @@
         },
         "type": "object"
       },
+      "NovoAnexo": {
+        "description": "Um arquivo para anexar.",
+        "properties": {
+          "conteudo": {
+            "default": "",
+            "description": "O conteudo em base64.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome do arquivo como veio (so' para mostrar; o servidor tira caminho e caractere perigoso).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "NovoConsentimento": {
         "description": "Registro novo pela ficha.",
         "properties": {
@@ -5159,6 +5261,11 @@
       "PlanoMescla": {
         "description": "O plano da mescla.",
         "properties": {
+          "anexos": {
+            "description": "Anexos que passam (o mesmo arquivo nas duas fichas fica na que sai).",
+            "format": "int64",
+            "type": "integer"
+          },
           "bloqueio": {
             "description": "Por que nao da' para mesclar (`mescla.documentos_diferentes`, `mescla.tipos_diferentes`); vazio = da'.",
             "type": [
@@ -5249,6 +5356,7 @@
           "negocios",
           "tarefas",
           "entradas",
+          "anexos",
           "eventos",
           "hash"
         ],
@@ -5336,6 +5444,11 @@
       "PreviaAnonimizacao": {
         "description": "O que a anonimizacao vai fazer, antes de fazer: o que some, o que fica sem identificar a pessoa e o que fica\nguardado (e por que, art. 16).",
         "properties": {
+          "anexos": {
+            "description": "Anexos da ficha que somem (o arquivo e o nome; o fato fica na linha do tempo).",
+            "format": "int64",
+            "type": "integer"
+          },
           "bloqueio": {
             "description": "Por que nao da' para anonimizar agora (codigo do catalogo), ou vazio.",
             "type": [
@@ -5438,6 +5551,7 @@
           "tarefas_abertas",
           "entradas",
           "mesclas",
+          "anexos",
           "consentimentos",
           "pedidos",
           "impressoes",
@@ -6376,6 +6490,16 @@
         ],
         "type": "object"
       },
+      "TipoAnexo": {
+        "description": "O tipo do arquivo, conferido pelos bytes (nunca pela extensao nem pelo que o navegador diz).",
+        "enum": [
+          "pdf",
+          "png",
+          "jpeg",
+          "webp"
+        ],
+        "type": "string"
+      },
       "TipoContato": {
         "description": "O meio de contato.",
         "enum": [
@@ -6722,6 +6846,127 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/anexos/{id}": {
+      "delete": {
+        "operationId": "remover_anexo",
+        "parameters": [
+          {
+            "description": "Id do anexo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove o anexo: o arquivo some; a linha do tempo guarda o tipo e o tamanho.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "get": {
+        "operationId": "baixar_anexo",
+        "parameters": [
+          {
+            "description": "Id do anexo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "O arquivo, como download"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Baixa o arquivo. So' para quem ve dado pessoal (o anexo e' documento da pessoa); fica na trilha de quem viu.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
     "/backups": {
       "get": {
         "operationId": "situacao_do_backup",
@@ -12278,6 +12523,187 @@
           }
         ],
         "summary": "Altera a ficha. `rev` = a revisao que a tela carregou: se outra pessoa gravou antes, 409 e nada muda.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/pessoas/{id}/anexos": {
+      "get": {
+        "operationId": "anexos_da_ficha",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anexos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os anexos da ficha, do mais novo, e os limites. Para quem nao ve dado pessoal, sem os nomes.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "post": {
+        "operationId": "anexar",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoAnexo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anexado"
+                }
+              }
+            },
+            "description": "o mesmo arquivo ja' estava na ficha"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anexado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "anexo.limite"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "geral.corpo_grande"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Anexa um arquivo (PDF, PNG, JPEG ou WebP, ate' 10 MB, conferido pelos bytes) a ficha. O mesmo arquivo de novo\ndevolve o que ja' existe (`repetido`, 200) e nao grava nada.",
         "tags": [
           "pessoas"
         ]

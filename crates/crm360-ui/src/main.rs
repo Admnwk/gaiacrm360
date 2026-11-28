@@ -7,6 +7,7 @@
 //! A entrada e a troca de senha nao sao telas com endereco: a casca as mostra no lugar da tela pedida, entao
 //! depois de entrar a pessoa continua onde estava (e nao existe endereco de volta para alguem forjar).
 
+mod anexos;
 mod api;
 mod backup;
 mod canais;

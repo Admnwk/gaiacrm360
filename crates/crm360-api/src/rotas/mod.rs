@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::erro::ErroHttp;
 
+pub(crate) mod anexos;
 pub(crate) mod backup;
 pub(crate) mod consentimento;
 pub(crate) mod consulta;
