@@ -41,6 +41,10 @@ const URLS_ACEITAS: &[&str] = &[
     r"^https?://(127\.0\.0\.1|localhost)([:/]|$)",
     r"^https?://([a-z0-9-]+\.)*exemplo\.com\.br([:/]|$)",
     r"^https?://[a-z0-9-]+([:/]|$)",
+    // o esquema sozinho, sem endereco (texto de tela: "comecando por https://")
+    r"^https?://$",
+    // endereco de teste na rede interna (RFC 1918) e de documentacao (RFC 5737), so' como numero
+    r"^https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)[0-9.]+([:/]|$)",
 ];
 
 fn pasta_do_crate() -> PathBuf {

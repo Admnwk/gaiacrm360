@@ -12,7 +12,8 @@
 //! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem;
 //! [`consentimento`] e [`titular`] sao a LGPD (finalidades, consentimento, pedidos do titular, exportar e
 //! anonimizar); [`mascara`] e' o que o perfil consulta ve e [`visto`], quem viu dado pessoal sem mascara;
-//! [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le.
+//! [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le; [`saida`] e' a fila dos avisos para
+//! outro sistema (webhook de saida).
 
 mod acaso;
 pub mod backup;
@@ -32,6 +33,7 @@ pub mod mescla;
 pub mod negocio;
 pub mod pais;
 pub mod pessoa;
+pub mod saida;
 pub mod senha;
 pub mod sessao;
 pub mod tarefa;
