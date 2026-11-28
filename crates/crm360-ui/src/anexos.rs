@@ -50,6 +50,20 @@ pub(crate) fn grande_demais(bytes: u64, teto: i64) -> Option<String> {
     })
 }
 
+/// A recusa do arquivo com o motivo: os campos do anexo (o nome e o conteudo) nao tem caixa na tela onde a mensagem
+/// apareca, entao as mensagens deles tomam o lugar do "ha campos para corrigir".
+pub(crate) fn com_motivo(mut e: ErroApi) -> ErroApi {
+    if !e.campos.is_empty() {
+        e.mensagem = e
+            .campos
+            .iter()
+            .map(|c| c.mensagem.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    e
+}
+
 #[component]
 pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element {
     let api = use_api();
@@ -61,7 +75,8 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
             .await
     });
     let mut erro = use_signal(|| None::<ErroApi>);
-    let mut aviso = use_signal(|| None::<String>);
+    // o aviso e se ele e' de coisa feita (verde) ou de atencao (o arquivo grande, ambar)
+    let mut aviso = use_signal(|| None::<(String, bool)>);
     let mut enviando = use_signal(|| false);
     let mut removendo = use_signal(|| None::<i64>);
     let mut campo_arquivo = use_signal(|| 0_u32);
@@ -86,7 +101,7 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
         aviso.set(None);
         campo_arquivo += 1;
         if let Some(m) = grande_demais(f.size(), teto) {
-            aviso.set(Some(m));
+            aviso.set(Some((m, false)));
             return;
         }
         enviando.set(true);
@@ -101,18 +116,16 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                     .await
                 {
                     Ok(r) => {
-                        aviso.set(Some(
-                            if r.repetido {
-                                t("anexo.ja_estava")
-                            } else {
-                                t("anexo.anexado")
-                            }
-                            .to_string(),
-                        ));
+                        let m = if r.repetido {
+                            t("anexo.ja_estava")
+                        } else {
+                            t("anexo.anexado")
+                        };
+                        aviso.set(Some((m.to_string(), true)));
                         recarga += 1;
                         recarregar.call(());
                     }
-                    Err(e) => erro.set(Some(e)),
+                    Err(e) => erro.set(Some(com_motivo(e))),
                 }
             }
             Err(_) => erro.set(Some(ErroApi {
@@ -173,7 +186,7 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                             match api.fazer::<()>(Metodo::Delete, &format!("/anexos/{}", anx.id), None).await {
                                                 Ok(()) => {
                                                     removendo.set(None);
-                                                    aviso.set(Some(t("anexo.removido").into()));
+                                                    aviso.set(Some((t("anexo.removido").into(), true)));
                                                     recarga += 1;
                                                     recarregar.call(());
                                                 }
@@ -201,20 +214,24 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                 } else {
                     label { class: "botao", id: "anexar-rotulo",
                         if enviando() { {t("anexo.enviando")} } else { {t("anexo.anexar")} }
-                        input {
-                            key: "{campo_arquivo}",
-                            id: "anexar",
-                            class: "so-leitor",
-                            r#type: "file",
-                            accept: ACEITA,
-                            disabled: enviando(),
-                            onchange: escolher,
+                        // como na importacao: o campo nao avisa quando o mesmo arquivo e' escolhido de novo, entao a
+                        // cada escolha ele e' recriado vazio (a chave so' troca o elemento dentro de uma lista)
+                        for k in [campo_arquivo()] {
+                            input {
+                                key: "{k}",
+                                id: "anexar",
+                                class: "so-leitor",
+                                r#type: "file",
+                                accept: ACEITA,
+                                disabled: enviando(),
+                                onchange: escolher,
+                            }
                         }
                     }
                     p { class: "legenda", {t("anexo.tipos")} }
                 }
             }
-            if let Some(m) = aviso() { div { class: "aviso", id: "anexo-aviso", role: "status", "{m}" } }
+            if let Some((m, ok)) = aviso() { div { class: if ok { "aviso ok" } else { "aviso" }, id: "anexo-aviso", role: "status", "{m}" } }
             if let Some(e) = erro() { Falha { erro: e } }
         }
     }
@@ -236,6 +253,41 @@ mod testes {
             ..Default::default()
         };
         assert_eq!(rotulo(&b), "RG.pdf");
+    }
+
+    #[test]
+    fn a_recusa_do_arquivo_diz_o_motivo_e_nao_ha_campos_para_corrigir() {
+        use crm360_tipos::erro::ErroCampo;
+        let e = ErroApi {
+            status: 422,
+            codigo: "geral.validacao".into(),
+            mensagem: "Há campos para corrigir.".into(),
+            id: "ab".into(),
+            campos: vec![
+                ErroCampo {
+                    campo: "nome".into(),
+                    codigo: "anexo.nome".into(),
+                    mensagem: "Nome ruim.".into(),
+                },
+                ErroCampo {
+                    campo: "conteudo".into(),
+                    codigo: "anexo.tipo".into(),
+                    mensagem: "Tipo de arquivo não aceito.".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let m = com_motivo(e);
+        assert_eq!(m.mensagem, "Nome ruim. Tipo de arquivo não aceito.");
+        assert_eq!(m.id, "ab", "o codigo do erro continua");
+        let sem = com_motivo(ErroApi {
+            mensagem: "Sem permissão.".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            sem.mensagem, "Sem permissão.",
+            "sem campos, a mensagem geral fica"
+        );
     }
 
     #[test]
