@@ -23,7 +23,7 @@ pub(crate) enum Grupo {
     Equipe,
     /// Importar, campos da ficha e backup.
     Dados,
-    /// Etapas e motivos de perda.
+    /// Etapas e motivos de perda e os modelos de mensagem do WhatsApp.
     Funil,
     /// Canais de entrada, avisos para outro sistema e consulta de CNPJ/CEP.
     Captura,
@@ -77,7 +77,7 @@ impl Grupo {
                 Rota::ConfigurarCampos {},
                 Rota::Backup {},
             ],
-            Grupo::Funil => vec![Rota::Configurar {}],
+            Grupo::Funil => vec![Rota::Configurar {}, Rota::ConfigurarModelos {}],
             Grupo::Captura => vec![Rota::Canais {}, Rota::Avisos {}, Rota::ConsultaExterna {}],
             Grupo::Privacidade => vec![Rota::Finalidades {}, Rota::Titular {}, Rota::Livro {}],
             Grupo::Auditoria => vec![Rota::Trilha {}],
@@ -93,6 +93,7 @@ fn porta(item: &Rota) -> Option<Permissao> {
         Rota::ConfigurarCampos {} => Permissao::CampoConfigurar,
         Rota::Backup {} => Permissao::BackupGerir,
         Rota::Configurar {} => Permissao::FunilConfigurar,
+        Rota::ConfigurarModelos {} => Permissao::ModeloGerir,
         Rota::Canais {} => Permissao::EntradaConfigurar,
         Rota::Avisos {} | Rota::ConsultaExterna {} => Permissao::IntegracaoGerir,
         Rota::Finalidades {} => Permissao::FinalidadeGerir,
@@ -129,6 +130,7 @@ pub(crate) fn em_configuracoes(rota: &Rota) -> bool {
             | Rota::Importar {}
             | Rota::ConfigurarCampos {}
             | Rota::Configurar {}
+            | Rota::ConfigurarModelos {}
             | Rota::Canais {}
             | Rota::Avisos {}
             | Rota::ConsultaExterna {}
@@ -150,6 +152,7 @@ fn id_do_item(item: &Rota) -> &'static str {
         Rota::ConfigurarCampos {} => "cfg-configurarcampos",
         Rota::Backup {} => "ir-backup",
         Rota::Configurar {} => "cfg-configurar",
+        Rota::ConfigurarModelos {} => "cfg-modelos",
         Rota::Canais {} => "cfg-canais",
         Rota::Avisos {} => "cfg-avisos",
         Rota::ConsultaExterna {} => "cfg-consultaexterna",
@@ -169,6 +172,7 @@ fn texto_do_item(item: &Rota) -> &'static str {
         Rota::ConfigurarCampos {} => t("cfg.item.campos"),
         Rota::Backup {} => t("cfg.item.backup"),
         Rota::Configurar {} => t("cfg.item.funil"),
+        Rota::ConfigurarModelos {} => t("cfg.item.modelos"),
         Rota::Canais {} => t("cfg.item.canais"),
         Rota::Avisos {} => t("cfg.item.avisos"),
         Rota::ConsultaExterna {} => t("cfg.item.consulta"),
@@ -301,6 +305,7 @@ mod testes {
             (Rota::ConfigurarCampos {}, Permissao::CampoConfigurar),
             (Rota::Backup {}, Permissao::BackupGerir),
             (Rota::Configurar {}, Permissao::FunilConfigurar),
+            (Rota::ConfigurarModelos {}, Permissao::ModeloGerir),
             (Rota::Canais {}, Permissao::EntradaConfigurar),
             (Rota::Avisos {}, Permissao::IntegracaoGerir),
             (Rota::ConsultaExterna {}, Permissao::IntegracaoGerir),

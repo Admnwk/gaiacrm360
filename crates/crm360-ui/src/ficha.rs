@@ -113,6 +113,7 @@ pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<Str
                 None => t_.to_string(),
             })
         }
+        "mensagem.aberta" => crate::whatsapp::detalhe_do_evento(&ev.dados),
         "pessoa.absorvida" => ev.dados["ficou_nome"]
             .as_str()
             .map(|n| t("ficha.absorvida_em").replace("{nome}", n)),
@@ -337,6 +338,12 @@ fn Conteudo(
     let folha_tarefa = use_context::<Signal<crate::tarefa::FolhaTarefa>>();
     let rascunho_tarefa = use_context::<Signal<crate::tarefa::RascunhoTarefa>>();
     let nome_para_tarefa = p.nome.clone();
+    let mut conversa = use_signal(|| false);
+    // a conversa leva o numero e o nome: so' para quem escreve na ficha e ve dado pessoal, e com telefone na ficha
+    let pode_whatsapp = pode_anotar
+        && eu.perfil.pode(Permissao::DadoPessoalVer)
+        && !f.mascarado
+        && f.contatos.iter().any(|c| c.tipo.e_telefone());
 
     let mut subtitulo: Vec<String> = Vec::new();
     if !p.fantasia.is_empty() {
@@ -417,6 +424,15 @@ fn Conteudo(
                         {t("ficha.tarefa")}
                     }
                 }
+                if pode_whatsapp {
+                    button {
+                        class: if conversa() { "botao ativo" } else { "botao" },
+                        id: "whatsapp",
+                        "aria-expanded": if conversa() { "true" } else { "false" },
+                        onclick: move |_| conversa.toggle(),
+                        {t("ficha.whatsapp")}
+                    }
+                }
                 if let Some(fone) = telefone {
                     a { class: "botao", href: "tel:{fone}", {t("ficha.ligar")} }
                 }
@@ -429,6 +445,12 @@ fn Conteudo(
                 if eu.perfil.pode(Permissao::TrilhaLer) {
                     Link { class: "botao", id: "quem-viu", to: Rota::TrilhaDaFicha { id }, {t("ficha.quem_viu")} }
                 }
+            }
+        }
+
+        if conversa() {
+            div { style: "margin-top:12px",
+                crate::whatsapp::Conversa { pessoa_id: id, recarregar, fechar: move |_| conversa.set(false) }
             }
         }
 

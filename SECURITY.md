@@ -201,6 +201,18 @@ medida que entrarem no código.
 * Limite: o id do texto vai num campo escondido do formulário sem assinatura própria; quem envia pode apontar uma
   versão mais velha do Marketing, mas nunca um texto que não foi publicado.
 
+### Mensagem pelo WhatsApp
+
+* O sistema não envia mensagem: monta o link `https://wa.me/<número>?text=<texto>` e quem atende envia do próprio
+  WhatsApp. O link nunca sai sem número (o link sem número abriria a lista de contatos e o texto iria para quem fosse
+  escolhido); o número sai só de contato do tipo WhatsApp ou de telefone que seja celular.
+* A conversa é registrada antes de o link voltar, com o modelo, a finalidade e o contato; nunca o texto nem o número.
+* A finalidade com base no consentimento (o marketing sempre) só abre com o consentimento que vale; ficha excluída ou
+  anonimizada não abre. A prévia e o link levam o número e o nome: só para quem escreve na ficha e vê dado pessoal, e
+  a prévia fica na trilha de quem viu.
+* O texto do modelo aceita só as variáveis da lista, trocadas uma vez (o valor nunca é trocado de novo); variável sem
+  valor recusa em vez de mandar a mensagem pela metade.
+
 ## Material de teste
 
 O arquivo `.gitignore` bloqueia `*.pfx`, `*.p12`, `*.pem`, `*.key` e `.env` para que material real não entre por

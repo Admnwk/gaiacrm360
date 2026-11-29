@@ -76,6 +76,8 @@ pub enum Permissao {
     /// Criar e mudar os campos customizados da ficha. So' o administrador: o campo `sensivel` decide o que o perfil
     /// consulta ve.
     CampoConfigurar,
+    /// Criar e mudar os modelos de mensagem do WhatsApp (o texto e a finalidade de cada um).
+    ModeloGerir,
 }
 
 impl Perfil {

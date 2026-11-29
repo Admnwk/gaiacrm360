@@ -48,6 +48,10 @@ pub trait RegrasDoPais: Send + Sync {
     /// `true` se a chave de telefone (a de [`RegrasDoPais::telefone_chave`]) e' de celular: o numero que costuma ter
     /// WhatsApp.
     fn celular(&self, chave: &str) -> bool;
+
+    /// O numero do link `wa.me` (so' digitos, com o codigo do pais) a partir da chave de telefone, ou `None` quando a
+    /// chave nao abre conversa: numero sem DDD (0800 e afins) e, com `so_celular`, o fixo.
+    fn whatsapp(&self, chave: &str, so_celular: bool) -> Option<String>;
 }
 
 /// As regras do Brasil.
@@ -202,6 +206,20 @@ impl RegrasDoPais for Brasil {
         chave.len() == 11
             && chave.bytes().all(|b| b.is_ascii_digit())
             && chave.as_bytes()[2] == b'9'
+    }
+
+    fn whatsapp(&self, chave: &str, so_celular: bool) -> Option<String> {
+        if let Some(fora) = chave.strip_prefix('+') {
+            // a chave de fora ja' e' o numero internacional inteiro
+            return (!so_celular
+                && (8..=15).contains(&fora.len())
+                && fora.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| fora.to_string());
+        }
+        let nacional = matches!(chave.len(), 10 | 11)
+            && chave.bytes().all(|b| b.is_ascii_digit())
+            && !chave.starts_with('0');
+        (nacional && (!so_celular || self.celular(chave))).then(|| format!("55{chave}"))
     }
 }
 

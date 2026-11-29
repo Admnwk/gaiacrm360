@@ -31,6 +31,7 @@ pub mod funil;
 pub mod importacao;
 pub mod incidente;
 pub mod mascara;
+pub mod mensagem;
 pub mod mensagens;
 pub mod mescla;
 pub mod negocio;

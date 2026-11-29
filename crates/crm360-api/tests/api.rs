@@ -4097,3 +4097,192 @@ async fn campo_customizado_so_o_administrador_configura_e_o_valor_vai_com_a_fich
     let f = api.get(&format!("/api/v1/pessoas/{p}"), Some(&g)).await;
     assert_eq!(f.corpo["campos"].as_array().unwrap().len(), 1);
 }
+
+// ------------------------------------------------------------------ mensagem pelo WhatsApp
+
+async fn finalidade_da_instalacao(api: &Api, t: &str, sistema: &str) -> i64 {
+    let r = api.get("/api/v1/finalidades", Some(t)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    r.corpo
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["sistema"] == sistema)
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn modelo_de_mensagem_so_gestor_e_administrador_mudam_e_quem_envia_ve_os_ativos() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let at = finalidade_da_instalacao(&api, &gestor, "atendimento").await;
+    let novo = json!({"nome": "Retorno", "finalidade_id": at, "corpo": "Oi {{primeiro_nome}}"});
+    for t in [&vendedor, &leitor] {
+        let r = api
+            .enviar("POST", "/api/v1/modelos", Some(t), novo.clone())
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
+    }
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/modelos",
+            Some(&gestor),
+            json!({"nome": "Ruim", "finalidade_id": at, "corpo": "Oi {{cliente}}"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(r.corpo.to_string().contains("corpo"), "{:?}", r.corpo);
+    let r = api
+        .enviar("POST", "/api/v1/modelos", Some(&gestor), novo)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/modelos/{id}"),
+            Some(&gestor),
+            json!({"nome": "Retorno", "finalidade_id": at, "corpo": "Oi", "ativo": false, "rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let r = api.get("/api/v1/modelos", Some(&gestor)).await;
+    assert_eq!(
+        r.corpo["itens"].as_array().unwrap().len(),
+        1,
+        "{:?}",
+        r.corpo
+    );
+    assert_eq!(r.corpo["variaveis"].as_array().unwrap().len(), 4);
+    for t in [&vendedor, &leitor] {
+        let r = api.get("/api/v1/modelos", Some(t)).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert!(
+            r.corpo["itens"].as_array().unwrap().is_empty(),
+            "{:?}",
+            r.corpo
+        );
+    }
+}
+
+#[tokio::test]
+async fn whatsapp_pela_api_previa_abre_com_o_link_e_marca_enviada() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestora", Perfil::Gestor).await;
+    let vendedor = api.logado("Carla", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let at = finalidade_da_instalacao(&api, &gestor, "atendimento").await;
+    let mk = finalidade_da_instalacao(&api, &gestor, "marketing").await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Ana Souza", "ignorar_parecidas": true,
+                   "contatos": [{"tipo": "whatsapp", "valor": "(34) 97777-0000"}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = r.corpo["id"].as_i64().unwrap();
+    let criar =
+        |nome: &str, f: i64, corpo: &str| json!({"nome": nome, "finalidade_id": f, "corpo": corpo});
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/modelos",
+            Some(&gestor),
+            criar("Oi", at, "Oi {{primeiro_nome}}, aqui e' {{atendente}}"),
+        )
+        .await;
+    let oi = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/modelos",
+            Some(&gestor),
+            criar("Oferta", mk, "Promocao"),
+        )
+        .await;
+    let oferta = r.corpo["id"].as_i64().unwrap();
+
+    // a consulta nao ve a previa nem abre conversa (leva o numero e o nome)
+    let r = api
+        .get(&format!("/api/v1/pessoas/{p}/whatsapp"), Some(&leitor))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{p}/whatsapp?modelo={oi}"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["texto"], "Oi Ana, aqui e' Carla");
+    let c = r.corpo["numeros"][0]["contato_id"].as_i64().unwrap();
+    let bloqueio = r.corpo["modelos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == oferta)
+        .unwrap()["bloqueio"]
+        .clone();
+    assert_eq!(bloqueio, "mensagem.sem_consentimento");
+
+    let abrir =
+        |modelo: i64| json!({"contato_id": c, "modelo_id": modelo, "texto": "Oi Ana & cia"});
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{p}/whatsapp"),
+            Some(&leitor),
+            abrir(oi),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{p}/whatsapp"),
+            Some(&vendedor),
+            abrir(oferta),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/pessoas/{p}/whatsapp"),
+            Some(&vendedor),
+            abrir(oi),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(
+        r.corpo["url"],
+        "https://wa.me/5534977770000?text=Oi%20Ana%20%26%20cia"
+    );
+    let ev = r.corpo["evento_id"].as_i64().unwrap();
+    let uri = format!("/api/v1/pessoas/{p}/whatsapp/{ev}/enviada");
+    let r = api.enviar("POST", &uri, Some(&leitor), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api.enviar("POST", &uri, Some(&vendedor), json!({})).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api.enviar("POST", &uri, Some(&vendedor), json!({})).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+
+    // a linha do tempo mostra a conversa sem o texto nem o numero, inclusive para a consulta
+    let r = api
+        .get(&format!("/api/v1/pessoas/{p}/eventos"), Some(&leitor))
+        .await;
+    let tudo = r.corpo.to_string();
+    assert!(
+        tudo.contains("mensagem.aberta") && tudo.contains("mensagem.enviada"),
+        "{tudo}"
+    );
+    assert!(!tudo.contains("cia") && !tudo.contains("97777"), "{tudo}");
+}

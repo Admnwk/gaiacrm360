@@ -640,6 +640,25 @@ pub const MAPA: &[Tabela] = &[
             ("ativa", Fora),
         ],
     },
+    // os modelos de mensagem sao da configuracao: o texto e' o do modelo, nunca o que foi para a pessoa (a mensagem
+    // nao se guarda; o evento leva o modelo e o contato)
+    Tabela {
+        nome: "modelo_mensagem",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("nome", Fora),
+            ("finalidade_id", Fora),
+            ("corpo", Fora),
+            ("ativo", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("criado_por", Fora),
+            ("atualizado_em", Fora),
+            ("atualizado_por", Fora),
+        ],
+    },
     Tabela {
         nome: "campo_valor",
         ancora: "pessoa_id IN {P} OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {P})",

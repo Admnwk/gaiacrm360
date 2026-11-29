@@ -6,6 +6,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Conversa no WhatsApp com mensagem pronta: botão na ficha (número, modelo, texto que se pode mudar) que registra
+  a conversa na linha do tempo e abre o WhatsApp com o texto; "Marquei como enviada" conta como contato. Modelos
+  de mensagem em Configurações (gestor e administrador), com variáveis de uma lista fechada e a finalidade de cada
+  um: a de marketing só abre para quem consentiu. O sistema não envia nada nem guarda o texto.
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 

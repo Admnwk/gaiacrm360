@@ -145,7 +145,8 @@ pub mod tipo {
     /// Os tipos que contam como contato real com a pessoa (para "dias sem contato"). Cadastro, alteracao e mudanca
     /// de estagio nao contam: nao sao conversa com ela. Mexer no negocio tambem nao: e' trabalho interno. Agendar
     /// tarefa nao e' contato; a tarefa de conversa FEITA e'.
-    pub const CONTATO_REAL: &[Codigo] = &[PESSOA_NOTA, TAREFA_FEITA];
+    pub const CONTATO_REAL: &[Codigo] =
+        &[PESSOA_NOTA, TAREFA_FEITA, crate::mensagem::tipo::ENVIADA];
 
     /// O que tira dado pessoal do sistema ou o troca inteiro (o filtro `sensivel` da trilha): exportar a planilha ou
     /// o titular, anonimizar, reaplicar a anonimizacao, fazer e restaurar backup.
@@ -158,8 +159,12 @@ pub mod tipo {
         crate::backup::tipo::RESTAURADO,
     ];
 
-    /// O grupo "notas" da linha do tempo.
-    pub const NOTAS: &[Codigo] = &[PESSOA_NOTA];
+    /// O grupo "notas" da linha do tempo: a conversa com a pessoa (as mensagens pelo WhatsApp entram aqui).
+    pub const NOTAS: &[Codigo] = &[
+        PESSOA_NOTA,
+        crate::mensagem::tipo::ABERTA,
+        crate::mensagem::tipo::ENVIADA,
+    ];
 
     /// O grupo "mudancas" da linha do tempo: o que mudou na ficha (e de onde ela veio).
     pub const MUDANCAS: &[Codigo] = &[
@@ -278,6 +283,9 @@ pub mod tipo {
         crate::saida::tipo::DESLIGADO,
         crate::consulta::tipo::CONFIGURADA,
         crate::campo::tipo::CONFIGURADO,
+        crate::mensagem::tipo::ABERTA,
+        crate::mensagem::tipo::ENVIADA,
+        crate::mensagem::tipo::MODELO_CONFIGURADO,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,
