@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Os icones da interface. Os desenhos sao do Lucide (https://lucide.dev, licenca ISC; os que vem do Feather, MIT:
+//! Os icones da interface. Os desenhos sao do Lucide (<https://lucide.dev>, licenca ISC; os que vem do Feather, MIT:
 //! os dois textos estao no `NOTICE`), versao 1.84.0, copiados sem mudar. Cada nome diz em que tela ou grupo o icone
 //! aparece; o arquivo de origem vai na documentacao da variante.
 
