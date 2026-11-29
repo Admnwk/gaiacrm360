@@ -314,24 +314,11 @@ pub(crate) struct OpcaoEditada {
     pub(crate) ativa: bool,
 }
 
-/// O pedido de alteracao a partir do que o editor tem.
-pub(crate) fn alteracao(
-    c: &CampoDef,
-    rotulo: &str,
-    ajuda: &str,
-    obrigatorio: bool,
-    sensivel: bool,
-    ativo: bool,
-    tipo: TipoCampo,
-    opcoes: &[OpcaoEditada],
-) -> AlteraCampo {
+/// O pedido de alteracao a partir do que o editor tem: os dados do campo em `base` (rotulo, tipo, ajuda e as
+/// marcas), as opcoes como o editor guarda e a revisao da definicao carregada.
+pub(crate) fn alteracao(c: &CampoDef, base: AlteraCampo, opcoes: &[OpcaoEditada]) -> AlteraCampo {
+    let tipo = base.tipo;
     AlteraCampo {
-        rotulo: rotulo.into(),
-        tipo,
-        ajuda: ajuda.into(),
-        obrigatorio,
-        sensivel,
-        ativo,
         opcoes: if tipo == TipoCampo::Opcao {
             opcoes
                 .iter()
@@ -346,6 +333,7 @@ pub(crate) fn alteracao(
             Vec::new()
         },
         rev: c.rev,
+        ..base
     }
 }
 
@@ -389,16 +377,16 @@ fn LinhaCampo(
             }
             enviando.set(true);
             erro.set(None);
-            let pedido = alteracao(
-                &def,
-                &rotulo(),
-                &ajuda(),
-                obrigatorio(),
-                sensivel(),
-                ativo(),
-                tipo(),
-                &opcoes(),
-            );
+            let base = AlteraCampo {
+                rotulo: rotulo(),
+                tipo: tipo(),
+                ajuda: ajuda(),
+                obrigatorio: obrigatorio(),
+                sensivel: sensivel(),
+                ativo: ativo(),
+                ..Default::default()
+            };
+            let pedido = alteracao(&def, base, &opcoes());
             match api
                 .fazer(Metodo::Put, &format!("/campos/{id}"), Some(&pedido))
                 .await
@@ -737,12 +725,23 @@ mod testes {
                 ativa: true,
             },
         ];
-        let a = alteracao(&c, "Plano", "", true, false, true, TipoCampo::Opcao, &ops);
+        let base = |tipo| AlteraCampo {
+            rotulo: "Plano".into(),
+            tipo,
+            obrigatorio: true,
+            ativo: true,
+            ..Default::default()
+        };
+        let a = alteracao(&c, base(TipoCampo::Opcao), &ops);
         assert_eq!(a.rev, 4);
         let rotulos: Vec<&str> = a.opcoes.iter().map(|o| o.rotulo.as_str()).collect();
         assert_eq!(rotulos, ["Ouro", "Prata"]);
         assert!(!a.opcoes[0].ativa);
-        let a = alteracao(&c, "Plano", "", true, false, true, TipoCampo::Texto, &ops);
+        let a = alteracao(&c, base(TipoCampo::Texto), &ops);
+        assert!(
+            a.obrigatorio && a.ativo && a.rotulo == "Plano",
+            "a base vai inteira"
+        );
         assert!(a.opcoes.is_empty());
     }
 }

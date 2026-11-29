@@ -588,7 +588,8 @@ async fn cada_tipo_grava_na_sua_coluna_e_volta_na_forma_de_editar() {
             ("plano", "ouro"),
         ]
     );
-    let colunas: Vec<(String, Option<String>, Option<i64>, Option<f64>)> = sqlx::query_as(
+    type Colunas = (String, Option<String>, Option<i64>, Option<f64>);
+    let colunas: Vec<Colunas> = sqlx::query_as(
         "SELECT d.chave, v.texto, v.inteiro, v.numero FROM campo_valor v JOIN campo_def d ON d.id = v.campo_id
          ORDER BY d.posicao",
     )
