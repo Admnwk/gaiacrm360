@@ -12,8 +12,8 @@
 //!   mudaram no meio, nada e' feito;
 //! * passa para a que fica: contato que ela nao tem (o mesmo telefone ou e-mail nao duplica), endereco diferente,
 //!   etiqueta que falta, vinculo (o vinculo entre as duas fichas nao vira vinculo da ficha com ela mesma), negocios,
-//!   tarefas, entradas e anexos (o mesmo arquivo nas duas fica na que sai); tudo numa transacao, e o que passou fica
-//!   registrado;
+//!   tarefas, entradas, anexos (o mesmo arquivo nas duas fica na que sai) e o valor de campo customizado em que a que
+//!   fica nao tem valor (havendo nas duas, fica o da que fica); tudo numa transacao, e o que passou fica registrado;
 //! * a que sai e' excluida (logicamente) e aponta para a que fica; os eventos nao mudam de ficha (sao imutaveis): a
 //!   linha do tempo da que fica le tambem os da que saiu enquanto a mescla vale;
 //! * desfazer devolve so' o que ainda esta na ficha que ficou (o que chegou depois fica), volta os campos que nao
@@ -130,6 +130,7 @@ struct Passa {
     tarefas: Vec<i64>,
     entradas: Vec<i64>,
     anexos: Vec<i64>,
+    campos_extras: Vec<i64>,
 }
 
 async fn ids(c: &mut SqliteConnection, sql: &'static str, id: i64) -> Resultado<Vec<i64>> {
@@ -243,6 +244,16 @@ async fn o_que_passa(c: &mut SqliteConnection, f: i64, s: i64) -> Resultado<Pass
     .bind(s)
     .fetch_all(&mut *c)
     .await?;
+    // o valor de campo customizado so' onde a que fica nao tem: havendo nas duas, fica o da que fica
+    p.campos_extras = sqlx::query_scalar(
+        "SELECT v.id FROM campo_valor v WHERE v.pessoa_id = ?2
+           AND NOT EXISTS (SELECT 1 FROM campo_valor w WHERE w.pessoa_id = ?1 AND w.campo_id = v.campo_id)
+         ORDER BY v.id",
+    )
+    .bind(f)
+    .bind(s)
+    .fetch_all(&mut *c)
+    .await?;
     Ok(p)
 }
 
@@ -294,6 +305,7 @@ async fn plano_em(
         tarefas: passa.tarefas.len() as i64,
         entradas: passa.entradas.len() as i64,
         anexos: passa.anexos.len() as i64,
+        campos_extras: passa.campos_extras.len() as i64,
         eventos,
         bloqueio: bloqueio(&f, &s).map(String::from),
         hash: String::new(),
@@ -303,7 +315,7 @@ async fn plano_em(
         "f": f.rev, "s": s.rev,
         "campos": plano.campos.iter().map(|v| (v.campo.codigo(), &v.ficou, &v.saiu, v.escolha == Lado::Saiu)).collect::<Vec<_>>(),
         "passa": [&passa.contatos, &passa.enderecos, &passa.vinculos_pessoa, &passa.vinculos_empresa,
-                  &passa.negocios, &passa.tarefas, &passa.entradas, &passa.anexos],
+                  &passa.negocios, &passa.tarefas, &passa.entradas, &passa.anexos, &passa.campos_extras],
         "tags": &passa.tags,
     });
     plano.hash = acaso::hex(&Sha256::digest(base.to_string().as_bytes()));
@@ -438,13 +450,20 @@ pub async fn mesclar(
         &passa.anexos,
     )
     .await?;
+    mover(
+        &mut tx,
+        "UPDATE campo_valor SET pessoa_id = ? WHERE id = ?",
+        f.id,
+        &passa.campos_extras,
+    )
+    .await?;
     let registro = json!({
         "antes": campos_json(&f),
         "depois": campos_json(&depois),
         "contatos": passa.contatos, "enderecos": passa.enderecos, "tags": passa.tags,
         "vinculos_pessoa": passa.vinculos_pessoa, "vinculos_empresa": passa.vinculos_empresa,
         "negocios": passa.negocios, "tarefas": passa.tarefas, "entradas": passa.entradas,
-        "anexos": passa.anexos,
+        "anexos": passa.anexos, "campos_extras": passa.campos_extras,
     });
     let id = sqlx::query(
         "INSERT INTO mescla (ficou_id, saiu_id, registro, feita_em, feita_por) VALUES (?, ?, ?, ?, ?)",
@@ -677,6 +696,10 @@ pub async fn desfazer(
         devolver(
             "UPDATE anexo SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
             "anexos",
+        ),
+        devolver(
+            "UPDATE campo_valor SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
+            "campos_extras",
         ),
     ] {
         for i in lista {

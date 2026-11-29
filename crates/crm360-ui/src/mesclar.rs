@@ -72,6 +72,7 @@ pub(crate) fn o_que_passa(p: &PlanoMescla) -> String {
         (p.tarefas, "mesclar.tarefas"),
         (p.entradas, "mesclar.entradas"),
         (p.anexos, "mesclar.anexos"),
+        (p.campos_extras, "mesclar.campos_extras"),
         (p.eventos, "mesclar.eventos"),
     ]
     .into_iter()
@@ -389,6 +390,7 @@ mod testes {
             tarefas: 0,
             entradas: 0,
             anexos: 0,
+            campos_extras: 0,
             eventos: 3,
             bloqueio: None,
             hash: "h".into(),

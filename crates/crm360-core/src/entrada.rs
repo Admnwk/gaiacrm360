@@ -43,6 +43,7 @@ use sqlx::{Row, SqliteConnection};
 use time::{Duration, OffsetDateTime};
 
 use crate::banco::Banco;
+use crate::campo::Obrigatorio;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::mensagens::Codigo;
@@ -1266,7 +1267,10 @@ pub async fn aceitar(b: &Banco, id: i64, a: &Aceitar, autor: &Autor) -> Resultad
         ignorar_parecidas: true,
         ..PessoaEntrada::default()
     };
-    let pessoa_id = pessoa::salvar_em(&mut tx, b, None, nova, autor).await?.id;
+    // quem preencheu o formulario de fora nao ve campo interno: a ficha nasce com o obrigatorio pendente
+    let pessoa_id = pessoa::salvar_em(&mut tx, b, None, nova, Obrigatorio::Pendente, autor)
+        .await?
+        .id;
     evento::registrar(
         &mut tx,
         autor,

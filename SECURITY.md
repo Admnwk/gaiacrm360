@@ -180,6 +180,15 @@ medida que entrarem no código.
   e o tamanho, nunca o nome do arquivo (costuma levar o nome da pessoa). Remover apaga o arquivo.
 * A anonimização apaga os anexos da pessoa (arquivo, nome e hash); a exportação do titular leva o arquivo.
 
+### Campos customizados
+
+* Só o administrador cria e muda campos: o campo `sensível` decide o que o perfil consulta vê.
+* Para quem não vê dado pessoal, o valor do campo sensível e de todo campo de texto (texto livre) não sai do servidor;
+  a ficha diz só que há valor oculto.
+* O evento da alteração da ficha guarda a chave do campo que mudou, nunca o valor; o evento da configuração guarda a
+  chave e o nome do campo.
+* A anonimização apaga todos os valores da pessoa (inclusive os do negócio dela); a exportação do titular os leva.
+
 ### Consentimento
 
 * O consentimento é só de inserção: conceder e revogar são linhas novas, e o banco recusa mudar ou apagar uma linha

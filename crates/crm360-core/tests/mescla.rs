@@ -675,3 +675,88 @@ async fn anexo_novo_depois_do_plano_muda_o_hash() {
         "{r:?}"
     );
 }
+
+// ------------------------------------------------------------------ campos customizados
+
+async fn campo_texto(b: &Banco, rotulo: &str) {
+    crm360_core::campo::criar(
+        b,
+        &crm360_tipos::campo::NovoCampo {
+            rotulo: rotulo.into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+}
+
+async fn com_campos(b: &Banco, nome: &str, pares: &[(&str, &str)]) -> i64 {
+    let mut e = entrada(nome);
+    e.campos = pares
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    salvar(b, e).await
+}
+
+fn valor_de(f: &crm360_tipos::pessoa::Ficha, chave: &str) -> String {
+    f.campos
+        .iter()
+        .find(|c| c.chave == chave)
+        .map(|c| c.valor.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn o_campo_passa_so_onde_a_que_fica_nao_tem_valor_e_desfazer_devolve() {
+    let b = banco().await;
+    campo_texto(&b, "Apelido").await;
+    campo_texto(&b, "Time").await;
+    let f = com_campos(&b, "Ana Souza", &[("apelido", "Aninha")]).await;
+    let s = com_campos(&b, "Ana S.", &[("apelido", "Nana"), ("time", "Galo")]).await;
+    let plano = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    assert_eq!(plano.campos_extras, 1, "o apelido fica o da que fica");
+    let id = mesclar(&b, f, s, vec![]).await;
+    let depois = ficha(&b, f).await;
+    assert_eq!(valor_de(&depois, "apelido"), "Aninha");
+    assert_eq!(valor_de(&depois, "time"), "Galo");
+    assert_eq!(
+        contar(
+            &b,
+            &format!("SELECT count(*) FROM campo_valor WHERE pessoa_id = {s}")
+        )
+        .await,
+        1,
+        "o apelido da que sai fica nela"
+    );
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    let volta = ficha(&b, s).await;
+    assert_eq!(valor_de(&volta, "apelido"), "Nana");
+    assert_eq!(valor_de(&volta, "time"), "Galo", "desfazer devolve");
+    assert_eq!(valor_de(&ficha(&b, f).await, "time"), "");
+}
+
+#[tokio::test]
+async fn campo_novo_na_que_sai_depois_do_plano_muda_o_hash() {
+    let b = banco().await;
+    campo_texto(&b, "Time").await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    let visto = mescla::planejar(&b, &pedido(f, s)).await.unwrap();
+    sqlx::query("INSERT INTO campo_valor (campo_id, pessoa_id, texto) VALUES (1, ?, 'Galo')")
+        .bind(s)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let mut p = pedido(f, s);
+    p.hash = visto.hash;
+    let r = mescla::mesclar(&b, &p, &Autor::sistema(), tempo::agora()).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("mescla.plano_mudou"))),
+        "{r:?}"
+    );
+}

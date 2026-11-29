@@ -3881,3 +3881,106 @@ async fn consulta_ve_que_ha_anexo_sem_o_nome_e_nao_baixa_nem_anexa_nem_remove() 
         .unwrap();
     assert_eq!(vistos, 0, "a lista mascarada nao e' ver dado pessoal");
 }
+
+// ------------------------------------------------------------------ campos customizados
+
+#[tokio::test]
+async fn campo_customizado_so_o_administrador_configura_e_o_valor_vai_com_a_ficha() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+    let g = api.logado("gil", Perfil::Gestor).await;
+    let c = api.logado("cora", Perfil::Consulta).await;
+    let novo = json!({"rotulo": "Renda", "tipo": "moeda", "sensivel": true});
+    assert_eq!(
+        api.enviar("POST", "/api/v1/campos", Some(&g), novo.clone())
+            .await
+            .status,
+        StatusCode::FORBIDDEN,
+        "gestor nao configura campo"
+    );
+    let r = api.enviar("POST", "/api/v1/campos", Some(&adm), novo).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let renda = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/campos",
+            Some(&adm),
+            json!({"rotulo": "Plano", "tipo": "opcao", "opcoes": ["Ouro", "Prata"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    // a lista: qualquer perfil le (o formulario precisa dela)
+    let l = api.get("/api/v1/campos?alvo=pessoa", Some(&c)).await;
+    assert_eq!(l.status, StatusCode::OK);
+    assert_eq!(l.corpo["itens"][0]["chave"], "renda");
+    assert_eq!(l.corpo["itens"][1]["opcoes"][1]["chave"], "prata");
+    assert_eq!(l.corpo["max_ativos"], 30);
+    // o valor com a ficha, e o erro no caminho do campo
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&g),
+            json!({"nome": "Helena", "campos": {"renda": "dez", "plano": "prata"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["campo"], "campos.renda",
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&g),
+            json!({"nome": "Helena", "campos": {"renda": "5.000", "plano": "prata"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = r.corpo["id"].as_i64().unwrap();
+    let f = api.get(&format!("/api/v1/pessoas/{p}"), Some(&g)).await;
+    assert_eq!(f.corpo["campos"][0]["valor"], "5.000,00");
+    assert_eq!(f.corpo["campos"][1]["valor"], "prata");
+    // a consulta nao ve o sensivel
+    let f = api.get(&format!("/api/v1/pessoas/{p}"), Some(&c)).await;
+    assert_eq!(f.corpo["campos"][0]["valor"], "");
+    assert_eq!(f.corpo["campos"][0]["oculto"], true);
+    assert_eq!(f.corpo["campos"][1]["valor"], "prata");
+    // apagar com valor: 409 com o motivo; a ordem errada tambem
+    let rev = l.corpo["itens"][0]["rev"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/campos/{renda}?rev={rev}"),
+            Some(&adm),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "campo.com_valor");
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/campos/ordem",
+            Some(&adm),
+            json!({"alvo": "pessoa", "campos": [renda]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "campo.ordem_invalida");
+    // desativar pela alteracao
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/campos/{renda}"),
+            Some(&adm),
+            json!({"rotulo": "Renda", "tipo": "moeda", "sensivel": true, "ativo": false, "rev": rev}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let f = api.get(&format!("/api/v1/pessoas/{p}"), Some(&g)).await;
+    assert_eq!(f.corpo["campos"].as_array().unwrap().len(), 1);
+}

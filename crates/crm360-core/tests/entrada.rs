@@ -1375,3 +1375,32 @@ async fn testar_passa_pelo_mesmo_caminho_e_avisa_o_canal_desligado() {
     ));
     assert_eq!(contar(&b, "SELECT count(*) FROM entrada").await, 0);
 }
+
+#[tokio::test]
+async fn aceitar_nao_exige_o_campo_obrigatorio_e_a_ficha_nasce_pendente() {
+    let b = banco().await;
+    let eu = usuario(&b, "ana").await;
+    crm360_core::campo::criar(
+        &b,
+        &crm360_tipos::campo::NovoCampo {
+            rotulo: "Como conheceu".into(),
+            obrigatorio: true,
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let id = receber(&b, o, envio("Ana Souza", "(34) 99999-0000", "")).await;
+    let p = entrada::aceitar(&b, id, &aceitar(1), &eu)
+        .await
+        .unwrap()
+        .pessoa_id
+        .unwrap();
+    let f = pessoa::ficha(&b, p, Visao { ver_pii: true }, agora())
+        .await
+        .unwrap();
+    let c = &f.campos[0];
+    assert_eq!((c.chave.as_str(), c.pendente), ("como_conheceu", true));
+}

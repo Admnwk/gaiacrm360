@@ -37,6 +37,7 @@ use sqlx::{Row, SqliteConnection};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
+use crate::campo::Obrigatorio;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo, Origem};
 use crate::mensagens::{texto as mensagem, Codigo, Idioma};
@@ -589,7 +590,8 @@ async fn rodar(
             linhas.push(linha);
             continue;
         }
-        match pessoa::salvar_em(&mut *c, b, None, e, autor).await {
+        // a planilha ainda nao mapeia campo customizado: o obrigatorio fica pendente na ficha importada
+        match pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Pendente, autor).await {
             Ok(g) => {
                 if let Some(l) = lote {
                     sqlx::query("UPDATE pessoa SET importacao_id = ? WHERE id = ?")

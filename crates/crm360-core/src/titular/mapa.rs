@@ -605,6 +605,55 @@ pub const MAPA: &[Tabela] = &[
         ordem: "anexo_id",
         colunas: &[("anexo_id", Apaga), ("dados", Apaga)],
     },
+    // os campos customizados: a definicao e as opcoes sao da configuracao; o valor e' da ficha (texto livre pode ter
+    // qualquer dado pessoal) e some com ela, inclusive o do negocio dela
+    Tabela {
+        nome: "campo_def",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("alvo", Fora),
+            ("chave", Fora),
+            ("rotulo", Fora),
+            ("tipo", Fora),
+            ("ajuda", Fora),
+            ("obrigatorio", Fora),
+            ("sensivel", Fora),
+            ("ativo", Fora),
+            ("posicao", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+        ],
+    },
+    Tabela {
+        nome: "campo_opcao",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("campo_id", Fora),
+            ("chave", Fora),
+            ("rotulo", Fora),
+            ("posicao", Fora),
+            ("ativa", Fora),
+        ],
+    },
+    Tabela {
+        nome: "campo_valor",
+        ancora: "pessoa_id IN {P} OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {P})",
+        ordem: "id",
+        colunas: &[
+            ("id", Apaga),
+            ("campo_id", Apaga),
+            ("pessoa_id", Apaga),
+            ("negocio_id", Apaga),
+            ("texto", Apaga),
+            ("inteiro", Apaga),
+            ("numero", Apaga),
+        ],
+    },
     // a memoria da consulta de CNPJ: a do empresario individual tem o nome dele; sai junto com a ficha. A de CEP
     // nao diz de quem e' o endereco e fica.
     Tabela {

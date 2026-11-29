@@ -17,6 +17,7 @@ mod consulta;
 mod edicao;
 mod entradas;
 mod entrar;
+mod extras;
 mod ficha;
 mod formato;
 mod funil;
@@ -46,6 +47,7 @@ use consentimento::Finalidades;
 use consulta::ConsultaExterna;
 use edicao::Editar;
 use entradas::Entradas;
+use extras::ConfigurarCampos;
 use ficha::Ficha;
 use funil::Funil;
 use hoje::Hoje;
@@ -69,9 +71,9 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Avisos, Backup, Canais, Casca, Configurar, ConsultaExterna, Editar, Entradas, Ficha,
-        Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
-        Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
+        Avisos, Backup, Canais, Casca, Configurar, ConfigurarCampos, ConsultaExterna, Editar,
+        Entradas, Ficha, Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar,
+        NaoEncontrado, Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
     };
     use dioxus::prelude::*;
 
@@ -88,6 +90,8 @@ mod rota {
         Editar { id: i64 },
         #[route("/importar")]
         Importar {},
+        #[route("/campos")]
+        ConfigurarCampos {},
         #[route("/pessoas/:id/mesclar")]
         Mesclar { id: i64 },
         #[route("/funil")]
@@ -244,6 +248,7 @@ fn Casca() -> Element {
             | Rota::Ficha { .. }
             | Rota::Editar { .. }
             | Rota::Importar {}
+            | Rota::ConfigurarCampos {}
             | Rota::Mesclar { .. }
     );
     let em_funil = matches!(
@@ -319,6 +324,7 @@ fn Casca() -> Element {
                 | Rota::Avisos {}
                 | Rota::ConsultaExterna {}
                 | Rota::Importar {}
+                | Rota::ConfigurarCampos {}
                 | Rota::Mesclar { .. }
                 | Rota::Backup {}
                 | Rota::Finalidades {}

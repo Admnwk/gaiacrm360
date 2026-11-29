@@ -279,6 +279,8 @@ pub struct PreviaAnonimizacao {
     pub mesclas: i64,
     /// Anexos da ficha que somem (o arquivo e o nome; o fato fica na linha do tempo).
     pub anexos: i64,
+    /// Valores de campo customizado que somem.
+    pub campos_extras: i64,
     /// Registros de consentimento: ficam, sem dado pessoal (a prova do que a pessoa aceitou).
     pub consentimentos: i64,
     /// Pedidos do titular: ficam (a prova de que o pedido foi atendido).

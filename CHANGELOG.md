@@ -18,6 +18,15 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Campos customizados da ficha: o administrador cria campos de texto, número, valor em reais, data, sim ou não e lista
+  de opções, com nome, ajuda e ordem. A chave nasce do nome e não muda (é o nome do campo na API). O valor é conferido
+  pelo tipo: número com vírgula decimal (`1.234` sozinho é ambíguo e volta com o motivo), valor em reais pela mesma
+  regra do negócio, data em `dd/mm/aaaa` ou `AAAA-MM-DD`. Obrigatório vale para a ficha nova (o cadastro rápido pede o
+  campo) e não trava a ficha de antes, que aparece pendente; a entrada aceita na triagem nasce pendente. Desativar
+  esconde e guarda o valor, a opção que sai da lista se arquiva, o tipo só muda sem valor e apagar só acontece sem
+  valor. O campo sensível e todo campo de texto ficam ocultos para quem não vê dado pessoal. A anonimização apaga os
+  valores, a exportação do titular os leva e a mescla passa o valor só onde a ficha que fica não tem (o desfazer
+  devolve). A linha do tempo diz qual campo mudou, nunca o valor.
 * Anexos na ficha: PDF e imagens PNG, JPEG e WebP, até 10 MB cada e 25 por ficha. O tipo é conferido pelos bytes (o
   arquivo com a extensão trocada é recusado com o motivo), o mesmo arquivo entra uma vez e o nome perde caminho e
   caractere perigoso. O arquivo fica dentro do banco cifrado e vai no backup. Baixar é sempre download e só para quem

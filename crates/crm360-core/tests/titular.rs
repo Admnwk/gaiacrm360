@@ -67,9 +67,21 @@ async fn ficha(b: &Banco, nome: &str) -> i64 {
 /// O PDF anexado a Helena (o nome do arquivo tem o nome dela).
 const PDF_HELENA: &[u8] = b"%PDF-1.7\n% RG da titular\n%%EOF\n";
 
-/// A titular com tudo: documento, contatos, endereco, etiqueta, nota, anexo, negocio aberto e ganho, tarefas.
+/// A titular com tudo: documento, contatos, endereco, etiqueta, campo customizado, nota, anexo, negocio aberto e
+/// ganho, tarefas.
 async fn helena(b: &Banco) -> i64 {
+    crm360_core::campo::criar(
+        b,
+        &crm360_tipos::campo::NovoCampo {
+            rotulo: "Apelido".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     let e = PessoaEntrada {
+        campos: [("apelido".to_string(), "Leninha".to_string())].into(),
         nome: "Helena Prado".into(),
         documento: CPF.into(),
         nascimento: "1990-05-04".into(),
@@ -366,6 +378,7 @@ async fn a_anonimizacao_faz_com_cada_coluna_o_que_o_mapa_diz() {
         "entrada",
         "anexo",
         "anexo_conteudo",
+        "campo_valor",
     ] {
         assert!(!antes[t].is_empty(), "o teste precisa de linha em {t}");
     }
@@ -735,6 +748,9 @@ async fn exportar_leva_tudo_o_que_o_sistema_tem_da_pessoa_e_nada_da_equipe() {
     // o anexo, com o arquivo em base64
     assert_eq!(t["anexo"][0]["nome"], "RG Helena Prado.pdf");
     assert_eq!(t["anexo_conteudo"][0]["dados"], BASE64.encode(PDF_HELENA));
+    // o valor do campo customizado (a definicao e' da configuracao e nao vai)
+    assert_eq!(t["campo_valor"][0]["texto"], "Leninha");
+    assert!(t.get("campo_def").is_none(), "{:?}", t.get("campo_def"));
     // a linha do tempo das duas fichas, com o conteudo como JSON
     let notas: Vec<&Value> = t["evento"]
         .as_array()
@@ -824,6 +840,7 @@ async fn a_previa_conta_o_que_some_o_que_fica_e_nao_grava_nada() {
     assert_eq!((v.tarefas_abertas, v.tarefas_feitas), (1, 1));
     assert_eq!(v.entradas, 1);
     assert_eq!(v.anexos, 1);
+    assert_eq!(v.campos_extras, 1);
     assert!(v.eventos >= 5, "{v:?}");
     // documento, whatsapp e e-mail
     assert_eq!(v.impressoes, 3);

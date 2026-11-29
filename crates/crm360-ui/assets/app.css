@@ -232,6 +232,8 @@ button.item{width:100%;text-align:left}
 .motivo-config .campo input{min-height:44px}
 .motivo-config .erro-campo{flex-basis:100%}
 .motivo-config.inativo .nome-motivo{color:var(--texto-suave)}
+.campo-config.inativo b,.opcao.inativo .rotulo-opcao{color:var(--texto-suave)}
+.editor-campo{margin-top:12px}
 .destino-etapa{margin-top:8px}
 .achada{padding:10px 4px}
 
