@@ -10,6 +10,7 @@
 mod anexos;
 mod api;
 mod backup;
+mod busca;
 mod canais;
 mod casca;
 mod configurar;

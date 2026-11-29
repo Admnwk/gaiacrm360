@@ -63,6 +63,11 @@ const PT_BR: &[(&str, &str)] = &[
     ("casca.menu_usuario", "{nome}: preferências, tema e sair"),
     ("casca.recolher", "Recolher a barra"),
     ("casca.abrir_barra", "Abrir a barra"),
+    ("busca.rotulo", "Buscar pessoa"),
+    ("busca.dica", "Buscar pessoa  ( / )"),
+    ("busca.buscando", "Buscando..."),
+    ("busca.nada", "Nenhuma pessoa encontrada."),
+    ("busca.erro", "Não deu para buscar agora. Tente de novo."),
     // perfis
     ("perfil.administrador", "administrador"),
     ("perfil.gestor", "gestor"),

@@ -10,6 +10,7 @@ use crm360_tipos::acesso::{Perfil, Permissao};
 use dioxus::prelude::*;
 
 use crate::api::{self, use_api, Metodo, Situacao};
+use crate::busca::BuscaGlobal;
 use crate::icones::{Icone, NomeIcone};
 use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
@@ -242,7 +243,7 @@ pub(crate) fn Casca() -> Element {
         div { class: if recolhida() { "casca recolhida" } else { "casca" },
             header { class: if algum_menu { "topo com-menu" } else { "topo" },
                 Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
-                div { class: "espaco" }
+                BuscaGlobal {}
                 if !opcoes.is_empty() {
                     div { class: "ancora",
                         button {
@@ -317,6 +318,11 @@ pub(crate) fn Casca() -> Element {
                                     crate::focar("menu-usuario");
                                 }
                             },
+                            // no celular o botao mostra so' o icone: o nome e o perfil aparecem aqui
+                            div { class: "cabeca-menu", role: "presentation",
+                                span { class: "rotulo", "{eu.nome}" }
+                                span { class: "legenda", "{perfil}" }
+                            }
                             button {
                                 class: "item-menu",
                                 role: "menuitem",
