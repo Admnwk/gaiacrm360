@@ -583,6 +583,19 @@
         },
         "type": "object"
       },
+      "AvisoEntrada": {
+        "description": "O aviso da tela de entrar, lido antes do login.",
+        "properties": {
+          "senha_na_janela": {
+            "description": "`true` = o pedido veio do proprio computador do servidor e ha' administrador ativo com a senha provisoria\nainda sem trocar: a tela lembra que essa senha esta na janela do servidor.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "senha_na_janela"
+        ],
+        "type": "object"
+      },
       "BaseLegal": {
         "description": "A base legal do tratamento (LGPD art. 7, incisos I a X).",
         "enum": [
@@ -15154,6 +15167,26 @@
           }
         },
         "summary": "Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).\nSenha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta.",
+        "tags": [
+          "sessao"
+        ]
+      }
+    },
+    "/sessao/aviso": {
+      "get": {
+        "operationId": "aviso",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisoEntrada"
+                }
+              }
+            }
+          }
+        },
+        "summary": "O aviso da tela de entrar, sem sessao. `senha_na_janela` so' e' `true` para quem esta no proprio computador do\nservidor (pelo tunel, o endereco e' o do cliente, nao o local) e enquanto houver administrador com a senha\nprovisoria: quem chega pela rede nao fica sabendo nem que ela existe.",
         "tags": [
           "sessao"
         ]

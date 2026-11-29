@@ -333,6 +333,65 @@ async fn muitas_entradas_do_mesmo_ip_esperam() {
 }
 
 #[tokio::test]
+async fn aviso_do_login_so_na_propria_maquina_com_senha_provisoria() {
+    let api = Api::nova().await;
+    let provisoria = usuario::semear_administrador(&api.banco)
+        .await
+        .unwrap()
+        .unwrap();
+    let aviso = |par: Option<&str>, cf: Option<&str>| {
+        let mut b = Request::get("/api/v1/sessao/aviso");
+        if let Some(c) = cf {
+            b = b.header("cf-connecting-ip", c);
+        }
+        let mut req = b.body(Body::empty()).unwrap();
+        if let Some(p) = par {
+            let p: SocketAddr = p.parse().unwrap();
+            req.extensions_mut().insert(ConnectInfo(p));
+        }
+        req
+    };
+    let ve = |r: Resp| {
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+        r.corpo["senha_na_janela"].as_bool().unwrap()
+    };
+    assert!(ve(api.pedir(aviso(Some("127.0.0.1:5000"), None)).await));
+    assert!(
+        !ve(api
+            .pedir(aviso(Some("127.0.0.1:5000"), Some("200.1.2.3")))
+            .await),
+        "pelo tunel"
+    );
+    assert!(
+        !ve(api.pedir(aviso(Some("192.168.0.10:5000"), None)).await),
+        "da rede"
+    );
+    assert!(!ve(api.pedir(aviso(None, None)).await), "sem endereco");
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "admin", "senha": provisoria}),
+        )
+        .await;
+    let t = r.corpo["token"].as_str().unwrap().to_string();
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/eu/senha",
+            Some(&t),
+            json!({"atual": provisoria, "nova": NOVA}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    assert!(
+        !ve(api.pedir(aviso(Some("127.0.0.1:5000"), None)).await),
+        "depois da troca"
+    );
+}
+
+#[tokio::test]
 async fn cookie_vale_so_na_propria_origem_para_mudar_algo() {
     let api = Api::nova().await;
     let t = api.logado("ana", Perfil::Vendedor).await;
@@ -1042,6 +1101,8 @@ fn toda_operacao_com_sessao_declara_a_seguranca_e_o_erro() {
         "get /mensagens",
         "post /sessao",
         "delete /sessao",
+        // o aviso da tela de entrar e' lido antes do login (so' diz algo a quem esta no proprio computador)
+        "get /sessao/aviso",
         // o envio de outro sistema se prova pela assinatura, nao por sessao
         "post /entrada/webhook/{chave}",
     ];

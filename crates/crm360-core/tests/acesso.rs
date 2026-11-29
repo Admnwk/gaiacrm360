@@ -174,6 +174,63 @@ async fn semear_administrador_so_no_banco_sem_usuario_e_a_senha_e_provisoria() {
 }
 
 #[tokio::test]
+async fn admin_com_senha_provisoria_so_com_administrador_ativo_que_ainda_nao_trocou() {
+    let b = banco().await;
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "banco vazio"
+    );
+    let provisoria = usuario::semear_administrador(&b).await.unwrap().unwrap();
+    assert!(usuario::admin_com_senha_provisoria(&b).await.unwrap());
+    let e = sessao::entrar(&b, &entrar("admin", &provisoria), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    usuario::trocar_senha(
+        &b,
+        &s,
+        &TrocaSenha {
+            atual: provisoria,
+            nova: OUTRA.into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "trocou"
+    );
+    let vice = usuario::criar(&b, novo("vice", Perfil::Administrador), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "2o administrador provisorio"
+    );
+    let u = usuario::por_id(&b, vice).await.unwrap();
+    let alt = AlteraUsuario {
+        nome: u.nome,
+        perfil: Perfil::Administrador,
+        ativo: false,
+        rev: u.rev,
+    };
+    usuario::alterar(&b, vice, alt, &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "inativo nao conta"
+    );
+    usuario::criar(&b, novo("ana", Perfil::Vendedor), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "vendedor nao conta"
+    );
+}
+
+#[tokio::test]
 async fn nao_desativa_nem_rebaixa_o_ultimo_administrador() {
     let b = banco().await;
     let a = usuario::criar(&b, novo("chefe", Perfil::Administrador), &Autor::sistema())

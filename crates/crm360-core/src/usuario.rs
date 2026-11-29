@@ -350,6 +350,15 @@ pub async fn desbloquear(b: &Banco, id: i64, autor: &Autor) -> Resultado<()> {
     Ok(())
 }
 
+/// Ha' administrador ativo que ainda nao trocou a senha provisoria (o aviso da tela de entrar).
+pub async fn admin_com_senha_provisoria(b: &Banco) -> Resultado<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM usuario WHERE perfil = 'administrador' AND ativo = 1 AND trocar_senha = 1)",
+    )
+    .fetch_one(b.pool())
+    .await?)
+}
+
 /// No banco sem nenhum usuario, cria o administrador `admin` com senha sorteada e provisoria e a devolve (para
 /// mostrar uma vez, na console). Com usuario ja' cadastrado, nao faz nada. Conferir e criar estao na mesma
 /// transacao: duas partidas ao mesmo tempo nao criam dois.

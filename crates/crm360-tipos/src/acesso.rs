@@ -155,6 +155,15 @@ pub struct Eu {
     pub fuso_minutos: i32,
 }
 
+/// O aviso da tela de entrar, lido antes do login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AvisoEntrada {
+    /// `true` = o pedido veio do proprio computador do servidor e ha' administrador ativo com a senha provisoria
+    /// ainda sem trocar: a tela lembra que essa senha esta na janela do servidor.
+    pub senha_na_janela: bool,
+}
+
 /// Troca da propria senha.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
