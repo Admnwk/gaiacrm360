@@ -11,6 +11,7 @@ use dioxus::prelude::*;
 
 use crate::api::{self, use_api, Metodo, Situacao};
 use crate::busca::BuscaGlobal;
+use crate::configuracoes::em_configuracoes;
 use crate::icones::{Icone, NomeIcone};
 use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
@@ -102,6 +103,9 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
             | Rota::IncidenteDetalhe { .. }
             | Rota::Trilha {}
             | Rota::TrilhaDaFicha { .. }
+            | Rota::ConfiguracoesInicio {}
+            | Rota::Preferencias {}
+            | Rota::Usuarios {}
     )
 }
 
@@ -148,19 +152,17 @@ pub(crate) fn Casca() -> Element {
     let perfil = textos::nome_do_perfil(eu.perfil);
     // a ficha e' parte de Pessoas: o item continua marcado dentro dela
     let rota = use_route::<Rota>();
+    // as telas de administracao marcam a engrenagem, nao o item de onde tambem se chega a elas
     let em_pessoas = matches!(
         rota,
         Rota::Pessoas {}
             | Rota::Ficha { .. }
             | Rota::Editar { .. }
-            | Rota::Importar {}
-            | Rota::ConfigurarCampos {}
             | Rota::Mesclar { .. }
+            | Rota::TrilhaDaFicha { .. }
     );
-    let em_funil = matches!(
-        rota,
-        Rota::Funil {} | Rota::Negocio { .. } | Rota::Configurar {}
-    );
+    let em_funil = matches!(rota, Rota::Funil {} | Rota::Negocio { .. });
+    let em_config = em_configuracoes(&rota);
     let em_hoje = matches!(rota, Rota::Hoje {});
     // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
     let mut minuto = use_signal(|| 0_u32);
@@ -199,10 +201,7 @@ pub(crate) fn Casca() -> Element {
             .unwrap_or(0)
     });
     let novas = entradas_novas.read().unwrap_or(0);
-    let em_entradas = matches!(
-        rota,
-        Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {} | Rota::ConsultaExterna {}
-    );
+    let em_entradas = matches!(rota, Rota::Entradas {});
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
         .replace("{a}", &atrasadas.to_string());
@@ -245,7 +244,15 @@ pub(crate) fn Casca() -> Element {
                 Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
                 BuscaGlobal {}
                 if !opcoes.is_empty() {
-                    div { class: "ancora",
+                    // o Esc fecha com o foco no botao ou no menu
+                    div {
+                        class: "ancora",
+                        onkeydown: move |e: KeyboardEvent| {
+                            if e.key() == Key::Escape && menu_novo() {
+                                menu_novo.set(false);
+                                crate::focar("novo");
+                            }
+                        },
                         button {
                             class: "mais",
                             id: "novo",
@@ -269,11 +276,10 @@ pub(crate) fn Casca() -> Element {
                                 id: "menu-novo",
                                 role: "menu",
                                 "aria-label": t("casca.novo_menu"),
-                                onkeydown: move |e: KeyboardEvent| {
-                                    if e.key() == Key::Escape {
-                                        menu_novo.set(false);
-                                        crate::focar("novo");
-                                    }
+                                // aberto, o foco vai para o menu: Tab percorre as escolhas
+                                tabindex: "-1",
+                                onmounted: move |e: MountedEvent| async move {
+                                    let _ = e.data().set_focus(true).await;
                                 },
                                 for o in opcoes.iter().copied() {
                                     button {
@@ -289,7 +295,14 @@ pub(crate) fn Casca() -> Element {
                         }
                     }
                 }
-                div { class: "ancora",
+                div {
+                    class: "ancora",
+                    onkeydown: move |e: KeyboardEvent| {
+                        if e.key() == Key::Escape && menu_usuario() {
+                            menu_usuario.set(false);
+                            crate::focar("menu-usuario");
+                        }
+                    },
                     button {
                         class: "usuario",
                         id: "menu-usuario",
@@ -312,16 +325,23 @@ pub(crate) fn Casca() -> Element {
                             class: "menu",
                             id: "menu-usuario-lista",
                             role: "menu",
-                            onkeydown: move |e: KeyboardEvent| {
-                                if e.key() == Key::Escape {
-                                    menu_usuario.set(false);
-                                    crate::focar("menu-usuario");
-                                }
+                            tabindex: "-1",
+                            onmounted: move |e: MountedEvent| async move {
+                                let _ = e.data().set_focus(true).await;
                             },
                             // no celular o botao mostra so' o icone: o nome e o perfil aparecem aqui
                             div { class: "cabeca-menu", role: "presentation",
                                 span { class: "rotulo", "{eu.nome}" }
                                 span { class: "legenda", "{perfil}" }
+                            }
+                            Link {
+                                class: "item-menu",
+                                role: "menuitem",
+                                id: "menu-preferencias",
+                                to: Rota::Preferencias {},
+                                onclick: move |_| menu_usuario.set(false),
+                                Icone { nome: NomeIcone::Preferencias }
+                                span { {t("cfg.item.preferencias")} }
                             }
                             button {
                                 class: "item-menu",
@@ -401,6 +421,16 @@ pub(crate) fn Casca() -> Element {
                         span { class: "texto-nav", {t("casca.funil")} }
                     }
                 }
+                Link {
+                    class: if em_config { "ir-config ativa" } else { "ir-config" },
+                    id: "ir-configuracoes",
+                    to: Rota::ConfiguracoesInicio {},
+                    title: t("cfg.titulo"),
+                    "aria-label": t("cfg.titulo"),
+                    Icone { nome: NomeIcone::Configuracoes }
+                    span { class: "texto-nav so-mesa", {t("cfg.titulo")} }
+                    span { class: "texto-nav so-celular", "aria-hidden": "true", {t("casca.config_curto")} }
+                }
                 button {
                     class: "recolher",
                     id: "recolher",
@@ -467,6 +497,13 @@ mod testes {
             Rota::Importar {},
         ] {
             assert!(!mostra_novo(&rota));
+        }
+        for rota in [
+            Rota::Usuarios {},
+            Rota::Preferencias {},
+            Rota::ConfiguracoesInicio {},
+        ] {
+            assert!(!mostra_novo(&rota), "{rota:?}");
         }
         for rota in [
             Rota::Hoje {},

@@ -13,6 +13,7 @@ mod backup;
 mod busca;
 mod canais;
 mod casca;
+mod configuracoes;
 mod configurar;
 mod consentimento;
 mod consulta;
@@ -31,11 +32,13 @@ mod mesclar;
 mod negocio;
 mod novo;
 mod pessoas;
+mod preferencias;
 mod saidas;
 mod tarefa;
 mod textos;
 mod titular;
 mod trilha;
+mod usuarios;
 
 use std::collections::BTreeMap;
 
@@ -46,6 +49,7 @@ use api::{Api, Situacao};
 use backup::Backup;
 use canais::Canais;
 use casca::Casca;
+use configuracoes::{Configuracoes, ConfiguracoesInicio};
 use configurar::Configurar;
 use consentimento::Finalidades;
 use consulta::ConsultaExterna;
@@ -60,10 +64,12 @@ use incidente::{IncidenteDetalhe, Livro};
 use mesclar::Mesclar;
 use negocio::Negocio;
 use pessoas::Pessoas;
+use preferencias::Preferencias;
 use saidas::Avisos;
 use textos::t;
 use titular::Titular;
 use trilha::{Trilha, TrilhaDaFicha};
+use usuarios::Usuarios;
 
 const TOKENS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"));
 const ESTILO: &str = include_str!("../assets/app.css");
@@ -75,13 +81,14 @@ pub(crate) use rota::Rota;
 #[allow(unreachable_code)]
 mod rota {
     use super::{
-        Avisos, Backup, Canais, Casca, Configurar, ConfigurarCampos, ConsultaExterna, Editar,
-        Entradas, Ficha, Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar,
-        NaoEncontrado, Negocio, Pessoas, Titular, Trilha, TrilhaDaFicha,
+        Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
+        ConfigurarCampos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
+        Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Preferencias,
+        Titular, Trilha, TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
-    #[derive(Routable, Clone, PartialEq)]
+    #[derive(Routable, Clone, PartialEq, Debug)]
     pub(crate) enum Rota {
         #[layout(Casca)]
         #[route("/")]
@@ -92,20 +99,31 @@ mod rota {
         Ficha { id: i64 },
         #[route("/pessoas/:id/editar")]
         Editar { id: i64 },
-        #[route("/importar")]
-        Importar {},
-        #[route("/campos")]
-        ConfigurarCampos {},
         #[route("/pessoas/:id/mesclar")]
         Mesclar { id: i64 },
         #[route("/funil")]
         Funil {},
-        #[route("/funil/configurar")]
-        Configurar {},
         #[route("/negocios/:id")]
         Negocio { id: i64 },
         #[route("/entradas")]
         Entradas {},
+        // a trilha de uma ficha abre da ficha, nao de Configuracoes
+        #[route("/trilha/pessoa/:id")]
+        TrilhaDaFicha { id: i64 },
+        // as telas de administracao abrem dentro de Configuracoes, cada uma no endereco que ja' tinha
+        #[layout(Configuracoes)]
+        #[route("/configuracoes")]
+        ConfiguracoesInicio {},
+        #[route("/configuracoes/preferencias")]
+        Preferencias {},
+        #[route("/configuracoes/usuarios")]
+        Usuarios {},
+        #[route("/importar")]
+        Importar {},
+        #[route("/campos")]
+        ConfigurarCampos {},
+        #[route("/funil/configurar")]
+        Configurar {},
         #[route("/entradas/canais")]
         Canais {},
         #[route("/entradas/avisos")]
@@ -124,8 +142,7 @@ mod rota {
         IncidenteDetalhe { id: i64 },
         #[route("/trilha")]
         Trilha {},
-        #[route("/trilha/pessoa/:id")]
-        TrilhaDaFicha { id: i64 },
+        #[end_layout]
         #[route("/:..resto")]
         NaoEncontrado { resto: Vec<String> },
     }

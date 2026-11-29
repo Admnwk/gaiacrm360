@@ -105,9 +105,9 @@ pub(crate) fn repeticao_confere(nova: &str, repetida: &str) -> bool {
 pub(crate) fn TrocarSenha(eu: Eu) -> Element {
     let api = use_api();
     let mut situacao = use_context::<Signal<Situacao>>();
-    let mut atual = use_signal(String::new);
-    let mut nova = use_signal(String::new);
-    let mut repetida = use_signal(String::new);
+    let atual = use_signal(String::new);
+    let nova = use_signal(String::new);
+    let repetida = use_signal(String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut tentou = use_signal(|| false);
@@ -139,54 +139,13 @@ pub(crate) fn TrocarSenha(eu: Eu) -> Element {
         situacao.set(Situacao::Fora { aviso: None });
     };
 
-    let e = erro();
-    let do_campo = |c: &str| e.as_ref().and_then(|e| e.do_campo(c)).map(str::to_string);
-    let erro_atual = do_campo("atual");
-    let erro_nova = do_campo("nova");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
-    let nao_confere = tentou() && !repeticao_confere(&nova(), &repetida());
+    let geral = erro().filter(|e| e.campos.is_empty());
     rsx! {
         div { class: "centro",
             form { class: "cartao estreito", id: "trocar", onsubmit: trocar,
                 h1 { {t("troca.titulo")} }
                 p { class: "suave", {t("troca.explica").replace("{nome}", &eu.nome)} }
-                label { class: "campo",
-                    span { {t("troca.atual")} }
-                    input {
-                        id: "atual",
-                        r#type: "password",
-                        autocomplete: "current-password",
-                        required: true,
-                        value: "{atual}",
-                        oninput: move |e| atual.set(e.value()),
-                    }
-                    if let Some(m) = erro_atual { small { class: "erro-campo", "{m}" } }
-                }
-                label { class: "campo",
-                    span { {t("troca.nova")} }
-                    input {
-                        id: "nova",
-                        r#type: "password",
-                        autocomplete: "new-password",
-                        required: true,
-                        value: "{nova}",
-                        oninput: move |e| nova.set(e.value()),
-                    }
-                    small { class: "legenda", {t("troca.regra")} }
-                    if let Some(m) = erro_nova { small { class: "erro-campo", id: "erro-nova", "{m}" } }
-                }
-                label { class: "campo",
-                    span { {t("troca.repetir")} }
-                    input {
-                        id: "repetida",
-                        r#type: "password",
-                        autocomplete: "new-password",
-                        required: true,
-                        value: "{repetida}",
-                        oninput: move |e| repetida.set(e.value()),
-                    }
-                    if nao_confere { small { class: "erro-campo", id: "erro-repetida", {t("troca.nao_confere")} } }
-                }
+                CamposDaSenha { prefixo: "", rotulo_atual: t("troca.atual"), atual, nova, repetida, erro, tentou }
                 if let Some(e) = geral {
                     Falha { erro: e }
                 }
@@ -201,6 +160,65 @@ pub(crate) fn TrocarSenha(eu: Eu) -> Element {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A senha atual, a nova e a repeticao, com os erros de cada campo. `prefixo` vai na frente dos ids: a troca da
+/// senha provisoria usa os ids sem prefixo; as preferencias, `pref-`.
+#[component]
+pub(crate) fn CamposDaSenha(
+    prefixo: &'static str,
+    rotulo_atual: &'static str,
+    atual: Signal<String>,
+    nova: Signal<String>,
+    repetida: Signal<String>,
+    erro: Signal<Option<ErroApi>>,
+    tentou: Signal<bool>,
+) -> Element {
+    let (mut atual, mut nova, mut repetida) = (atual, nova, repetida);
+    let e = erro();
+    let do_campo = |c: &str| e.as_ref().and_then(|e| e.do_campo(c)).map(str::to_string);
+    let erro_atual = do_campo("atual");
+    let erro_nova = do_campo("nova");
+    let nao_confere = tentou() && !repeticao_confere(&nova(), &repetida());
+    rsx! {
+        label { class: "campo",
+            span { {rotulo_atual} }
+            input {
+                id: "{prefixo}atual",
+                r#type: "password",
+                autocomplete: "current-password",
+                required: true,
+                value: "{atual}",
+                oninput: move |e| atual.set(e.value()),
+            }
+            if let Some(m) = erro_atual { small { class: "erro-campo", "{m}" } }
+        }
+        label { class: "campo",
+            span { {t("troca.nova")} }
+            input {
+                id: "{prefixo}nova",
+                r#type: "password",
+                autocomplete: "new-password",
+                required: true,
+                value: "{nova}",
+                oninput: move |e| nova.set(e.value()),
+            }
+            small { class: "legenda", {t("troca.regra")} }
+            if let Some(m) = erro_nova { small { class: "erro-campo", id: "{prefixo}erro-nova", "{m}" } }
+        }
+        label { class: "campo",
+            span { {t("troca.repetir")} }
+            input {
+                id: "{prefixo}repetida",
+                r#type: "password",
+                autocomplete: "new-password",
+                required: true,
+                value: "{repetida}",
+                oninput: move |e| repetida.set(e.value()),
+            }
+            if nao_confere { small { class: "erro-campo", id: "{prefixo}erro-repetida", {t("troca.nao_confere")} } }
         }
     }
 }

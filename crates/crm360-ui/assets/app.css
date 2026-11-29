@@ -45,6 +45,7 @@ a.redondo.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suav
 .usuario:hover{background:var(--superficie)}
 .usuario .quem{align-items:flex-start;text-align:left;color:var(--texto)}
 .veu-menu{position:fixed;inset:0;z-index:8}
+.menu:focus{outline:none}
 .cabeca-menu{display:grid;padding:8px 12px 10px;border-bottom:1px solid var(--contorno);margin-bottom:4px}
 @media (min-width:720px){.cabeca-menu{display:none}}
 @media (max-width:719px){.usuario .quem{display:none}.usuario{padding:0 6px}}
@@ -72,6 +73,37 @@ nav a{flex:1;min-width:0;min-height:56px;display:flex;flex-direction:column;alig
 nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .texto-nav{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .recolher{display:none}
+/* configuracoes: o menu dos grupos ao lado da tela; no celular, o menu so' no inicio */
+.configuracoes{display:block}
+.menu-config{display:none}
+.no-inicio .menu-config{display:block}
+.titulo-config{margin:8px 0 12px}
+.grupo-config{margin-bottom:14px}
+.grupo-titulo{display:flex;align-items:center;gap:8px;margin:0 0 4px;color:var(--texto-suave)}
+.grupo-titulo .icone{width:18px;height:18px}
+.item-config{display:flex;align-items:center;min-height:48px;padding:0 12px 0 38px;border-radius:var(--r-m);
+  text-decoration:none;color:inherit;font-weight:600}
+.item-config:hover{background:var(--superficie)}
+.item-config.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
+.voltar-config{display:inline-flex;align-items:center;min-height:48px;margin:0 0 4px;color:var(--primaria);font-weight:600}
+.so-largo{display:none}
+@media (min-width:1040px){
+  .configuracoes{display:grid;grid-template-columns:250px minmax(0,1fr);gap:24px;align-items:start}
+  .menu-config{display:block;position:sticky;top:72px}
+  .voltar-config{display:none}
+  .so-largo{display:block}
+}
+.p-perigo{background:var(--perigo-suave);color:var(--perigo)}
+.linha.usuario{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+.linha.usuario .acoes{grid-column:1/-1}
+@media (min-width:720px){.linha.usuario{grid-template-columns:minmax(0,1fr) auto auto}.linha.usuario .acoes{grid-column:auto}}
+.item-config.com-icone{gap:8px;padding-left:12px}
+.item-config.com-icone .icone{width:18px;height:18px}
+.so-mesa{display:none}
+@media (min-width:1040px){.so-mesa{display:inline}.so-celular{display:none}}
+.senha-sorteada{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:8px 0 12px;padding:12px 16px;
+  border-radius:var(--r-m);background:var(--superficie-variante)}
+.senha-sorteada code{font:600 20px/28px ui-monospace,Consolas,monospace;letter-spacing:1px;overflow-wrap:anywhere}
 .mais{position:fixed;right:16px;bottom:84px;z-index:7;height:56px;padding:0 20px;border-radius:18px;
   display:inline-flex;align-items:center;gap:8px;
   background:var(--primaria);color:var(--sobre-primaria);font-weight:600;box-shadow:var(--sombra-media)}
@@ -83,7 +115,8 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
     padding:76px 10px 10px;border-top:0;border-right:1px solid var(--contorno)}
   nav a,.recolher{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;min-height:48px;padding:0 14px;
     font-size:14px}
-  .recolher{display:flex;align-items:center;margin-top:auto;border-radius:var(--r-m);color:var(--texto-suave);
+  .ir-config{margin-top:auto}
+  .recolher{display:flex;align-items:center;border-radius:var(--r-m);color:var(--texto-suave);
     font-weight:600}
   .recolher:hover{background:var(--superficie)}
   .recolhida nav a,.recolhida .recolher{justify-content:center;padding:0}

@@ -9,8 +9,6 @@
 use dioxus::prelude::*;
 
 /// Um icone pelo papel dele na interface.
-// a busca e as Configuracoes (que usam os outros) chegam nas proximas entregas deste ramo; sai junto com elas
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NomeIcone {
     /// Hoje (tarefas do dia): `calendar-check`.
