@@ -40,6 +40,7 @@ mod textos;
 mod titular;
 mod trilha;
 mod usuarios;
+mod whatsapp;
 
 use std::collections::BTreeMap;
 
@@ -71,6 +72,7 @@ use textos::t;
 use titular::Titular;
 use trilha::{Trilha, TrilhaDaFicha};
 use usuarios::Usuarios;
+use whatsapp::ConfigurarModelos;
 
 const TOKENS: &str = include_str!(concat!(env!("OUT_DIR"), "/tokens.css"));
 const ESTILO: &str = include_str!("../assets/app.css");
@@ -83,9 +85,9 @@ pub(crate) use rota::Rota;
 mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
-        ConfigurarCampos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades, Funil, Hoje,
-        Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas, Preferencias,
-        Titular, Trilha, TrilhaDaFicha, Usuarios,
+        ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades,
+        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas,
+        Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -125,6 +127,8 @@ mod rota {
         ConfigurarCampos {},
         #[route("/funil/configurar")]
         Configurar {},
+        #[route("/modelos")]
+        ConfigurarModelos {},
         #[route("/entradas/canais")]
         Canais {},
         #[route("/entradas/avisos")]
