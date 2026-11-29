@@ -37,6 +37,8 @@ const URLS_ACEITAS: &[&str] = &[
     r"^https://(docs\.rs|crates\.io)/",
     // o binario oficial do gitleaks que o CI baixa (conferido pelo SHA-256 no proprio fluxo)
     r"^https://github\.com/gitleaks/gitleaks/releases/download/",
+    // a origem dos icones da interface (licenca no NOTICE)
+    r"^https://lucide\.dev$",
     // enderecos de teste: maquina local, dominio de exemplo e nomes sem ponto
     r"^https?://(127\.0\.0\.1|localhost)([:/]|$)",
     r"^https?://([a-z0-9-]+\.)*exemplo\.com\.br([:/]|$)",

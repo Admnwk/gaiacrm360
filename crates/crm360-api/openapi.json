@@ -583,6 +583,19 @@
         },
         "type": "object"
       },
+      "AvisoEntrada": {
+        "description": "O aviso da tela de entrar, lido antes do login.",
+        "properties": {
+          "senha_na_janela": {
+            "description": "`true` = o pedido veio do proprio computador do servidor e ha' administrador ativo com a senha provisoria\nainda sem trocar: a tela lembra que essa senha esta na janela do servidor.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "senha_na_janela"
+        ],
+        "type": "object"
+      },
       "BaseLegal": {
         "description": "A base legal do tratamento (LGPD art. 7, incisos I a X).",
         "enum": [
@@ -4221,15 +4234,14 @@
             "description": "Perfil."
           },
           "senha": {
-            "description": "Senha provisoria.",
+            "description": "Senha provisoria. Vazia ou ausente = o sistema sorteia e devolve na resposta.",
             "type": "string"
           }
         },
         "required": [
           "login",
           "nome",
-          "perfil",
-          "senha"
+          "perfil"
         ],
         "type": "object"
       },
@@ -5849,6 +5861,29 @@
         ],
         "type": "object"
       },
+      "PrimeirosPassos": {
+        "description": "Os primeiros passos de quem configura o sistema, tirados do que o banco ja' tem.",
+        "properties": {
+          "equipe": {
+            "description": "Ha' outro usuario ativo alem do primeiro.",
+            "type": "boolean"
+          },
+          "negocios": {
+            "description": "Ha' ao menos um negocio (nao excluido).",
+            "type": "boolean"
+          },
+          "pessoas": {
+            "description": "Ha' ao menos uma pessoa cadastrada (nao excluida).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "equipe",
+          "pessoas",
+          "negocios"
+        ],
+        "type": "object"
+      },
       "ProvedorConsulta": {
         "description": "Um servico que a consulta sabe usar.",
         "properties": {
@@ -6922,6 +6957,27 @@
           "ativo",
           "trocar_senha",
           "rev"
+        ],
+        "type": "object"
+      },
+      "UsuarioCriado": {
+        "description": "O usuario criado. `senha` so' vem quando o sistema a sorteou: e' mostrada UMA vez.",
+        "properties": {
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "senha": {
+            "description": "A senha provisoria sorteada.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -14333,6 +14389,52 @@
         ]
       }
     },
+    "/primeiros-passos": {
+      "get": {
+        "operationId": "primeiros_passos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrimeirosPassos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O que ja' foi feito dos primeiros passos (equipe, pessoas, negocios), tirado do banco. So' para quem gere usuarios.",
+        "tags": [
+          "usuarios"
+        ]
+      }
+    },
     "/responsaveis": {
       "get": {
         "operationId": "responsaveis",
@@ -15154,6 +15256,26 @@
           }
         },
         "summary": "Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).\nSenha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta.",
+        "tags": [
+          "sessao"
+        ]
+      }
+    },
+    "/sessao/aviso": {
+      "get": {
+        "operationId": "aviso",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvisoEntrada"
+                }
+              }
+            }
+          }
+        },
+        "summary": "O aviso da tela de entrar, sem sessao. `senha_na_janela` so' e' `true` para quem esta no proprio computador do\nservidor (pelo tunel, o endereco e' o do cliente, nao o local) e enquanto houver administrador com a senha\nprovisoria: quem chega pela rede nao fica sabendo nem que ela existe.",
         "tags": [
           "sessao"
         ]
@@ -16307,7 +16429,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Criado"
+                  "$ref": "#/components/schemas/UsuarioCriado"
                 }
               }
             }
@@ -16348,7 +16470,7 @@
             "token": []
           }
         ],
-        "summary": "Cria o usuario com senha provisoria: ele troca no primeiro acesso.",
+        "summary": "Cria o usuario com senha provisoria: ele troca no primeiro acesso. Sem `senha`, o sistema sorteia e a devolve\nUMA vez na resposta; com `senha`, a resposta nao a repete.",
         "tags": [
           "usuarios"
         ]

@@ -24,6 +24,7 @@ pub(crate) mod importacao;
 pub(crate) mod incidente;
 pub(crate) mod mescla;
 pub(crate) mod negocios;
+pub(crate) mod passos;
 pub(crate) mod pessoas;
 pub(crate) mod saidas;
 pub(crate) mod sessao;

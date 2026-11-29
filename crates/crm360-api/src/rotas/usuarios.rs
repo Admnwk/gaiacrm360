@@ -8,12 +8,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::usuario;
-use crm360_tipos::acesso::{AlteraUsuario, NovoUsuario, Permissao, SenhaProvisoria, Usuario};
+use crm360_tipos::acesso::{
+    AlteraUsuario, NovoUsuario, Permissao, SenhaProvisoria, Usuario, UsuarioCriado,
+};
 use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::Criado;
 use crate::erro::{Corpo, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -35,18 +36,30 @@ async fn listar_usuarios(State(e): State<Estado>, Logado(s): Logado) -> Res<Json
     Ok(Json(usuario::listar(&e.banco).await?))
 }
 
-/// Cria o usuario com senha provisoria: ele troca no primeiro acesso.
+/// Cria o usuario com senha provisoria: ele troca no primeiro acesso. Sem `senha`, o sistema sorteia e a devolve
+/// UMA vez na resposta; com `senha`, a resposta nao a repete.
 #[utoipa::path(post, path = "/usuarios", tag = "usuarios", request_body = NovoUsuario,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 201, body = Criado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+    responses((status = 201, body = UsuarioCriado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn criar_usuario(
     State(e): State<Estado>,
     Logado(s): Logado,
     Corpo(novo): Corpo<NovoUsuario>,
-) -> Res<(StatusCode, Json<Criado>)> {
+) -> Res<(StatusCode, Json<UsuarioCriado>)> {
     s.exigir(Permissao::UsuarioGerir)?;
-    let id = usuario::criar(&e.banco, novo, &s.autor()).await?;
-    Ok((StatusCode::CREATED, Json(Criado { id })))
+    let criado = if novo.senha.is_empty() {
+        let (id, senha) =
+            usuario::criar_sorteando(&e.banco, &novo.login, &novo.nome, novo.perfil, &s.autor())
+                .await?;
+        UsuarioCriado {
+            id,
+            senha: Some(senha),
+        }
+    } else {
+        let id = usuario::criar(&e.banco, novo, &s.autor()).await?;
+        UsuarioCriado { id, senha: None }
+    };
+    Ok((StatusCode::CREATED, Json(criado)))
 }
 
 /// Um usuario.

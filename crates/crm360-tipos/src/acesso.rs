@@ -155,6 +155,27 @@ pub struct Eu {
     pub fuso_minutos: i32,
 }
 
+/// O aviso da tela de entrar, lido antes do login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AvisoEntrada {
+    /// `true` = o pedido veio do proprio computador do servidor e ha' administrador ativo com a senha provisoria
+    /// ainda sem trocar: a tela lembra que essa senha esta na janela do servidor.
+    pub senha_na_janela: bool,
+}
+
+/// Os primeiros passos de quem configura o sistema, tirados do que o banco ja' tem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PrimeirosPassos {
+    /// Ha' outro usuario ativo alem do primeiro.
+    pub equipe: bool,
+    /// Ha' ao menos uma pessoa cadastrada (nao excluida).
+    pub pessoas: bool,
+    /// Ha' ao menos um negocio (nao excluido).
+    pub negocios: bool,
+}
+
 /// Troca da propria senha.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -197,8 +218,20 @@ pub struct NovoUsuario {
     pub nome: String,
     /// Perfil.
     pub perfil: Perfil,
-    /// Senha provisoria.
+    /// Senha provisoria. Vazia ou ausente = o sistema sorteia e devolve na resposta.
+    #[serde(default)]
     pub senha: String,
+}
+
+/// O usuario criado. `senha` so' vem quando o sistema a sorteou: e' mostrada UMA vez.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UsuarioCriado {
+    /// Id.
+    pub id: i64,
+    /// A senha provisoria sorteada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub senha: Option<String>,
 }
 
 /// Alteracao de usuario pela administracao.

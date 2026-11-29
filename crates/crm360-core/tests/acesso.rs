@@ -7,8 +7,12 @@
 use crm360_core::banco::Banco;
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
-use crm360_core::{senha, sessao, usuario};
-use crm360_tipos::acesso::{AlteraUsuario, Entrar, NovoUsuario, Perfil, Permissao, TrocaSenha};
+use crm360_core::{negocio, passos, pessoa, senha, sessao, usuario};
+use crm360_tipos::acesso::{
+    AlteraUsuario, Entrar, NovoUsuario, Perfil, Permissao, PrimeirosPassos, TrocaSenha,
+};
+use crm360_tipos::negocio::NovoNegocio;
+use crm360_tipos::pessoa::PessoaEntrada;
 use time::{Duration, OffsetDateTime};
 
 const SENHA: &str = "cafe com leite toda manha";
@@ -156,6 +160,55 @@ async fn login_invalido_ou_repetido_sem_diferenciar_maiuscula_reprova() {
 }
 
 #[tokio::test]
+async fn criar_sorteando_devolve_senha_que_entra_e_pede_troca() {
+    let b = banco().await;
+    let (id, provisoria) =
+        usuario::criar_sorteando(&b, "bia", "Bia Lima", Perfil::Vendedor, &Autor::sistema())
+            .await
+            .unwrap();
+    senha::politica("bia", &provisoria).expect("a sorteada passa na politica");
+    let e = sessao::entrar(&b, &entrar("bia", &provisoria), agora())
+        .await
+        .unwrap();
+    assert_eq!(e.eu.id, id);
+    assert!(e.eu.trocar_senha);
+    let trilha = tipos_da_trilha(&b).await;
+    assert_eq!(trilha.iter().filter(|t| *t == "usuario.criado").count(), 1);
+    assert!(
+        !trilha.iter().any(|t| t == "usuario.senha_redefinida"),
+        "{trilha:?}"
+    );
+}
+
+#[tokio::test]
+async fn criar_sorteando_valida_login_e_nome_como_criar() {
+    let b = banco().await;
+    let sortear = |login: &'static str, nome: &'static str| {
+        let b = b.clone();
+        async move {
+            usuario::criar_sorteando(&b, login, nome, Perfil::Vendedor, &Autor::sistema()).await
+        }
+    };
+    assert_eq!(
+        codigo_campo(sortear("ana lima", "Ana").await),
+        "usuario.login_invalido"
+    );
+    match sortear("ana lima", "Ana").await {
+        Err(Erro::Campos(v)) => assert_eq!(v[0].campo, "login"),
+        outro => panic!("{outro:?}"),
+    }
+    assert_eq!(
+        codigo_campo(sortear("ana", "  ").await),
+        "geral.obrigatorio"
+    );
+    sortear("ana", "Ana").await.unwrap();
+    assert_eq!(
+        codigo_campo(sortear("ANA", "Ana").await),
+        "usuario.login_repetido"
+    );
+}
+
+#[tokio::test]
 async fn semear_administrador_so_no_banco_sem_usuario_e_a_senha_e_provisoria() {
     let b = banco().await;
     let s = usuario::semear_administrador(&b)
@@ -171,6 +224,63 @@ async fn semear_administrador_so_no_banco_sem_usuario_e_a_senha_e_provisoria() {
         .unwrap();
     assert!(e.eu.trocar_senha);
     assert_eq!(e.eu.perfil, Perfil::Administrador);
+}
+
+#[tokio::test]
+async fn admin_com_senha_provisoria_so_com_administrador_ativo_que_ainda_nao_trocou() {
+    let b = banco().await;
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "banco vazio"
+    );
+    let provisoria = usuario::semear_administrador(&b).await.unwrap().unwrap();
+    assert!(usuario::admin_com_senha_provisoria(&b).await.unwrap());
+    let e = sessao::entrar(&b, &entrar("admin", &provisoria), agora())
+        .await
+        .unwrap();
+    let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
+    usuario::trocar_senha(
+        &b,
+        &s,
+        &TrocaSenha {
+            atual: provisoria,
+            nova: OUTRA.into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "trocou"
+    );
+    let vice = usuario::criar(&b, novo("vice", Perfil::Administrador), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "2o administrador provisorio"
+    );
+    let u = usuario::por_id(&b, vice).await.unwrap();
+    let alt = AlteraUsuario {
+        nome: u.nome,
+        perfil: Perfil::Administrador,
+        ativo: false,
+        rev: u.rev,
+    };
+    usuario::alterar(&b, vice, alt, &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "inativo nao conta"
+    );
+    usuario::criar(&b, novo("ana", Perfil::Vendedor), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !usuario::admin_com_senha_provisoria(&b).await.unwrap(),
+        "vendedor nao conta"
+    );
 }
 
 #[tokio::test]
@@ -668,4 +778,70 @@ async fn senha_provisoria_so_deixa_trocar_a_senha() {
     .unwrap();
     let s = sessao::validar(&b, &e.token, agora()).await.unwrap();
     s.exigir(Permissao::PessoaLer).unwrap();
+}
+
+// ------------------------------------------------------------------ primeiros passos
+
+#[tokio::test]
+async fn primeiros_passos_saem_do_banco() {
+    let b = banco().await;
+    usuario::semear_administrador(&b).await.unwrap();
+    let nada = PrimeirosPassos {
+        equipe: false,
+        pessoas: false,
+        negocios: false,
+    };
+    assert_eq!(passos::situacao(&b).await.unwrap(), nada);
+
+    let ana = usuario::criar(&b, novo("ana", Perfil::Vendedor), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        passos::situacao(&b).await.unwrap().equipe,
+        "2o usuario ativo"
+    );
+    let u = usuario::por_id(&b, ana).await.unwrap();
+    let alt = AlteraUsuario {
+        nome: u.nome,
+        perfil: u.perfil,
+        ativo: false,
+        rev: u.rev,
+    };
+    usuario::alterar(&b, ana, alt, &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !passos::situacao(&b).await.unwrap().equipe,
+        "desativado nao conta"
+    );
+
+    let ficha = |nome: &str| PessoaEntrada {
+        nome: nome.into(),
+        ..Default::default()
+    };
+    let g = pessoa::salvar(&b, None, ficha("Bia"), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(passos::situacao(&b).await.unwrap().pessoas);
+    pessoa::excluir(&b, g.id, g.rev, &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(
+        !passos::situacao(&b).await.unwrap().pessoas,
+        "excluida nao conta"
+    );
+
+    let g = pessoa::salvar(&b, None, ficha("Caio"), &Autor::sistema())
+        .await
+        .unwrap();
+    assert!(!passos::situacao(&b).await.unwrap().negocios);
+    let n = NovoNegocio {
+        pessoa_id: g.id,
+        titulo: "Proposta".into(),
+        valor_centavos: 1000,
+        ..Default::default()
+    };
+    negocio::criar(&b, &n, &Autor::sistema()).await.unwrap();
+    let p = passos::situacao(&b).await.unwrap();
+    assert!(p.pessoas && p.negocios && !p.equipe, "{p:?}");
 }

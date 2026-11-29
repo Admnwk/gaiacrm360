@@ -8,7 +8,7 @@
 //! lado, os negocios parados, os negocios sem proxima tarefa e os interessados novos. Cada bloco diz quantos sao
 //! ao todo e "e mais N" quando passa do que veio. "Selecionar" marca tarefas para levar a outro dia de uma vez.
 
-use crm360_tipos::acesso::Permissao;
+use crm360_tipos::acesso::{Permissao, PrimeirosPassos as Passos};
 use crm360_tipos::tarefa::{Bloco, Hoje as DadosHoje, Lote, NegocioDoDia, PessoaDoDia, Tarefa};
 use dioxus::prelude::*;
 use time::Date;
@@ -138,7 +138,104 @@ pub(crate) fn Hoje() -> Element {
             }
         }
         crate::titular::AvisoDePedidos {}
+        PrimeirosPassos {}
         {corpo}
+    }
+}
+
+/// A chave, no armazenamento do navegador, do cartao de primeiros passos dispensado.
+pub(crate) const CHAVE_PASSOS: &str = "crm360.passos_dispensados";
+
+/// Quantos dos 3 passos o banco diz que ja' foram feitos.
+pub(crate) fn passos_feitos(p: &Passos) -> usize {
+    [p.equipe, p.pessoas, p.negocios]
+        .into_iter()
+        .filter(|feito| *feito)
+        .count()
+}
+
+/// O cartao de primeiros passos, so' para quem gere usuarios: some com os 3 feitos ou com "Dispensar".
+#[component]
+fn PrimeirosPassos() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let pode = eu.perfil.pode(Permissao::UsuarioGerir);
+    let mut dispensado = use_signal(|| crate::armazem::ler(CHAVE_PASSOS).is_some_and(|v| v == "1"));
+    let passos = use_resource(move || async move {
+        if !pode || dispensado() {
+            return None;
+        }
+        api.ler::<Passos>("/primeiros-passos").await.ok()
+    });
+    let Some(Some(p)) = *passos.read() else {
+        return rsx! {};
+    };
+    let feitos = passos_feitos(&p);
+    if feitos == 3 {
+        return rsx! {};
+    }
+    let largura = feitos * 100 / 3;
+    rsx! {
+        section { class: "cartao passos", id: "primeiros-passos", "aria-labelledby": "passos-titulo",
+            div { class: "secao",
+                h2 { id: "passos-titulo", {t("passos.titulo")} }
+                span { class: "legenda", id: "passos-contagem", {t("passos.contagem").replace("{n}", &feitos.to_string())} }
+            }
+            div {
+                class: "barra-progresso",
+                role: "progressbar",
+                "aria-valuemin": "0",
+                "aria-valuemax": "3",
+                "aria-valuenow": "{feitos}",
+                "aria-label": t("passos.titulo"),
+                div { class: "barra-feita", style: "width:{largura}%" }
+            }
+            ol { class: "lista-passos",
+                Passo { id: "passo-equipe", feito: p.equipe, texto: t("passos.equipe"),
+                    Link { to: Rota::Usuarios {}, {t("passos.equipe_link")} }
+                }
+                Passo { id: "passo-pessoas", feito: p.pessoas, texto: t("passos.pessoas"),
+                    Link { to: Rota::Pessoas {}, {t("passos.pessoas_link")} }
+                    if eu.perfil.pode(Permissao::PessoaImportar) {
+                        " · "
+                        Link { to: Rota::Importar {}, {t("passos.importar_link")} }
+                    }
+                }
+                Passo { id: "passo-negocios", feito: p.negocios, texto: t("passos.negocios"),
+                    Link { to: Rota::Funil {}, {t("passos.negocios_link")} }
+                }
+            }
+            div { class: "acoes",
+                Link { class: "link", id: "passos-ajustar-funil", to: Rota::Configurar {}, {t("passos.ajustar_funil")} }
+                div { class: "espaco" }
+                button {
+                    class: "botao pequeno",
+                    id: "dispensar-passos",
+                    onclick: move |_| {
+                        crate::armazem::gravar(CHAVE_PASSOS, "1");
+                        dispensado.set(true);
+                    },
+                    {t("passos.dispensar")}
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Passo(id: &'static str, feito: bool, texto: &'static str, children: Element) -> Element {
+    rsx! {
+        li { class: if feito { "passo feito" } else { "passo" }, id, "data-feito": if feito { "1" } else { "0" },
+            span { class: "marca-passo", "aria-hidden": "true", if feito { "✓" } }
+            div {
+                div { class: "rotulo", {texto} }
+                if feito {
+                    span { class: "so-leitor", {t("passos.feito")} }
+                } else {
+                    div { class: "legenda", {children} }
+                }
+            }
+        }
     }
 }
 
@@ -413,6 +510,18 @@ fn BarraDoLote(
 mod testes {
     use super::*;
     use time::macros::date;
+
+    #[test]
+    fn passos_contam_o_que_o_banco_diz() {
+        let p = |equipe, pessoas, negocios| Passos {
+            equipe,
+            pessoas,
+            negocios,
+        };
+        assert_eq!(passos_feitos(&p(false, false, false)), 0);
+        assert_eq!(passos_feitos(&p(true, false, true)), 2);
+        assert_eq!(passos_feitos(&p(true, true, true)), 3);
+    }
 
     #[test]
     fn data_por_extenso_e_saudacao_pela_hora() {

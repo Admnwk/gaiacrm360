@@ -10,12 +10,12 @@ use axum::response::{AppendHeaders, IntoResponse};
 use axum::Json;
 use crm360_core::erro::Erro;
 use crm360_core::{sessao, tempo, usuario};
-use crm360_tipos::acesso::{Entrar, Eu, SessaoAberta, TrocaSenha};
+use crm360_tipos::acesso::{AvisoEntrada, Entrar, Eu, SessaoAberta, TrocaSenha};
 use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::Ip;
+use super::{Ip, IpCliente};
 use crate::erro::{Corpo, Res};
 use crate::logado::{cookie, token, Logado};
 use crate::Estado;
@@ -25,6 +25,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(entrar, sair))
         .routes(routes!(eu))
         .routes(routes!(trocar_senha))
+        .routes(routes!(aviso))
 }
 
 /// Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).
@@ -89,4 +90,14 @@ async fn trocar_senha(
 ) -> Res<StatusCode> {
     usuario::trocar_senha(&e.banco, &s, &troca).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// O aviso da tela de entrar, sem sessao. `senha_na_janela` so' e' `true` para quem esta no proprio computador do
+/// servidor (pelo tunel, o endereco e' o do cliente, nao o local) e enquanto houver administrador com a senha
+/// provisoria: quem chega pela rede nao fica sabendo nem que ela existe.
+#[utoipa::path(get, path = "/sessao/aviso", tag = "sessao", responses((status = 200, body = AvisoEntrada)))]
+async fn aviso(State(e): State<Estado>, IpCliente(ip): IpCliente) -> Res<Json<AvisoEntrada>> {
+    let local = ip.is_some_and(|i| i.is_loopback());
+    let senha_na_janela = local && usuario::admin_com_senha_provisoria(&e.banco).await?;
+    Ok(Json(AvisoEntrada { senha_na_janela }))
 }
