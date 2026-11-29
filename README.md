@@ -32,7 +32,7 @@ O que vem depois da primeira versão, em linhas gerais:
       moeda, lei de proteção de dados).
 - [ ] **Aplicativo nativo para Android**.
 - [ ] Uso pela equipe a partir de outros computadores da rede.
-- [ ] Conversa no WhatsApp com mensagem pronta.
+- [x] Conversa no WhatsApp com mensagem pronta.
 - [ ] Campos customizados no negócio, nos filtros e na importação.
 - [ ] Segmentos e ação em lote; painel com números.
 - [ ] Busca global e paleta de comandos.

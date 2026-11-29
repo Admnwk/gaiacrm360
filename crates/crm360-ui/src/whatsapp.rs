@@ -324,9 +324,9 @@ fn ListaModelos() -> Element {
                 div { class: "cartao", id: "variaveis",
                     h2 { {t("wa.variaveis")} }
                     for v in m.variaveis.clone() {
-                        div { class: "linha-ed",
-                            code { {format!("{{{{{}}}}}", v.chave)} }
-                            span { class: "legenda", "{v.descricao}" }
+                        div { class: "item variavel",
+                            div { code { {format!("{{{{{}}}}}", v.chave)} } }
+                            div { class: "legenda", "{v.descricao}" }
                         }
                     }
                 }
