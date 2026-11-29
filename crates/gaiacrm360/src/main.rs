@@ -45,6 +45,7 @@ use crm360_core::usuario;
 include!(concat!(env!("OUT_DIR"), "/face.rs"));
 
 const AJUDA: &str = "uso:
+  gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
   gaiacrm360 servir [--banco ARQUIVO] [--segredo ARQUIVO] [--endereco IP:PORTA] [--cookie-seguro | --sem-cookie-seguro]
   gaiacrm360 redefinir-senha LOGIN [--banco ARQUIVO] [--segredo ARQUIVO]
   gaiacrm360 cofre frase [--banco ARQUIVO] [--segredo ARQUIVO]
@@ -93,11 +94,40 @@ struct Opcoes {
     backup_horas: u32,
     saida_local: bool,
     consulta_base: Option<String>,
+    /// Aberto sem argumento (duplo clique): abre o navegador e, se der erro, espera antes de a janela fechar.
+    duplo_clique: bool,
+}
+
+/// O endereco para o navegador: o servidor que ouve em todas as interfaces e' aberto pelo proprio computador.
+fn endereco_para_abrir(e: SocketAddr) -> String {
+    let ip = if e.ip().is_unspecified() {
+        std::net::IpAddr::from([127, 0, 0, 1])
+    } else {
+        e.ip()
+    };
+    format!("http://{}/", SocketAddr::new(ip, e.port()))
+}
+
+/// Abre o endereco no navegador padrao. Falhar aqui nao para o servidor: o endereco ja' saiu na janela.
+fn abrir_navegador(url: &str) {
+    let r = if cfg!(windows) {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if let Err(e) = r {
+        tracing::warn!(erro = %e, "nao consegui abrir o navegador");
+    }
 }
 
 fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
     let mut o = Opcoes {
-        comando: args.first().cloned().unwrap_or_default(),
+        // sem argumento = o duplo clique: sobe o servidor
+        comando: args.first().cloned().unwrap_or_else(|| "servir".into()),
         sub: None,
         login: None,
         banco: None,
@@ -111,6 +141,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         backup_horas: 24,
         saida_local: false,
         consulta_base: None,
+        duplo_clique: args.is_empty(),
     };
     let mut i = 1;
     while i < args.len() {
@@ -365,6 +396,13 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         tracing::warn!("este executavel nao traz a interface: so' a API responde");
     }
     tracing::info!(endereco = %o.endereco, arquivos_da_interface = FACE.len(), "gaiacrm360 no ar");
+    let url = endereco_para_abrir(o.endereco);
+    eprintln!(
+        "gaiacrm360 no ar: abra {url} no navegador. Para parar, feche esta janela (ou Ctrl+C)."
+    );
+    if o.duplo_clique && !FACE.is_empty() {
+        abrir_navegador(&url);
+    }
     axum::serve(
         ouvinte,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -594,7 +632,42 @@ async fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("erro: {e}");
+            if args.is_empty() {
+                // a janela do duplo clique fecha ao sair: o erro fica na tela ate' a pessoa ler
+                eprintln!(
+                    "
+Tecle Enter para fechar."
+                );
+                let _ = std::io::stdin().read_line(&mut String::new());
+            }
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn sem_argumento_e_o_duplo_clique_que_sobe_o_servidor() {
+        let o = ler_opcoes(&[]).unwrap();
+        assert_eq!(o.comando, "servir");
+        assert!(o.duplo_clique);
+        let o = ler_opcoes(&["servir".to_string()]).unwrap();
+        assert!(
+            !o.duplo_clique,
+            "servir pela linha de comando nao abre o navegador"
+        );
+    }
+
+    #[test]
+    fn o_navegador_abre_pelo_proprio_computador() {
+        let todas: SocketAddr = "0.0.0.0:8360".parse().unwrap();
+        assert_eq!(endereco_para_abrir(todas), "http://127.0.0.1:8360/");
+        let local: SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        assert_eq!(endereco_para_abrir(local), "http://127.0.0.1:9000/");
+        let lan: SocketAddr = "192.168.0.10:8360".parse().unwrap();
+        assert_eq!(endereco_para_abrir(lan), "http://192.168.0.10:8360/");
     }
 }

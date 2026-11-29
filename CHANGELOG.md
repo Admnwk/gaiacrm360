@@ -18,6 +18,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Aberto sem argumento (dois cliques no Windows), o executável sobe o servidor e abre o navegador; se der erro, a
+  janela espera um Enter antes de fechar.
 * Campos customizados da ficha: o administrador cria campos de texto, número, valor em reais, data, sim ou não e lista
   de opções, com nome, ajuda e ordem. A chave nasce do nome e não muda (é o nome do campo na API). O valor é conferido
   pelo tipo: número com vírgula decimal (`1.234` sozinho é ambíguo e volta com o motivo), valor em reais pela mesma

@@ -23,6 +23,14 @@ dados fictícios.
 
 ## Como rodar
 
+No Windows, com o executável pronto: ponha o `gaiacrm360.exe` numa pasta sua (fora de "Arquivos de
+Programas", porque o banco fica ao lado dele) e abra com dois cliques. A janela que abre é o servidor:
+ela mostra o endereço, a senha provisória do `admin` e a frase de recuperação na primeira vez, e o navegador abre
+sozinho. Para parar, feche a janela. O Windows pode avisar que o programa não é conhecido (o executável não é
+assinado): "Mais informações" e "Executar assim mesmo".
+
+A partir do código:
+
 ```
 cargo run -p gaiacrm360 -- servir
 ```
