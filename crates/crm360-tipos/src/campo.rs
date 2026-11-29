@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Campos customizados: o que o administrador acrescenta a ficha (e, depois, ao negocio) sem mexer no programa.
+//! Campos customizados: o que o administrador acrescenta a ficha e ao negocio sem mexer no programa.
 //!
 //! O valor trafega como texto, na forma de editar (`1234,5`, `2.800,00`, `2026-12-10`, `sim`, a chave da opcao); o
 //! servidor confere pelo tipo e grava tipado.
@@ -17,10 +17,13 @@ pub enum AlvoCampo {
     /// Na ficha da pessoa.
     #[default]
     Pessoa,
+    /// No negocio.
+    Negocio,
 }
 
 codigos!(AlvoCampo {
     Pessoa => "pessoa",
+    Negocio => "negocio",
 });
 
 /// O tipo do valor. Nao muda depois que alguma ficha tem valor.
@@ -186,7 +189,7 @@ pub struct OrdemCampos {
 pub struct ValorCampo {
     /// O id da definicao.
     pub id: i64,
-    /// A chave (o nome do campo em `PessoaEntrada.campos`).
+    /// A chave (o nome do campo em `PessoaEntrada.campos` ou `NovoNegocio.campos`).
     pub chave: String,
     /// O rotulo.
     pub rotulo: String,
@@ -194,8 +197,10 @@ pub struct ValorCampo {
     pub tipo: TipoCampo,
     /// O texto de ajuda.
     pub ajuda: String,
-    /// Obrigatorio na ficha nova.
+    /// Obrigatorio na ficha (ou no negocio) nova.
     pub obrigatorio: bool,
+    /// Oculto para quem nao ve dado pessoal (o texto livre fica oculto tambem, sensivel ou nao).
+    pub sensivel: bool,
     /// As opcoes ativas e, se o valor usa uma arquivada, ela tambem (para mostrar o rotulo).
     pub opcoes: Vec<OpcaoCampo>,
     /// O valor na forma de editar; vazio = sem valor (ou oculto).

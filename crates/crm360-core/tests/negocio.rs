@@ -308,6 +308,7 @@ async fn responsavel_inativo_e_recusado_mas_o_que_saiu_nao_trava_a_edicao() {
             valor_centavos: 0,
             previsao: String::new(),
             responsavel_id: Some(ana),
+            campos: Default::default(),
             rev: 1,
         },
         &eu(),
@@ -334,6 +335,7 @@ async fn alterar_sem_mudanca_nao_grava_e_com_mudanca_registra_os_campos() {
         valor_centavos: 500,
         previsao: String::new(),
         responsavel_id: None,
+        campos: Default::default(),
         rev: 1,
     };
     assert_eq!(negocio::alterar(&b, id, &a, &eu()).await.unwrap().rev, 1);

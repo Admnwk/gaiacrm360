@@ -1404,3 +1404,34 @@ async fn aceitar_nao_exige_o_campo_obrigatorio_e_a_ficha_nasce_pendente() {
     let c = &f.campos[0];
     assert_eq!((c.chave.as_str(), c.pendente), ("como_conheceu", true));
 }
+
+#[tokio::test]
+async fn o_negocio_aberto_na_triagem_nao_exige_o_campo_obrigatorio_e_nasce_pendente() {
+    let b = banco().await;
+    let eu = usuario(&b, "ana").await;
+    crm360_core::campo::criar(
+        &b,
+        &crm360_tipos::campo::NovoCampo {
+            alvo: crm360_tipos::campo::AlvoCampo::Negocio,
+            rotulo: "Potência".into(),
+            obrigatorio: true,
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let id = receber(&b, o, envio("Ana Souza", "(34) 99999-0000", "")).await;
+    let a = Aceitar {
+        rev: 1,
+        ignorar_parecidas: false,
+        abrir_negocio: true,
+    };
+    let d = entrada::aceitar(&b, id, &a, &eu).await.unwrap();
+    let n = negocio::por_id(&b, d.negocio_id.unwrap(), agora())
+        .await
+        .unwrap();
+    let c = &n.campos[0];
+    assert_eq!((c.chave.as_str(), c.pendente), ("potencia", true));
+}
