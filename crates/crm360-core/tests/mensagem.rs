@@ -335,8 +335,9 @@ async fn previa_lista_so_numeros_que_abrem_conversa_o_whatsapp_primeiro() {
         &b,
         "Ana Souza",
         vec![
-            contato(TipoContato::Telefone, "(34) 3333-0000", true),
-            contato(TipoContato::Telefone, "(34) 98888-0000", false),
+            // o celular e' o principal dos telefones: o WhatsApp vem antes mesmo assim
+            contato(TipoContato::Telefone, "(34) 3333-0000", false),
+            contato(TipoContato::Telefone, "(34) 98888-0000", true),
             contato(TipoContato::Email, "ana@exemplo.com", true),
             contato(TipoContato::Whatsapp, "(34) 97777-0000", false),
             contato(TipoContato::Whatsapp, "0800 000 0000", false),
