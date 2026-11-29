@@ -15,6 +15,7 @@
 //! * cada mudanca grava o seu evento na linha do tempo da pessoa, na mesma transacao, e acerta o estagio dela
 //!   ([`estagio_apos`]).
 
+use crm360_tipos::campo::AlvoCampo;
 use crm360_tipos::negocio::{AlteraNegocio, EstadoNegocio, Mover, Negocio, NovoNegocio, Perder};
 use crm360_tipos::pessoa::{Estagio, Gravado};
 use serde_json::{json, Value};
@@ -22,6 +23,7 @@ use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
+use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::funil::{self, dias_na_etapa, esta_parado};
@@ -172,6 +174,7 @@ impl Linha {
             parado: estado == EstadoNegocio::Aberto && esta_parado(dias, self.dias_parado),
             rev: self.rev,
             criado_em: self.criado_em,
+            campos: Vec::new(),
         }
     }
 }
@@ -187,10 +190,13 @@ async fn vivo(c: &mut SqliteConnection, id: i64) -> Resultado<Linha> {
         .ok_or(Erro::NaoEncontrado)
 }
 
-/// O negocio. `agora` define o "hoje" dos dias na etapa (no fuso da organizacao).
+/// O negocio, com os campos customizados (inteiros: a rota passa [`crate::mascara::negocio`] para quem nao ve dado
+/// pessoal). `agora` define o "hoje" dos dias na etapa (no fuso da organizacao).
 pub async fn por_id(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<Negocio> {
     let mut c = b.pool().acquire().await?;
-    Ok(vivo(&mut c, id).await?.negocio(agora, b.fuso()))
+    let mut n = vivo(&mut c, id).await?.negocio(agora, b.fuso());
+    n.campos = campo::do_negocio(&mut c, id).await?;
+    Ok(n)
 }
 
 /// Os negocios da pessoa: os abertos primeiro (do mais antigo na etapa), depois os fechados (do mais recente).
@@ -205,13 +211,21 @@ pub async fn da_pessoa(
                   n.fechado_em DESC, n.id DESC
          LIMIT 100"
     );
+    let mut c = b.pool().acquire().await?;
     let linhas: Vec<Linha> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(pessoa_id)
-        .fetch_all(b.pool())
+        .fetch_all(&mut *c)
         .await?;
+    let ids: Vec<i64> = linhas.iter().map(|l| l.id).collect();
+    let mut campos = campo::dos_negocios_da_pessoa(&mut c, pessoa_id, &ids).await?;
     Ok(linhas
         .into_iter()
-        .map(|l| l.negocio(agora, b.fuso()))
+        .map(|l| {
+            let id = l.id;
+            let mut n = l.negocio(agora, b.fuso());
+            n.campos = campos.remove(&id).unwrap_or_default();
+            n
+        })
         .collect())
 }
 
@@ -302,15 +316,17 @@ async fn registrar(
 /// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.
 pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Gravado> {
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let g = criar_em(&mut tx, n, autor).await?;
+    let g = criar_em(&mut tx, n, Obrigatorio::Exigir, autor).await?;
     tx.commit().await?;
     Ok(g)
 }
 
-/// O mesmo que [`criar`], dentro da transacao de quem chama (que ja' tem a trava de escrita).
+/// O mesmo que [`criar`], dentro da transacao de quem chama (que ja' tem a trava de escrita). `regra` diz se o
+/// campo obrigatorio vale (a pessoa digitou) ou se o negocio nasce pendente (a triagem abriu).
 pub(crate) async fn criar_em(
     tx: &mut SqliteConnection,
     n: &NovoNegocio,
+    regra: Obrigatorio,
     autor: &Autor,
 ) -> Resultado<Gravado> {
     let em = tempo::agora_texto();
@@ -343,6 +359,15 @@ pub(crate) async fn criar_em(
         };
         problemas.push(Problema::novo("etapa_id", codigo));
     }
+    let extras = campo::conferir(
+        &mut *tx,
+        AlvoCampo::Negocio,
+        None,
+        &n.campos,
+        regra,
+        &mut problemas,
+    )
+    .await?;
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
@@ -367,6 +392,7 @@ pub(crate) async fn criar_em(
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();
+    campo::gravar(&mut *tx, AlvoCampo::Negocio, id, &extras).await?;
     let dados = json!({
         "titulo": d.titulo, "valor_centavos": d.valor_centavos, "etapa_id": etapa.id, "etapa": etapa.nome,
         "funil": funil_nome,
@@ -419,10 +445,19 @@ pub async fn alterar(b: &Banco, id: i64, a: &AlteraNegocio, autor: &Autor) -> Re
         &mut problemas,
     )
     .await?;
+    let extras = campo::conferir(
+        &mut tx,
+        AlvoCampo::Negocio,
+        Some(id),
+        &a.campos,
+        Obrigatorio::Exigir,
+        &mut problemas,
+    )
+    .await?;
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
-    let mut campos = Vec::new();
+    let mut campos: Vec<String> = Vec::new();
     for (mudou, nome) in [
         (d.titulo != atual.titulo, "titulo"),
         (d.valor_centavos != atual.valor_centavos, "valor_centavos"),
@@ -430,9 +465,11 @@ pub async fn alterar(b: &Banco, id: i64, a: &AlteraNegocio, autor: &Autor) -> Re
         (d.responsavel_id != atual.responsavel_id, "responsavel_id"),
     ] {
         if mudou {
-            campos.push(nome);
+            campos.push(nome.into());
         }
     }
+    // o evento leva a chave do campo customizado, nunca o valor
+    campos.extend(extras.iter().map(|m| format!("campo:{}", m.chave)));
     if campos.is_empty() {
         return Ok(Gravado { id, rev: atual.rev });
     }
@@ -448,6 +485,7 @@ pub async fn alterar(b: &Banco, id: i64, a: &AlteraNegocio, autor: &Autor) -> Re
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    campo::gravar(&mut tx, AlvoCampo::Negocio, id, &extras).await?;
     registrar(
         &mut tx,
         autor,

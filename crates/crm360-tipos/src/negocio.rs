@@ -146,6 +146,10 @@ pub struct Negocio {
     pub rev: i64,
     /// Quando foi aberto (UTC).
     pub criado_em: String,
+    /// Os campos customizados do negocio, na ordem, com o valor (o sensivel e o texto saem vazios com `oculto`
+    /// para quem nao ve dado pessoal).
+    #[serde(default)]
+    pub campos: Vec<crate::campo::ValorCampo>,
 }
 
 /// Negocio novo.
@@ -168,6 +172,10 @@ pub struct NovoNegocio {
     /// A etapa em que nasce; vazio = a primeira do primeiro funil.
     #[serde(default)]
     pub etapa_id: Option<i64>,
+    /// Os campos customizados do negocio: chave -> valor na forma de editar. O obrigatorio que faltar volta no
+    /// caminho `campos.<chave>`.
+    #[serde(default)]
+    pub campos: std::collections::BTreeMap<String, String>,
 }
 
 /// Alteracao dos dados do negocio (a etapa e o estado tem acao propria).
@@ -185,6 +193,9 @@ pub struct AlteraNegocio {
     /// O usuario responsavel.
     #[serde(default)]
     pub responsavel_id: Option<i64>,
+    /// Os campos customizados: chave ausente mantem o valor, chave com texto vazio limpa.
+    #[serde(default)]
+    pub campos: std::collections::BTreeMap<String, String>,
     /// A revisao que a tela carregou.
     pub rev: i64,
 }

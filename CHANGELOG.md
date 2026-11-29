@@ -10,6 +10,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   a conversa na linha do tempo e abre o WhatsApp com o texto; "Marquei como enviada" conta como contato. Modelos
   de mensagem em Configurações (gestor e administrador), com variáveis de uma lista fechada e a finalidade de cada
   um: a de marketing só abre para quem consentiu. O sistema não envia nada nem guarda o texto.
+* Campos customizados do negócio: em Campos, o administrador escolhe "Na ficha" ou "No negócio". O campo do
+  negócio aparece na folha de negócio novo, no cartão "Campos" e na edição do negócio, com as mesmas regras da ficha
+  (tipo conferido no servidor, obrigatório que não trava negócio antigo nem o que a triagem abre, sensível e texto
+  ocultos para quem não vê dado pessoal, linha do tempo só com o nome do campo).
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 

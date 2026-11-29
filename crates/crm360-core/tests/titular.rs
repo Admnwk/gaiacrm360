@@ -131,6 +131,7 @@ async fn helena(b: &Banco) -> i64 {
                 previsao: String::new(),
                 responsavel_id: None,
                 etapa_id: None,
+                campos: Default::default(),
             },
             &Autor::sistema(),
         )

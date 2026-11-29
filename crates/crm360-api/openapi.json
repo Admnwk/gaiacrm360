@@ -300,6 +300,16 @@
       "AlteraNegocio": {
         "description": "Alteracao dos dados do negocio (a etapa e o estado tem acao propria).",
         "properties": {
+          "campos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Os campos customizados: chave ausente mantem o valor, chave com texto vazio limpa.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "previsao": {
             "description": "Previsao de fechamento.",
             "type": "string"
@@ -438,7 +448,8 @@
       "AlvoCampo": {
         "description": "Onde o campo aparece.",
         "enum": [
-          "pessoa"
+          "pessoa",
+          "negocio"
         ],
         "type": "string"
       },
@@ -3834,6 +3845,13 @@
       "Negocio": {
         "description": "Um negocio.",
         "properties": {
+          "campos": {
+            "description": "Os campos customizados do negocio, na ordem, com o valor (o sensivel e o texto saem vazios com `oculto`\npara quem nao ve dado pessoal).",
+            "items": {
+              "$ref": "#/components/schemas/ValorCampo"
+            },
+            "type": "array"
+          },
           "criado_em": {
             "description": "Quando foi aberto (UTC).",
             "type": "string"
@@ -4322,6 +4340,16 @@
       "NovoNegocio": {
         "description": "Negocio novo.",
         "properties": {
+          "campos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Os campos customizados do negocio: chave -> valor na forma de editar. O obrigatorio que faltar volta no\ncaminho `campos.<chave>`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "etapa_id": {
             "description": "A etapa em que nasce; vazio = a primeira do primeiro funil.",
             "format": "int64",
@@ -7267,7 +7295,7 @@
           },
           "chave": {
             "default": "",
-            "description": "A chave (o nome do campo em `PessoaEntrada.campos`).",
+            "description": "A chave (o nome do campo em `PessoaEntrada.campos` ou `NovoNegocio.campos`).",
             "type": "string"
           },
           "id": {
@@ -7278,7 +7306,7 @@
           },
           "obrigatorio": {
             "default": false,
-            "description": "Obrigatorio na ficha nova.",
+            "description": "Obrigatorio na ficha (ou no negocio) nova.",
             "type": "boolean"
           },
           "oculto": {
@@ -7303,6 +7331,11 @@
             "default": "",
             "description": "O rotulo.",
             "type": "string"
+          },
+          "sensivel": {
+            "default": false,
+            "description": "Oculto para quem nao ve dado pessoal (o texto livre fica oculto tambem, sensivel ou nao).",
+            "type": "boolean"
           },
           "tipo": {
             "$ref": "#/components/schemas/TipoCampo",

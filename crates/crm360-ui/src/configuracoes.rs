@@ -21,7 +21,7 @@ pub(crate) enum Grupo {
     Preferencias,
     /// Usuarios.
     Equipe,
-    /// Importar, campos da ficha e backup.
+    /// Importar, campos customizados e backup.
     Dados,
     /// Etapas e motivos de perda e os modelos de mensagem do WhatsApp.
     Funil,

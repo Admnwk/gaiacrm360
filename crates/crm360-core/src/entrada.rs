@@ -1176,8 +1176,12 @@ async fn abrir_negocio(
         valor_centavos: 0,
         previsao: String::new(),
         responsavel_id: autor.usuario_id,
+        campos: Default::default(),
     };
-    Ok(negocio::criar_em(c, &n, autor).await?.id)
+    // quem preencheu o formulario de fora nao ve campo interno: o negocio nasce pendente
+    Ok(negocio::criar_em(c, &n, Obrigatorio::Pendente, autor)
+        .await?
+        .id)
 }
 
 async fn marcar(

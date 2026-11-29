@@ -13,6 +13,9 @@ use crm360_tipos::negocio::{
     Perder,
 };
 use crm360_tipos::pessoa::{Evento, Gravado, Pagina, PessoaResumo, Responsavel, Revisao};
+use std::collections::BTreeMap;
+
+use crm360_tipos::campo::{Campos, ValorCampo};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
@@ -43,6 +46,8 @@ pub(crate) struct RascunhoNegocio {
     pub(crate) etapa_id: Option<i64>,
     /// `None` = ainda nao escolheu: vai quem esta logado.
     pub(crate) responsavel: Option<Option<i64>>,
+    /// Os campos customizados digitados (chave -> texto); o vazio nao vai.
+    pub(crate) extras: BTreeMap<String, String>,
 }
 
 impl RascunhoNegocio {
@@ -73,6 +78,12 @@ impl RascunhoNegocio {
             previsao: self.previsao.clone(),
             responsavel_id: self.responsavel.unwrap_or(Some(eu)),
             etapa_id: self.etapa_id,
+            campos: self
+                .extras
+                .iter()
+                .filter(|(_, v)| !v.trim().is_empty())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
         })
     }
 }
@@ -120,6 +131,19 @@ pub(crate) fn Folha() -> Element {
     let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
     let responsaveis =
         use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    // os campos ativos do negocio, na ordem (o obrigatorio marcado: o negocio novo nao grava sem ele)
+    let extras = use_resource(move || async move {
+        api.ler::<Campos>("/campos?alvo=negocio")
+            .await
+            .map(|c| {
+                c.itens
+                    .iter()
+                    .filter(|d| d.ativo)
+                    .map(crate::extras::vazio_da_definicao)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
     let achadas = use_resource(move || async move {
         let busca = rascunho().busca;
         if busca.trim().chars().count() < 2 || rascunho.peek().pessoa.is_some() {
@@ -194,6 +218,7 @@ pub(crate) fn Folha() -> Element {
     };
     let responsavel = r.responsavel.unwrap_or(Some(eu.id));
     let lista_achadas = achadas.read().clone().unwrap_or_default();
+    let lista_extras: Vec<ValorCampo> = extras.read().clone().unwrap_or_default();
 
     rsx! {
         div { class: "veu", onclick: move |_| fechar(),
@@ -289,6 +314,18 @@ pub(crate) fn Folha() -> Element {
                             }
                         }
                         if let Some(m) = erro_de("responsavel_id") { small { class: "erro-campo", "{m}" } }
+                    }
+                }
+                for c in lista_extras {
+                    crate::extras::EntradaExtra {
+                        key: "{c.id}",
+                        v: c.clone(),
+                        valor: r.extras.get(&c.chave).cloned().unwrap_or_default(),
+                        erro: crate::extras::erro_do_extra(&e, &c.chave),
+                        negocio: true,
+                        ao_mudar: move |valor: String| {
+                            rascunho.write().extras.insert(c.chave.clone(), valor);
+                        },
                     }
                 }
                 if let Some(e) = geral {
@@ -645,6 +682,11 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
                     }
                 }
             }
+            crate::extras::CamposDoNegocio {
+                campos: n.campos.clone(),
+                pode: pode && !editando(),
+                completar: move |_| editando.set(true),
+            }
             crate::tarefa::ListaTarefas {
                 id: "tarefas-do-negocio",
                 caminho: format!("/negocios/{}/tarefas", n.id),
@@ -699,6 +741,8 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
     let mut valor = use_signal(|| reais_para_editar(n.valor_centavos));
     let mut previsao = use_signal(|| n.previsao.clone());
     let mut responsavel = use_signal(|| n.responsavel_id);
+    let mut extras = use_signal(|| n.campos.clone());
+    let gravados = n.campos.clone();
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
@@ -707,32 +751,36 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
     let gravado_resp = n.responsavel_id;
     let gravado_nome = n.responsavel_nome.clone();
 
-    let salvar = move |_| async move {
-        if enviando() {
-            return;
+    let salvar = move |_| {
+        let gravados = gravados.clone();
+        async move {
+            if enviando() {
+                return;
+            }
+            let Some(v) = ler_reais(&valor()) else {
+                locais.set(vec![("valor_centavos", "negocio.valor_invalido")]);
+                return;
+            };
+            locais.set(Vec::new());
+            enviando.set(true);
+            erro.set(None);
+            let pedido = AlteraNegocio {
+                titulo: titulo(),
+                valor_centavos: v,
+                previsao: previsao(),
+                responsavel_id: responsavel(),
+                campos: crate::extras::mudados(&extras(), &gravados),
+                rev,
+            };
+            match api
+                .enviar::<Gravado, _>(Metodo::Put, &format!("/negocios/{id}"), &pedido)
+                .await
+            {
+                Ok(_) => ao_terminar.call(true),
+                Err(e) => erro.set(Some(e)),
+            }
+            enviando.set(false);
         }
-        let Some(v) = ler_reais(&valor()) else {
-            locais.set(vec![("valor_centavos", "negocio.valor_invalido")]);
-            return;
-        };
-        locais.set(Vec::new());
-        enviando.set(true);
-        erro.set(None);
-        let pedido = AlteraNegocio {
-            titulo: titulo(),
-            valor_centavos: v,
-            previsao: previsao(),
-            responsavel_id: responsavel(),
-            rev,
-        };
-        match api
-            .enviar::<Gravado, _>(Metodo::Put, &format!("/negocios/{id}"), &pedido)
-            .await
-        {
-            Ok(_) => ao_terminar.call(true),
-            Err(e) => erro.set(Some(e)),
-        }
-        enviando.set(false);
     };
     let e = erro();
     let l = locais();
@@ -783,6 +831,27 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
                     }
                 }
                 if let Some(m) = erro_de("responsavel_id") { small { class: "erro-campo", "{m}" } }
+            }
+            for (i, c) in extras().into_iter().enumerate() {
+                if c.oculto {
+                    div { class: "campo", key: "{c.id}", "data-extra": "{c.chave}",
+                        span { "{c.rotulo}" }
+                        span { class: "suave", {t("extra.oculto")} }
+                    }
+                } else {
+                    crate::extras::EntradaExtra {
+                        key: "{c.id}",
+                        v: c.clone(),
+                        valor: c.valor.clone(),
+                        erro: crate::extras::erro_do_extra(&e, &c.chave),
+                        negocio: true,
+                        ao_mudar: move |valor: String| {
+                            if let Some(x) = extras.write().get_mut(i) {
+                                x.valor = valor;
+                            }
+                        },
+                    }
+                }
             }
             if let Some(e) = geral {
                 Falha { erro: e }
@@ -882,6 +951,20 @@ mod testes {
             ..com_pessoa()
         };
         assert_eq!(ninguem.pedido(3).unwrap().responsavel_id, None);
+    }
+
+    #[test]
+    fn o_pedido_leva_so_os_campos_preenchidos() {
+        let mut r = com_pessoa();
+        r.extras.insert("potencia".into(), "5,5".into());
+        r.extras.insert("concorrente".into(), "  ".into());
+        let p = r.pedido(3).unwrap();
+        let campos: Vec<(&str, &str)> = p
+            .campos
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(campos, [("potencia", "5,5")], "o campo em branco nao vai");
     }
 
     #[test]

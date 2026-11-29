@@ -4286,3 +4286,92 @@ async fn whatsapp_pela_api_previa_abre_com_o_link_e_marca_enviada() {
     );
     assert!(!tudo.contains("cia") && !tudo.contains("97777"), "{tudo}");
 }
+
+#[tokio::test]
+async fn campo_customizado_do_negocio_grava_com_o_negocio_e_a_consulta_nao_ve_o_texto() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+    let g = api.logado("gil", Perfil::Gestor).await;
+    let c = api.logado("cora", Perfil::Consulta).await;
+    for novo in [
+        json!({"alvo": "negocio", "rotulo": "Concorrente", "tipo": "texto"}),
+        json!({"alvo": "negocio", "rotulo": "Potencia", "tipo": "numero", "obrigatorio": true}),
+    ] {
+        let r = api.enviar("POST", "/api/v1/campos", Some(&adm), novo).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    }
+    let l = api.get("/api/v1/campos?alvo=negocio", Some(&c)).await;
+    assert_eq!(l.corpo["itens"][0]["alvo"], "negocio");
+    assert_eq!(
+        api.get("/api/v1/campos?alvo=pessoa", Some(&c)).await.corpo["itens"],
+        json!([]),
+        "o campo do negocio nao vai para a ficha"
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&g),
+            json!({"nome": "Helena"}),
+        )
+        .await;
+    let p = r.corpo["id"].as_i64().unwrap();
+    // sem o obrigatorio: 422 no caminho do campo
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&g),
+            json!({"pessoa_id": p, "titulo": "Kit"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["campo"], "campos.potencia",
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&g),
+            json!({"pessoa_id": p, "titulo": "Kit", "campos": {"potencia": "5,5", "concorrente": "Sol Forte"}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let n = r.corpo["id"].as_i64().unwrap();
+    let v = api.get(&format!("/api/v1/negocios/{n}"), Some(&g)).await;
+    assert_eq!(v.corpo["campos"][0]["valor"], "Sol Forte");
+    assert_eq!(v.corpo["campos"][1]["valor"], "5,5");
+    // a consulta: o texto oculto no negocio e na lista da ficha
+    for caminho in [
+        format!("/api/v1/negocios/{n}"),
+        format!("/api/v1/pessoas/{p}/negocios"),
+    ] {
+        let v = api.get(&caminho, Some(&c)).await;
+        assert_eq!(v.status, StatusCode::OK);
+        let tudo = v.corpo.to_string();
+        assert!(!tudo.contains("Sol Forte"), "{caminho}: {tudo}");
+        assert!(tudo.contains("\"oculto\":true"), "{caminho}: {tudo}");
+        assert!(tudo.contains("5,5"), "{caminho}: o numero aparece: {tudo}");
+    }
+    // alterar: so' o campo, e o evento so' com a chave
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/negocios/{n}"),
+            Some(&g),
+            json!({"titulo": "Kit", "rev": 1, "campos": {"concorrente": ""}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["rev"], 2);
+    let e = api
+        .get(&format!("/api/v1/negocios/{n}/eventos"), Some(&g))
+        .await;
+    assert_eq!(
+        e.corpo["itens"][0]["dados"]["campos"],
+        json!(["campo:concorrente"])
+    );
+}

@@ -14,9 +14,11 @@
 //!   o tipo so' muda sem valor e apagar a definicao so' acontece sem valor;
 //! * na gravacao da ficha, chave ausente mantem o valor e chave com texto vazio limpa; chave que nao existe (ou de
 //!   campo desativado) e' erro;
-//! * obrigatorio vale ao CRIAR a ficha pela tela ou pela API e ao limpar um valor que existe; a ficha de antes de o
-//!   campo ser obrigatorio grava o resto e aparece "pendente". A entrada aceita na triagem nao exige (quem preencheu o
-//!   formulario de fora nao ve campo interno);
+//! * cada campo e' de um alvo: a ficha ou o negocio (rotulo unico e teto contados por alvo; chave de um alvo mandada
+//!   ao outro e' desconhecida);
+//! * obrigatorio vale ao CRIAR a ficha (ou o negocio) pela tela ou pela API e ao limpar um valor que existe; a ficha
+//!   de antes de o campo ser obrigatorio grava o resto e aparece "pendente". A entrada aceita na triagem nao exige,
+//!   nem no negocio que ela abre (quem preencheu o formulario de fora nao ve campo interno);
 //! * para quem nao ve dado pessoal, o valor do campo `sensivel` e o de todo campo de texto (texto livre, como a
 //!   observacao) nao aparece;
 //! * o evento da configuracao guarda a chave e o rotulo, nunca valor de ficha.
@@ -840,34 +842,46 @@ fn valor_da_linha(r: &sqlx::sqlite::SqliteRow, de: usize) -> Valor {
     }
 }
 
-/// Os valores gravados da ficha, pelo id do campo.
-async fn valores_da_pessoa(
-    c: &mut SqliteConnection,
-    pessoa_id: i64,
-) -> Resultado<BTreeMap<i64, Valor>> {
-    Ok(
-        sqlx::query("SELECT campo_id, texto, inteiro, numero FROM campo_valor WHERE pessoa_id = ?")
-            .bind(pessoa_id)
-            .fetch_all(c)
-            .await?
-            .iter()
-            .map(|r| (r.get::<i64, _>(0), valor_da_linha(r, 1)))
-            .collect(),
-    )
+/// A coluna de `campo_valor` que aponta de quem e' o valor.
+fn coluna_do_alvo(alvo: AlvoCampo) -> &'static str {
+    match alvo {
+        AlvoCampo::Pessoa => "pessoa_id",
+        AlvoCampo::Negocio => "negocio_id",
+    }
 }
 
-/// Confere o que a gravacao da ficha mandou nos campos e devolve as mudancas (os erros vao para `problemas`, com o
-/// caminho `campos.<chave>`). `pessoa_id` vazio = ficha nova.
+/// Os valores gravados da ficha (ou do negocio), pelo id do campo.
+async fn valores_de(
+    c: &mut SqliteConnection,
+    alvo: AlvoCampo,
+    id_alvo: i64,
+) -> Resultado<BTreeMap<i64, Valor>> {
+    let sql = format!(
+        "SELECT campo_id, texto, inteiro, numero FROM campo_valor WHERE {} = ?",
+        coluna_do_alvo(alvo)
+    );
+    Ok(sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(id_alvo)
+        .fetch_all(c)
+        .await?
+        .iter()
+        .map(|r| (r.get::<i64, _>(0), valor_da_linha(r, 1)))
+        .collect())
+}
+
+/// Confere o que a gravacao da ficha (ou do negocio) mandou nos campos do `alvo` e devolve as mudancas (os erros vao
+/// para `problemas`, com o caminho `campos.<chave>`). `id_alvo` vazio = ficha (ou negocio) nova.
 pub(crate) async fn conferir(
     c: &mut SqliteConnection,
-    pessoa_id: Option<i64>,
+    alvo: AlvoCampo,
+    id_alvo: Option<i64>,
     enviados: &BTreeMap<String, String>,
     regra: Obrigatorio,
     problemas: &mut Vec<Problema>,
 ) -> Resultado<Vec<Mudanca>> {
-    let defs = defs_em(&mut *c, AlvoCampo::Pessoa, true).await?;
-    let gravados = match pessoa_id {
-        Some(id) => valores_da_pessoa(&mut *c, id).await?,
+    let defs = defs_em(&mut *c, alvo, true).await?;
+    let gravados = match id_alvo {
+        Some(id) => valores_de(&mut *c, alvo, id).await?,
         None => BTreeMap::new(),
     };
     for k in enviados.keys() {
@@ -882,14 +896,14 @@ pub(crate) async fn conferir(
         let enviado = enviados.get(&d.chave).map(|t| t.trim());
         match enviado {
             None => {
-                if pessoa_id.is_none() && d.obrigatorio && regra == Obrigatorio::Exigir {
+                if id_alvo.is_none() && d.obrigatorio && regra == Obrigatorio::Exigir {
                     problemas.push(Problema::novo(caminho, "geral.obrigatorio"));
                 }
             }
             Some("") => {
                 if d.obrigatorio
                     && regra == Obrigatorio::Exigir
-                    && (pessoa_id.is_none() || gravado.is_some())
+                    && (id_alvo.is_none() || gravado.is_some())
                 {
                     problemas.push(Problema::novo(caminho, "geral.obrigatorio"));
                 } else if gravado.is_some() {
@@ -920,29 +934,33 @@ pub(crate) async fn conferir(
     Ok(mudancas)
 }
 
-/// Grava as mudancas na ficha `pessoa_id`, na transacao de quem chama.
+/// Grava as mudancas na ficha (ou no negocio) `id_alvo`, na transacao de quem chama.
 pub(crate) async fn gravar(
     c: &mut SqliteConnection,
-    pessoa_id: i64,
+    alvo: AlvoCampo,
+    id_alvo: i64,
     mudancas: &[Mudanca],
 ) -> Resultado<()> {
+    let coluna = coluna_do_alvo(alvo);
     for m in mudancas {
-        sqlx::query("DELETE FROM campo_valor WHERE campo_id = ? AND pessoa_id = ?")
-            .bind(m.campo_id)
-            .bind(pessoa_id)
-            .execute(&mut *c)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM campo_valor WHERE campo_id = ? AND {coluna} = ?"
+        )))
+        .bind(m.campo_id)
+        .bind(id_alvo)
+        .execute(&mut *c)
+        .await?;
         let (texto_v, inteiro, numero) = match &m.novo {
             None => continue,
             Some(Valor::Texto(t)) => (Some(t.clone()), None, None),
             Some(Valor::Inteiro(i)) => (None, Some(*i), None),
             Some(Valor::Numero(n)) => (None, None, Some(*n)),
         };
-        sqlx::query(
-            "INSERT INTO campo_valor (campo_id, pessoa_id, texto, inteiro, numero) VALUES (?, ?, ?, ?, ?)",
-        )
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO campo_valor (campo_id, {coluna}, texto, inteiro, numero) VALUES (?, ?, ?, ?, ?)"
+        )))
         .bind(m.campo_id)
-        .bind(pessoa_id)
+        .bind(id_alvo)
         .bind(texto_v)
         .bind(inteiro)
         .bind(numero)
@@ -952,43 +970,110 @@ pub(crate) async fn gravar(
     Ok(())
 }
 
-/// Os campos ativos da ficha, na ordem, com o valor. Sem dado pessoal, o valor de campo sensivel e o de texto saem
-/// vazios com `oculto`.
-pub(crate) async fn da_ficha(
+/// Os campos ativos do `alvo` para a ficha (ou o negocio) `id_alvo`, na ordem, com o valor inteiro (a opcao arquivada que o valor usa vem na
+/// lista, para mostrar o rotulo). Quem nao ve dado pessoal passa por [`esconder`].
+async fn do_alvo(
     c: &mut SqliteConnection,
-    pessoa_id: i64,
-    ver_pii: bool,
+    alvo: AlvoCampo,
+    id_alvo: i64,
 ) -> Resultado<Vec<ValorCampo>> {
-    let defs = defs_em(&mut *c, AlvoCampo::Pessoa, true).await?;
-    let gravados = valores_da_pessoa(&mut *c, pessoa_id).await?;
-    Ok(defs
-        .into_iter()
+    let defs = defs_em(&mut *c, alvo, true).await?;
+    let gravados = valores_de(&mut *c, alvo, id_alvo).await?;
+    Ok(montar(&defs, &gravados))
+}
+
+/// As definicoes com os valores de uma ficha (ou de um negocio).
+fn montar(defs: &[Def], gravados: &BTreeMap<i64, Valor>) -> Vec<ValorCampo> {
+    defs.iter()
         .map(|d| {
             let valor = gravados
                 .get(&d.id)
                 .map(|v| v.para_editar(d.tipo))
                 .unwrap_or_default();
-            let tem = !valor.is_empty();
-            let esconder = !ver_pii && (d.sensivel || d.tipo == TipoCampo::Texto);
             let opcoes = d
                 .opcoes
                 .iter()
-                .filter(|o| o.ativa || (o.chave == valor && !esconder))
+                .filter(|o| o.ativa || o.chave == valor)
                 .map(opcao_publica)
                 .collect();
             ValorCampo {
                 id: d.id,
-                pendente: d.obrigatorio && !tem,
-                oculto: tem && esconder,
-                valor: if esconder { String::new() } else { valor },
+                pendente: d.obrigatorio && valor.is_empty(),
+                oculto: false,
+                valor,
                 opcoes,
-                chave: d.chave,
-                rotulo: d.rotulo,
+                chave: d.chave.clone(),
+                rotulo: d.rotulo.clone(),
                 tipo: d.tipo,
-                ajuda: d.ajuda,
+                ajuda: d.ajuda.clone(),
                 obrigatorio: d.obrigatorio,
+                sensivel: d.sensivel,
             }
         })
+        .collect()
+}
+
+/// O campo para quem nao ve dado pessoal: o valor do campo sensivel e o de todo campo de texto (texto livre, como a
+/// observacao) sai vazio com `oculto`, e a lista de opcoes fica so' com as ativas (a arquivada diria qual era).
+pub fn esconder(v: &mut ValorCampo) {
+    if v.sensivel || v.tipo == TipoCampo::Texto {
+        v.oculto = !v.valor.is_empty();
+        v.valor.clear();
+        v.opcoes.retain(|o| o.ativa);
+    }
+}
+
+/// Os campos ativos da ficha, na ordem, com o valor. Sem dado pessoal, passam por [`esconder`].
+pub(crate) async fn da_ficha(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    ver_pii: bool,
+) -> Resultado<Vec<ValorCampo>> {
+    let mut v = do_alvo(c, AlvoCampo::Pessoa, pessoa_id).await?;
+    if !ver_pii {
+        v.iter_mut().for_each(esconder);
+    }
+    Ok(v)
+}
+
+/// Os campos ativos do negocio, na ordem, com o valor inteiro (a rota passa [`crate::mascara::negocio`] para quem nao
+/// ve dado pessoal).
+pub(crate) async fn do_negocio(
+    c: &mut SqliteConnection,
+    negocio_id: i64,
+) -> Resultado<Vec<ValorCampo>> {
+    do_alvo(c, AlvoCampo::Negocio, negocio_id).await
+}
+
+/// Os campos de cada um dos `negocios` da pessoa (as definicoes lidas uma vez), pelo id do negocio. Sem campo
+/// ativo, o mapa vem vazio.
+pub(crate) async fn dos_negocios_da_pessoa(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    negocios: &[i64],
+) -> Resultado<BTreeMap<i64, Vec<ValorCampo>>> {
+    let defs = defs_em(&mut *c, AlvoCampo::Negocio, true).await?;
+    if defs.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let linhas = sqlx::query(
+        "SELECT v.negocio_id, v.campo_id, v.texto, v.inteiro, v.numero FROM campo_valor v
+         JOIN negocio n ON n.id = v.negocio_id WHERE n.pessoa_id = ?",
+    )
+    .bind(pessoa_id)
+    .fetch_all(&mut *c)
+    .await?;
+    let mut por_negocio: BTreeMap<i64, BTreeMap<i64, Valor>> = BTreeMap::new();
+    for r in &linhas {
+        por_negocio
+            .entry(r.get::<i64, _>(0))
+            .or_default()
+            .insert(r.get::<i64, _>(1), valor_da_linha(r, 2));
+    }
+    let nada = BTreeMap::new();
+    Ok(negocios
+        .iter()
+        .map(|id| (*id, montar(&defs, por_negocio.get(id).unwrap_or(&nada))))
         .collect())
 }
 

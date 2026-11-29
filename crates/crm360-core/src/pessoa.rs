@@ -33,6 +33,7 @@ use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::{documento, mascara, tempo, texto};
+use crm360_tipos::campo::AlvoCampo;
 
 /// O que quem pede pode ver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -638,7 +639,15 @@ pub(crate) async fn salvar_em(
 
     let mut problemas = Vec::new();
     let enviados = std::mem::take(&mut e.campos);
-    let extras = campo::conferir(&mut *tx, id, &enviados, regra, &mut problemas).await?;
+    let extras = campo::conferir(
+        &mut *tx,
+        AlvoCampo::Pessoa,
+        id,
+        &enviados,
+        regra,
+        &mut problemas,
+    )
+    .await?;
     let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
     let responsavel_gravado = atual.as_ref().and_then(|a| a.responsavel_id);
     conferir_no_banco(&mut *tx, id, responsavel_gravado, &nova, &mut problemas).await?;
@@ -666,7 +675,7 @@ pub(crate) async fn salvar_em(
         None => {
             let id = inserir(&mut *tx, &nova, &em, autor).await?;
             gravar_filhas(&mut *tx, id, &nova, &[]).await?;
-            campo::gravar(&mut *tx, id, &extras).await?;
+            campo::gravar(&mut *tx, AlvoCampo::Pessoa, id, &extras).await?;
             let mut dados = json!({ "tipo": nova.tipo.codigo() });
             if !nova.origem.is_empty() {
                 dados["origem"] = Value::from(nova.origem.clone());
@@ -695,7 +704,7 @@ pub(crate) async fn salvar_em(
             }
             atualizar(&mut *tx, a.id, &nova, &em).await?;
             gravar_filhas(&mut *tx, a.id, &nova, &atuais).await?;
-            campo::gravar(&mut *tx, a.id, &extras).await?;
+            campo::gravar(&mut *tx, AlvoCampo::Pessoa, a.id, &extras).await?;
             evento::registrar(
                 &mut *tx,
                 autor,

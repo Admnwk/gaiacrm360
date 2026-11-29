@@ -177,9 +177,11 @@ pub fn evento(e: &mut Evento) {
     }
 }
 
-/// O negocio sem o motivo escrito da perda (o motivo da lista fica).
+/// O negocio sem o motivo escrito da perda (o motivo da lista fica) e sem o valor dos campos customizados sensiveis e
+/// de texto ([`crate::campo::esconder`]).
 pub fn negocio(n: &mut Negocio) {
     n.motivo_texto.clear();
+    n.campos.iter_mut().for_each(crate::campo::esconder);
 }
 
 /// A tarefa sem o resultado escrito ao concluir.

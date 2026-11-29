@@ -120,6 +120,67 @@ pub(crate) fn CamposDaFicha(campos: Vec<ValorCampo>, pessoa_id: i64) -> Element 
     }
 }
 
+/// Os campos do negocio, no cartao de dados: um por linha, o pendente marcado e o oculto dito. `completar` aparece
+/// com pendente e abre a edicao.
+#[component]
+pub(crate) fn CamposDoNegocio(
+    campos: Vec<ValorCampo>,
+    pode: bool,
+    completar: EventHandler<()>,
+) -> Element {
+    if campos.is_empty() {
+        return rsx! {};
+    }
+    let pendentes = campos.iter().filter(|c| c.pendente).count();
+    rsx! {
+        div { class: "cartao", id: "campos-do-negocio",
+            div { class: "secao",
+                h2 { {t("extra.titulo")} }
+                if pendentes > 0 && pode {
+                    button { class: "botao pequeno contorno", id: "completar-negocio", onclick: move |_| completar.call(()),
+                        {t("extra.completar")}
+                    }
+                }
+            }
+            for c in campos {
+                div { class: "item", key: "{c.id}", "data-extra": "{c.chave}",
+                    span { class: "legenda", "{c.rotulo}" }
+                    if c.oculto {
+                        span { class: "suave", {t("extra.oculto")} }
+                    } else if c.valor.is_empty() {
+                        span { class: "suave", {t("extra.sem_valor")} }
+                    } else {
+                        span { class: "valor-extra", {exibir(&c)} }
+                    }
+                    if c.pendente {
+                        span { class: "pilula p-neg", {t("extra.pendente")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Os campos que mudaram em relacao ao que veio do servidor (o servidor mantem o que nao vem). O oculto nunca vai:
+/// o valor nao chegou.
+pub(crate) fn mudados(
+    agora: &[ValorCampo],
+    gravados: &[ValorCampo],
+) -> std::collections::BTreeMap<String, String> {
+    agora
+        .iter()
+        .filter(|c| !c.oculto)
+        .filter(|c| {
+            gravados
+                .iter()
+                .find(|g| g.chave == c.chave)
+                .map(|g| &g.valor)
+                != Some(&c.valor)
+        })
+        .map(|c| (c.chave.clone(), c.valor.clone()))
+        .collect()
+}
+
 // ------------------------------------------------------------------ campo de cada tipo
 
 /// O campo de digitar o valor, pelo tipo. `valor` e' o texto de agora; `ao_mudar` recebe o novo.
@@ -129,6 +190,9 @@ pub(crate) fn EntradaExtra(
     valor: String,
     erro: Option<String>,
     ao_mudar: EventHandler<String>,
+    /// `true` = campo do negocio (o texto do pendente fala do negocio).
+    #[props(default)]
+    negocio: bool,
 ) -> Element {
     let id = format!("extra-{}", v.chave);
     let rotulo = if v.obrigatorio {
@@ -172,7 +236,11 @@ pub(crate) fn EntradaExtra(
                 },
             }
             if !v.ajuda.is_empty() { small { class: "legenda", "{v.ajuda}" } }
-            if v.pendente && valor.is_empty() { small { class: "legenda", {t("extra.pendente_explica")} } }
+            if v.pendente && valor.is_empty() {
+                small { class: "legenda",
+                    {if negocio { t("extra.pendente_explica_negocio") } else { t("extra.pendente_explica") }}
+                }
+            }
             if let Some(m) = erro { small { class: "erro-campo", "{m}" } }
         }
     }
@@ -217,17 +285,39 @@ pub(crate) fn ConfigurarCampos() -> Element {
             }
         };
     }
-    rsx! { Configuracao {} }
+    let mut alvo = use_signal(|| AlvoCampo::Pessoa);
+    rsx! {
+        div { class: "chips", id: "alvo-campos", role: "group", "aria-label": t("extra.alvo"), style: "margin-top:8px",
+            for (a, nome) in [(AlvoCampo::Pessoa, t("extra.alvo_pessoa")), (AlvoCampo::Negocio, t("extra.alvo_negocio"))] {
+                button { class: if alvo() == a { "chip ativo" } else { "chip" }, "data-alvo": a.codigo(),
+                    "aria-pressed": if alvo() == a { "true" } else { "false" },
+                    onclick: move |_| alvo.set(a), "{nome}" }
+            }
+        }
+        // a chave troca o componente: a lista e o formulario de um alvo nunca aparecem no outro
+        for a in [alvo()] {
+            Configuracao { key: "{a.codigo()}", alvo: a }
+        }
+    }
+}
+
+/// O texto da ficha ou o do negocio, pelo alvo.
+fn pelo_alvo(alvo: AlvoCampo, da_ficha: &'static str, do_negocio: &'static str) -> &'static str {
+    match alvo {
+        AlvoCampo::Pessoa => t(da_ficha),
+        AlvoCampo::Negocio => t(do_negocio),
+    }
 }
 
 #[component]
-fn Configuracao() -> Element {
+fn Configuracao(alvo: AlvoCampo) -> Element {
     let api = use_api();
     let mut recarga = use_signal(|| 0_u32);
     let mut erro = use_signal(|| None::<ErroApi>);
     let lista = use_resource(move || async move {
         let _ = recarga();
-        api.ler::<Campos>("/campos?alvo=pessoa").await
+        api.ler::<Campos>(&format!("/campos?alvo={}", alvo.codigo()))
+            .await
     });
     let mudou = move |_: ()| recarga += 1;
     let v = match &*lista.read() {
@@ -245,7 +335,7 @@ fn Configuracao() -> Element {
         spawn(async move {
             erro.set(None);
             let pedido = OrdemCampos {
-                alvo: AlvoCampo::Pessoa,
+                alvo,
                 campos: ordem,
             };
             match api.fazer(Metodo::Put, "/campos/ordem", Some(&pedido)).await {
@@ -257,8 +347,8 @@ fn Configuracao() -> Element {
     rsx! {
         div { class: "cabeca quebra",
             div {
-                h1 { {t("extra.config_titulo")} }
-                span { class: "suave", {t("extra.config_explica")} }
+                h1 { {pelo_alvo(alvo, "extra.config_titulo", "extra.config_titulo_negocio")} }
+                span { class: "suave", {pelo_alvo(alvo, "extra.config_explica", "extra.config_explica_negocio")} }
             }
             Link { class: "botao", id: "voltar-pessoas", to: Rota::Pessoas {}, {t("casca.pessoas")} }
         }
@@ -285,7 +375,7 @@ fn Configuracao() -> Element {
                 }
                 if let Some(e) = erro() { Falha { erro: e } }
             }
-            NovoCampoForm { cheio: n_ativos >= v.max_ativos, mudou }
+            NovoCampoForm { alvo, cheio: n_ativos >= v.max_ativos, mudou }
         }
     }
 }
@@ -299,7 +389,10 @@ fn resumo(c: &CampoDef) -> String {
     if c.sensivel {
         v.push(t("extra.sensivel").to_lowercase());
     }
-    v.push(t("extra.com_valor").replace("{n}", &c.valores.to_string()));
+    v.push(
+        pelo_alvo(c.alvo, "extra.com_valor", "extra.com_valor_negocio")
+            .replace("{n}", &c.valores.to_string()),
+    );
     if !c.ativo {
         v.push(t("extra.desativado").to_lowercase());
     }
@@ -518,7 +611,7 @@ fn LinhaCampo(
                                 button { class: "botao pequeno contorno apagar-campo", onclick: move |_| apagando.set(true), {t("extra.apagar")} }
                             }
                         } else {
-                            small { class: "legenda", {t("extra.nao_apaga")} }
+                            small { class: "legenda", {pelo_alvo(c.alvo, "extra.nao_apaga", "extra.nao_apaga_negocio")} }
                         }
                     }
                 }
@@ -528,7 +621,7 @@ fn LinhaCampo(
 }
 
 #[component]
-fn NovoCampoForm(cheio: bool, mudou: Callback<()>) -> Element {
+fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
     let api = use_api();
     let mut rotulo = use_signal(String::new);
     let mut tipo = use_signal(|| TipoCampo::Texto);
@@ -545,7 +638,7 @@ fn NovoCampoForm(cheio: bool, mudou: Callback<()>) -> Element {
         enviando.set(true);
         erro.set(None);
         let pedido = NovoCampo {
-            alvo: AlvoCampo::Pessoa,
+            alvo,
             rotulo: rotulo(),
             tipo: tipo(),
             ajuda: ajuda(),
@@ -596,7 +689,7 @@ fn NovoCampoForm(cheio: bool, mudou: Callback<()>) -> Element {
             }
             label { class: "campo",
                 span { {t("extra.rotulo")} }
-                input { id: "novo-campo-rotulo", value: "{rotulo}", maxlength: "60", placeholder: t("extra.rotulo_dica"),
+                input { id: "novo-campo-rotulo", value: "{rotulo}", maxlength: "60", placeholder: pelo_alvo(alvo, "extra.rotulo_dica", "extra.rotulo_dica_negocio"),
                     oninput: move |ev| rotulo.set(ev.value()) }
                 if let Some(m) = do_campo("rotulo") { small { class: "erro-campo", "{m}" } }
             }
@@ -627,7 +720,7 @@ fn NovoCampoForm(cheio: bool, mudou: Callback<()>) -> Element {
                     input { r#type: "checkbox", id: "novo-campo-obrigatorio", checked: obrigatorio(), onchange: move |ev| obrigatorio.set(ev.checked()) }
                     span { {t("extra.obrigatorio")} }
                 }
-                p { class: "legenda", {t("extra.obrigatorio_explica")} }
+                p { class: "legenda", {pelo_alvo(alvo, "extra.obrigatorio_explica", "extra.obrigatorio_explica_negocio")} }
             }
             div { class: "marca-explicada",
                 label { class: "marcar",
@@ -690,6 +783,33 @@ mod testes {
             Some("data da compra")
         );
         assert_eq!(nome_no_evento("nome"), None);
+    }
+
+    #[test]
+    fn so_o_que_mudou_vai_e_o_oculto_nunca() {
+        let c = |chave: &str, valor: &str, oculto: bool| ValorCampo {
+            chave: chave.into(),
+            valor: valor.into(),
+            oculto,
+            ..Default::default()
+        };
+        let gravados = vec![c("a", "1", false), c("b", "", false), c("s", "", true)];
+        let agora = vec![c("a", "1", false), c("b", "2", false), c("s", "", true)];
+        let m = mudados(&agora, &gravados);
+        assert_eq!(
+            m.into_iter().collect::<Vec<_>>(),
+            [("b".to_string(), "2".to_string())]
+        );
+        // limpar o que tinha vai vazio
+        let agora = vec![c("a", "", false), c("b", "", false), c("s", "", true)];
+        let m = mudados(&agora, &gravados);
+        assert_eq!(
+            m.into_iter().collect::<Vec<_>>(),
+            [("a".to_string(), String::new())]
+        );
+        // o oculto nao vai nem se a tela mudou o texto: o valor de verdade nao chegou
+        let agora = vec![c("a", "1", false), c("b", "", false), c("s", "x", true)];
+        assert!(mudados(&agora, &gravados).is_empty());
     }
 
     #[test]
