@@ -234,6 +234,11 @@ button.item{width:100%;text-align:left}
 .motivo-config.inativo .nome-motivo{color:var(--texto-suave)}
 .campo-config.inativo b,.opcao.inativo .rotulo-opcao{color:var(--texto-suave)}
 .editor-campo{margin-top:12px}
+.campo-config .acoes{flex-shrink:0}
+.opcao.linha-ed{display:flex;gap:8px;flex-wrap:wrap;border:0;padding:4px 0;align-items:center}
+.opcao .campo{flex:1;margin:0}
+.marca-explicada{display:grid;gap:2px}
+.marca-explicada .legenda{margin:0 0 0 30px}
 .destino-etapa{margin-top:8px}
 .achada{padding:10px 4px}
 

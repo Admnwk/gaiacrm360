@@ -487,8 +487,11 @@ fn LinhaCampo(
                             span { class: "rotulo", {t("extra.opcoes")} }
                             for (i, o) in opcoes().into_iter().enumerate() {
                                 div { class: if o.ativa { "linha-ed opcao" } else { "linha-ed opcao inativo" }, key: "{i}",
-                                    input { class: "rotulo-opcao", value: "{o.rotulo}", maxlength: "60",
-                                        oninput: move |ev| if let Some(x) = opcoes.write().get_mut(i) { x.rotulo = ev.value() } }
+                                    label { class: "campo",
+                                        span { class: "so-leitor", {t("extra.opcao_n").replace("{n}", &(i + 1).to_string())} }
+                                        input { class: "rotulo-opcao", value: "{o.rotulo}", maxlength: "60",
+                                            oninput: move |ev| if let Some(x) = opcoes.write().get_mut(i) { x.rotulo = ev.value() } }
+                                    }
                                     button { r#type: "button", class: "botao pequeno contorno arquivar-opcao",
                                         onclick: move |_| if let Some(x) = opcoes.write().get_mut(i) { x.ativa = !x.ativa },
                                         if o.ativa { {t("extra.arquivar")} } else { {t("extra.reativar")} }
@@ -631,16 +634,20 @@ fn NovoCampoForm(cheio: bool, mudou: Callback<()>) -> Element {
                 input { id: "novo-campo-ajuda", value: "{ajuda}", maxlength: "200", oninput: move |ev| ajuda.set(ev.value()) }
                 if let Some(m) = do_campo("ajuda") { small { class: "erro-campo", "{m}" } }
             }
-            label { class: "marcar",
-                input { r#type: "checkbox", id: "novo-campo-obrigatorio", checked: obrigatorio(), onchange: move |ev| obrigatorio.set(ev.checked()) }
-                span { {t("extra.obrigatorio")} }
+            div { class: "marca-explicada",
+                label { class: "marcar",
+                    input { r#type: "checkbox", id: "novo-campo-obrigatorio", checked: obrigatorio(), onchange: move |ev| obrigatorio.set(ev.checked()) }
+                    span { {t("extra.obrigatorio")} }
+                }
+                p { class: "legenda", {t("extra.obrigatorio_explica")} }
             }
-            small { class: "legenda", {t("extra.obrigatorio_explica")} }
-            label { class: "marcar",
-                input { r#type: "checkbox", id: "novo-campo-sensivel", checked: sensivel(), onchange: move |ev| sensivel.set(ev.checked()) }
-                span { {t("extra.sensivel")} }
+            div { class: "marca-explicada",
+                label { class: "marcar",
+                    input { r#type: "checkbox", id: "novo-campo-sensivel", checked: sensivel(), onchange: move |ev| sensivel.set(ev.checked()) }
+                    span { {t("extra.sensivel")} }
+                }
+                p { class: "legenda", {t("extra.sensivel_explica")} }
             }
-            small { class: "legenda", {t("extra.sensivel_explica")} }
             if let Some(g) = geral { Falha { erro: g } }
             div { class: "acoes fim",
                 button { class: "botao cheio", id: "criar-campo", disabled: enviando() || cheio || rotulo().trim().is_empty(),

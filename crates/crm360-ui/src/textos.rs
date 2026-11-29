@@ -277,6 +277,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("extra.ajuda", "Ajuda (aparece debaixo do campo)"),
     ("extra.opcoes", "Opções"),
     ("extra.opcoes_dica", "Uma por linha"),
+    ("extra.opcao_n", "Opção {n}"),
     ("extra.arquivar", "Arquivar"),
     ("extra.reativar", "Reativar"),
     ("extra.mais_opcao", "Mais uma opção"),
