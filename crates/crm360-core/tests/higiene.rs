@@ -54,6 +54,8 @@ const URLS_ACEITAS: &[&str] = &[
     r"^https://brasilapi\.com\.br/api/(cnpj/v1|cep/v2)/",
     r"^https://api\.opencnpj\.org/",
     r"^https://viacep\.com\.br/ws/",
+    // o link que abre a conversa no WhatsApp (o programa monta; quem envia e' a pessoa, do proprio aparelho)
+    r"^https://wa\.me/",
     // endereco de teste na rede interna (RFC 1918) e de documentacao (RFC 5737), so' como numero
     r"^https?://(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)[0-9.]+([:/]|$)",
 ];

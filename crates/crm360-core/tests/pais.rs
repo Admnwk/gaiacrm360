@@ -145,3 +145,69 @@ fn documento_segue_o_tipo_de_pessoa() {
     assert!(b.documento_normalizado(Fisica, "529.982.247-24").is_err());
     assert_eq!(b.documento_normalizado(Fisica, "  ").as_deref(), Ok(""));
 }
+
+fn wa(v: &str, so_celular: bool) -> Option<String> {
+    Brasil.whatsapp(&chave(v)?, so_celular)
+}
+
+#[test]
+fn whatsapp_sai_da_chave_com_o_55_e_o_nono_digito() {
+    assert_eq!(
+        wa("(34) 99999-0000", true).as_deref(),
+        Some("5534999990000")
+    );
+    assert_eq!(
+        wa("34 9999-0000", true).as_deref(),
+        Some("5534999990000"),
+        "celular antigo ganha o 9"
+    );
+    assert_eq!(
+        wa("+55 55 99999-0000", true).as_deref(),
+        Some("5555999990000"),
+        "DDD 55"
+    );
+    assert_eq!(
+        wa("034 99999 0000", true).as_deref(),
+        Some("5534999990000"),
+        "zero antes do DDD"
+    );
+}
+
+#[test]
+fn whatsapp_do_fixo_so_quando_o_contato_e_whatsapp() {
+    assert_eq!(
+        wa("(34) 3333-0000", true),
+        None,
+        "telefone fixo nao abre conversa"
+    );
+    assert_eq!(
+        wa("(34) 3333-0000", false).as_deref(),
+        Some("553433330000"),
+        "contato marcado como WhatsApp no fixo (WhatsApp Business)"
+    );
+}
+
+#[test]
+fn whatsapp_de_fora_so_no_contato_whatsapp_e_nunca_com_ramal() {
+    assert_eq!(wa("+1 415 555 1234", false).as_deref(), Some("14155551234"));
+    assert_eq!(
+        wa("+1 415 555 1234", true),
+        None,
+        "fora do Brasil nao se sabe se e' celular"
+    );
+    assert_eq!(
+        wa("+1 415 555 1234 ext 5", false),
+        None,
+        "ramal nao tem chave"
+    );
+    assert_eq!(wa("(34) 3333-0000 ramal 2", false), None);
+}
+
+#[test]
+fn whatsapp_nunca_sai_vazio_nem_de_numero_sem_ddd() {
+    assert_eq!(wa("0800 000 0000", false), None);
+    assert_eq!(wa("abc", false), None);
+    assert_eq!(Brasil.whatsapp("", false), None);
+    assert_eq!(Brasil.whatsapp("+", false), None);
+    assert_eq!(Brasil.whatsapp("3499999000a", false), None);
+}
