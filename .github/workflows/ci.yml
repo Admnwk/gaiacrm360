@@ -67,4 +67,5 @@ jobs:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check licenses advisories
+          # tudo: licencas, avisos de seguranca, crates banidos e origem (so' crates.io)
+          command: check

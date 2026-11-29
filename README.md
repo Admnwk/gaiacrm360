@@ -4,10 +4,13 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
 
 ## Estado
 
-**Em construção: ainda não há versão para instalar.** Já existem o núcleo (pessoas e empresas com contatos,
-endereços, etiquetas e vínculos; aviso de duplicidade por documento, telefone e e-mail; linha do tempo; usuários,
-perfis, sessão e trilha de auditoria) e a API `/api/v1` com descrição OpenAPI. A interface ainda é uma prova com
-dados fictícios.
+**Primeira versão (0.1.0) para Windows**, para uma organização de até uns 15 usuários, num computador do escritório.
+Já tem: pessoas e empresas com contatos, endereços e etiquetas; aviso de duplicidade por documento, telefone e e-mail,
+e mescla com desfazer; linha do tempo; negócios em funil; tarefas e a tela Hoje; captura de interessados com triagem
+e importação de planilha; consentimento por finalidade e os direitos do titular; anexos e campos customizados; banco
+cifrado com backup automático; usuários e perfis com trilha de auditoria; e a API `/api/v1` com descrição OpenAPI.
+
+Para instalar: [docs/INSTALACAO_WINDOWS.md](docs/INSTALACAO_WINDOWS.md).
 
 ## O que o projeto pretende ser
 
