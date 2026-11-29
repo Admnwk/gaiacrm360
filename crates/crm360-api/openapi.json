@@ -1,6 +1,32 @@
 {
   "components": {
     "schemas": {
+      "AbrirConversa": {
+        "description": "O pedido de abrir a conversa.",
+        "properties": {
+          "contato_id": {
+            "default": 0,
+            "description": "O contato da ficha (um dos `numeros` da previa).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "modelo_id": {
+            "default": null,
+            "description": "O modelo usado; sem modelo, a mensagem e' de atendimento.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "texto": {
+            "default": "",
+            "description": "O texto como ficou depois de conferido (pode ter sido editado).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Acao": {
         "description": "Conceder ou revogar.",
         "enum": [
@@ -236,6 +262,39 @@
           "nome",
           "rev"
         ],
+        "type": "object"
+      },
+      "AlteraModelo": {
+        "description": "A alteracao de um modelo (o modelo inteiro).",
+        "properties": {
+          "ativo": {
+            "default": false,
+            "description": "Ativo.",
+            "type": "boolean"
+          },
+          "corpo": {
+            "default": "",
+            "description": "O texto.",
+            "type": "string"
+          },
+          "finalidade_id": {
+            "default": 0,
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome.",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A versao lida.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "AlteraNegocio": {
@@ -1589,6 +1648,23 @@
           "rotulo",
           "principal"
         ],
+        "type": "object"
+      },
+      "ConversaAberta": {
+        "description": "A conversa aberta: o link e o registro na linha do tempo.",
+        "properties": {
+          "evento_id": {
+            "default": 0,
+            "description": "O evento `mensagem.aberta`, para depois marcar como enviada.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "default": "",
+            "description": "O link `https://wa.me/...` com o texto.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CopiaFeita": {
@@ -3537,6 +3613,115 @@
         ],
         "type": "object"
       },
+      "Modelo": {
+        "description": "Um modelo de mensagem.",
+        "properties": {
+          "ativo": {
+            "default": false,
+            "description": "`false` = nao aparece para quem envia.",
+            "type": "boolean"
+          },
+          "corpo": {
+            "default": "",
+            "description": "O texto, com as variaveis entre `{{` e `}}`.",
+            "type": "string"
+          },
+          "finalidade_ativa": {
+            "default": false,
+            "description": "`false` = a finalidade esta desativada: o modelo nao se usa ate' ela voltar.",
+            "type": "boolean"
+          },
+          "finalidade_id": {
+            "default": 0,
+            "description": "A finalidade do uso (a base legal decide se pede consentimento).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "finalidade_nome": {
+            "default": "",
+            "description": "O nome da finalidade.",
+            "type": "string"
+          },
+          "id": {
+            "default": 0,
+            "description": "O id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome, unico sem diferenciar acento nem maiuscula.",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A versao, para a alteracao conferir que ninguem mudou no meio.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ModeloDaFicha": {
+        "description": "Um modelo, do ponto de vista de uma ficha.",
+        "properties": {
+          "bloqueio": {
+            "default": "",
+            "description": "Vazio = pode usar; senao, o codigo do motivo (sem consentimento, variavel vazia...).",
+            "type": "string"
+          },
+          "finalidade_nome": {
+            "default": "",
+            "description": "O nome da finalidade.",
+            "type": "string"
+          },
+          "id": {
+            "default": 0,
+            "description": "O id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo": {
+            "default": "",
+            "description": "O motivo, para ler.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Modelos": {
+        "description": "Os modelos e o que a tela precisa para editar.",
+        "properties": {
+          "corpo_max": {
+            "default": 0,
+            "description": "O maior texto, em caracteres.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "itens": {
+            "default": [],
+            "description": "Pelo nome. Quem nao gere os modelos ve so' os ativos.",
+            "items": {
+              "$ref": "#/components/schemas/Modelo"
+            },
+            "type": "array"
+          },
+          "variaveis": {
+            "default": [],
+            "description": "As variaveis aceitas (a lista e' fechada).",
+            "items": {
+              "$ref": "#/components/schemas/Variavel"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "MotivoDescarte": {
         "description": "Por que se descartou.",
         "enum": [
@@ -4112,6 +4297,28 @@
         },
         "type": "object"
       },
+      "NovoModelo": {
+        "description": "Um modelo novo.",
+        "properties": {
+          "corpo": {
+            "default": "",
+            "description": "O texto.",
+            "type": "string"
+          },
+          "finalidade_id": {
+            "default": 0,
+            "description": "A finalidade.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "NovoNegocio": {
         "description": "Negocio novo.",
         "properties": {
@@ -4243,6 +4450,33 @@
           "nome",
           "perfil"
         ],
+        "type": "object"
+      },
+      "Numero": {
+        "description": "Um numero da ficha que abre conversa no WhatsApp.",
+        "properties": {
+          "contato_id": {
+            "default": 0,
+            "description": "O id do contato.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "A etiqueta do contato.",
+            "type": "string"
+          },
+          "valor": {
+            "default": "",
+            "description": "O numero como esta na ficha.",
+            "type": "string"
+          },
+          "whatsapp": {
+            "default": false,
+            "description": "`true` = o contato e' do tipo WhatsApp; `false` = celular do tipo telefone.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "OpcaoCampo": {
@@ -5737,6 +5971,48 @@
         ],
         "type": "object"
       },
+      "Previa": {
+        "description": "O que a tela de WhatsApp da ficha mostra antes de abrir a conversa.",
+        "properties": {
+          "modelo_id": {
+            "default": null,
+            "description": "O modelo escolhido (o pedido, ou nenhum).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "modelos": {
+            "default": [],
+            "description": "Os modelos ativos, cada um com o bloqueio para esta ficha.",
+            "items": {
+              "$ref": "#/components/schemas/ModeloDaFicha"
+            },
+            "type": "array"
+          },
+          "numeros": {
+            "default": [],
+            "description": "Os numeros, o principal primeiro. Vazio = a ficha nao tem para onde mandar.",
+            "items": {
+              "$ref": "#/components/schemas/Numero"
+            },
+            "type": "array"
+          },
+          "texto": {
+            "default": "",
+            "description": "O texto do modelo escolhido, ja' com as variaveis trocadas. Vazio sem modelo ou com modelo bloqueado.",
+            "type": "string"
+          },
+          "texto_max": {
+            "default": 0,
+            "description": "O maior texto, em caracteres.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "PreviaAnonimizacao": {
         "description": "O que a anonimizacao vai fazer, antes de fazer: o que some, o que fica sem identificar a pessoa e o que fica\nguardado (e por que, art. 16).",
         "properties": {
@@ -7067,6 +7343,22 @@
           "saiu",
           "escolha"
         ],
+        "type": "object"
+      },
+      "Variavel": {
+        "description": "Uma variavel que o modelo pode usar.",
+        "properties": {
+          "chave": {
+            "default": "",
+            "description": "O nome, como vai no texto: `primeiro_nome` vira `{{primeiro_nome}}`.",
+            "type": "string"
+          },
+          "descricao": {
+            "default": "",
+            "description": "O que entra no lugar.",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Vinculo": {
@@ -11735,6 +12027,202 @@
         ]
       }
     },
+    "/modelos": {
+      "get": {
+        "operationId": "listar_modelos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Modelos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os modelos de mensagem e as variaveis aceitas. Quem gere os modelos ve tambem os desativados.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "post": {
+        "operationId": "criar_modelo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoModelo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um modelo, ativo. O texto so' aceita as variaveis da lista.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/modelos/{id}": {
+      "put": {
+        "operationId": "alterar_modelo",
+        "parameters": [
+          {
+            "description": "Id do modelo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraModelo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Altera o modelo inteiro (nome, finalidade, texto, ativo), conferindo a versao lida.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
     "/motivos-perda": {
       "get": {
         "operationId": "listar_motivos",
@@ -14386,6 +14874,267 @@
         "summary": "As tarefas da pessoa: as abertas primeiro, pelo dia; depois as feitas.",
         "tags": [
           "tarefas"
+        ]
+      }
+    },
+    "/pessoas/{id}/whatsapp": {
+      "get": {
+        "operationId": "previa",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "O modelo escolhido (sem ele, a previa vem sem texto).",
+            "in": "path",
+            "name": "modelo",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Previa"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Antes de abrir a conversa: os numeros da ficha que abrem WhatsApp, os modelos com o bloqueio de cada um e o texto\ndo modelo escolhido. Leva o numero e o nome: so' para quem escreve na ficha e ve dado pessoal (fica em quem viu).",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "post": {
+        "operationId": "abrir",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbrirConversa"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversaAberta"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "mensagem.sem_consentimento"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Abre a conversa: confere o numero, o modelo, o consentimento da finalidade e o texto, registra na linha do tempo\n(sem o texto nem o numero) e so' entao devolve o link `wa.me`.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/pessoas/{id}/whatsapp/{evento}/enviada": {
+      "post": {
+        "operationId": "enviada",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Id do evento da conversa aberta",
+            "in": "path",
+            "name": "evento",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "mensagem.ja_enviada"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Marca que a mensagem da conversa aberta foi enviada: conta como contato com a pessoa, uma vez por conversa.",
+        "tags": [
+          "pessoas"
         ]
       }
     },

@@ -157,3 +157,12 @@ pub struct ConversaAberta {
     /// O evento `mensagem.aberta`, para depois marcar como enviada.
     pub evento_id: i64,
 }
+
+/// Qual modelo trazer na previa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaPrevia {
+    /// O modelo escolhido (sem ele, a previa vem sem texto).
+    pub modelo: Option<i64>,
+}

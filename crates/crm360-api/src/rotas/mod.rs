@@ -22,6 +22,7 @@ pub(crate) mod consulta;
 pub(crate) mod entradas;
 pub(crate) mod importacao;
 pub(crate) mod incidente;
+pub(crate) mod mensagens;
 pub(crate) mod mescla;
 pub(crate) mod negocios;
 pub(crate) mod passos;
