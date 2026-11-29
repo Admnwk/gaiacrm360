@@ -109,31 +109,13 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
     )
 }
 
-#[cfg(target_arch = "wasm32")]
 fn barra_guardada_recolhida() -> bool {
-    // sem armazenamento (janela privada, dado bloqueado) ou sem valor: aberta
-    web_sys::window()
-        .and_then(|j| j.local_storage().ok().flatten())
-        .and_then(|s| s.get_item(CHAVE_BARRA).ok().flatten())
-        .is_some_and(|v| v == "1")
+    crate::armazem::ler(CHAVE_BARRA).is_some_and(|v| v == "1")
 }
 
-#[cfg(target_arch = "wasm32")]
 fn guardar_barra(recolhida: bool) {
-    if let Some(s) = web_sys::window().and_then(|j| j.local_storage().ok().flatten()) {
-        // falhou: a escolha vale so' ate' recarregar
-        let _ = s.set_item(CHAVE_BARRA, if recolhida { "1" } else { "0" });
-    }
+    crate::armazem::gravar(CHAVE_BARRA, if recolhida { "1" } else { "0" });
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-fn barra_guardada_recolhida() -> bool {
-    let _ = CHAVE_BARRA;
-    false
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn guardar_barra(_: bool) {}
 
 #[component]
 pub(crate) fn Casca() -> Element {

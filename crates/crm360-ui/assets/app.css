@@ -94,9 +94,20 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
   .so-largo{display:block}
 }
 .p-perigo{background:var(--perigo-suave);color:var(--perigo)}
-.linha.usuario{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
-.linha.usuario .acoes{grid-column:1/-1}
-@media (min-width:720px){.linha.usuario{grid-template-columns:minmax(0,1fr) auto auto}.linha.usuario .acoes{grid-column:auto}}
+/* primeiros passos */
+.passos{margin-bottom:12px;border-color:var(--primaria)}
+.barra-progresso{height:8px;border-radius:999px;background:var(--superficie-variante);overflow:hidden;margin:4px 0 12px}
+.barra-feita{height:100%;background:var(--primaria);border-radius:999px}
+.lista-passos{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:10px}
+.passo{display:flex;gap:12px;align-items:flex-start}
+.marca-passo{flex:none;width:28px;height:28px;border-radius:999px;border:2px solid var(--contorno);display:grid;
+  place-items:center;font-weight:700;color:var(--sobre-primaria)}
+.passo.feito .marca-passo{background:var(--primaria);border-color:var(--primaria)}
+.passo.feito .rotulo{color:var(--texto-suave);text-decoration:line-through}
+.passo .legenda a{color:var(--primaria);font-weight:600}
+.linha.linha-usuario{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+.linha.linha-usuario .acoes{grid-column:1/-1}
+@media (min-width:720px){.linha.linha-usuario{grid-template-columns:minmax(0,1fr) auto auto}.linha.linha-usuario .acoes{grid-column:auto}}
 .item-config.com-icone{gap:8px;padding-left:12px}
 .item-config.com-icone .icone{width:18px;height:18px}
 .so-mesa{display:none}

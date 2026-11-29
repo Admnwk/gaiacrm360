@@ -4,7 +4,7 @@
 
 //! A entrada e a troca da senha provisoria.
 
-use crm360_tipos::acesso::{Entrar as PedidoEntrar, Eu, SessaoAberta, TrocaSenha};
+use crm360_tipos::acesso::{AvisoEntrada, Entrar as PedidoEntrar, Eu, SessaoAberta, TrocaSenha};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo, Situacao};
@@ -18,6 +18,12 @@ pub(crate) fn Entrar(aviso: Option<String>) -> Element {
     let mut senha = use_signal(String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    // so' o proprio computador do servidor ouve "a senha esta na janela"; erro na leitura = sem aviso
+    let aviso_senha = use_resource(move || async move {
+        api.ler::<AvisoEntrada>("/sessao/aviso")
+            .await
+            .is_ok_and(|a| a.senha_na_janela)
+    });
 
     let entrar = move |e: FormEvent| async move {
         e.prevent_default();
@@ -54,6 +60,9 @@ pub(crate) fn Entrar(aviso: Option<String>) -> Element {
                 h1 { {t("entrar.titulo")} }
                 if let Some(a) = aviso {
                     div { class: "aviso", id: "aviso", "{a}" }
+                }
+                if aviso_senha() == Some(true) {
+                    div { class: "aviso", id: "aviso-senha-janela", role: "note", {t("entrar.senha_na_janela")} }
                 }
                 label { class: "campo",
                     span { {t("entrar.login")} }

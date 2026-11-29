@@ -9,6 +9,7 @@
 
 mod anexos;
 mod api;
+mod armazem;
 mod backup;
 mod busca;
 mod canais;

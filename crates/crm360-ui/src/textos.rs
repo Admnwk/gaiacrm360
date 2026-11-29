@@ -95,6 +95,23 @@ const PT_BR: &[(&str, &str)] = &[
     // minhas preferencias
     ("pref.titulo", "Minhas preferências"),
     ("pref.tema", "Tema"),
+    // primeiros passos
+    ("passos.titulo", "Primeiros passos"),
+    ("passos.contagem", "{n} de 3"),
+    ("passos.equipe", "Cadastrar a equipe"),
+    ("passos.equipe_link", "Criar os usuários"),
+    ("passos.pessoas", "Cadastrar ou importar as pessoas"),
+    ("passos.pessoas_link", "Cadastrar"),
+    ("passos.importar_link", "Importar planilha"),
+    ("passos.negocios", "Criar o primeiro negócio"),
+    ("passos.negocios_link", "Abrir o funil"),
+    ("passos.ajustar_funil", "Ajustar as etapas do funil"),
+    ("passos.dispensar", "Dispensar"),
+    ("passos.feito", "Feito"),
+    (
+        "entrar.senha_na_janela",
+        "Primeira vez? A senha provisória do administrador está na janela do servidor, a que abriu junto.",
+    ),
     ("pref.atual", "Senha atual"),
     ("pref.senha", "Trocar a minha senha"),
     (

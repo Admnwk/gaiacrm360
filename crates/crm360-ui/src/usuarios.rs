@@ -164,7 +164,7 @@ pub(crate) fn Usuarios() -> Element {
                             let redefinir = u.clone();
                             let id = u.id;
                             rsx! {
-                                div { class: "linha usuario", key: "{u.id}", "data-login": "{u.login}",
+                                div { class: "linha linha-usuario", key: "{u.id}", "data-login": "{u.login}",
                                     div { class: "meio",
                                         div { class: "rotulo", "{u.nome}" }
                                         div { class: "legenda", "{u.login} · {nome_do_perfil(u.perfil)}" }
