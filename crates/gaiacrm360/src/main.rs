@@ -108,8 +108,52 @@ fn endereco_para_abrir(e: SocketAddr) -> String {
     format!("http://{}/", SocketAddr::new(ip, e.port()))
 }
 
-/// Abre o endereco no navegador padrao. Falhar aqui nao para o servidor: o endereco ja' saiu na janela.
+/// Os navegadores que abrem a pagina numa janela de aplicativo (`--app`), na ordem de preferencia: o Edge vem com o
+/// Windows; depois Chrome e Brave. Caminho relativo a uma das pastas de programas.
+const NAVEGADORES_DE_JANELA: &[&[&str]] = &[
+    &["Microsoft", "Edge", "Application", "msedge.exe"],
+    &["Google", "Chrome", "Application", "chrome.exe"],
+    &["BraveSoftware", "Brave-Browser", "Application", "brave.exe"],
+];
+
+/// O primeiro navegador de [`NAVEGADORES_DE_JANELA`] instalado para todos (64 e 32 bits) ou so' para o usuario.
+/// `pasta` le a variavel de ambiente e `existe` confere o arquivo (os dois de fora, para o teste).
+fn navegador_de_janela(
+    pasta: impl Fn(&str) -> Option<std::ffi::OsString>,
+    existe: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let raizes: Vec<PathBuf> = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(|v| pasta(v).filter(|p| !p.is_empty()))
+        .map(PathBuf::from)
+        .collect();
+    NAVEGADORES_DE_JANELA.iter().find_map(|partes| {
+        raizes
+            .iter()
+            .map(|r| partes.iter().fold(r.clone(), |c, p| c.join(p)))
+            .find(|p| existe(p))
+    })
+}
+
+/// A janela de aplicativo: so' a pagina, sem barra de endereco nem abas.
+fn argumentos_da_janela(url: &str) -> [String; 1] {
+    [format!("--app={url}")]
+}
+
+/// Abre o endereco numa janela de aplicativo (Windows: Edge, Chrome ou Brave) ou, sem nenhum deles, no navegador
+/// padrao, numa aba comum. Falhar aqui nao para o servidor: o endereco ja' saiu na janela.
 fn abrir_navegador(url: &str) {
+    if cfg!(windows) {
+        if let Some(nav) = navegador_de_janela(|v| std::env::var_os(v), Path::is_file) {
+            match std::process::Command::new(&nav)
+                .args(argumentos_da_janela(url))
+                .spawn()
+            {
+                Ok(_) => return,
+                Err(e) => tracing::warn!(erro = %e, "nao consegui abrir a janela de aplicativo"),
+            }
+        }
+    }
     let r = if cfg!(windows) {
         std::process::Command::new("cmd")
             .args(["/C", "start", "", url])
@@ -122,6 +166,40 @@ fn abrir_navegador(url: &str) {
     if let Err(e) = r {
         tracing::warn!(erro = %e, "nao consegui abrir o navegador");
     }
+}
+
+/// A resposta HTTP e' a da saude deste programa (`200` com `"ok":true`)?
+fn e_a_saude_no_ar(resposta: &str) -> bool {
+    let status = resposta.lines().next().unwrap_or("");
+    status.starts_with("HTTP/1.")
+        && status.split_whitespace().nth(1) == Some("200")
+        && resposta.contains("\"ok\":true")
+}
+
+/// Ja' ha' um gaiacrm360 respondendo neste endereco? Pergunta a saude pelo proprio computador, com prazo curto.
+fn ja_no_ar(endereco: SocketAddr) -> bool {
+    use std::io::{Read as _, Write as _};
+    let ip = if endereco.ip().is_unspecified() {
+        std::net::IpAddr::from([127, 0, 0, 1])
+    } else {
+        endereco.ip()
+    };
+    let prazo = std::time::Duration::from_secs(2);
+    let Ok(mut c) =
+        std::net::TcpStream::connect_timeout(&SocketAddr::new(ip, endereco.port()), prazo)
+    else {
+        return false;
+    };
+    let _ = c.set_read_timeout(Some(prazo));
+    let _ = c.set_write_timeout(Some(prazo));
+    if c.write_all(b"GET /api/v1/saude HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut resposta = Vec::new();
+    let _ = c.take(4096).read_to_end(&mut resposta);
+    e_a_saude_no_ar(&String::from_utf8_lossy(&resposta))
 }
 
 fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
@@ -343,7 +421,18 @@ async fn servir(o: Opcoes) -> Result<(), String> {
             .map_err(|e| format!("nao consegui criar a pasta do banco: {e}"))?;
     }
     // segurada ate' o servidor sair: sem ela, uma restauracao trocaria o banco por baixo do servidor
-    let _trava = Trava::tomar(&caminho).map_err(|e| texto_do_backup(&e))?;
+    let _trava = match Trava::tomar(&caminho) {
+        Ok(t) => t,
+        // dois cliques com o programa ja' aberto: o leigo quer a tela, nao um erro
+        Err(ErroBackup::EmUso) if o.duplo_clique && ja_no_ar(o.endereco) => {
+            eprintln!(
+                "O gaiacrm360 ja' esta aberto: abri a tela de novo. Esta janela pode ser fechada."
+            );
+            abrir_navegador(&endereco_para_abrir(o.endereco));
+            return Ok(());
+        }
+        Err(e) => return Err(texto_do_backup(&e)),
+    };
     let banco = abrir(Some(caminho.clone()), o.segredo, true).await?;
     let agenda = Arc::new(Agenda::nova(
         pasta_de_backup(o.backup_pasta, &caminho),
@@ -658,6 +747,111 @@ mod testes {
         assert!(
             !o.duplo_clique,
             "servir pela linha de comando nao abre o navegador"
+        );
+    }
+
+    #[test]
+    fn a_janela_abre_pelo_primeiro_navegador_que_tem_o_modo_aplicativo() {
+        use std::path::Path;
+        let pastas = |nome: &str| match nome {
+            "ProgramFiles(x86)" => Some("X86".into()),
+            "ProgramFiles" => Some("PF".into()),
+            "LOCALAPPDATA" => Some("LOCAL".into()),
+            _ => None,
+        };
+        let caminho = |r: &str, partes: &[&str]| {
+            partes
+                .iter()
+                .fold(Path::new(r).to_path_buf(), |c, p| c.join(p))
+        };
+        let edge = |r: &str| caminho(r, &["Microsoft", "Edge", "Application", "msedge.exe"]);
+        let chrome = |r: &str| caminho(r, &["Google", "Chrome", "Application", "chrome.exe"]);
+        let brave = |r: &str| {
+            caminho(
+                r,
+                &["BraveSoftware", "Brave-Browser", "Application", "brave.exe"],
+            )
+        };
+        let com = |lista: Vec<PathBuf>| move |p: &Path| lista.iter().any(|x| x == p);
+        // o Edge primeiro, em qualquer pasta; entre as pastas, 32 bits, 64 bits e a do usuario
+        assert_eq!(
+            navegador_de_janela(pastas, com(vec![chrome("PF"), edge("LOCAL")])),
+            Some(edge("LOCAL"))
+        );
+        assert_eq!(
+            navegador_de_janela(pastas, com(vec![edge("PF"), edge("X86")])),
+            Some(edge("X86"))
+        );
+        // sem Edge: Chrome, depois Brave
+        assert_eq!(
+            navegador_de_janela(pastas, com(vec![brave("PF"), chrome("LOCAL")])),
+            Some(chrome("LOCAL"))
+        );
+        assert_eq!(
+            navegador_de_janela(pastas, com(vec![brave("PF")])),
+            Some(brave("PF"))
+        );
+        // nenhum deles (o Firefox nao tem janela de aplicativo): o navegador padrao
+        assert_eq!(navegador_de_janela(pastas, |_| false), None);
+        // variavel ausente ou vazia nao vira caminho relativo
+        assert_eq!(navegador_de_janela(|_: &str| None, |_| true), None);
+        assert_eq!(
+            navegador_de_janela(|_: &str| Some("".into()), |_| true),
+            None
+        );
+    }
+
+    #[test]
+    fn o_segundo_clique_so_reconhece_a_saude_deste_programa() {
+        let corpo = "{\"ok\":true,\"versao\":\"0.1.0\"}";
+        let ok = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{corpo}");
+        assert!(e_a_saude_no_ar(&ok));
+        assert!(!e_a_saude_no_ar(
+            &ok.replace(" 200 OK", " 503 Service Unavailable")
+        ));
+        assert!(!e_a_saude_no_ar(&ok.replace("\"ok\":true", "\"ok\":false")));
+        // outro programa na porta, que devolve 200 sem a saude
+        assert!(!e_a_saude_no_ar("HTTP/1.1 200 OK\r\n\r\n<html>ok</html>"));
+        assert!(!e_a_saude_no_ar(""));
+        assert!(!e_a_saude_no_ar(corpo));
+    }
+
+    #[test]
+    fn com_a_saude_respondendo_esta_no_ar() {
+        use std::io::{Read as _, Write as _};
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endereco = ouvinte.local_addr().unwrap();
+        let servidor = std::thread::spawn(move || {
+            let (mut c, _) = ouvinte.accept().unwrap();
+            let mut pedido = [0u8; 512];
+            let n = c.read(&mut pedido).unwrap();
+            let pedido = String::from_utf8_lossy(&pedido[..n]).to_string();
+            c.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 29\r\n\r\n{\"ok\":true,\"versao\":\"0.1.0\"}",
+            )
+            .unwrap();
+            pedido
+        });
+        assert!(ja_no_ar(endereco));
+        assert!(servidor
+            .join()
+            .unwrap()
+            .starts_with("GET /api/v1/saude HTTP/1.1"));
+    }
+
+    #[test]
+    fn sem_ninguem_na_porta_nao_esta_no_ar() {
+        let livre = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endereco = livre.local_addr().unwrap();
+        drop(livre);
+        assert!(!ja_no_ar(endereco));
+    }
+
+    #[test]
+    fn a_janela_de_aplicativo_leva_so_o_endereco() {
+        assert_eq!(
+            argumentos_da_janela("http://127.0.0.1:8360/"),
+            ["--app=http://127.0.0.1:8360/".to_string()]
         );
     }
 

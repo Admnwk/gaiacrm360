@@ -30,7 +30,12 @@ A janela que abre é o servidor. Na primeira vez ela mostra, uma vez só:
 * a **senha provisória** do usuário `admin` (a primeira entrada pede a troca);
 * a **frase de recuperação** do banco.
 
-O navegador abre sozinho em `http://127.0.0.1:8360/`. Para parar o programa, feche a janela.
+Em seguida a tela do programa abre sozinha, numa janela própria, sem barra de endereço: pelo Edge, que vem com o
+Windows, ou pelo Chrome ou pelo Brave. Sem nenhum deles (só com o Firefox, por exemplo), ela abre numa aba do
+navegador padrão. O endereço é `http://127.0.0.1:8360/`.
+
+São duas janelas: a do servidor (preta, com o texto) e a tela do programa. Fechar a tela não para o programa: dois
+cliques no `gaiacrm360.exe` de novo abrem só a tela. Para parar o programa, feche a janela do servidor.
 
 **Antes de cadastrar qualquer pessoa, guarde fora deste computador:**
 
