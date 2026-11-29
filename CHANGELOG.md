@@ -4,6 +4,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.1.0 - 2026-11-29
+
+Primeira versão, para Windows, num computador só.
+
 ### Mudado
 
 * O texto da caixa de ofertas sai do canal de entrada e passa a ser o da finalidade Marketing: o canal só diz se
@@ -18,6 +22,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Guia de instalação no Windows (`docs/INSTALACAO_WINDOWS.md`): conferir o download, primeira partida, backup,
+  atalho com opções, atualização e desinstalação. Esta versão é para um computador só.
 * Aberto sem argumento (dois cliques no Windows), o executável sobe o servidor e abre o navegador; se der erro, a
   janela espera um Enter antes de fechar.
 * Campos customizados da ficha: o administrador cria campos de texto, número, valor em reais, data, sim ou não e lista
