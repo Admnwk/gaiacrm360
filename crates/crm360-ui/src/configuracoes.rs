@@ -201,7 +201,7 @@ pub(crate) fn Configuracoes() -> Element {
         div { class: if no_inicio { "configuracoes no-inicio" } else { "configuracoes" },
             // `aside`, nao `nav`: o estilo de `nav` e' o da barra da casca
             aside { class: "menu-config", "aria-label": t("cfg.titulo"),
-                h1 { class: "titulo-config", {t("cfg.titulo")} }
+                div { class: "titulo-config", role: "heading", "aria-level": "2", {t("cfg.titulo")} }
                 for g in grupos_do_perfil(eu.perfil) {
                     {
                         let itens = itens_do_grupo(g, eu.perfil);
