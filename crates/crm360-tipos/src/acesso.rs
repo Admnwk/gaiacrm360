@@ -164,6 +164,18 @@ pub struct AvisoEntrada {
     pub senha_na_janela: bool,
 }
 
+/// Os primeiros passos de quem configura o sistema, tirados do que o banco ja' tem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PrimeirosPassos {
+    /// Ha' outro usuario ativo alem do primeiro.
+    pub equipe: bool,
+    /// Ha' ao menos uma pessoa cadastrada (nao excluida).
+    pub pessoas: bool,
+    /// Ha' ao menos um negocio (nao excluido).
+    pub negocios: bool,
+}
+
 /// Troca da propria senha.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

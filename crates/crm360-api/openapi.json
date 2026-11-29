@@ -5861,6 +5861,29 @@
         ],
         "type": "object"
       },
+      "PrimeirosPassos": {
+        "description": "Os primeiros passos de quem configura o sistema, tirados do que o banco ja' tem.",
+        "properties": {
+          "equipe": {
+            "description": "Ha' outro usuario ativo alem do primeiro.",
+            "type": "boolean"
+          },
+          "negocios": {
+            "description": "Ha' ao menos um negocio (nao excluido).",
+            "type": "boolean"
+          },
+          "pessoas": {
+            "description": "Ha' ao menos uma pessoa cadastrada (nao excluida).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "equipe",
+          "pessoas",
+          "negocios"
+        ],
+        "type": "object"
+      },
       "ProvedorConsulta": {
         "description": "Um servico que a consulta sabe usar.",
         "properties": {
@@ -14363,6 +14386,52 @@
         "summary": "As tarefas da pessoa: as abertas primeiro, pelo dia; depois as feitas.",
         "tags": [
           "tarefas"
+        ]
+      }
+    },
+    "/primeiros-passos": {
+      "get": {
+        "operationId": "primeiros_passos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrimeirosPassos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O que ja' foi feito dos primeiros passos (equipe, pessoas, negocios), tirado do banco. So' para quem gere usuarios.",
+        "tags": [
+          "usuarios"
         ]
       }
     },

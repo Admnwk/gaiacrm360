@@ -35,6 +35,7 @@ pub mod mensagens;
 pub mod mescla;
 pub mod negocio;
 pub mod pais;
+pub mod passos;
 pub mod pessoa;
 pub mod saida;
 pub mod senha;

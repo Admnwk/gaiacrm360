@@ -681,6 +681,26 @@ async fn edicao_pede_etiquetas_responsaveis_empresas_e_o_recorte_da_linha_do_tem
 }
 
 #[tokio::test]
+async fn primeiros_passos_so_para_quem_gere_usuarios() {
+    let api = Api::nova().await;
+    let adm = api.logado("chefe", Perfil::Administrador).await;
+    let r = api.get("/api/v1/primeiros-passos", Some(&adm)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        r.corpo,
+        json!({"equipe": false, "pessoas": false, "negocios": false})
+    );
+    for (login, perfil) in [("gil", Perfil::Gestor), ("vera", Perfil::Vendedor)] {
+        let t = api.logado(login, perfil).await;
+        let r = api.get("/api/v1/primeiros-passos", Some(&t)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{login}");
+        assert_eq!(r.corpo["erro"]["codigo"], "geral.sem_permissao");
+    }
+    let r = api.get("/api/v1/primeiros-passos", Some(&adm)).await;
+    assert_eq!(r.corpo["equipe"], true, "os dois usuarios novos contam");
+}
+
+#[tokio::test]
 async fn administrador_cria_usuario_sem_senha_e_recebe_a_provisoria() {
     let api = Api::nova().await;
     let adm = api.logado("chefe", Perfil::Administrador).await;
