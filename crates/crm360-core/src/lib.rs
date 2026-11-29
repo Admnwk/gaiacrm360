@@ -7,7 +7,7 @@
 //! Este crate nao conhece transporte: nada de rede, de tela nem de linha de comando (o teste `arquitetura`
 //! confere). Quem expoe as regras e' outro crate, que so' le a entrada, chama o nucleo e escreve a saida.
 //!
-//! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360 e [`anexo`], o arquivo guardado nela; [`sessao`] e
+//! Por onde comecar: [`banco::Banco`] abre o banco; [`pessoa`] e' o cadastro e a ficha 360, [`anexo`] o arquivo guardado nela e [`campo`] o campo customizado; [`sessao`] e
 //! [`usuario`] sao o acesso; [`evento`] e' a linha do tempo e a trilha; [`funil`] e [`negocio`] sao o funil de
 //! vendas; [`tarefa`] e' a agenda e a tela "Hoje"; [`entrada`] e' a fila do que chega de fora e a triagem;
 //! [`consentimento`] e [`titular`] sao a LGPD (finalidades, consentimento, pedidos do titular, exportar e
@@ -19,6 +19,7 @@ mod acaso;
 pub mod anexo;
 pub mod backup;
 pub mod banco;
+pub mod campo;
 pub mod cofre;
 pub mod consentimento;
 pub mod consulta;

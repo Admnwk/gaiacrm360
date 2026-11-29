@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use crm360_tipos::campo::ValorCampo;
 use crm360_tipos::consulta::{
     ConsultaCep, ConsultaCnpj, EmpresaConsultada, EnderecoConsultado, EstadoConsulta,
     PedidoConsulta,
@@ -58,6 +59,10 @@ pub(crate) struct Edicao {
     pub(crate) enderecos: Vec<Endereco>,
     pub(crate) tags: Vec<String>,
     pub(crate) vinculos: Vec<LinhaVinculo>,
+    /// Os campos customizados ativos, com o valor de agora em `valor`.
+    pub(crate) campos: Vec<ValorCampo>,
+    /// O valor de cada campo como veio do servidor: so' o que mudou vai na gravacao.
+    pub(crate) campos_gravados: BTreeMap<String, String>,
 }
 
 impl Edicao {
@@ -105,7 +110,30 @@ impl Edicao {
             enderecos: f.enderecos.clone(),
             tags: f.tags.clone(),
             vinculos,
+            campos: f.campos.clone(),
+            campos_gravados: f
+                .campos
+                .iter()
+                .map(|c| (c.chave.clone(), c.valor.clone()))
+                .collect(),
         }
+    }
+
+    /// Muda o valor do campo customizado `chave`.
+    pub(crate) fn mudar_campo(&mut self, chave: &str, valor: String) {
+        if let Some(c) = self.campos.iter_mut().find(|c| c.chave == chave) {
+            c.valor = valor;
+        }
+    }
+
+    /// Os campos customizados que mudaram (o servidor mantem o que nao vem). O oculto nunca vai: o valor nao chegou.
+    pub(crate) fn campos_mudados(&self) -> BTreeMap<String, String> {
+        self.campos
+            .iter()
+            .filter(|c| !c.oculto)
+            .filter(|c| self.campos_gravados.get(&c.chave) != Some(&c.valor))
+            .map(|c| (c.chave.clone(), c.valor.clone()))
+            .collect()
     }
 
     /// O pedido para a API. As listas vao inteiras e na ordem da tela, linha vazia inclusive: o servidor aponta o
@@ -136,6 +164,7 @@ impl Edicao {
             enderecos: self.enderecos.clone(),
             tags: self.tags.clone(),
             vinculos,
+            campos: self.campos_mudados(),
             rev: self.rev,
             ignorar_parecidas,
         }
@@ -655,6 +684,31 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     Campo { rotulo: t("ficha.observacao"), erro: do_campo("observacao"),
                         textarea { id: "ed-observacao", rows: "3", value: "{ed.observacao}",
                             oninput: move |v| mexer(rascunhos, base, |e| e.observacao = v.value()) }
+                    }
+                }
+                // ---------------------------------------------------------------- campos customizados
+                if !ed.campos.is_empty() {
+                    div { class: "cartao", id: "ed-campos",
+                        h2 { {t("extra.titulo")} }
+                        for c in ed.campos.iter().cloned() {
+                            if c.oculto {
+                                div { class: "item", key: "{c.id}",
+                                    span { class: "legenda", "{c.rotulo}" }
+                                    span { class: "suave", {t("extra.oculto")} }
+                                }
+                            } else {
+                                crate::extras::EntradaExtra {
+                                    key: "{c.id}",
+                                    v: c.clone(),
+                                    valor: c.valor.clone(),
+                                    erro: do_campo(&format!("campos.{}", c.chave)),
+                                    ao_mudar: move |valor: String| {
+                                        let chave = c.chave.clone();
+                                        mexer(rascunhos, base, move |e| e.mudar_campo(&chave, valor));
+                                    },
+                                }
+                            }
+                        }
                     }
                 }
                 // ---------------------------------------------------------------- etiquetas
@@ -1233,6 +1287,7 @@ mod testes {
             resumo: Resumo360::default(),
             eventos: vec![],
             eventos_proxima: None,
+            campos: vec![],
             mascarado: false,
         }
     }
@@ -1605,5 +1660,31 @@ mod testes {
         assert_eq!(linha.logradouro, "Praca da Se, lado par");
         assert_eq!((linha.bairro.as_str(), linha.uf.as_str()), ("Sé", "SP"));
         assert_eq!(n, 4, "numero, bairro, cidade e uf");
+    }
+
+    #[test]
+    fn so_os_campos_que_mudaram_vao_e_o_oculto_nunca() {
+        use crm360_tipos::campo::{TipoCampo, ValorCampo};
+        let campo = |chave: &str, valor: &str, oculto: bool| ValorCampo {
+            chave: chave.into(),
+            tipo: TipoCampo::Texto,
+            valor: valor.into(),
+            oculto,
+            ..Default::default()
+        };
+        let mut f = ficha(TipoPessoa::Fisica);
+        f.campos = vec![
+            campo("apelido", "Leninha", false),
+            campo("time", "", false),
+            campo("renda", "", true),
+        ];
+        let mut ed = Edicao::da_ficha(&f);
+        assert!(ed.entrada(false).campos.is_empty(), "nada mudou, nada vai");
+        ed.mudar_campo("time", "Galo".into());
+        ed.mudar_campo("apelido", String::new());
+        ed.mudar_campo("renda", "999".into());
+        let vai = ed.entrada(false).campos;
+        let pares: Vec<(&str, &str)> = vai.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(pares, [("apelido", ""), ("time", "Galo")]);
     }
 }

@@ -1,0 +1,1010 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! Campos customizados: a definicao (do administrador) e o valor na ficha.
+//!
+//! Regras:
+//! * a chave nasce do rotulo e nao muda; o rotulo e' unico entre os ativos do alvo (sem diferenciar acento nem
+//!   maiuscula); cabem [`MAX_ATIVOS`] campos ativos por alvo;
+//! * o valor e' tipado em coluna, conferido pelo tipo: numero com virgula decimal (o ponto so' separa milhar com a
+//!   virgula: `1.234` sozinho e' ambiguo e e' recusado), moeda pela mesma regra do valor do negocio (`2.800` sao dois
+//!   mil e oitocentos), data `AAAA-MM-DD` ou `DD/MM/AAAA`, sim ou nao, a opcao pela chave ou pelo rotulo;
+//! * nada que a ficha gravou se perde por mexer na definicao: desativar esconde, a opcao que sai da lista se arquiva,
+//!   o tipo so' muda sem valor e apagar a definicao so' acontece sem valor;
+//! * na gravacao da ficha, chave ausente mantem o valor e chave com texto vazio limpa; chave que nao existe (ou de
+//!   campo desativado) e' erro;
+//! * obrigatorio vale ao CRIAR a ficha pela tela ou pela API e ao limpar um valor que existe; a ficha de antes de o
+//!   campo ser obrigatorio grava o resto e aparece "pendente". A entrada aceita na triagem nao exige (quem preencheu o
+//!   formulario de fora nao ve campo interno);
+//! * para quem nao ve dado pessoal, o valor do campo `sensivel` e o de todo campo de texto (texto livre, como a
+//!   observacao) nao aparece;
+//! * o evento da configuracao guarda a chave e o rotulo, nunca valor de ficha.
+
+use std::collections::{BTreeMap, HashSet};
+
+use crm360_tipos::campo::{
+    AlteraCampo, AlvoCampo, CampoDef, Campos, NovoCampo, OpcaoCampo, OrdemCampos, TipoCampo,
+    ValorCampo,
+};
+use serde_json::{json, Value};
+use sqlx::{Row, SqliteConnection};
+use time::Date;
+
+use crate::banco::Banco;
+use crate::erro::{Erro, Problema, Resultado};
+use crate::evento::{self, Autor, Novo};
+use crate::mensagens::Codigo;
+use crate::{tempo, texto};
+
+/// Tipos de evento dos campos.
+pub mod tipo {
+    use crate::mensagens::Codigo;
+
+    /// Campo criado, alterado, ordenado ou apagado (trilha); `dados`: `acao`, `chave`, `rotulo` (e `mudou` na
+    /// alteracao, `campos` na ordem).
+    pub const CONFIGURADO: Codigo = "campo.configurado";
+}
+
+/// Quantos campos ativos cabem por alvo.
+pub const MAX_ATIVOS: i64 = 30;
+/// Quantas opcoes ativas cabem num campo.
+pub const MAX_OPCOES: usize = 20;
+/// O maior rotulo (de campo e de opcao), em caracteres.
+pub const ROTULO_MAX: usize = 60;
+/// O maior texto de ajuda, em caracteres.
+pub const AJUDA_MAX: usize = 200;
+/// O maior valor de texto, em caracteres.
+pub const TEXTO_MAX: usize = 500;
+/// A maior chave, em caracteres.
+pub const CHAVE_MAX: usize = 40;
+
+// ------------------------------------------------------------------ regras puras
+
+/// A chave a partir do rotulo: `Data da 1ª compra` -> `data_da_1_compra`. Sem letra no inicio, ganha `c_`.
+pub fn chave_do_rotulo(rotulo: &str) -> String {
+    let mut s = String::new();
+    for c in texto::comparavel(rotulo).chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            s.push(c);
+        } else if !s.ends_with('_') && !s.is_empty() {
+            s.push('_');
+        }
+    }
+    let s = s.trim_end_matches('_');
+    let s = if s.starts_with(|c: char| c.is_ascii_lowercase()) {
+        s.to_string()
+    } else if s.is_empty() {
+        "campo".to_string()
+    } else {
+        format!("c_{s}")
+    };
+    s.chars()
+        .take(CHAVE_MAX)
+        .collect::<String>()
+        .trim_end_matches('_')
+        .to_string()
+}
+
+/// Pontos de milhar validos: primeiro grupo de 1 a 3 digitos, os outros de 3.
+fn milhar(inteiro: &str) -> bool {
+    let grupos: Vec<&str> = inteiro.split('.').collect();
+    grupos.len() > 1
+        && (1..=3).contains(&grupos[0].len())
+        && grupos[1..].iter().all(|g| g.len() == 3)
+        && grupos.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn digitos(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// O numero digitado: `12`, `-3`, `12,5`, `1.234,5`, `1234,5`; `12.5` (o ponto decimal sozinho) tambem. `1.234` e
+/// `12.345.678` sem virgula sao ambiguos (milhar ou decimal?) e voltam `campo.numero_ambiguo`. Sem notacao cientifica e
+/// ate' 15 digitos.
+pub fn ler_numero(t: &str) -> Result<f64, Codigo> {
+    let t = t.trim();
+    let (sinal, s) = match t.strip_prefix('-') {
+        Some(r) => (-1.0, r),
+        None => (1.0, t),
+    };
+    let canonico = match s.split_once(',') {
+        Some((inteiro, frac)) => {
+            if !digitos(frac) || !(digitos(inteiro) || milhar(inteiro)) {
+                return Err("campo.numero_invalido");
+            }
+            format!("{}.{frac}", inteiro.replace('.', ""))
+        }
+        None if milhar(s) => return Err("campo.numero_ambiguo"),
+        None => match s.split_once('.') {
+            Some((inteiro, frac)) if digitos(inteiro) && digitos(frac) => s.to_string(),
+            Some(_) => return Err("campo.numero_invalido"),
+            None if digitos(s) => s.to_string(),
+            None => return Err("campo.numero_invalido"),
+        },
+    };
+    if canonico.bytes().filter(u8::is_ascii_digit).count() > 15 {
+        return Err("campo.numero_invalido");
+    }
+    canonico
+        .parse::<f64>()
+        .map(|v| sinal * v)
+        .map_err(|_| "campo.numero_invalido")
+}
+
+/// O numero na forma de editar: `1234,5`; o inteiro sem casa decimal.
+pub fn numero_texto(v: f64) -> String {
+    let v = if v == 0.0 { 0.0 } else { v };
+    format!("{v}").replace('.', ",")
+}
+
+/// O valor em reais digitado, em centavos: `2800`, `2.800`, `2.800,5`, `2800,50`, `R$ 2.800,00`. A virgula separa os
+/// centavos (ate' dois digitos); o ponto so' separa milhar. A mesma regra do valor do negocio na tela.
+pub fn ler_moeda(t: &str) -> Option<i64> {
+    let s: String = t
+        .trim()
+        .trim_start_matches("R$")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let (inteiro, frac) = s.split_once(',').unwrap_or((s.as_str(), ""));
+    if !(digitos(inteiro) || milhar(inteiro))
+        || frac.len() > 2
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let reais: i64 = inteiro.replace('.', "").parse().ok()?;
+    let centavos: i64 = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<i64>().ok()? * 10,
+        _ => frac.parse().ok()?,
+    };
+    reais.checked_mul(100)?.checked_add(centavos)
+}
+
+/// Os centavos na forma de editar: `280050` -> `2.800,50`.
+pub fn moeda_texto(centavos: i64) -> String {
+    let inteiro = (centavos / 100).to_string();
+    let mut s = String::new();
+    for (i, ch) in inteiro.chars().enumerate() {
+        if i > 0 && (inteiro.len() - i).is_multiple_of(3) {
+            s.push('.');
+        }
+        s.push(ch);
+    }
+    format!("{s},{:02}", centavos % 100)
+}
+
+/// A data digitada: `AAAA-MM-DD` ou `DD/MM/AAAA`.
+pub fn ler_data(t: &str) -> Option<Date> {
+    let t = t.trim();
+    tempo::ler_data(t)
+        .or_else(|| Date::parse(t, time::macros::format_description!("[day]/[month]/[year]")).ok())
+}
+
+/// Sim ou nao: `sim`, `s`, `1`, `true`; `nao`, `não`, `n`, `0`, `false`.
+pub fn ler_sim_nao(t: &str) -> Option<bool> {
+    match texto::comparavel(t).as_str() {
+        "sim" | "s" | "1" | "true" | "verdadeiro" => Some(true),
+        "nao" | "n" | "0" | "false" | "falso" => Some(false),
+        _ => None,
+    }
+}
+
+/// O valor gravado, na coluna do tipo.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Valor {
+    /// Texto, data `AAAA-MM-DD` ou a chave da opcao.
+    Texto(String),
+    /// Centavos ou sim/nao (1/0).
+    Inteiro(i64),
+    /// Numero.
+    Numero(f64),
+}
+
+impl Valor {
+    /// A forma de editar.
+    fn para_editar(&self, tipo: TipoCampo) -> String {
+        match (tipo, self) {
+            (TipoCampo::Moeda, Valor::Inteiro(c)) => moeda_texto(*c),
+            (TipoCampo::SimNao, Valor::Inteiro(i)) => if *i == 1 { "sim" } else { "nao" }.into(),
+            (_, Valor::Numero(n)) => numero_texto(*n),
+            (_, Valor::Texto(t)) => t.clone(),
+            (_, Valor::Inteiro(i)) => i.to_string(),
+        }
+    }
+}
+
+/// Uma opcao gravada.
+#[derive(Debug, Clone)]
+pub(crate) struct Opcao {
+    chave: String,
+    rotulo: String,
+    ativa: bool,
+}
+
+/// Uma definicao gravada.
+#[derive(Debug, Clone)]
+pub(crate) struct Def {
+    id: i64,
+    alvo: String,
+    chave: String,
+    rotulo: String,
+    tipo: TipoCampo,
+    ajuda: String,
+    obrigatorio: bool,
+    sensivel: bool,
+    ativo: bool,
+    rev: i64,
+    opcoes: Vec<Opcao>,
+}
+
+/// O texto digitado no valor do tipo do campo, ou o codigo do erro. Texto vazio nao chega aqui (e' "limpar").
+fn normalizar(d: &Def, t: &str) -> Result<Valor, Codigo> {
+    let t = t.trim();
+    match d.tipo {
+        TipoCampo::Texto => {
+            if t.chars().count() > TEXTO_MAX {
+                Err("geral.muito_longo")
+            } else {
+                Ok(Valor::Texto(t.to_string()))
+            }
+        }
+        TipoCampo::Numero => ler_numero(t).map(Valor::Numero),
+        TipoCampo::Moeda => ler_moeda(t)
+            .map(Valor::Inteiro)
+            .ok_or("campo.moeda_invalida"),
+        TipoCampo::Data => ler_data(t)
+            .map(|d| Valor::Texto(tempo::data_texto(d)))
+            .ok_or("campo.data_invalida"),
+        TipoCampo::SimNao => ler_sim_nao(t)
+            .map(|b| Valor::Inteiro(i64::from(b)))
+            .ok_or("campo.sim_nao_invalido"),
+        TipoCampo::Opcao => {
+            let alvo = texto::comparavel(t);
+            d.opcoes
+                .iter()
+                .filter(|o| o.ativa)
+                .find(|o| o.chave == t || texto::comparavel(&o.rotulo) == alvo)
+                .map(|o| Valor::Texto(o.chave.clone()))
+                .ok_or("campo.opcao_invalida")
+        }
+    }
+}
+
+// ------------------------------------------------------------------ leitura das definicoes
+
+async fn defs_em(
+    c: &mut SqliteConnection,
+    alvo: AlvoCampo,
+    so_ativos: bool,
+) -> Resultado<Vec<Def>> {
+    let linhas = sqlx::query(
+        "SELECT id, alvo, chave, rotulo, tipo, ajuda, obrigatorio, sensivel, ativo, rev FROM campo_def
+         WHERE alvo = ? AND (ativo = 1 OR ? = 0) ORDER BY ativo DESC, posicao, id",
+    )
+    .bind(alvo.codigo())
+    .bind(so_ativos)
+    .fetch_all(&mut *c)
+    .await?;
+    let opcoes: Vec<(i64, String, String, i64)> = sqlx::query_as(
+        "SELECT o.campo_id, o.chave, o.rotulo, o.ativa FROM campo_opcao o JOIN campo_def d ON d.id = o.campo_id
+         WHERE d.alvo = ? ORDER BY o.ativa DESC, o.posicao, o.id",
+    )
+    .bind(alvo.codigo())
+    .fetch_all(&mut *c)
+    .await?;
+    Ok(linhas
+        .into_iter()
+        .map(|r| {
+            let id: i64 = r.get(0);
+            Def {
+                id,
+                alvo: r.get(1),
+                chave: r.get(2),
+                rotulo: r.get(3),
+                tipo: TipoCampo::do_codigo(&r.get::<String, _>(4)).unwrap_or_default(),
+                ajuda: r.get(5),
+                obrigatorio: r.get::<i64, _>(6) == 1,
+                sensivel: r.get::<i64, _>(7) == 1,
+                ativo: r.get::<i64, _>(8) == 1,
+                rev: r.get(9),
+                opcoes: opcoes
+                    .iter()
+                    .filter(|o| o.0 == id)
+                    .map(|o| Opcao {
+                        chave: o.1.clone(),
+                        rotulo: o.2.clone(),
+                        ativa: o.3 == 1,
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
+}
+
+async fn def_por_id(c: &mut SqliteConnection, id: i64) -> Resultado<Def> {
+    let alvo: Option<String> = sqlx::query_scalar("SELECT alvo FROM campo_def WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await?;
+    let alvo = alvo
+        .and_then(|a| AlvoCampo::do_codigo(&a))
+        .ok_or(Erro::NaoEncontrado)?;
+    defs_em(c, alvo, false)
+        .await?
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or(Erro::NaoEncontrado)
+}
+
+async fn valores_do_campo(c: &mut SqliteConnection, id: i64) -> Resultado<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM campo_valor WHERE campo_id = ?")
+            .bind(id)
+            .fetch_one(c)
+            .await?,
+    )
+}
+
+fn opcao_publica(o: &Opcao) -> OpcaoCampo {
+    OpcaoCampo {
+        chave: o.chave.clone(),
+        rotulo: o.rotulo.clone(),
+        ativa: o.ativa,
+    }
+}
+
+/// A configuracao dos campos do alvo, com quantas fichas tem valor em cada um.
+pub async fn listar(b: &Banco, alvo: AlvoCampo) -> Resultado<Campos> {
+    let mut c = b.pool().acquire().await?;
+    let defs = defs_em(&mut c, alvo, false).await?;
+    let contas: BTreeMap<i64, i64> = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT campo_id, count(*) FROM campo_valor GROUP BY campo_id",
+    )
+    .fetch_all(&mut *c)
+    .await?
+    .into_iter()
+    .collect();
+    Ok(Campos {
+        itens: defs
+            .into_iter()
+            .map(|d| CampoDef {
+                id: d.id,
+                alvo,
+                valores: contas.get(&d.id).copied().unwrap_or(0),
+                opcoes: d.opcoes.iter().map(opcao_publica).collect(),
+                chave: d.chave,
+                rotulo: d.rotulo,
+                tipo: d.tipo,
+                ajuda: d.ajuda,
+                obrigatorio: d.obrigatorio,
+                sensivel: d.sensivel,
+                ativo: d.ativo,
+                rev: d.rev,
+            })
+            .collect(),
+        max_ativos: MAX_ATIVOS,
+        max_opcoes: MAX_OPCOES as i64,
+    })
+}
+
+// ------------------------------------------------------------------ configuracao
+
+fn rotulo_ok(problemas: &mut Vec<Problema>, campo: &str, bruto: &str) -> String {
+    let r = texto::espacos_simples(bruto);
+    if r.is_empty() {
+        problemas.push(Problema::novo(campo, "geral.obrigatorio"));
+    } else if r.chars().count() > ROTULO_MAX {
+        problemas.push(Problema::novo(campo, "geral.muito_longo"));
+    }
+    r
+}
+
+fn ajuda_ok(problemas: &mut Vec<Problema>, bruto: &str) -> String {
+    let a = texto::espacos_simples(bruto);
+    if a.chars().count() > AJUDA_MAX {
+        problemas.push(Problema::novo("ajuda", "geral.muito_longo"));
+    }
+    a
+}
+
+fn falhar_se(problemas: Vec<Problema>) -> Resultado<()> {
+    if problemas.is_empty() {
+        Ok(())
+    } else {
+        Err(Erro::Campos(problemas))
+    }
+}
+
+/// `true` se outro campo ATIVO do alvo ja' usa o rotulo (sem diferenciar acento nem maiuscula).
+async fn rotulo_em_uso(
+    c: &mut SqliteConnection,
+    alvo: &str,
+    rotulo: &str,
+    fora: i64,
+) -> Resultado<bool> {
+    let rotulos: Vec<String> =
+        sqlx::query_scalar("SELECT rotulo FROM campo_def WHERE alvo = ? AND ativo = 1 AND id <> ?")
+            .bind(alvo)
+            .bind(fora)
+            .fetch_all(c)
+            .await?;
+    let r = texto::comparavel(rotulo);
+    Ok(!r.is_empty() && rotulos.iter().any(|x| texto::comparavel(x) == r))
+}
+
+async fn ativos(c: &mut SqliteConnection, alvo: &str) -> Resultado<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM campo_def WHERE alvo = ? AND ativo = 1")
+            .bind(alvo)
+            .fetch_one(c)
+            .await?,
+    )
+}
+
+/// A chave livre a partir de `base`: `base`, `base_2`, `base_3`...
+fn chave_livre(base: &str, usadas: &HashSet<String>) -> String {
+    if !usadas.contains(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| {
+            let sufixo = format!("_{n}");
+            let corte: String = base.chars().take(CHAVE_MAX - sufixo.len()).collect();
+            format!("{}{sufixo}", corte.trim_end_matches('_'))
+        })
+        .find(|k| !usadas.contains(k))
+        .unwrap_or_default()
+}
+
+/// As opcoes digitadas (rotulos), conferidas: sem vazia, sem repetida, ate' [`MAX_OPCOES`].
+fn opcoes_ok(problemas: &mut Vec<Problema>, rotulos: &[String]) -> Vec<String> {
+    let mut vistas = HashSet::new();
+    let mut fica = Vec::new();
+    for (i, bruto) in rotulos.iter().enumerate() {
+        let campo = format!("opcoes.{i}");
+        let r = rotulo_ok(problemas, &campo, bruto);
+        if !r.is_empty() && !vistas.insert(texto::comparavel(&r)) {
+            problemas.push(Problema::novo(campo, "campo.opcao_repetida"));
+        }
+        fica.push(r);
+    }
+    fica
+}
+
+async fn configurado(
+    c: &mut SqliteConnection,
+    autor: &Autor,
+    em: &str,
+    id: i64,
+    dados: Value,
+) -> Resultado<()> {
+    evento::registrar(
+        c,
+        autor,
+        em,
+        Novo {
+            tipo: tipo::CONFIGURADO,
+            pessoa_id: None,
+            alvo: "campo",
+            alvo_id: Some(id),
+            dados,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Cria um campo ativo no fim da lista do alvo. Devolve o id.
+pub async fn criar(b: &Banco, n: &NovoCampo, autor: &Autor) -> Resultado<i64> {
+    let em = tempo::agora_texto();
+    let alvo = n.alvo.codigo();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let mut problemas = Vec::new();
+    let rotulo = rotulo_ok(&mut problemas, "rotulo", &n.rotulo);
+    if rotulo_em_uso(&mut tx, alvo, &rotulo, 0).await? {
+        problemas.push(Problema::novo("rotulo", "campo.rotulo_repetido"));
+    }
+    let ajuda = ajuda_ok(&mut problemas, &n.ajuda);
+    let opcoes = if n.tipo == TipoCampo::Opcao {
+        if n.opcoes.iter().all(|o| o.trim().is_empty()) {
+            problemas.push(Problema::novo("opcoes", "campo.sem_opcoes"));
+        } else if n.opcoes.len() > MAX_OPCOES {
+            problemas.push(Problema::novo("opcoes", "campo.opcoes_limite"));
+        }
+        opcoes_ok(&mut problemas, &n.opcoes)
+    } else {
+        Vec::new()
+    };
+    if ativos(&mut tx, alvo).await? >= MAX_ATIVOS {
+        problemas.push(Problema::novo("rotulo", "campo.limite"));
+    }
+    falhar_se(problemas)?;
+    let usadas: HashSet<String> = sqlx::query_scalar("SELECT chave FROM campo_def WHERE alvo = ?")
+        .bind(alvo)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+    let chave = chave_livre(&chave_do_rotulo(&rotulo), &usadas);
+    let posicao: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(posicao) + 1, 0) FROM campo_def WHERE alvo = ?")
+            .bind(alvo)
+            .fetch_one(&mut *tx)
+            .await?;
+    let id = sqlx::query(
+        "INSERT INTO campo_def (alvo, chave, rotulo, tipo, ajuda, obrigatorio, sensivel, posicao, criado_em,
+                                atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(alvo)
+    .bind(&chave)
+    .bind(&rotulo)
+    .bind(n.tipo.codigo())
+    .bind(&ajuda)
+    .bind(n.obrigatorio)
+    .bind(n.sensivel)
+    .bind(posicao)
+    .bind(&em)
+    .bind(&em)
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    let mut chaves = HashSet::new();
+    for (i, r) in opcoes.iter().enumerate() {
+        let k = chave_livre(&chave_do_rotulo(r), &chaves);
+        chaves.insert(k.clone());
+        sqlx::query(
+            "INSERT INTO campo_opcao (campo_id, chave, rotulo, posicao) VALUES (?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(&k)
+        .bind(r)
+        .bind(i as i64)
+        .execute(&mut *tx)
+        .await?;
+    }
+    configurado(
+        &mut tx,
+        autor,
+        &em,
+        id,
+        json!({ "acao": "criado", "chave": chave, "rotulo": rotulo, "tipo": n.tipo.codigo() }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Altera o campo. A lista de opcoes que chega e' a que fica, na ordem; a opcao que ja' existia e nao veio se arquiva.
+/// Sem mudanca, nao grava nada.
+pub async fn alterar(b: &Banco, id: i64, a: &AlteraCampo, autor: &Autor) -> Resultado<()> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let atual = def_por_id(&mut tx, id).await?;
+    if atual.rev != a.rev {
+        return Err(Erro::Conflito("geral.conflito"));
+    }
+    let valores = valores_do_campo(&mut tx, id).await?;
+    let mut problemas = Vec::new();
+    let rotulo = rotulo_ok(&mut problemas, "rotulo", &a.rotulo);
+    if a.ativo && rotulo_em_uso(&mut tx, &atual.alvo, &rotulo, id).await? {
+        problemas.push(Problema::novo("rotulo", "campo.rotulo_repetido"));
+    }
+    let ajuda = ajuda_ok(&mut problemas, &a.ajuda);
+    if a.tipo != atual.tipo && valores > 0 {
+        problemas.push(Problema::novo("tipo", "campo.tipo_com_valor"));
+    }
+    if a.ativo && !atual.ativo && ativos(&mut tx, &atual.alvo).await? >= MAX_ATIVOS {
+        problemas.push(Problema::novo("ativo", "campo.limite"));
+    }
+    // as opcoes: as que vieram, na ordem, e as que nao vieram, arquivadas no fim
+    let mut opcoes: Vec<Opcao> = Vec::new();
+    if a.tipo == TipoCampo::Opcao {
+        let rotulos: Vec<String> = a.opcoes.iter().map(|o| o.rotulo.clone()).collect();
+        let limpos = opcoes_ok(&mut problemas, &rotulos);
+        let mut chaves: HashSet<String> = atual.opcoes.iter().map(|o| o.chave.clone()).collect();
+        for (i, (o, r)) in a.opcoes.iter().zip(limpos).enumerate() {
+            let chave = if o.chave.is_empty() {
+                let k = chave_livre(&chave_do_rotulo(&r), &chaves);
+                chaves.insert(k.clone());
+                k
+            } else if atual.opcoes.iter().any(|x| x.chave == o.chave) {
+                o.chave.clone()
+            } else {
+                problemas.push(Problema::novo(
+                    format!("opcoes.{i}"),
+                    "campo.opcao_invalida",
+                ));
+                continue;
+            };
+            if opcoes.iter().any(|x| x.chave == chave) {
+                problemas.push(Problema::novo(
+                    format!("opcoes.{i}"),
+                    "campo.opcao_repetida",
+                ));
+                continue;
+            }
+            opcoes.push(Opcao {
+                chave,
+                rotulo: r,
+                ativa: o.ativa,
+            });
+        }
+        for velha in &atual.opcoes {
+            if !opcoes.iter().any(|x| x.chave == velha.chave) {
+                opcoes.push(Opcao {
+                    ativa: false,
+                    ..velha.clone()
+                });
+            }
+        }
+        let ativas = opcoes.iter().filter(|o| o.ativa).count();
+        if ativas == 0 {
+            problemas.push(Problema::novo("opcoes", "campo.sem_opcoes"));
+        } else if ativas > MAX_OPCOES {
+            problemas.push(Problema::novo("opcoes", "campo.opcoes_limite"));
+        }
+    }
+    falhar_se(problemas)?;
+    let mut mudou: Vec<&str> = Vec::new();
+    if rotulo != atual.rotulo {
+        mudou.push("rotulo");
+    }
+    if a.tipo != atual.tipo {
+        mudou.push("tipo");
+    }
+    if ajuda != atual.ajuda {
+        mudou.push("ajuda");
+    }
+    if a.obrigatorio != atual.obrigatorio {
+        mudou.push("obrigatorio");
+    }
+    if a.sensivel != atual.sensivel {
+        mudou.push("sensivel");
+    }
+    if a.ativo != atual.ativo {
+        mudou.push("ativo");
+    }
+    let mesmas = opcoes.len() == atual.opcoes.len()
+        && opcoes
+            .iter()
+            .zip(&atual.opcoes)
+            .all(|(x, y)| x.chave == y.chave && x.rotulo == y.rotulo && x.ativa == y.ativa);
+    if !mesmas {
+        mudou.push("opcoes");
+    }
+    if mudou.is_empty() {
+        return Ok(());
+    }
+    // reativado vai para o fim da lista dos ativos
+    let posicao_nova = if a.ativo && !atual.ativo {
+        Some(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COALESCE(MAX(posicao) + 1, 0) FROM campo_def WHERE alvo = ? AND ativo = 1",
+            )
+            .bind(&atual.alvo)
+            .fetch_one(&mut *tx)
+            .await?,
+        )
+    } else {
+        None
+    };
+    sqlx::query(
+        "UPDATE campo_def SET rotulo = ?, tipo = ?, ajuda = ?, obrigatorio = ?, sensivel = ?, ativo = ?,
+                posicao = COALESCE(?, posicao), rev = rev + 1, atualizado_em = ?
+         WHERE id = ?",
+    )
+    .bind(&rotulo)
+    .bind(a.tipo.codigo())
+    .bind(&ajuda)
+    .bind(a.obrigatorio)
+    .bind(a.sensivel)
+    .bind(a.ativo)
+    .bind(posicao_nova)
+    .bind(&em)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if !mesmas {
+        sqlx::query("DELETE FROM campo_opcao WHERE campo_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for (i, o) in opcoes.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO campo_opcao (campo_id, chave, rotulo, posicao, ativa) VALUES (?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(&o.chave)
+            .bind(&o.rotulo)
+            .bind(i as i64)
+            .bind(o.ativa)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    configurado(
+        &mut tx,
+        autor,
+        &em,
+        id,
+        json!({ "acao": "alterado", "chave": atual.chave, "rotulo": rotulo, "mudou": mudou }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Apaga o campo: so' sem valor em ficha nenhuma (com valor, desative).
+pub async fn apagar(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<()> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let atual = def_por_id(&mut tx, id).await?;
+    if atual.rev != rev {
+        return Err(Erro::Conflito("geral.conflito"));
+    }
+    if valores_do_campo(&mut tx, id).await? > 0 {
+        return Err(Erro::Conflito("campo.com_valor"));
+    }
+    sqlx::query("DELETE FROM campo_def WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    configurado(
+        &mut tx,
+        autor,
+        &em,
+        id,
+        json!({ "acao": "apagado", "chave": atual.chave, "rotulo": atual.rotulo }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A ordem nova dos campos ativos do alvo: cada um uma vez, e so' eles.
+pub async fn ordenar(b: &Banco, o: &OrdemCampos, autor: &Autor) -> Resultado<()> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let mut ativos: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM campo_def WHERE alvo = ? AND ativo = 1 ORDER BY id")
+            .bind(o.alvo.codigo())
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut pedidos = o.campos.clone();
+    pedidos.sort_unstable();
+    ativos.sort_unstable();
+    if pedidos != ativos {
+        return Err(Erro::Conflito("campo.ordem_invalida"));
+    }
+    let atual: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM campo_def WHERE alvo = ? AND ativo = 1 ORDER BY posicao, id",
+    )
+    .bind(o.alvo.codigo())
+    .fetch_all(&mut *tx)
+    .await?;
+    if atual == o.campos {
+        return Ok(());
+    }
+    for (i, id) in o.campos.iter().enumerate() {
+        sqlx::query("UPDATE campo_def SET posicao = ?, atualizado_em = ? WHERE id = ?")
+            .bind(i as i64)
+            .bind(&em)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let primeiro = o.campos.first().copied().unwrap_or_default();
+    configurado(
+        &mut tx,
+        autor,
+        &em,
+        primeiro,
+        json!({ "acao": "ordenado", "campos": o.campos }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ valor na ficha
+
+/// Quando o obrigatorio vale na gravacao da ficha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Obrigatorio {
+    /// A pessoa preenche (tela, API): a ficha nova nao grava sem ele.
+    Exigir,
+    /// Vem de fora (triagem): a ficha nasce pendente.
+    Pendente,
+}
+
+/// Uma mudanca de valor a gravar: `None` = limpar.
+#[derive(Debug, Clone)]
+pub(crate) struct Mudanca {
+    campo_id: i64,
+    /// A chave, para o evento.
+    pub(crate) chave: String,
+    novo: Option<Valor>,
+}
+
+fn valor_da_linha(r: &sqlx::sqlite::SqliteRow, de: usize) -> Valor {
+    if let Some(t) = r.get::<Option<String>, _>(de) {
+        Valor::Texto(t)
+    } else if let Some(i) = r.get::<Option<i64>, _>(de + 1) {
+        Valor::Inteiro(i)
+    } else {
+        Valor::Numero(r.get::<Option<f64>, _>(de + 2).unwrap_or_default())
+    }
+}
+
+/// Os valores gravados da ficha, pelo id do campo.
+async fn valores_da_pessoa(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+) -> Resultado<BTreeMap<i64, Valor>> {
+    Ok(
+        sqlx::query("SELECT campo_id, texto, inteiro, numero FROM campo_valor WHERE pessoa_id = ?")
+            .bind(pessoa_id)
+            .fetch_all(c)
+            .await?
+            .iter()
+            .map(|r| (r.get::<i64, _>(0), valor_da_linha(r, 1)))
+            .collect(),
+    )
+}
+
+/// Confere o que a gravacao da ficha mandou nos campos e devolve as mudancas (os erros vao para `problemas`, com o
+/// caminho `campos.<chave>`). `pessoa_id` vazio = ficha nova.
+pub(crate) async fn conferir(
+    c: &mut SqliteConnection,
+    pessoa_id: Option<i64>,
+    enviados: &BTreeMap<String, String>,
+    regra: Obrigatorio,
+    problemas: &mut Vec<Problema>,
+) -> Resultado<Vec<Mudanca>> {
+    let defs = defs_em(&mut *c, AlvoCampo::Pessoa, true).await?;
+    let gravados = match pessoa_id {
+        Some(id) => valores_da_pessoa(&mut *c, id).await?,
+        None => BTreeMap::new(),
+    };
+    for k in enviados.keys() {
+        if !defs.iter().any(|d| &d.chave == k) {
+            problemas.push(Problema::novo(format!("campos.{k}"), "campo.desconhecido"));
+        }
+    }
+    let mut mudancas = Vec::new();
+    for d in &defs {
+        let caminho = format!("campos.{}", d.chave);
+        let gravado = gravados.get(&d.id);
+        let enviado = enviados.get(&d.chave).map(|t| t.trim());
+        match enviado {
+            None => {
+                if pessoa_id.is_none() && d.obrigatorio && regra == Obrigatorio::Exigir {
+                    problemas.push(Problema::novo(caminho, "geral.obrigatorio"));
+                }
+            }
+            Some("") => {
+                if d.obrigatorio
+                    && regra == Obrigatorio::Exigir
+                    && (pessoa_id.is_none() || gravado.is_some())
+                {
+                    problemas.push(Problema::novo(caminho, "geral.obrigatorio"));
+                } else if gravado.is_some() {
+                    mudancas.push(Mudanca {
+                        campo_id: d.id,
+                        chave: d.chave.clone(),
+                        novo: None,
+                    });
+                }
+            }
+            Some(t) => {
+                // a mesma opcao de antes (mesmo arquivada) fica como esta
+                if gravado.is_some_and(|g| g.para_editar(d.tipo) == t) {
+                    continue;
+                }
+                match normalizar(d, t) {
+                    Ok(v) if gravado == Some(&v) => {}
+                    Ok(v) => mudancas.push(Mudanca {
+                        campo_id: d.id,
+                        chave: d.chave.clone(),
+                        novo: Some(v),
+                    }),
+                    Err(codigo) => problemas.push(Problema::novo(caminho, codigo)),
+                }
+            }
+        }
+    }
+    Ok(mudancas)
+}
+
+/// Grava as mudancas na ficha `pessoa_id`, na transacao de quem chama.
+pub(crate) async fn gravar(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    mudancas: &[Mudanca],
+) -> Resultado<()> {
+    for m in mudancas {
+        sqlx::query("DELETE FROM campo_valor WHERE campo_id = ? AND pessoa_id = ?")
+            .bind(m.campo_id)
+            .bind(pessoa_id)
+            .execute(&mut *c)
+            .await?;
+        let (texto_v, inteiro, numero) = match &m.novo {
+            None => continue,
+            Some(Valor::Texto(t)) => (Some(t.clone()), None, None),
+            Some(Valor::Inteiro(i)) => (None, Some(*i), None),
+            Some(Valor::Numero(n)) => (None, None, Some(*n)),
+        };
+        sqlx::query(
+            "INSERT INTO campo_valor (campo_id, pessoa_id, texto, inteiro, numero) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(m.campo_id)
+        .bind(pessoa_id)
+        .bind(texto_v)
+        .bind(inteiro)
+        .bind(numero)
+        .execute(&mut *c)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Os campos ativos da ficha, na ordem, com o valor. Sem dado pessoal, o valor de campo sensivel e o de texto saem
+/// vazios com `oculto`.
+pub(crate) async fn da_ficha(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    ver_pii: bool,
+) -> Resultado<Vec<ValorCampo>> {
+    let defs = defs_em(&mut *c, AlvoCampo::Pessoa, true).await?;
+    let gravados = valores_da_pessoa(&mut *c, pessoa_id).await?;
+    Ok(defs
+        .into_iter()
+        .map(|d| {
+            let valor = gravados
+                .get(&d.id)
+                .map(|v| v.para_editar(d.tipo))
+                .unwrap_or_default();
+            let tem = !valor.is_empty();
+            let esconder = !ver_pii && (d.sensivel || d.tipo == TipoCampo::Texto);
+            let opcoes = d
+                .opcoes
+                .iter()
+                .filter(|o| o.ativa || (o.chave == valor && !esconder))
+                .map(opcao_publica)
+                .collect();
+            ValorCampo {
+                id: d.id,
+                pendente: d.obrigatorio && !tem,
+                oculto: tem && esconder,
+                valor: if esconder { String::new() } else { valor },
+                opcoes,
+                chave: d.chave,
+                rotulo: d.rotulo,
+                tipo: d.tipo,
+                ajuda: d.ajuda,
+                obrigatorio: d.obrigatorio,
+            }
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn a_chave_nasce_do_rotulo() {
+        assert_eq!(chave_do_rotulo("Data da 1ª compra"), "data_da_1_compra");
+        assert_eq!(chave_do_rotulo("  Religião / Crença "), "religiao_crenca");
+        assert_eq!(chave_do_rotulo("2º contato"), "c_2_contato");
+        assert_eq!(chave_do_rotulo("!!!"), "campo");
+        assert_eq!(chave_do_rotulo(&"a".repeat(50)).len(), CHAVE_MAX);
+        let usadas: HashSet<String> = ["cor".to_string(), "cor_2".to_string()].into();
+        assert_eq!(chave_livre("cor", &usadas), "cor_3");
+        assert_eq!(chave_livre("tamanho", &usadas), "tamanho");
+    }
+}

@@ -73,6 +73,9 @@ pub enum Permissao {
     /// Criar e mudar os avisos para outro sistema (webhook de saida), ligar, girar o segredo, testar e ver as
     /// entregas. So' o administrador: o endereco e' escolhido por quem cadastra e o aviso leva dado para fora.
     IntegracaoGerir,
+    /// Criar e mudar os campos customizados da ficha. So' o administrador: o campo `sensivel` decide o que o perfil
+    /// consulta ve.
+    CampoConfigurar,
 }
 
 impl Perfil {
@@ -106,7 +109,7 @@ impl Perfil {
             Perfil::Administrador => true,
             Perfil::Gestor => !matches!(
                 p,
-                UsuarioGerir | BackupGerir | TitularAnonimizar | IntegracaoGerir
+                UsuarioGerir | BackupGerir | TitularAnonimizar | IntegracaoGerir | CampoConfigurar
             ),
             Perfil::Vendedor => matches!(
                 p,

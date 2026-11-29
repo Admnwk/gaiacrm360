@@ -336,6 +336,8 @@ fn historico_sem_termo_proibido() {
         return;
     };
     let texto = String::from_utf8_lossy(&saida).to_string();
+    // as mesmas excecoes dos arquivos: o trecho comum que um termo acusaria sem ser rastro
+    let excecoes = excecoes_privadas();
     let mut problemas = Vec::new();
     for registro in texto
         .split('\u{1e}')
@@ -343,10 +345,11 @@ fn historico_sem_termo_proibido() {
         .filter(|r| !r.is_empty())
     {
         let (hash, msg) = registro.split_once('\u{1f}').unwrap_or((registro, ""));
-        problemas.extend(achados(
+        problemas.extend(achados_fora_de(
             &sem_o_rodape_de_autoria(msg),
             &format!("commit {}", &hash[..hash.len().min(10)]),
             &termos,
+            &excecoes,
         ));
     }
     reprovar("termos proibidos em mensagens de commit", &problemas);

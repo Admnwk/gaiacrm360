@@ -277,6 +277,7 @@ pub mod tipo {
         crate::saida::tipo::DESTINO,
         crate::saida::tipo::DESLIGADO,
         crate::consulta::tipo::CONFIGURADA,
+        crate::campo::tipo::CONFIGURADO,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,

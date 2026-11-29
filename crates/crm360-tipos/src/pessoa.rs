@@ -233,6 +233,10 @@ pub struct PessoaEntrada {
     /// Empresas em que a pessoa fisica trabalha.
     #[serde(default)]
     pub vinculos: Vec<VinculoEntrada>,
+    /// Os campos customizados, pela chave, com o valor na forma de editar. Ao contrario das listas, so' muda o que
+    /// vem: chave ausente mantem o valor gravado; chave com texto vazio limpa.
+    #[serde(default)]
+    pub campos: std::collections::BTreeMap<String, String>,
     /// Na edicao, a revisao que a tela carregou: se outra pessoa gravou no meio, a gravacao e' recusada.
     #[serde(default)]
     pub rev: i64,
@@ -432,6 +436,9 @@ pub struct Ficha {
     pub eventos: Vec<Evento>,
     /// O cursor dos mais antigos que `eventos`; vazio quando nao ha mais.
     pub eventos_proxima: Option<i64>,
+    /// Os campos customizados ativos, na ordem da configuracao, com o valor (ou vazio).
+    #[serde(default)]
+    pub campos: Vec<crate::campo::ValorCampo>,
     /// `true` = documento, nascimento, contatos e endereco vieram mascarados e o texto livre (observacao, notas,
     /// mensagens) ficou de fora.
     pub mascarado: bool,

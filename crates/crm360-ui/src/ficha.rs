@@ -263,6 +263,9 @@ fn detalhe_do_negocio(ev: &Evento) -> Option<String> {
 
 /// O nome de um campo da ficha (o evento de alteracao guarda so' os nomes, nunca os valores).
 fn nome_do_campo(campo: &str) -> String {
+    if let Some(n) = crate::extras::nome_no_evento(campo) {
+        return n;
+    }
     let chave = format!("campo.{campo}");
     let nome = t(&chave);
     if nome == chave {
@@ -451,6 +454,7 @@ fn Conteudo(
                 }
                 crate::negocio::NegociosDaPessoa { pessoa_id: id, pessoa_nome: p.nome.clone() }
                 Dados { f: f.clone() }
+                crate::extras::CamposDaFicha { campos: f.campos.clone(), pessoa_id: id }
                 crate::anexos::AnexosDaFicha { pessoa_id: id, recarregar }
                 crate::consentimento::CartaoDaFicha { pessoa_id: id, recarregar }
                 crate::titular::CartaoDaFicha { pessoa_id: id, recarregar }

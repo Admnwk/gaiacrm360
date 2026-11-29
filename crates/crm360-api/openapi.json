@@ -48,6 +48,56 @@
         },
         "type": "object"
       },
+      "AlteraCampo": {
+        "description": "A alteracao de um campo. A chave e o alvo nao mudam; o tipo so' muda sem valor gravado. A lista de opcoes que\nchega e' a que fica, na ordem: opcao que ja' existia nao some (arquiva-se).",
+        "properties": {
+          "ajuda": {
+            "default": "",
+            "description": "O texto de ajuda.",
+            "type": "string"
+          },
+          "ativo": {
+            "default": false,
+            "description": "`false` = desativa (some da ficha; o valor fica).",
+            "type": "boolean"
+          },
+          "obrigatorio": {
+            "default": false,
+            "description": "Obrigatorio na ficha nova.",
+            "type": "boolean"
+          },
+          "opcoes": {
+            "default": [],
+            "description": "As opcoes, na ordem.",
+            "items": {
+              "$ref": "#/components/schemas/OpcaoEntrada"
+            },
+            "type": "array"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          },
+          "sensivel": {
+            "default": false,
+            "description": "Oculto para quem nao ve dado pessoal.",
+            "type": "boolean"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoCampo",
+            "default": "texto",
+            "description": "O tipo."
+          }
+        },
+        "type": "object"
+      },
       "AlteraDestino": {
         "description": "Mudanca de um destino.",
         "properties": {
@@ -325,6 +375,13 @@
           "rev"
         ],
         "type": "object"
+      },
+      "AlvoCampo": {
+        "description": "Onde o campo aparece.",
+        "enum": [
+          "pessoa"
+        ],
+        "type": "string"
       },
       "Anexado": {
         "description": "O resultado de anexar.",
@@ -826,6 +883,78 @@
         ],
         "type": "object"
       },
+      "CampoDef": {
+        "description": "Uma definicao de campo, como a configuracao mostra.",
+        "properties": {
+          "ajuda": {
+            "default": "",
+            "description": "O texto de ajuda debaixo do campo; vazio = nenhum.",
+            "type": "string"
+          },
+          "alvo": {
+            "$ref": "#/components/schemas/AlvoCampo",
+            "default": "pessoa",
+            "description": "Onde aparece."
+          },
+          "ativo": {
+            "default": false,
+            "description": "`false` = desativado: some da ficha e do formulario; o valor fica gravado.",
+            "type": "boolean"
+          },
+          "chave": {
+            "default": "",
+            "description": "A chave estavel (`a-z`, digitos e `_`): nasce do rotulo e nao muda. E' o nome do campo na API e na planilha.",
+            "type": "string"
+          },
+          "id": {
+            "default": 0,
+            "description": "O id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "obrigatorio": {
+            "default": false,
+            "description": "`true` = a ficha nova nao grava sem ele; a ficha antiga sem valor fica \"pendente\".",
+            "type": "boolean"
+          },
+          "opcoes": {
+            "default": [],
+            "description": "As opcoes (so' do tipo opcao), na ordem, as arquivadas no fim.",
+            "items": {
+              "$ref": "#/components/schemas/OpcaoCampo"
+            },
+            "type": "array"
+          },
+          "rev": {
+            "default": 0,
+            "description": "Revisao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          },
+          "sensivel": {
+            "default": false,
+            "description": "`true` = o perfil que nao ve dado pessoal nao ve o valor.",
+            "type": "boolean"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoCampo",
+            "default": "texto",
+            "description": "O tipo."
+          },
+          "valores": {
+            "default": 0,
+            "description": "Quantas fichas tem valor neste campo (apagar so' com zero; o tipo so' muda com zero).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "CampoMescla": {
         "description": "Um campo da ficha que a mescla escolhe.",
         "enum": [
@@ -862,6 +991,32 @@
           "observacao"
         ],
         "type": "string"
+      },
+      "Campos": {
+        "description": "A configuracao dos campos: as definicoes (ativas na ordem, depois as desativadas) e os limites.",
+        "properties": {
+          "itens": {
+            "default": [],
+            "description": "As definicoes.",
+            "items": {
+              "$ref": "#/components/schemas/CampoDef"
+            },
+            "type": "array"
+          },
+          "max_ativos": {
+            "default": 0,
+            "description": "Quantos campos ativos cabem por alvo.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_opcoes": {
+            "default": 0,
+            "description": "Quantas opcoes ativas cabem num campo.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
       },
       "Canal": {
         "description": "Por onde a pessoa consentiu ou revogou.",
@@ -2474,6 +2629,13 @@
       "Ficha": {
         "description": "A ficha 360.",
         "properties": {
+          "campos": {
+            "description": "Os campos customizados ativos, na ordem da configuracao, com o valor (ou vazio).",
+            "items": {
+              "$ref": "#/components/schemas/ValorCampo"
+            },
+            "type": "array"
+          },
           "contatos": {
             "description": "Contatos, o principal de cada tipo primeiro.",
             "items": {
@@ -3774,6 +3936,50 @@
         },
         "type": "object"
       },
+      "NovoCampo": {
+        "description": "Campo novo. A chave nasce do rotulo.",
+        "properties": {
+          "ajuda": {
+            "default": "",
+            "description": "O texto de ajuda.",
+            "type": "string"
+          },
+          "alvo": {
+            "$ref": "#/components/schemas/AlvoCampo",
+            "default": "pessoa",
+            "description": "Onde aparece."
+          },
+          "obrigatorio": {
+            "default": false,
+            "description": "Obrigatorio na ficha nova.",
+            "type": "boolean"
+          },
+          "opcoes": {
+            "default": [],
+            "description": "Os rotulos das opcoes, na ordem (so' do tipo opcao; pelo menos uma).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          },
+          "sensivel": {
+            "default": false,
+            "description": "Oculto para quem nao ve dado pessoal.",
+            "type": "boolean"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoCampo",
+            "default": "texto",
+            "description": "O tipo."
+          }
+        },
+        "type": "object"
+      },
       "NovoConsentimento": {
         "description": "Registro novo pela ficha.",
         "properties": {
@@ -4025,6 +4231,68 @@
           "perfil",
           "senha"
         ],
+        "type": "object"
+      },
+      "OpcaoCampo": {
+        "description": "Uma opcao de um campo do tipo opcao.",
+        "properties": {
+          "ativa": {
+            "default": false,
+            "description": "`false` = arquivada: nao se escolhe mais; o valor que ja' a usa fica e aparece.",
+            "type": "boolean"
+          },
+          "chave": {
+            "default": "",
+            "description": "A chave estavel (o que se grava): nasce do rotulo e nao muda.",
+            "type": "string"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OpcaoEntrada": {
+        "description": "Uma opcao na alteracao: com `chave`, a que ja' existe (rotulo e arquivada mudam); sem, uma nova.",
+        "properties": {
+          "ativa": {
+            "default": false,
+            "description": "`false` = arquivada.",
+            "type": "boolean"
+          },
+          "chave": {
+            "default": "",
+            "description": "A chave da opcao que ja' existe; vazia = nova.",
+            "type": "string"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OrdemCampos": {
+        "description": "A ordem nova dos campos ativos de um alvo: cada um uma vez, e so' eles (a lista velha, com campo a mais ou a menos,\ne' recusada).",
+        "properties": {
+          "alvo": {
+            "$ref": "#/components/schemas/AlvoCampo",
+            "default": "pessoa",
+            "description": "Onde aparecem."
+          },
+          "campos": {
+            "default": [],
+            "description": "Os ids, na ordem nova.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "OrdemEtapas": {
@@ -5095,6 +5363,16 @@
       "PessoaEntrada": {
         "description": "O que a tela envia para gravar uma pessoa: a ficha e as listas inteiras (a lista que vem e' a lista que fica).",
         "properties": {
+          "campos": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Os campos customizados, pela chave, com o valor na forma de editar. Ao contrario das listas, so' muda o que\nvem: chave ausente mantem o valor gravado; chave com texto vazio limpa.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "contatos": {
             "description": "Contatos.",
             "items": {
@@ -5280,6 +5558,11 @@
             },
             "type": "array"
           },
+          "campos_extras": {
+            "description": "Valores de campo customizado que passam (so' onde a que fica nao tem valor; o da que sai fica nela).",
+            "format": "int64",
+            "type": "integer"
+          },
           "contatos": {
             "description": "Contatos que passam (os iguais ficam de fora).",
             "format": "int64",
@@ -5357,6 +5640,7 @@
           "tarefas",
           "entradas",
           "anexos",
+          "campos_extras",
           "eventos",
           "hash"
         ],
@@ -5456,6 +5740,11 @@
               "null"
             ]
           },
+          "campos_extras": {
+            "description": "Valores de campo customizado que somem.",
+            "format": "int64",
+            "type": "integer"
+          },
           "consentimentos": {
             "description": "Registros de consentimento: ficam, sem dado pessoal (a prova do que a pessoa aceitou).",
             "format": "int64",
@@ -5552,6 +5841,7 @@
           "entradas",
           "mesclas",
           "anexos",
+          "campos_extras",
           "consentimentos",
           "pedidos",
           "impressoes",
@@ -6500,6 +6790,18 @@
         ],
         "type": "string"
       },
+      "TipoCampo": {
+        "description": "O tipo do valor. Nao muda depois que alguma ficha tem valor.",
+        "enum": [
+          "texto",
+          "numero",
+          "moeda",
+          "data",
+          "sim_nao",
+          "opcao"
+        ],
+        "type": "string"
+      },
       "TipoContato": {
         "description": "O meio de contato.",
         "enum": [
@@ -6621,6 +6923,66 @@
           "trocar_senha",
           "rev"
         ],
+        "type": "object"
+      },
+      "ValorCampo": {
+        "description": "Um campo na ficha: a definicao e o valor.",
+        "properties": {
+          "ajuda": {
+            "default": "",
+            "description": "O texto de ajuda.",
+            "type": "string"
+          },
+          "chave": {
+            "default": "",
+            "description": "A chave (o nome do campo em `PessoaEntrada.campos`).",
+            "type": "string"
+          },
+          "id": {
+            "default": 0,
+            "description": "O id da definicao.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "obrigatorio": {
+            "default": false,
+            "description": "Obrigatorio na ficha nova.",
+            "type": "boolean"
+          },
+          "oculto": {
+            "default": false,
+            "description": "`true` = ha' valor e ele nao aparece para este perfil.",
+            "type": "boolean"
+          },
+          "opcoes": {
+            "default": [],
+            "description": "As opcoes ativas e, se o valor usa uma arquivada, ela tambem (para mostrar o rotulo).",
+            "items": {
+              "$ref": "#/components/schemas/OpcaoCampo"
+            },
+            "type": "array"
+          },
+          "pendente": {
+            "default": false,
+            "description": "`true` = obrigatorio sem valor (ficha de antes de o campo ser obrigatorio).",
+            "type": "boolean"
+          },
+          "rotulo": {
+            "default": "",
+            "description": "O rotulo.",
+            "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoCampo",
+            "default": "texto",
+            "description": "O tipo."
+          },
+          "valor": {
+            "default": "",
+            "description": "O valor na forma de editar; vazio = sem valor (ou oculto).",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "ValorMescla": {
@@ -7129,6 +7491,348 @@
         "summary": "Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um).",
         "tags": [
           "backup"
+        ]
+      }
+    },
+    "/campos": {
+      "get": {
+        "operationId": "listar_campos",
+        "parameters": [
+          {
+            "description": "Onde aparecem.",
+            "in": "path",
+            "name": "alvo",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AlvoCampo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os campos do alvo: os ativos na ordem, depois os desativados, cada um com quantas fichas tem valor.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "post": {
+        "operationId": "criar_campo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoCampo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um campo, ativo, no fim da lista. A chave nasce do rotulo.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/campos/ordem": {
+      "put": {
+        "operationId": "ordenar_campos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrdemCampos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "campo.ordem_invalida"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A ordem nova dos campos ativos (todos, cada um uma vez).",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/campos/{id}": {
+      "delete": {
+        "operationId": "apagar_campo",
+        "parameters": [
+          {
+            "description": "Id do campo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A revisao.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "campo.com_valor ou geral.conflito"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Apaga o campo: so' sem valor em ficha nenhuma (com valor, desative).",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_campo",
+        "parameters": [
+          {
+            "description": "Id do campo",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraCampo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Altera o campo: rotulo, ajuda, obrigatorio, sensivel, ativo, opcoes (a opcao que sai da lista se arquiva) e o tipo\n(so' sem valor).",
+        "tags": [
+          "pessoas"
         ]
       }
     },

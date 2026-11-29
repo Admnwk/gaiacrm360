@@ -29,6 +29,7 @@ use sqlx::{Row, SqliteConnection};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
+use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::{documento, mascara, tempo, texto};
@@ -596,17 +597,19 @@ pub async fn salvar(
 ) -> Resultado<Gravado> {
     // le e depois escreve: a trava ja' no inicio, para outra gravacao no meio esperar em vez de falhar
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let g = salvar_em(&mut tx, b, id, e, autor).await?;
+    let g = salvar_em(&mut tx, b, id, e, Obrigatorio::Exigir, autor).await?;
     tx.commit().await?;
     Ok(g)
 }
 
-/// O mesmo que [`salvar`], dentro da transacao de quem chama (que ja' tem a trava de escrita).
+/// O mesmo que [`salvar`], dentro da transacao de quem chama (que ja' tem a trava de escrita). `regra` diz se o campo
+/// customizado obrigatorio barra a ficha nova.
 pub(crate) async fn salvar_em(
     tx: &mut SqliteConnection,
     b: &Banco,
     id: Option<i64>,
-    e: PessoaEntrada,
+    mut e: PessoaEntrada,
+    regra: Obrigatorio,
     autor: &Autor,
 ) -> Resultado<Gravado> {
     let agora = tempo::agora();
@@ -634,6 +637,8 @@ pub(crate) async fn salvar_em(
     };
 
     let mut problemas = Vec::new();
+    let enviados = std::mem::take(&mut e.campos);
+    let extras = campo::conferir(&mut *tx, id, &enviados, regra, &mut problemas).await?;
     let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
     let responsavel_gravado = atual.as_ref().and_then(|a| a.responsavel_id);
     conferir_no_banco(&mut *tx, id, responsavel_gravado, &nova, &mut problemas).await?;
@@ -661,6 +666,7 @@ pub(crate) async fn salvar_em(
         None => {
             let id = inserir(&mut *tx, &nova, &em, autor).await?;
             gravar_filhas(&mut *tx, id, &nova, &[]).await?;
+            campo::gravar(&mut *tx, id, &extras).await?;
             let mut dados = json!({ "tipo": nova.tipo.codigo() });
             if !nova.origem.is_empty() {
                 dados["origem"] = Value::from(nova.origem.clone());
@@ -676,7 +682,11 @@ pub(crate) async fn salvar_em(
         }
         Some(a) => {
             let antes = gravado(&mut *tx, &a, &atuais).await?;
-            let campos = campos_alterados(&antes, &nova);
+            let mut campos: Vec<String> = campos_alterados(&antes, &nova)
+                .into_iter()
+                .map(String::from)
+                .collect();
+            campos.extend(extras.iter().map(|m| format!("campo:{}", m.chave)));
             if campos.is_empty() {
                 return Ok(Gravado {
                     id: a.id,
@@ -685,6 +695,7 @@ pub(crate) async fn salvar_em(
             }
             atualizar(&mut *tx, a.id, &nova, &em).await?;
             gravar_filhas(&mut *tx, a.id, &nova, &atuais).await?;
+            campo::gravar(&mut *tx, a.id, &extras).await?;
             evento::registrar(
                 &mut *tx,
                 autor,
@@ -1024,6 +1035,7 @@ pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> R
         resumo: resumo(&mut c, id, b.fuso(), agora).await?,
         eventos: eventos.itens,
         eventos_proxima: eventos.proxima,
+        campos: campo::da_ficha(&mut c, id, visao.ver_pii).await?,
         mascarado: false,
         responsavel_nome,
         pessoa: p.pessoa(),

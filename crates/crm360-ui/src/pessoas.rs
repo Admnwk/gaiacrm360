@@ -184,6 +184,9 @@ pub(crate) fn Pessoas() -> Element {
         div { class: "cabeca quebra",
             h1 { {t("pessoas.titulo")} }
             div { class: "acoes",
+                if eu.perfil.pode(Permissao::CampoConfigurar) {
+                    Link { class: "botao contorno pequeno", id: "ir-campos", to: Rota::ConfigurarCampos {}, {t("extra.config_link")} }
+                }
                 if eu.perfil.pode(Permissao::PessoaImportar) {
                     Link { class: "botao contorno pequeno", id: "ir-importar", to: Rota::Importar {}, {t("pessoas.importar")} }
                 }

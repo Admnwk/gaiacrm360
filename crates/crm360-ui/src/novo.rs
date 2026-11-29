@@ -2,11 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Cadastro rapido: o nome, um contato e como a pessoa chegou. O resto fica para a ficha.
+//! Cadastro rapido: o nome, um contato, como a pessoa chegou e os campos customizados obrigatorios (a ficha nova nao
+//! grava sem eles). O resto fica para a ficha.
 //!
 //! O que foi digitado mora num rascunho acima das telas: fechar a folha ou trocar de tela nao perde nada. Enquanto
 //! a pessoa digita o contato, a tela pergunta ao servidor se ja' existe ficha com ele e avisa antes de salvar.
 
+use std::collections::BTreeMap;
+
+use crm360_tipos::campo::Campos;
 use crm360_tipos::pessoa::{
     Contato, Gravado, Parecida, PedidoParecidas, PessoaEntrada, TipoPessoa,
 };
@@ -25,6 +29,8 @@ pub(crate) struct Rascunho {
     pub(crate) nome: String,
     pub(crate) contato: String,
     pub(crate) origem: String,
+    /// O valor de cada campo customizado obrigatorio, pela chave.
+    pub(crate) extras: BTreeMap<String, String>,
 }
 
 impl Rascunho {
@@ -52,6 +58,12 @@ impl Rascunho {
             nome: self.nome.trim().into(),
             origem: self.origem.clone(),
             contatos,
+            campos: self
+                .extras
+                .iter()
+                .filter(|(_, v)| !v.trim().is_empty())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
             ignorar_parecidas,
             ..Default::default()
         }
@@ -92,6 +104,20 @@ pub(crate) fn Folha() -> Element {
         };
         api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)
             .await
+            .unwrap_or_default()
+    });
+
+    // os obrigatorios ativos: a ficha nova nao grava sem eles
+    let obrigatorios = use_resource(move || async move {
+        api.ler::<Campos>("/campos?alvo=pessoa")
+            .await
+            .map(|c| {
+                c.itens
+                    .iter()
+                    .filter(|d| d.ativo && d.obrigatorio)
+                    .map(crate::extras::vazio_da_definicao)
+                    .collect::<Vec<_>>()
+            })
             .unwrap_or_default()
     });
 
@@ -206,6 +232,17 @@ pub(crate) fn Folha() -> Element {
                         }
                     }
                 }
+                for c in obrigatorios.read().clone().unwrap_or_default() {
+                    crate::extras::EntradaExtra {
+                        key: "{c.id}",
+                        v: c.clone(),
+                        valor: r.extras.get(&c.chave).cloned().unwrap_or_default(),
+                        erro: crate::extras::erro_do_extra(&e, &c.chave),
+                        ao_mudar: move |valor: String| {
+                            rascunho.write().extras.insert(c.chave.clone(), valor);
+                        },
+                    }
+                }
                 label { class: "campo",
                     span { {t("novo.origem")} }
                     select {
@@ -280,8 +317,15 @@ mod testes {
             nome: "  Padaria Aurora ".into(),
             contato: " contato@aurora.com.br ".into(),
             origem: "indicacao".into(),
+            extras: [
+                ("como_conheceu".to_string(), "Instagram".to_string()),
+                ("plano".to_string(), "  ".to_string()),
+            ]
+            .into(),
         };
         let e = r.entrada(false);
+        let campos: Vec<&str> = e.campos.keys().map(String::as_str).collect();
+        assert_eq!(campos, ["como_conheceu"], "o campo em branco nao vai");
         assert_eq!(e.tipo, TipoPessoa::Juridica);
         assert_eq!(e.nome, "Padaria Aurora");
         assert_eq!(e.origem, "indicacao");

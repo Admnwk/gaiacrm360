@@ -695,6 +695,14 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
         )
         .await?,
         anexos: contar(c, format!("SELECT count(*) FROM anexo WHERE pessoa_id IN {p}")).await?,
+        campos_extras: contar(
+            c,
+            format!(
+                "SELECT count(*) FROM campo_valor WHERE pessoa_id IN {p}
+                 OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {p})"
+            ),
+        )
+        .await?,
         consentimentos: contar(c, format!("SELECT count(*) FROM consentimento WHERE pessoa_id IN {p}")).await?,
         pedidos: contar(c, format!("SELECT count(*) FROM pedido_titular WHERE pessoa_id IN {p}")).await?,
         impressoes: g.chaves.len() as i64,
@@ -714,7 +722,7 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
         "chaves": g.chaves,
         "contas": [v.contatos, v.enderecos, v.etiquetas, v.vinculos, v.eventos, v.negocios_fechados,
                    v.negocios_abertos, v.tarefas_feitas, v.tarefas_abertas, v.entradas, v.mesclas,
-                   v.consentimentos, v.pedidos, v.anexos],
+                   v.consentimentos, v.pedidos, v.anexos, v.campos_extras],
     });
     v.hash = acaso::hex(&Sha256::digest(base.to_string().as_bytes()));
     Ok(v)
@@ -740,7 +748,7 @@ async fn anonimizar_em(
     let e = lista(&g.entradas);
     let m = lista(&g.mesclas);
     // cada comando usa os primeiros N parametros: ?1 o marcador, ?2 a data, ?3 o usuario
-    let comandos: [(usize, String); 13] = [
+    let comandos: [(usize, String); 14] = [
         // os eventos primeiro: os desta anonimizacao vem depois e ficam
         (
             0,
@@ -797,6 +805,14 @@ async fn anonimizar_em(
             format!("DELETE FROM anexo_conteudo WHERE anexo_id IN (SELECT id FROM anexo WHERE pessoa_id IN {p})"),
         ),
         (0, format!("DELETE FROM anexo WHERE pessoa_id IN {p}")),
+        // os valores de campo customizado da ficha e dos negocios dela
+        (
+            0,
+            format!(
+                "DELETE FROM campo_valor WHERE pessoa_id IN {p}
+                 OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {p})"
+            ),
+        ),
         // a memoria da consulta do CNPJ da ficha, antes de o documento sumir dela
         (
             0,
