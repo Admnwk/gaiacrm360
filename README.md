@@ -4,7 +4,7 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
 
 ## Estado
 
-**Primeira versão (0.1.0) para Windows**, para uma organização de até uns 15 usuários, num computador do escritório.
+**Primeira versão (0.1.0) para Windows**, para uso num computador só (o uso pela rede vem depois).
 Já tem: pessoas e empresas com contatos, endereços e etiquetas; aviso de duplicidade por documento, telefone e e-mail,
 e mescla com desfazer; linha do tempo; negócios em funil; tarefas e a tela Hoje; captura de interessados com triagem
 e importação de planilha; consentimento por finalidade e os direitos do titular; anexos e campos customizados; banco

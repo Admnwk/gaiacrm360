@@ -78,22 +78,10 @@ PASTA\gaiacrm360.exe servir --segredo PENDRIVE\gaiacrm360.segredo --backup-espel
 
 Todas as opções: `gaiacrm360.exe --help` num PowerShell.
 
-## 7. Usar de outros computadores da rede
+## 7. Um computador só
 
-Por padrão o programa só atende o próprio computador (`127.0.0.1`). Para a equipe usar de outros computadores do
-escritório, abra pelo atalho com:
-
-```
-PASTA\gaiacrm360.exe servir --endereco 0.0.0.0:8360 --sem-cookie-seguro
-```
-
-e, nos outros computadores, abra `http://IP-DESTE-COMPUTADOR:8360/` no navegador. O Windows pergunta se libera o
-programa no firewall: libere só para redes privadas.
-
-Atenção: assim a senha e a sessão passam pela rede do escritório sem cifra. Serve para uma rede interna em que você
-confia. Para acesso de fora do escritório, ponha o programa atrás de um servidor HTTPS (proxy reverso ou túnel) e
-abra sem `--sem-cookie-seguro`: fora do próprio computador o cookie da sessão sai com `Secure`, que o navegador só
-devolve por HTTPS.
+Esta versão é para usar no próprio computador onde o programa roda: ele só atende `127.0.0.1`. O uso pela equipe a
+partir de outros computadores da rede ainda não foi testado.
 
 ## 8. Senha esquecida
 
