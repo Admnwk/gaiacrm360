@@ -135,6 +135,31 @@ pub async fn criar(b: &Banco, novo: NovoUsuario, autor: &Autor) -> Resultado<i64
     inserir(b, &login, &nome, novo.perfil, &hash, autor).await
 }
 
+/// Cria o usuario com senha provisoria sorteada pelo sistema (a mesma regra da redefinicao). Devolve o id e a senha,
+/// que volta UMA vez, para quem criou entregar ao usuario.
+pub async fn criar_sorteando(
+    b: &Banco,
+    login: &str,
+    nome: &str,
+    perfil: Perfil,
+    autor: &Autor,
+) -> Resultado<(i64, String)> {
+    let mut problemas = Vec::new();
+    let login = login_normalizado(login);
+    if login.is_none() {
+        problemas.push(Problema::novo("login", "usuario.login_invalido"));
+    }
+    let nome = nome_valido(nome, &mut problemas);
+    if !problemas.is_empty() {
+        return Err(Erro::Campos(problemas));
+    }
+    let login = login.unwrap_or_default();
+    let nova = senha::sortear()?;
+    let hash = senha::hash(&nova)?;
+    let id = inserir(b, &login, &nome, perfil, &hash, autor).await?;
+    Ok((id, nova))
+}
+
 async fn inserir(
     b: &Banco,
     login: &str,

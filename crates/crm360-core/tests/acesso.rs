@@ -156,6 +156,55 @@ async fn login_invalido_ou_repetido_sem_diferenciar_maiuscula_reprova() {
 }
 
 #[tokio::test]
+async fn criar_sorteando_devolve_senha_que_entra_e_pede_troca() {
+    let b = banco().await;
+    let (id, provisoria) =
+        usuario::criar_sorteando(&b, "bia", "Bia Lima", Perfil::Vendedor, &Autor::sistema())
+            .await
+            .unwrap();
+    senha::politica("bia", &provisoria).expect("a sorteada passa na politica");
+    let e = sessao::entrar(&b, &entrar("bia", &provisoria), agora())
+        .await
+        .unwrap();
+    assert_eq!(e.eu.id, id);
+    assert!(e.eu.trocar_senha);
+    let trilha = tipos_da_trilha(&b).await;
+    assert_eq!(trilha.iter().filter(|t| *t == "usuario.criado").count(), 1);
+    assert!(
+        !trilha.iter().any(|t| t == "usuario.senha_redefinida"),
+        "{trilha:?}"
+    );
+}
+
+#[tokio::test]
+async fn criar_sorteando_valida_login_e_nome_como_criar() {
+    let b = banco().await;
+    let sortear = |login: &'static str, nome: &'static str| {
+        let b = b.clone();
+        async move {
+            usuario::criar_sorteando(&b, login, nome, Perfil::Vendedor, &Autor::sistema()).await
+        }
+    };
+    assert_eq!(
+        codigo_campo(sortear("ana lima", "Ana").await),
+        "usuario.login_invalido"
+    );
+    match sortear("ana lima", "Ana").await {
+        Err(Erro::Campos(v)) => assert_eq!(v[0].campo, "login"),
+        outro => panic!("{outro:?}"),
+    }
+    assert_eq!(
+        codigo_campo(sortear("ana", "  ").await),
+        "geral.obrigatorio"
+    );
+    sortear("ana", "Ana").await.unwrap();
+    assert_eq!(
+        codigo_campo(sortear("ANA", "Ana").await),
+        "usuario.login_repetido"
+    );
+}
+
+#[tokio::test]
 async fn semear_administrador_so_no_banco_sem_usuario_e_a_senha_e_provisoria() {
     let b = banco().await;
     let s = usuario::semear_administrador(&b)

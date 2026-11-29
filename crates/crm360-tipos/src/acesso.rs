@@ -206,8 +206,20 @@ pub struct NovoUsuario {
     pub nome: String,
     /// Perfil.
     pub perfil: Perfil,
-    /// Senha provisoria.
+    /// Senha provisoria. Vazia ou ausente = o sistema sorteia e devolve na resposta.
+    #[serde(default)]
     pub senha: String,
+}
+
+/// O usuario criado. `senha` so' vem quando o sistema a sorteou: e' mostrada UMA vez.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UsuarioCriado {
+    /// Id.
+    pub id: i64,
+    /// A senha provisoria sorteada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub senha: Option<String>,
 }
 
 /// Alteracao de usuario pela administracao.

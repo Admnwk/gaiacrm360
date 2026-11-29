@@ -4234,15 +4234,14 @@
             "description": "Perfil."
           },
           "senha": {
-            "description": "Senha provisoria.",
+            "description": "Senha provisoria. Vazia ou ausente = o sistema sorteia e devolve na resposta.",
             "type": "string"
           }
         },
         "required": [
           "login",
           "nome",
-          "perfil",
-          "senha"
+          "perfil"
         ],
         "type": "object"
       },
@@ -6935,6 +6934,27 @@
           "ativo",
           "trocar_senha",
           "rev"
+        ],
+        "type": "object"
+      },
+      "UsuarioCriado": {
+        "description": "O usuario criado. `senha` so' vem quando o sistema a sorteou: e' mostrada UMA vez.",
+        "properties": {
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "senha": {
+            "description": "A senha provisoria sorteada.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id"
         ],
         "type": "object"
       },
@@ -16340,7 +16360,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Criado"
+                  "$ref": "#/components/schemas/UsuarioCriado"
                 }
               }
             }
@@ -16381,7 +16401,7 @@
             "token": []
           }
         ],
-        "summary": "Cria o usuario com senha provisoria: ele troca no primeiro acesso.",
+        "summary": "Cria o usuario com senha provisoria: ele troca no primeiro acesso. Sem `senha`, o sistema sorteia e a devolve\nUMA vez na resposta; com `senha`, a resposta nao a repete.",
         "tags": [
           "usuarios"
         ]

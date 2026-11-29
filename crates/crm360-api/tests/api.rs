@@ -681,11 +681,43 @@ async fn edicao_pede_etiquetas_responsaveis_empresas_e_o_recorte_da_linha_do_tem
 }
 
 #[tokio::test]
+async fn administrador_cria_usuario_sem_senha_e_recebe_a_provisoria() {
+    let api = Api::nova().await;
+    let adm = api.logado("chefe", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/usuarios",
+            Some(&adm),
+            json!({"login": "caio", "nome": "Caio", "perfil": "consulta"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert!(r.corpo["id"].as_i64().is_some());
+    let provisoria = r.corpo["senha"].as_str().unwrap().to_string();
+    assert!(!provisoria.is_empty());
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/sessao",
+            None,
+            json!({"login": "caio", "senha": provisoria}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["eu"]["trocar_senha"], true);
+}
+
+#[tokio::test]
 async fn administrador_cria_redefine_e_desbloqueia_usuario() {
     let api = Api::nova().await;
     let adm = api.logado("chefe", Perfil::Administrador).await;
     let r = api.enviar("POST", "/api/v1/usuarios", Some(&adm), json!({"login": "bia", "nome": "Bia", "perfil": "vendedor", "senha": "senha provisoria longa"})).await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert!(
+        r.corpo.get("senha").is_none(),
+        "quem escolheu a senha nao a recebe de volta"
+    );
     let id = r.corpo["id"].as_i64().unwrap();
     let r = api
         .enviar(
