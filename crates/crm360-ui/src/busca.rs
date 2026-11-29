@@ -47,7 +47,9 @@ fn ouvir_a_barra() {
     };
     let ouvinte =
         Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
-            if e.ctrl_key() || e.meta_key() || e.alt_key() {
+            // AltGr chega como Ctrl+Alt no Windows, e e' um dos jeitos de digitar a barra no teclado ABNT2
+            let altgr = e.ctrl_key() && e.alt_key();
+            if e.meta_key() || ((e.ctrl_key() || e.alt_key()) && !altgr) {
                 return;
             }
             let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
@@ -163,7 +165,8 @@ pub(crate) fn BuscaGlobal() -> Element {
                         e.prevent_default();
                         marcado.set(marcado().saturating_sub(1));
                     }
-                    Key::Enter => {
+                    // com a lista fechada, Enter nao abre o que nao se ve
+                    Key::Enter if mostrar => {
                         if let Some(id) = ids.get(marcado()) {
                             e.prevent_default();
                             abrir(*id);

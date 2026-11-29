@@ -91,6 +91,47 @@ fn agora() -> OffsetDateTime {
     }
 }
 
+/// Copia o texto para a area de transferencia, dentro do clique: um campo escondido, selecionado e copiado. Funciona
+/// tambem em http pela rede, onde a API assincrona do navegador nao existe; a politica de seguranca da pagina proibe
+/// `eval`, entao nada de JavaScript montado. `false` = o navegador nao deixou.
+#[cfg(target_arch = "wasm32")]
+fn copiar(texto: &str) -> bool {
+    use wasm_bindgen::JsCast;
+    let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
+        return false;
+    };
+    let (Some(corpo), Ok(campo)) = (documento.body(), documento.create_element("textarea")) else {
+        return false;
+    };
+    let Ok(campo) = campo.dyn_into::<web_sys::HtmlTextAreaElement>() else {
+        return false;
+    };
+    campo.set_value(texto);
+    let _ = campo.set_attribute("readonly", "");
+    let _ = campo.set_attribute("aria-hidden", "true");
+    let _ = campo.set_attribute(
+        "style",
+        "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0",
+    );
+    if corpo.append_child(&campo).is_err() {
+        return false;
+    }
+    campo.select();
+    let copiou = documento
+        .dyn_into::<web_sys::HtmlDocument>()
+        .ok()
+        .and_then(|d| d.exec_command("copy").ok())
+        .unwrap_or(false);
+    let _ = corpo.remove_child(&campo);
+    copiou
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn copiar(texto: &str) -> bool {
+    let _ = texto;
+    false
+}
+
 /// A folha aberta na tela.
 #[derive(Debug, Clone, PartialEq)]
 enum Aberta {
@@ -454,7 +495,8 @@ fn FolhaSenha(
     recarga: Signal<u32>,
 ) -> Element {
     let (mut aberta, mut recarga) = (aberta, recarga);
-    let mut copiada = use_signal(|| false);
+    // None = nao tentou; Some(false) = o navegador nao deixou copiar
+    let mut copiada = use_signal(|| None::<bool>);
     let para_copiar = senha.clone();
     rsx! {
         div { class: "veu",
@@ -467,17 +509,12 @@ fn FolhaSenha(
                     button {
                         class: "botao contorno pequeno",
                         id: "copiar-senha",
-                        onclick: move |_| {
-                            // o texto vai como literal JSON: nada da senha vira codigo
-                            let js = format!(
-                                "navigator.clipboard && navigator.clipboard.writeText({})",
-                                serde_json::to_string(&para_copiar).unwrap_or_default()
-                            );
-                            let _ = document::eval(&js);
-                            copiada.set(true);
-                        },
-                        if copiada() { {t("usuarios.copiada")} } else { {t("usuarios.copiar")} }
+                        onclick: move |_| copiada.set(Some(copiar(&para_copiar))),
+                        if copiada() == Some(true) { {t("usuarios.copiada")} } else { {t("usuarios.copiar")} }
                     }
+                }
+                if copiada() == Some(false) {
+                    p { class: "t-perigo", id: "copiar-falhou", role: "alert", {t("usuarios.copiar_falhou")} }
                 }
                 p { class: "t-atencao", role: "note", {t("usuarios.senha_aviso")} }
                 div { class: "acoes fim",

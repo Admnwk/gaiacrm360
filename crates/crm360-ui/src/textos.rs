@@ -169,6 +169,10 @@ const PT_BR: &[(&str, &str)] = &[
     ),
     ("usuarios.copiar", "Copiar"),
     ("usuarios.copiada", "Copiada"),
+    (
+        "usuarios.copiar_falhou",
+        "Este navegador não deixou copiar. Selecione a senha e anote antes de fechar.",
+    ),
     ("usuarios.ja_anotei", "Já anotei"),
     // perfis
     ("perfil.administrador", "administrador"),
