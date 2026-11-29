@@ -22,6 +22,7 @@ mod ficha;
 mod formato;
 mod funil;
 mod hoje;
+mod icones;
 mod importar;
 mod incidente;
 mod mesclar;
