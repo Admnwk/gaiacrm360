@@ -807,6 +807,9 @@ mod testes {
             m.into_iter().collect::<Vec<_>>(),
             [("a".to_string(), String::new())]
         );
+        // o oculto nao vai nem se a tela mudou o texto: o valor de verdade nao chegou
+        let agora = vec![c("a", "1", false), c("b", "", false), c("s", "x", true)];
+        assert!(mudados(&agora, &gravados).is_empty());
     }
 
     #[test]
