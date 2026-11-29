@@ -11,6 +11,7 @@ mod anexos;
 mod api;
 mod backup;
 mod canais;
+mod casca;
 mod configurar;
 mod consentimento;
 mod consulta;
@@ -37,12 +38,13 @@ mod trilha;
 
 use std::collections::BTreeMap;
 
-use crm360_tipos::acesso::{Eu, Permissao};
+use crm360_tipos::acesso::Eu;
 use dioxus::prelude::*;
 
-use api::{use_api, Api, Metodo, Situacao};
+use api::{Api, Situacao};
 use backup::Backup;
 use canais::Canais;
+use casca::Casca;
 use configurar::Configurar;
 use consentimento::Finalidades;
 use consulta::ConsultaExterna;
@@ -229,231 +231,6 @@ pub(crate) fn use_eu() -> Eu {
             trocar_senha: false,
             fuso_minutos: -180,
         },
-    }
-}
-
-#[component]
-fn Casca() -> Element {
-    let eu = use_eu();
-    let api = use_api();
-    let mut situacao = use_context::<Signal<Situacao>>();
-    let mut escuro = use_context::<Signal<bool>>();
-    let mut folha = use_context::<Signal<FolhaAberta>>();
-    let mut folha_negocio = use_context::<Signal<negocio::FolhaNegocio>>();
-    let perfil = textos::nome_do_perfil(eu.perfil);
-    // a ficha e' parte de Pessoas: o item continua marcado dentro dela
-    let rota = use_route::<Rota>();
-    let em_pessoas = matches!(
-        rota,
-        Rota::Pessoas {}
-            | Rota::Ficha { .. }
-            | Rota::Editar { .. }
-            | Rota::Importar {}
-            | Rota::ConfigurarCampos {}
-            | Rota::Mesclar { .. }
-    );
-    let em_funil = matches!(
-        rota,
-        Rota::Funil {} | Rota::Negocio { .. } | Rota::Configurar {}
-    );
-    let em_hoje = matches!(rota, Rota::Hoje {});
-    let mut folha_tarefa = use_context::<Signal<tarefa::FolhaTarefa>>();
-    let mut rascunho_tarefa = use_context::<Signal<tarefa::RascunhoTarefa>>();
-    let recarga_tarefas = use_context::<Signal<tarefa::RecargaTarefas>>();
-    // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
-    let mut minuto = use_signal(|| 0_u32);
-    use_future(move || async move {
-        // fora do navegador `esperar` nao espera: o laco so' giraria
-        if cfg!(not(target_arch = "wasm32")) {
-            return;
-        }
-        loop {
-            api::esperar(60_000).await;
-            minuto += 1;
-        }
-    });
-    let contagem = use_resource(move || async move {
-        let _ = (minuto(), recarga_tarefas());
-        api.ler::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem")
-            .await
-            .ok()
-    });
-    let (atrasadas, para_hoje) = match *contagem.read() {
-        Some(Some(c)) => (c.atrasadas, c.hoje),
-        _ => (0, 0),
-    };
-    let no_menu = atrasadas + para_hoje;
-    // as entradas esperando decisao: relidas junto com o minuto e a cada decisao
-    let triar = eu.perfil.pode(Permissao::EntradaTriar);
-    let recarga_entradas = use_context::<Signal<entradas::RecargaEntradas>>();
-    let entradas_novas = use_resource(move || async move {
-        let _ = (minuto(), recarga_entradas());
-        if !triar {
-            return 0;
-        }
-        api.ler::<crm360_tipos::entrada::ContagemEntradas>("/entradas/contagem")
-            .await
-            .map(|c| c.novas)
-            .unwrap_or(0)
-    });
-    let novas = entradas_novas.read().unwrap_or(0);
-    let em_entradas = matches!(
-        rota,
-        Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {} | Rota::ConsultaExterna {}
-    );
-    let rotulo_menu = t("casca.hoje_contagem")
-        .replace("{n}", &no_menu.to_string())
-        .replace("{a}", &atrasadas.to_string());
-    // no funil, o botao de criar abre um negocio; no Hoje, uma tarefa; nas pessoas, uma ficha
-    let pode_criar = if em_funil {
-        eu.perfil.pode(Permissao::NegocioEscrever)
-    } else if em_hoje {
-        eu.perfil.pode(Permissao::TarefaEscrever)
-    } else {
-        eu.perfil.pode(Permissao::PessoaEscrever)
-    };
-    // na edicao, o botao de criar ficaria em cima do Salvar e chamaria para outra tarefa no meio desta; no quadro,
-    // o cabecalho ja tem "Novo negocio"
-    let pode_criar = pode_criar
-        && !matches!(
-            rota,
-            Rota::Editar { .. }
-                | Rota::Funil {}
-                | Rota::Configurar {}
-                | Rota::Entradas {}
-                | Rota::Canais {}
-                | Rota::Avisos {}
-                | Rota::ConsultaExterna {}
-                | Rota::Importar {}
-                | Rota::ConfigurarCampos {}
-                | Rota::Mesclar { .. }
-                | Rota::Backup {}
-                | Rota::Finalidades {}
-                | Rota::Titular {}
-                | Rota::Livro {}
-                | Rota::IncidenteDetalhe { .. }
-                | Rota::Trilha {}
-                | Rota::TrilhaDaFicha { .. }
-        );
-    rsx! {
-        header { class: "topo",
-            Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
-            div { class: "espaco" }
-            div { class: "quem", id: "quem",
-                span { class: "rotulo", "{eu.nome}" }
-                span { class: "legenda", "{perfil}" }
-            }
-            if eu.perfil.pode(Permissao::FinalidadeGerir) {
-                Link {
-                    class: if matches!(rota, Rota::Finalidades {} | Rota::Titular {} | Rota::Livro {} | Rota::IncidenteDetalhe { .. } | Rota::Trilha {} | Rota::TrilhaDaFicha { .. }) { "redondo ativa" } else { "redondo" },
-                    id: "ir-finalidades",
-                    to: Rota::Finalidades {},
-                    {t("casca.finalidades")}
-                }
-            }
-            if eu.perfil.pode(Permissao::BackupGerir) {
-                Link {
-                    class: if matches!(rota, Rota::Backup {}) { "redondo ativa" } else { "redondo" },
-                    id: "ir-backup",
-                    to: Rota::Backup {},
-                    {t("casca.backup")}
-                }
-            }
-            button {
-                class: "redondo",
-                id: "tema",
-                title: t("casca.tema"),
-                onclick: move |_| {
-                    let novo = !escuro();
-                    escuro.set(novo);
-                    tema::guardar(novo);
-                },
-                if escuro() { {t("casca.claro")} } else { {t("casca.escuro")} }
-            }
-            button {
-                class: "redondo",
-                id: "sair",
-                onclick: move |_| async move {
-                    // sair nao depende da resposta: a sessao local acaba de qualquer jeito
-                    let _ = api.fazer::<()>(Metodo::Delete, "/sessao", None).await;
-                    situacao.set(Situacao::Fora { aviso: None });
-                },
-                {t("casca.sair")}
-            }
-        }
-        main { Outlet::<Rota> {} }
-        nav {
-            Link {
-                class: if em_hoje { "ativa" } else { "" },
-                id: "ir-hoje",
-                to: Rota::Hoje {},
-                "aria-label": if no_menu > 0 { rotulo_menu.clone() } else { t("casca.hoje").to_string() },
-                {t("casca.hoje")}
-                if no_menu > 0 {
-                    span {
-                        class: if atrasadas > 0 { "contador atrasado" } else { "contador" },
-                        id: "contador-hoje",
-                        "aria-hidden": "true",
-                        "{no_menu}"
-                    }
-                }
-            }
-            Link {
-                class: if em_pessoas { "ativa" } else { "" },
-                id: "ir-pessoas",
-                to: Rota::Pessoas {},
-                {t("casca.pessoas")}
-            }
-            if triar {
-                Link {
-                    class: if em_entradas { "ativa" } else { "" },
-                    id: "ir-entradas",
-                    to: Rota::Entradas {},
-                    "aria-label": if novas > 0 { t("casca.entradas_contagem").replace("{n}", &novas.to_string()) } else { t("casca.entradas").to_string() },
-                    {t("casca.entradas")}
-                    if novas > 0 {
-                        span { class: "contador", id: "contador-entradas", "aria-hidden": "true", "{novas}" }
-                    }
-                }
-            }
-            if eu.perfil.pode(Permissao::NegocioLer) {
-                Link {
-                    class: if em_funil { "ativa" } else { "" },
-                    id: "ir-funil",
-                    to: Rota::Funil {},
-                    {t("casca.funil")}
-                }
-            }
-        }
-        if pode_criar {
-            button {
-                class: "mais",
-                id: "novo",
-                onclick: move |_| {
-                    if em_funil {
-                        folha_negocio.set(negocio::FolhaNegocio(true));
-                    } else if em_hoje {
-                        // a folha nova comeca hoje; um rascunho de tarefa nova fica como estava
-                        if rascunho_tarefa.peek().editando.is_some() || rascunho_tarefa.peek().dia.is_empty() {
-                            rascunho_tarefa.set(tarefa::RascunhoTarefa::para(None, None, hoje_no_fuso(eu.fuso_minutos)));
-                        }
-                        folha_tarefa.set(tarefa::FolhaTarefa(true));
-                    } else {
-                        folha.set(FolhaAberta(true));
-                    }
-                },
-                {t("casca.novo")}
-            }
-        }
-        if folha().0 {
-            novo::Folha {}
-        }
-        if folha_negocio().0 {
-            negocio::Folha {}
-        }
-        if folha_tarefa().0 {
-            tarefa::Folha {}
-        }
     }
 }
 

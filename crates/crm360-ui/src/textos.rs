@@ -56,6 +56,13 @@ const PT_BR: &[(&str, &str)] = &[
     ("casca.tema", "Tema claro ou escuro"),
     ("casca.claro", "Claro"),
     ("casca.escuro", "Escuro"),
+    ("casca.novo_pessoa", "Pessoa"),
+    ("casca.novo_tarefa", "Tarefa"),
+    ("casca.novo_negocio", "Negócio"),
+    ("casca.novo_menu", "O que criar"),
+    ("casca.menu_usuario", "{nome}: preferências, tema e sair"),
+    ("casca.recolher", "Recolher a barra"),
+    ("casca.abrir_barra", "Abrir a barra"),
     // perfis
     ("perfil.administrador", "administrador"),
     ("perfil.gestor", "gestor"),

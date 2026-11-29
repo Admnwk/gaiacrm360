@@ -1,0 +1,474 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A casca em volta de toda tela de quem entrou: o topo (marca, "+ Novo" e o menu do usuario), a barra de
+//! navegacao (embaixo no celular; do lado na mesa, aberta com o texto ou recolhida so' com o icone) e as folhas de
+//! cadastro rapido.
+
+use crm360_tipos::acesso::{Perfil, Permissao};
+use dioxus::prelude::*;
+
+use crate::api::{self, use_api, Metodo, Situacao};
+use crate::icones::{Icone, NomeIcone};
+use crate::textos::{self, t};
+use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
+
+/// A chave, no armazenamento do navegador, da barra lateral recolhida.
+pub(crate) const CHAVE_BARRA: &str = "crm360.barra_recolhida";
+
+/// O que o "+ Novo" cria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpcaoNovo {
+    /// Uma ficha (a folha de cadastro rapido).
+    Pessoa,
+    /// Uma tarefa.
+    Tarefa,
+    /// Um negocio.
+    Negocio,
+}
+
+impl OpcaoNovo {
+    fn porta(self) -> Permissao {
+        match self {
+            OpcaoNovo::Pessoa => Permissao::PessoaEscrever,
+            OpcaoNovo::Tarefa => Permissao::TarefaEscrever,
+            OpcaoNovo::Negocio => Permissao::NegocioEscrever,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            OpcaoNovo::Pessoa => "novo-opcao-pessoa",
+            OpcaoNovo::Tarefa => "novo-opcao-tarefa",
+            OpcaoNovo::Negocio => "novo-opcao-negocio",
+        }
+    }
+
+    fn texto(self) -> &'static str {
+        match self {
+            OpcaoNovo::Pessoa => t("casca.novo_pessoa"),
+            OpcaoNovo::Tarefa => t("casca.novo_tarefa"),
+            OpcaoNovo::Negocio => t("casca.novo_negocio"),
+        }
+    }
+
+    fn icone(self) -> NomeIcone {
+        match self {
+            OpcaoNovo::Pessoa => NomeIcone::Pessoas,
+            OpcaoNovo::Tarefa => NomeIcone::Hoje,
+            OpcaoNovo::Negocio => NomeIcone::Funil,
+        }
+    }
+}
+
+/// As escolhas do "+ Novo" que o perfil pode, com a da tela primeiro: negocio no funil, tarefa no Hoje, pessoa no
+/// resto.
+pub(crate) fn opcoes_do_novo(perfil: Perfil, rota: &Rota) -> Vec<OpcaoNovo> {
+    let primeira = match rota {
+        Rota::Funil {} | Rota::Negocio { .. } => OpcaoNovo::Negocio,
+        Rota::Hoje {} => OpcaoNovo::Tarefa,
+        _ => OpcaoNovo::Pessoa,
+    };
+    std::iter::once(primeira)
+        .chain(
+            [OpcaoNovo::Pessoa, OpcaoNovo::Tarefa, OpcaoNovo::Negocio]
+                .into_iter()
+                .filter(|o| *o != primeira),
+        )
+        .filter(|o| perfil.pode(o.porta()))
+        .collect()
+}
+
+/// O "+ Novo" aparece nesta tela. Some na edicao e na mescla (ficaria em cima do Salvar e chamaria para outra
+/// tarefa no meio desta), na fila de entradas e nas telas de configuracao.
+pub(crate) fn mostra_novo(rota: &Rota) -> bool {
+    !matches!(
+        rota,
+        Rota::Editar { .. }
+            | Rota::Mesclar { .. }
+            | Rota::Entradas {}
+            | Rota::Canais {}
+            | Rota::Avisos {}
+            | Rota::ConsultaExterna {}
+            | Rota::Importar {}
+            | Rota::ConfigurarCampos {}
+            | Rota::Configurar {}
+            | Rota::Backup {}
+            | Rota::Finalidades {}
+            | Rota::Titular {}
+            | Rota::Livro {}
+            | Rota::IncidenteDetalhe { .. }
+            | Rota::Trilha {}
+            | Rota::TrilhaDaFicha { .. }
+    )
+}
+
+#[cfg(target_arch = "wasm32")]
+fn barra_guardada_recolhida() -> bool {
+    // sem armazenamento (janela privada, dado bloqueado) ou sem valor: aberta
+    web_sys::window()
+        .and_then(|j| j.local_storage().ok().flatten())
+        .and_then(|s| s.get_item(CHAVE_BARRA).ok().flatten())
+        .is_some_and(|v| v == "1")
+}
+
+#[cfg(target_arch = "wasm32")]
+fn guardar_barra(recolhida: bool) {
+    if let Some(s) = web_sys::window().and_then(|j| j.local_storage().ok().flatten()) {
+        // falhou: a escolha vale so' ate' recarregar
+        let _ = s.set_item(CHAVE_BARRA, if recolhida { "1" } else { "0" });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn barra_guardada_recolhida() -> bool {
+    let _ = CHAVE_BARRA;
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn guardar_barra(_: bool) {}
+
+#[component]
+pub(crate) fn Casca() -> Element {
+    let eu = use_eu();
+    let api = use_api();
+    let mut situacao = use_context::<Signal<Situacao>>();
+    let mut escuro = use_context::<Signal<bool>>();
+    let mut folha = use_context::<Signal<FolhaAberta>>();
+    let mut folha_negocio = use_context::<Signal<negocio::FolhaNegocio>>();
+    let mut folha_tarefa = use_context::<Signal<tarefa::FolhaTarefa>>();
+    let mut rascunho_tarefa = use_context::<Signal<tarefa::RascunhoTarefa>>();
+    let recarga_tarefas = use_context::<Signal<tarefa::RecargaTarefas>>();
+    let mut menu_novo = use_signal(|| false);
+    let mut menu_usuario = use_signal(|| false);
+    let mut recolhida = use_signal(barra_guardada_recolhida);
+    let perfil = textos::nome_do_perfil(eu.perfil);
+    // a ficha e' parte de Pessoas: o item continua marcado dentro dela
+    let rota = use_route::<Rota>();
+    let em_pessoas = matches!(
+        rota,
+        Rota::Pessoas {}
+            | Rota::Ficha { .. }
+            | Rota::Editar { .. }
+            | Rota::Importar {}
+            | Rota::ConfigurarCampos {}
+            | Rota::Mesclar { .. }
+    );
+    let em_funil = matches!(
+        rota,
+        Rota::Funil {} | Rota::Negocio { .. } | Rota::Configurar {}
+    );
+    let em_hoje = matches!(rota, Rota::Hoje {});
+    // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
+    let mut minuto = use_signal(|| 0_u32);
+    use_future(move || async move {
+        // fora do navegador `esperar` nao espera: o laco so' giraria
+        if cfg!(not(target_arch = "wasm32")) {
+            return;
+        }
+        loop {
+            api::esperar(60_000).await;
+            minuto += 1;
+        }
+    });
+    let contagem = use_resource(move || async move {
+        let _ = (minuto(), recarga_tarefas());
+        api.ler::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem")
+            .await
+            .ok()
+    });
+    let (atrasadas, para_hoje) = match *contagem.read() {
+        Some(Some(c)) => (c.atrasadas, c.hoje),
+        _ => (0, 0),
+    };
+    let no_menu = atrasadas + para_hoje;
+    // as entradas esperando decisao: relidas junto com o minuto e a cada decisao
+    let triar = eu.perfil.pode(Permissao::EntradaTriar);
+    let recarga_entradas = use_context::<Signal<entradas::RecargaEntradas>>();
+    let entradas_novas = use_resource(move || async move {
+        let _ = (minuto(), recarga_entradas());
+        if !triar {
+            return 0;
+        }
+        api.ler::<crm360_tipos::entrada::ContagemEntradas>("/entradas/contagem")
+            .await
+            .map(|c| c.novas)
+            .unwrap_or(0)
+    });
+    let novas = entradas_novas.read().unwrap_or(0);
+    let em_entradas = matches!(
+        rota,
+        Rota::Entradas {} | Rota::Canais {} | Rota::Avisos {} | Rota::ConsultaExterna {}
+    );
+    let rotulo_menu = t("casca.hoje_contagem")
+        .replace("{n}", &no_menu.to_string())
+        .replace("{a}", &atrasadas.to_string());
+    let opcoes = if mostra_novo(&rota) {
+        opcoes_do_novo(eu.perfil, &rota)
+    } else {
+        Vec::new()
+    };
+    let fuso = eu.fuso_minutos;
+    let mut abrir = move |o: OpcaoNovo| {
+        menu_novo.set(false);
+        match o {
+            OpcaoNovo::Negocio => folha_negocio.set(negocio::FolhaNegocio(true)),
+            OpcaoNovo::Tarefa => {
+                // a folha nova comeca hoje; um rascunho de tarefa nova fica como estava
+                if rascunho_tarefa.peek().editando.is_some()
+                    || rascunho_tarefa.peek().dia.is_empty()
+                {
+                    rascunho_tarefa.set(tarefa::RascunhoTarefa::para(
+                        None,
+                        None,
+                        hoje_no_fuso(fuso),
+                    ));
+                }
+                folha_tarefa.set(tarefa::FolhaTarefa(true));
+            }
+            OpcaoNovo::Pessoa => folha.set(FolhaAberta(true)),
+        }
+    };
+    let unica = (opcoes.len() == 1).then(|| opcoes[0]);
+    let algum_menu = menu_novo() || menu_usuario();
+    let titulo_barra = if recolhida() {
+        t("casca.abrir_barra")
+    } else {
+        t("casca.recolher")
+    };
+    rsx! {
+        div { class: if recolhida() { "casca recolhida" } else { "casca" },
+            header { class: if algum_menu { "topo com-menu" } else { "topo" },
+                Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
+                div { class: "espaco" }
+                if !opcoes.is_empty() {
+                    div { class: "ancora",
+                        button {
+                            class: "mais",
+                            id: "novo",
+                            "aria-haspopup": if unica.is_none() { "menu" } else { "false" },
+                            "aria-expanded": if menu_novo() { "true" } else { "false" },
+                            onclick: move |_| {
+                                menu_usuario.set(false);
+                                match unica {
+                                    // uma escolha so': nao ha' o que perguntar
+                                    Some(o) => abrir(o),
+                                    None => menu_novo.toggle(),
+                                }
+                            },
+                            Icone { nome: NomeIcone::Mais }
+                            span { {t("casca.novo")} }
+                        }
+                        if menu_novo() {
+                            div { class: "veu-menu", onclick: move |_| menu_novo.set(false) }
+                            div {
+                                class: "menu do-novo",
+                                id: "menu-novo",
+                                role: "menu",
+                                "aria-label": t("casca.novo_menu"),
+                                onkeydown: move |e: KeyboardEvent| {
+                                    if e.key() == Key::Escape {
+                                        menu_novo.set(false);
+                                        crate::focar("novo");
+                                    }
+                                },
+                                for o in opcoes.iter().copied() {
+                                    button {
+                                        class: "item-menu",
+                                        role: "menuitem",
+                                        id: o.id(),
+                                        onclick: move |_| abrir(o),
+                                        Icone { nome: o.icone() }
+                                        span { {o.texto()} }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "ancora",
+                    button {
+                        class: "usuario",
+                        id: "menu-usuario",
+                        "aria-haspopup": "menu",
+                        "aria-expanded": if menu_usuario() { "true" } else { "false" },
+                        "aria-label": t("casca.menu_usuario").replace("{nome}", &eu.nome),
+                        onclick: move |_| {
+                            menu_novo.set(false);
+                            menu_usuario.toggle();
+                        },
+                        Icone { nome: NomeIcone::Usuario }
+                        div { class: "quem", id: "quem",
+                            span { class: "rotulo", "{eu.nome}" }
+                            span { class: "legenda", "{perfil}" }
+                        }
+                    }
+                    if menu_usuario() {
+                        div { class: "veu-menu", onclick: move |_| menu_usuario.set(false) }
+                        div {
+                            class: "menu",
+                            id: "menu-usuario-lista",
+                            role: "menu",
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Escape {
+                                    menu_usuario.set(false);
+                                    crate::focar("menu-usuario");
+                                }
+                            },
+                            button {
+                                class: "item-menu",
+                                role: "menuitem",
+                                id: "tema",
+                                title: t("casca.tema"),
+                                onclick: move |_| {
+                                    let novo = !escuro();
+                                    escuro.set(novo);
+                                    tema::guardar(novo);
+                                },
+                                if escuro() { {t("casca.claro")} } else { {t("casca.escuro")} }
+                            }
+                            button {
+                                class: "item-menu",
+                                role: "menuitem",
+                                id: "sair",
+                                onclick: move |_| async move {
+                                    // sair nao depende da resposta: a sessao local acaba de qualquer jeito
+                                    let _ = api.fazer::<()>(Metodo::Delete, "/sessao", None).await;
+                                    situacao.set(Situacao::Fora { aviso: None });
+                                },
+                                {t("casca.sair")}
+                            }
+                        }
+                    }
+                }
+            }
+            main { Outlet::<Rota> {} }
+            nav {
+                Link {
+                    class: if em_hoje { "ativa" } else { "" },
+                    id: "ir-hoje",
+                    to: Rota::Hoje {},
+                    title: t("casca.hoje"),
+                    "aria-label": if no_menu > 0 { rotulo_menu.clone() } else { t("casca.hoje").to_string() },
+                    Icone { nome: NomeIcone::Hoje }
+                    span { class: "texto-nav", {t("casca.hoje")} }
+                    if no_menu > 0 {
+                        span {
+                            class: if atrasadas > 0 { "contador atrasado" } else { "contador" },
+                            id: "contador-hoje",
+                            "aria-hidden": "true",
+                            "{no_menu}"
+                        }
+                    }
+                }
+                Link {
+                    class: if em_pessoas { "ativa" } else { "" },
+                    id: "ir-pessoas",
+                    to: Rota::Pessoas {},
+                    title: t("casca.pessoas"),
+                    Icone { nome: NomeIcone::Pessoas }
+                    span { class: "texto-nav", {t("casca.pessoas")} }
+                }
+                if triar {
+                    Link {
+                        class: if em_entradas { "ativa" } else { "" },
+                        id: "ir-entradas",
+                        to: Rota::Entradas {},
+                        title: t("casca.entradas"),
+                        "aria-label": if novas > 0 { t("casca.entradas_contagem").replace("{n}", &novas.to_string()) } else { t("casca.entradas").to_string() },
+                        Icone { nome: NomeIcone::Entradas }
+                        span { class: "texto-nav", {t("casca.entradas")} }
+                        if novas > 0 {
+                            span { class: "contador", id: "contador-entradas", "aria-hidden": "true", "{novas}" }
+                        }
+                    }
+                }
+                if eu.perfil.pode(Permissao::NegocioLer) {
+                    Link {
+                        class: if em_funil { "ativa" } else { "" },
+                        id: "ir-funil",
+                        to: Rota::Funil {},
+                        title: t("casca.funil"),
+                        Icone { nome: NomeIcone::Funil }
+                        span { class: "texto-nav", {t("casca.funil")} }
+                    }
+                }
+                button {
+                    class: "recolher",
+                    id: "recolher",
+                    title: titulo_barra,
+                    "aria-label": titulo_barra,
+                    "aria-pressed": if recolhida() { "true" } else { "false" },
+                    onclick: move |_| {
+                        let nova = !recolhida();
+                        recolhida.set(nova);
+                        guardar_barra(nova);
+                    },
+                    Icone { nome: NomeIcone::Recolher }
+                    span { class: "texto-nav", {t("casca.recolher")} }
+                }
+            }
+            if folha().0 {
+                novo::Folha {}
+            }
+            if folha_negocio().0 {
+                negocio::Folha {}
+            }
+            if folha_tarefa().0 {
+                tarefa::Folha {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use OpcaoNovo::{Negocio, Pessoa, Tarefa};
+
+    #[test]
+    fn o_novo_abre_primeiro_o_da_tela() {
+        let adm = Perfil::Administrador;
+        assert_eq!(
+            opcoes_do_novo(adm, &Rota::Funil {}),
+            [Negocio, Pessoa, Tarefa]
+        );
+        assert_eq!(
+            opcoes_do_novo(adm, &Rota::Hoje {}),
+            [Tarefa, Pessoa, Negocio]
+        );
+        assert_eq!(
+            opcoes_do_novo(adm, &Rota::Pessoas {}),
+            [Pessoa, Tarefa, Negocio]
+        );
+        for rota in [Rota::Hoje {}, Rota::Pessoas {}, Rota::Funil {}] {
+            assert!(opcoes_do_novo(Perfil::Consulta, &rota).is_empty());
+        }
+        assert_eq!(
+            opcoes_do_novo(Perfil::Vendedor, &Rota::Hoje {}),
+            [Tarefa, Pessoa, Negocio]
+        );
+    }
+
+    #[test]
+    fn o_novo_some_onde_some_hoje() {
+        for rota in [
+            Rota::Editar { id: 1 },
+            Rota::Mesclar { id: 1 },
+            Rota::Backup {},
+            Rota::Importar {},
+        ] {
+            assert!(!mostra_novo(&rota));
+        }
+        for rota in [
+            Rota::Hoje {},
+            Rota::Pessoas {},
+            Rota::Ficha { id: 1 },
+            Rota::Funil {},
+        ] {
+            assert!(mostra_novo(&rota));
+        }
+    }
+}
