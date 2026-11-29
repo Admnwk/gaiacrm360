@@ -24,8 +24,9 @@ Primeira versão, para Windows, num computador só.
 
 * Guia de instalação no Windows (`docs/INSTALACAO_WINDOWS.md`): conferir o download, primeira partida, backup,
   atalho com opções, atualização e desinstalação. Esta versão é para um computador só.
-* Aberto sem argumento (dois cliques no Windows), o executável sobe o servidor e abre o navegador; se der erro, a
-  janela espera um Enter antes de fechar.
+* Aberto sem argumento (dois cliques no Windows), o executável sobe o servidor e abre a tela numa janela
+  própria, sem barra de endereço (Edge, Chrome ou Brave; sem nenhum deles, uma aba do navegador padrão); com o
+  programa já aberto, abre só a tela de novo; se der erro, a janela espera um Enter antes de fechar.
 * Campos customizados da ficha: o administrador cria campos de texto, número, valor em reais, data, sim ou não e lista
   de opções, com nome, ajuda e ordem. A chave nasce do nome e não muda (é o nome do campo na API). O valor é conferido
   pelo tipo: número com vírgula decimal (`1.234` sozinho é ambíguo e volta com o motivo), valor em reais pela mesma
