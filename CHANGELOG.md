@@ -4,6 +4,11 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Adicionado
+
+* Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
+  aplicativo nativo para Android).
+
 ## 0.1.0 - 2026-11-29
 
 Primeira versão, para Windows, num computador só.

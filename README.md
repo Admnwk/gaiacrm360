@@ -10,7 +10,35 @@ e mescla com desfazer; linha do tempo; negócios em funil; tarefas e a tela Hoje
 e importação de planilha; consentimento por finalidade e os direitos do titular; anexos e campos customizados; banco
 cifrado com backup automático; usuários e perfis com trilha de auditoria; e a API `/api/v1` com descrição OpenAPI.
 
-Para instalar: [docs/INSTALACAO_WINDOWS.md](docs/INSTALACAO_WINDOWS.md).
+Para instalar: [docs/INSTALACAO_WINDOWS.md](docs/INSTALACAO_WINDOWS.md). Para o primeiro dia de uso:
+[docs/TUTORIAL.md](docs/TUTORIAL.md).
+
+## Telas
+
+| | |
+|---|---|
+| ![Hoje: o que fazer no dia](docs/telas/vitrine/03_hoje.png) | ![Ficha da pessoa com a linha do tempo](docs/telas/vitrine/06_ficha.png) |
+| **Hoje**: tarefas do dia, atrasadas e próximas, negócios parados | **Ficha 360**: tarefas, negócios, contatos e a linha do tempo |
+| ![Funil de vendas](docs/telas/vitrine/07_funil.png) | ![Pessoas](docs/telas/vitrine/05_pessoas.png) |
+| **Funil**: negócios por etapa, com valor | **Pessoas**: busca por nome, telefone, e-mail ou documento |
+| ![Funil no tema escuro](docs/telas/vitrine/08_funil_escuro.png) | ![Configurações](docs/telas/vitrine/10_configuracoes_escuro.png) |
+| Tema claro e escuro | **Configurações** num lugar só |
+
+## A fazer
+
+O que vem depois da primeira versão, em linhas gerais:
+
+- [ ] **Vários idiomas**, começando pelo inglês, com o que é próprio de cada país (documento, telefone, endereço,
+      moeda, lei de proteção de dados).
+- [ ] **Aplicativo nativo para Android**.
+- [ ] Uso pela equipe a partir de outros computadores da rede.
+- [ ] Conversa no WhatsApp com mensagem pronta.
+- [ ] Campos customizados no negócio, nos filtros e na importação.
+- [ ] Segmentos e ação em lote; painel com números.
+- [ ] Busca global e paleta de comandos.
+- [ ] Dados de exemplo para conhecer o programa.
+- [ ] Aviso por e-mail.
+
 
 ## O que o projeto pretende ser
 
