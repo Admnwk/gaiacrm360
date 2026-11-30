@@ -14,7 +14,9 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::negocio::{BuscaNegocios, EstadoNegocio, Funil as DadosFunil};
-use crm360_tipos::painel::{abrir, BuscaPainel, Medida, Painel as DadosPainel, Periodo, Ponto};
+use crm360_tipos::painel::{
+    abrir, BuscaPainel, Medida, Painel as DadosPainel, Periodo, Ponto, PontoFunil,
+};
 use crm360_tipos::pessoa::{BuscaPessoas, FaixaContato, Responsavel};
 use dioxus::prelude::*;
 
@@ -102,14 +104,78 @@ pub(crate) fn largura(valor: i64, maior: i64) -> i64 {
     (valor.saturating_mul(100) / maior).clamp(2, 100)
 }
 
+/// A altura da coluna (de 40) de `valor` num grafico cujo maior e' `maior`: o pequeno nao some (2 no minimo).
+pub(crate) fn altura(valor: i64, maior: i64) -> i64 {
+    if maior > 0 && valor > 0 {
+        (valor.saturating_mul(38) / maior).clamp(2, 38)
+    } else {
+        0
+    }
+}
+
+/// O dia curto: `30/11`.
+pub(crate) fn dia_curto(dia: &str) -> String {
+    let d = data_do_dia(dia);
+    d.get(..5).unwrap_or(&d).to_string()
+}
+
 /// O rotulo curto do ponto da serie: `30/11` (por dia) ou `sem. 23/11` (por semana).
 pub(crate) fn rotulo_do_ponto(p: &Ponto, por_semana: bool) -> String {
-    let d = data_do_dia(&p.dia);
-    let curto = d.get(..5).unwrap_or(&d).to_string();
+    let curto = dia_curto(&p.dia);
     if por_semana {
         t("painel.semana_de").replace("{d}", &curto)
     } else {
         curto
+    }
+}
+
+/// Quantos dias do historico ficaram sem foto.
+pub(crate) fn dias_sem_foto(h: &[PontoFunil]) -> usize {
+    h.iter().filter(|x| x.foto.is_none()).count()
+}
+
+/// "1 dia sem foto" / "N dias sem foto".
+pub(crate) fn texto_dos_sem_foto(n: usize) -> String {
+    if n == 1 {
+        t("painel.dia_sem_foto").to_string()
+    } else {
+        t("painel.dias_sem_foto").replace("{n}", &n.to_string())
+    }
+}
+
+/// O resumo do historico: do primeiro ao ultimo dia COM foto; uma foto so', o numero dela; nenhuma, o aviso.
+pub(crate) fn resumo_do_historico(h: &[PontoFunil]) -> String {
+    let mut fotos = h.iter().filter_map(|x| x.foto);
+    match (fotos.next(), fotos.last()) {
+        (None, _) => t("painel.historico_vazio").to_string(),
+        (Some(a), None) => t("painel.historico_um")
+            .replace("{n}", &a.abertos.to_string())
+            .replace("{v}", &reais(a.valor_centavos)),
+        (Some(a), Some(b)) => t("painel.historico_de_para")
+            .replace("{a}", &a.abertos.to_string())
+            .replace("{b}", &b.abertos.to_string())
+            .replace("{va}", &reais(a.valor_centavos))
+            .replace("{vb}", &reais(b.valor_centavos)),
+    }
+}
+
+/// A dica de um dia do historico.
+pub(crate) fn dica_do_ponto(p: &PontoFunil) -> String {
+    let dia = dia_curto(&p.dia);
+    let Some(f) = p.foto else {
+        return t("painel.dica_sem_foto").replace("{d}", &dia);
+    };
+    let base = t("painel.dica_foto")
+        .replace("{d}", &dia)
+        .replace("{n}", &f.abertos.to_string())
+        .replace("{v}", &reais(f.valor_centavos));
+    match f.parados {
+        0 => base,
+        1 => format!("{base}{}", t("painel.dica_parado")),
+        n => format!(
+            "{base}{}",
+            t("painel.dica_parados").replace("{p}", &n.to_string())
+        ),
     }
 }
 
@@ -327,6 +393,7 @@ fn Conteudo(p: DadosPainel, responsavel: Option<i64>) -> Element {
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
                 Funil { f: p.funil.clone(), r }
+                Historico { p: p.clone() }
                 Perdas { p: p.clone(), r }
                 Novas { p: p.clone(), r }
             }
@@ -667,7 +734,7 @@ fn Novas(p: DadosPainel, r: Option<i64>) -> Element {
                 role: "img", "aria-label": "{resumo}",
                 for (i, ponto) in n.serie.iter().enumerate() {
                     {
-                        let h = if maior > 0 && ponto.valor > 0 { (ponto.valor * 38 / maior).max(2) } else { 0 };
+                        let h = altura(ponto.valor, maior);
                         let x = i as i64 * 10 + 1;
                         let y = 40 - h;
                         let dica = format!("{}: {}", rotulo_do_ponto(ponto, n.por_semana), ponto.valor);
@@ -686,6 +753,75 @@ fn Novas(p: DadosPainel, r: Option<i64>) -> Element {
                 span { "{primeiro}" }
                 span { "{ultimo}" }
             }
+        }
+    }
+}
+
+/// Como o funil estava em cada dia do periodo: abertos por dia (a parte parada por baixo), dia sem foto marcado.
+#[component]
+fn Historico(p: DadosPainel) -> Element {
+    let h = p.historico.clone();
+    if h.is_empty() {
+        return rsx! {};
+    }
+    let maior = h
+        .iter()
+        .filter_map(|x| x.foto.map(|f| f.abertos))
+        .max()
+        .unwrap_or(0);
+    // a mesma grade da serie de pessoas novas: 10 unidades por dia, ao menos 7
+    let largura_total = (h.len() as i64).max(7) * 10;
+    let resumo = resumo_do_historico(&h);
+    let sem = dias_sem_foto(&h);
+    let primeiro = h.first().map(|x| dia_curto(&x.dia)).unwrap_or_default();
+    let ultimo = h.last().map(|x| dia_curto(&x.dia)).unwrap_or_default();
+    rsx! {
+        section { class: "cartao", id: "painel-historico", "aria-labelledby": "titulo-historico",
+            div { class: "secao",
+                h2 { id: "titulo-historico", {t("painel.historico").replace("{nome}", &p.funil.nome)} }
+                if sem > 0 {
+                    span { class: "legenda", id: "historico-sem-foto", {texto_dos_sem_foto(sem)} }
+                }
+            }
+            p { class: "legenda", id: "historico-resumo", "{resumo}" }
+            svg { class: "colunas-svg", id: "historico-colunas", view_box: "0 0 {largura_total} 40",
+                preserve_aspect_ratio: "none", role: "img", "aria-label": "{resumo}",
+                for (i, ponto) in h.iter().enumerate() {
+                    {
+                        let x = i as i64 * 10 + 1;
+                        let dica = dica_do_ponto(ponto);
+                        match ponto.foto {
+                            None => rsx! {
+                                g { "data-dia": "{ponto.dia}", "data-foto": "",
+                                    title { "{dica}" }
+                                    rect { class: "coluna-sem-foto", x: "{x}", y: "37", width: "8", height: "3" }
+                                }
+                            },
+                            Some(f) => {
+                                let a = altura(f.abertos, maior);
+                                let pa = altura(f.parados, maior).min(a);
+                                rsx! {
+                                    g { "data-dia": "{ponto.dia}", "data-foto": "{f.abertos}",
+                                        title { "{dica}" }
+                                        rect { class: "coluna-fundo", x: "{x}", y: "0", width: "8", height: "40" }
+                                        if a > 0 {
+                                            rect { class: "coluna-cheia", x: "{x}", y: "{40 - a}", width: "8", height: "{a}" }
+                                        }
+                                        if pa > 0 {
+                                            rect { class: "coluna-parada", x: "{x}", y: "{40 - pa}", width: "8", height: "{pa}" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "eixo legenda",
+                span { "{primeiro}" }
+                span { "{ultimo}" }
+            }
+            p { class: "legenda", {t("painel.historico_explica")} }
         }
     }
 }
@@ -805,6 +941,87 @@ mod testes {
         assert_eq!(largura(5, 10), 50);
         assert_eq!(largura(1, 1000), 2);
         assert_eq!(largura(-3, 10), 0);
+    }
+
+    #[test]
+    fn historico_resume_os_dias_com_foto_e_conta_os_sem_foto() {
+        use crm360_tipos::painel::FotoFunil;
+        let f = |abertos, valor_centavos, parados| {
+            Some(FotoFunil {
+                abertos,
+                valor_centavos,
+                parados,
+            })
+        };
+        let p = |dia: &str, foto| PontoFunil {
+            dia: dia.into(),
+            foto,
+        };
+        let h = vec![
+            p("2026-11-27", None),
+            p("2026-11-28", f(3, 450_000, 0)),
+            p("2026-11-29", None),
+            p("2026-11-30", f(1, 100_000, 2)),
+        ];
+        assert_eq!(
+            resumo_do_historico(&h),
+            t("painel.historico_de_para")
+                .replace("{a}", "3")
+                .replace("{b}", "1")
+                .replace("{va}", "R$ 4.500,00")
+                .replace("{vb}", "R$ 1.000,00")
+        );
+        assert_eq!(
+            resumo_do_historico(&h[..2]),
+            t("painel.historico_um")
+                .replace("{n}", "3")
+                .replace("{v}", "R$ 4.500,00")
+        );
+        assert_eq!(resumo_do_historico(&h[..1]), t("painel.historico_vazio"));
+        // zero com foto e' um numero, nao o aviso de sem foto
+        let zero = [p("2026-11-30", f(0, 0, 0))];
+        assert_eq!(
+            resumo_do_historico(&zero),
+            t("painel.historico_um")
+                .replace("{n}", "0")
+                .replace("{v}", "R$ 0,00")
+        );
+        assert_eq!(dias_sem_foto(&h), 2);
+        assert_eq!(dias_sem_foto(&zero), 0);
+        assert_eq!(texto_dos_sem_foto(1), t("painel.dia_sem_foto"));
+        assert_eq!(
+            texto_dos_sem_foto(2),
+            t("painel.dias_sem_foto").replace("{n}", "2")
+        );
+        assert_eq!(
+            dica_do_ponto(&h[0]),
+            t("painel.dica_sem_foto").replace("{d}", "27/11")
+        );
+        let base = |d: &str, n: &str, v: &str| {
+            t("painel.dica_foto")
+                .replace("{d}", d)
+                .replace("{n}", n)
+                .replace("{v}", v)
+        };
+        assert_eq!(dica_do_ponto(&h[1]), base("28/11", "3", "R$ 4.500,00"));
+        assert_eq!(
+            dica_do_ponto(&h[3]),
+            base("30/11", "1", "R$ 1.000,00") + &t("painel.dica_parados").replace("{p}", "2")
+        );
+        let um = p("2026-11-30", f(1, 100_000, 1));
+        assert_eq!(
+            dica_do_ponto(&um),
+            base("30/11", "1", "R$ 1.000,00") + t("painel.dica_parado")
+        );
+    }
+
+    #[test]
+    fn altura_proporcional_sem_sumir_o_pequeno() {
+        assert_eq!(altura(0, 10), 0);
+        assert_eq!(altura(5, 0), 0);
+        assert_eq!(altura(10, 10), 38);
+        assert_eq!(altura(5, 10), 19);
+        assert_eq!(altura(1, 1000), 2);
     }
 
     #[test]

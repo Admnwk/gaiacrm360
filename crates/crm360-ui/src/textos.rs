@@ -1690,6 +1690,17 @@ const PT_BR: &[(&str, &str)] = &[
     ("painel.parados_em", "Parados em {e}"),
     ("painel.parados_em_n", "{e}: {n}"),
     ("painel.ver_pessoas", "Ver a lista"),
+    ("painel.historico", "Como o funil {nome} estava"),
+    ("painel.historico_explica", "Uma foto por dia: os negócios em aberto no fim do dia, ou na última vez que o programa esteve aberto nele; hoje é o funil de agora. Na base da coluna, em destaque, os parados."),
+    ("painel.historico_de_para", "De {a} para {b} em aberto ({va} para {vb})."),
+    ("painel.historico_um", "{n} em aberto, {v}."),
+    ("painel.historico_vazio", "Nenhuma foto no período: a foto do funil é tirada enquanto o programa está aberto."),
+    ("painel.dia_sem_foto", "1 dia sem foto"),
+    ("painel.dias_sem_foto", "{n} dias sem foto"),
+    ("painel.dica_sem_foto", "{d}: sem foto"),
+    ("painel.dica_foto", "{d}: {n} em aberto, {v}"),
+    ("painel.dica_parado", ", 1 parado"),
+    ("painel.dica_parados", ", {p} parados"),
 ];
 
 #[cfg(test)]

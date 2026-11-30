@@ -490,6 +490,8 @@ details summary{cursor:pointer;padding:6px 0}
 .colunas-svg{display:block;width:100%;height:96px;margin-top:8px}
 .coluna-fundo{fill:var(--superficie-variante);opacity:.45}
 .coluna-cheia{fill:var(--primaria)}
+.coluna-parada{fill:var(--atencao)}
+.coluna-sem-foto{fill:var(--texto-suave);opacity:.35}
 .eixo{display:flex;justify-content:space-between;margin-top:4px}
 .rolar-tabela{overflow-x:auto}
 .tabela-painel{width:100%;border-collapse:collapse;font-size:14px;line-height:20px}
