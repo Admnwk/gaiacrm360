@@ -462,7 +462,9 @@ details summary{cursor:pointer;padding:6px 0}
 .condicoes{display:grid;gap:8px;margin:4px 0 8px}
 .condicao{padding:8px 0;border-top:1px solid var(--contorno)}
 .linha-condicao{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.linha-condicao select,.linha-condicao input{flex:1 1 160px;min-width:0;min-height:44px}
+.linha-condicao select,.linha-condicao input{flex:1 1 160px;min-width:0;min-height:44px;border-radius:var(--r-m);
+  border:1px solid var(--contorno);background:var(--superficie);color:var(--texto);font:inherit;padding:0 10px}
+.linha-condicao select:focus,.linha-condicao input:focus{outline:2px solid var(--primaria);border-color:transparent}
 .linha-condicao .nao-condicao{flex:0 0 auto}
 .linha-condicao .dias-condicao{flex:0 1 96px}
 .contagem-segmento{margin:8px 0}

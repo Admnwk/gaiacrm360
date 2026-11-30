@@ -189,6 +189,11 @@ pub(crate) fn etiquetas_do_filtro(todas: &[Etiqueta], escolhida: Option<&str>) -
     v
 }
 
+/// O erro e' do segmento escolhido (orfao, oculto, arquivado): tentar de novo da' o mesmo.
+pub(crate) fn nao_roda(e: &ErroApi) -> bool {
+    e.codigo.starts_with("segmento.") || e.status == 404
+}
+
 /// Quantas linhas por pedido.
 const POR_PAGINA: i64 = 30;
 
@@ -471,7 +476,10 @@ pub(crate) fn Pessoas() -> Element {
             Some(Err(e)) => rsx! {
                 div { class: "cartao",
                     Falha { erro: e.clone() }
-                    button { class: "botao", onclick: move |_| primeira.restart(), {t("geral.tentar_de_novo")} }
+                    // o segmento que nao roda nao melhora tentando de novo: o caminho e' editar ou trocar
+                    if !nao_roda(e) {
+                        button { class: "botao", onclick: move |_| primeira.restart(), {t("geral.tentar_de_novo")} }
+                    }
                 }
             },
             Some(Ok(p)) => {
@@ -883,6 +891,20 @@ mod testes {
             "Renda: R$ 2.800,00 · Plano: oculto"
         );
         assert_eq!(resumo_das_colunas(&[]), "");
+    }
+
+    #[test]
+    fn o_segmento_que_nao_roda_nao_oferece_tentar_de_novo() {
+        let e = |status, codigo: &str| ErroApi {
+            status,
+            codigo: codigo.into(),
+            ..Default::default()
+        };
+        assert!(nao_roda(&e(409, "segmento.oculto")));
+        assert!(nao_roda(&e(409, "segmento.orfao")));
+        assert!(nao_roda(&e(404, "geral.nao_encontrado")));
+        assert!(!nao_roda(&ErroApi::rede()));
+        assert!(!nao_roda(&e(500, "geral.interno")));
     }
 
     #[test]
