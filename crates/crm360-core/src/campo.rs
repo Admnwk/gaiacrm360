@@ -1137,6 +1137,55 @@ fn valor_procurado(d: &Def, t: &str) -> Result<Filtro, Codigo> {
         .ok_or("campo.opcao_invalida")
 }
 
+/// Um pedido de filtro por campo customizado, de onde vier (a lista ou a condicao de um segmento).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PedidoFiltro<'a> {
+    /// A chave do campo (vazio = sem filtro).
+    pub(crate) chave: &'a str,
+    /// O valor (opcao, sim/nao).
+    pub(crate) valor: &'a str,
+    /// A partir de.
+    pub(crate) de: &'a str,
+    /// Ate'.
+    pub(crate) ate: &'a str,
+    /// Sem valor (`true`) ou com valor (`false`).
+    pub(crate) vazio: Option<bool>,
+}
+
+/// Os nomes dos parametros do pedido, para o erro apontar o lugar certo.
+#[derive(Debug, Clone)]
+pub(crate) struct NomesFiltro {
+    chave: String,
+    valor: String,
+    de: String,
+    ate: String,
+    vazio: String,
+}
+
+impl NomesFiltro {
+    /// Os parametros da lista de pessoas.
+    fn da_lista() -> Self {
+        Self {
+            chave: "campo".into(),
+            valor: "campo_valor".into(),
+            de: "campo_de".into(),
+            ate: "campo_ate".into(),
+            vazio: "campo_vazio".into(),
+        }
+    }
+
+    /// Os campos da condicao `prefixo` (`condicoes.2`).
+    pub(crate) fn da_condicao(prefixo: &str) -> Self {
+        Self {
+            chave: format!("{prefixo}.chave"),
+            valor: format!("{prefixo}.valor"),
+            de: format!("{prefixo}.de"),
+            ate: format!("{prefixo}.ate"),
+            vazio: format!("{prefixo}.vazio"),
+        }
+    }
+}
+
 /// O filtro da lista de pessoas por um campo customizado: o pedaco do `WHERE` (sobre `pessoa p`) e os valores, na
 /// ordem dos `?`. Sem `campo`, nada. Para quem nao ve dado pessoal, o campo sensivel so' filtra por ter ou nao ter
 /// valor (o filtro pelo valor diria o que a mascara esconde).
@@ -1145,20 +1194,33 @@ pub(crate) async fn filtro_da_lista(
     busca: &BuscaPessoas,
     ver_pii: bool,
 ) -> Resultado<Option<(String, Vec<Filtro>)>> {
-    let valor = busca.campo_valor.trim();
-    let de = busca.campo_de.trim();
-    let ate = busca.campo_ate.trim();
-    let chave = busca.campo.trim();
+    let pedido = PedidoFiltro {
+        chave: &busca.campo,
+        valor: &busca.campo_valor,
+        de: &busca.campo_de,
+        ate: &busca.campo_ate,
+        vazio: busca.campo_vazio,
+    };
+    filtro_por_campo(c, pedido, &NomesFiltro::da_lista(), ver_pii).await
+}
+
+/// O filtro por campo customizado de [`filtro_da_lista`], com os nomes dos parametros de quem pede.
+pub(crate) async fn filtro_por_campo(
+    c: &mut SqliteConnection,
+    pedido: PedidoFiltro<'_>,
+    n: &NomesFiltro,
+    ver_pii: bool,
+) -> Resultado<Option<(String, Vec<Filtro>)>> {
+    let valor = pedido.valor.trim();
+    let de = pedido.de.trim();
+    let ate = pedido.ate.trim();
+    let chave = pedido.chave.trim();
     let com_valor = !valor.is_empty();
     let com_faixa = !de.is_empty() || !ate.is_empty();
-    let lado = if de.is_empty() {
-        "campo_ate"
-    } else {
-        "campo_de"
-    };
+    let lado = if de.is_empty() { &n.ate } else { &n.de };
     if chave.is_empty() {
-        if com_valor || com_faixa || busca.campo_vazio.is_some() {
-            return Err(Erro::campo("campo", "campo.filtro_invalido"));
+        if com_valor || com_faixa || pedido.vazio.is_some() {
+            return Err(Erro::campo(&n.chave, "campo.filtro_invalido"));
         }
         return Ok(None);
     }
@@ -1166,11 +1228,11 @@ pub(crate) async fn filtro_da_lista(
         .await?
         .into_iter()
         .find(|d| d.chave == chave)
-        .ok_or_else(|| Erro::campo("campo", "campo.desconhecido"))?;
+        .ok_or_else(|| Erro::campo(&n.chave, "campo.desconhecido"))?;
     let existe = "EXISTS (SELECT 1 FROM campo_valor v WHERE v.pessoa_id = p.id AND v.campo_id = ?";
-    if let Some(vazio) = busca.campo_vazio {
+    if let Some(vazio) = pedido.vazio {
         if com_valor || com_faixa {
-            return Err(Erro::campo("campo_vazio", "campo.filtro_invalido"));
+            return Err(Erro::campo(&n.vazio, "campo.filtro_invalido"));
         }
         let nao = if vazio { "NOT " } else { "" };
         return Ok(Some((
@@ -1179,7 +1241,7 @@ pub(crate) async fn filtro_da_lista(
         )));
     }
     if !com_valor && !com_faixa {
-        return Err(Erro::campo("campo", "campo.filtro_invalido"));
+        return Err(Erro::campo(&n.chave, "campo.filtro_invalido"));
     }
     let por_faixa = matches!(
         d.tipo,
@@ -1187,25 +1249,25 @@ pub(crate) async fn filtro_da_lista(
     );
     let por_valor = matches!(d.tipo, TipoCampo::Opcao | TipoCampo::SimNao);
     if com_valor && !por_valor {
-        return Err(Erro::campo("campo_valor", "campo.filtro_invalido"));
+        return Err(Erro::campo(&n.valor, "campo.filtro_invalido"));
     }
     if com_faixa && !por_faixa {
         return Err(Erro::campo(lado, "campo.filtro_invalido"));
     }
     if d.sensivel && !ver_pii {
-        let onde = if com_valor { "campo_valor" } else { lado };
+        let onde = if com_valor { &n.valor } else { lado };
         return Err(Erro::campo(onde, "campo.filtro_oculto"));
     }
     let col = coluna_do_tipo(d.tipo);
     let mut sql = existe.to_string();
     let mut binds = vec![Filtro::Inteiro(d.id)];
     if com_valor {
-        let v = valor_procurado(&d, valor).map_err(|c| Erro::campo("campo_valor", c))?;
+        let v = valor_procurado(&d, valor).map_err(|c| Erro::campo(&n.valor, c))?;
         sql.push_str(&format!(" AND v.{col} = ?"));
         binds.push(v);
     } else {
         let mut problemas = Vec::new();
-        for (nome, t, op) in [("campo_de", de, ">="), ("campo_ate", ate, "<=")] {
+        for (nome, t, op) in [(&n.de, de, ">="), (&n.ate, ate, "<=")] {
             if t.is_empty() {
                 continue;
             }

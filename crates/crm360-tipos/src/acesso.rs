@@ -78,6 +78,9 @@ pub enum Permissao {
     CampoConfigurar,
     /// Criar e mudar os modelos de mensagem do WhatsApp (o texto e a finalidade de cada um).
     ModeloGerir,
+    /// Arquivar o segmento compartilhado de outro usuario. So' o administrador: o segmento pessoal e' de quem o
+    /// criou, e so' quem criou altera.
+    SegmentoDeTodos,
 }
 
 impl Perfil {
@@ -111,7 +114,12 @@ impl Perfil {
             Perfil::Administrador => true,
             Perfil::Gestor => !matches!(
                 p,
-                UsuarioGerir | BackupGerir | TitularAnonimizar | IntegracaoGerir | CampoConfigurar
+                UsuarioGerir
+                    | BackupGerir
+                    | TitularAnonimizar
+                    | IntegracaoGerir
+                    | CampoConfigurar
+                    | SegmentoDeTodos
             ),
             Perfil::Vendedor => matches!(
                 p,

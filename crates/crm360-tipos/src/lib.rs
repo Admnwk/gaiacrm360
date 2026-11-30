@@ -45,5 +45,6 @@ pub mod mescla;
 pub mod negocio;
 pub mod pessoa;
 pub mod saida;
+pub mod segmento;
 pub mod tarefa;
 pub mod titular;

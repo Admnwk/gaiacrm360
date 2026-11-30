@@ -519,6 +519,8 @@ pub struct BuscaPessoas {
     pub campo_vazio: Option<bool>,
     /// Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.
     pub colunas: String,
+    /// So' quem atende este segmento (junta com os outros filtros).
+    pub segmento_id: Option<i64>,
 }
 
 /// Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.

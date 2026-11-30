@@ -39,6 +39,7 @@ pub mod pais;
 pub mod passos;
 pub mod pessoa;
 pub mod saida;
+pub mod segmento;
 pub mod senha;
 pub mod sessao;
 pub mod tarefa;

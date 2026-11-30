@@ -32,7 +32,7 @@ use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
-use crate::{documento, mascara, tempo, texto};
+use crate::{documento, mascara, segmento, tempo, texto};
 use crm360_tipos::campo::AlvoCampo;
 
 /// O que quem pede pode ver.
@@ -1209,13 +1209,25 @@ pub async fn etiquetas(b: &Banco) -> Resultado<Vec<Etiqueta>> {
 }
 
 /// A lista de pessoas vivas, das mais novas para as mais antigas, com filtro e cursor. `agora` define o "hoje" de
-/// "dias sem contato" (no fuso da organizacao), como na ficha.
+/// "dias sem contato" (no fuso da organizacao), como na ficha. Sem usuario: o segmento pessoal nao se encontra e
+/// "minhas pessoas" nao pega ninguem (ver [`listar_de`]).
 pub async fn listar(
     b: &Banco,
     busca: &BuscaPessoas,
     visao: Visao,
     agora: OffsetDateTime,
 ) -> Resultado<Pagina<PessoaResumo>> {
+    listar_de(b, busca, &segmento::Quem::leitor(visao), agora).await
+}
+
+/// A lista de [`listar`] para quem pede: o segmento (`segmento_id`) roda com a permissao e a mascara dele.
+pub async fn listar_de(
+    b: &Banco,
+    busca: &BuscaPessoas,
+    quem: &segmento::Quem,
+    agora: OffsetDateTime,
+) -> Resultado<Pagina<PessoaResumo>> {
+    let visao = quem.visao;
     let limite = if busca.limite <= 0 {
         50
     } else {
@@ -1269,11 +1281,12 @@ pub async fn listar(
     let mut c = b.pool().acquire().await?;
     if let Some((sql, valores)) = campo::filtro_da_lista(&mut c, busca, visao.ver_pii).await? {
         onde.push(sql);
-        binds.extend(valores.into_iter().map(|v| match v {
-            campo::Filtro::Texto(s) => Valor::Texto(s),
-            campo::Filtro::Inteiro(i) => Valor::Inteiro(i),
-            campo::Filtro::Numero(n) => Valor::Real(n),
-        }));
+        binds.extend(valores.into_iter().map(Valor::do_filtro));
+    }
+    if let Some(id) = busca.segmento_id {
+        let (sql, valores) = segmento::filtro(&mut c, b.fuso(), id, quem, agora).await?;
+        onde.push(sql);
+        binds.extend(valores.into_iter().map(Valor::do_filtro));
     }
     let colunas = campo::colunas_da_lista(&mut c, &busca.colunas).await?;
     if let Some(a) = busca.antes_de {
@@ -1364,6 +1377,16 @@ enum Valor {
     Texto(String),
     Inteiro(i64),
     Real(f64),
+}
+
+impl Valor {
+    fn do_filtro(v: campo::Filtro) -> Self {
+        match v {
+            campo::Filtro::Texto(s) => Valor::Texto(s),
+            campo::Filtro::Inteiro(i) => Valor::Inteiro(i),
+            campo::Filtro::Numero(n) => Valor::Real(n),
+        }
+    }
 }
 
 /// A semelhanca minima (0 a 1) para avisar nome parecido.

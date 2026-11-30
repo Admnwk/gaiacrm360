@@ -24,13 +24,14 @@ use crm360_tipos::tarefa::{
 use serde_json::{json, Value};
 use sqlx::sqlite::SqliteQueryResult;
 use sqlx::{Row, SqliteConnection};
-use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Duration, OffsetDateTime, Time, UtcOffset};
 
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::funil::dias_na_etapa;
 use crate::mensagens::Codigo;
+use crate::tempo::inicio_do_dia;
 use crate::{tempo, texto};
 
 /// Tamanhos maximos, em caracteres.
@@ -110,11 +111,6 @@ fn ler_hora(texto: &str) -> Option<Time> {
 
 fn hora_texto(t: Time) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
-}
-
-/// O comeco do dia local `dia`, como instante do banco (UTC).
-fn inicio_do_dia(dia: Date, fuso: UtcOffset) -> String {
-    tempo::texto(PrimitiveDateTime::new(dia, Time::MIDNIGHT).assume_offset(fuso))
 }
 
 /// O dia conferido: valido, nao passado e nao absurdo. `gravado` = o dia que a tarefa ja' tem (manter o dia de uma
