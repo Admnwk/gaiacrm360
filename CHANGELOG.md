@@ -35,6 +35,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   "não roda", com a condição apontada. Cada usuário tem até 50; só quem criou altera; o administrador arquiva o
   compartilhado de outro; os prontos não se alteram. API: `GET/POST /segmentos`, `POST /segmentos/contagem`,
   `PUT/DELETE /segmentos/{id}` e `segmento_id` em `GET /pessoas`.
+* Ação em lote na lista de pessoas: "Ação em lote" põe ou tira uma etiqueta, troca o responsável ou agenda uma
+  tarefa para todas as pessoas do filtro de agora (com o segmento), não só as que aparecem na tela. O botão diz em
+  quantas pessoas vai aplicar; se a lista mudar até o clique, nada muda e o número é contado de novo. No máximo 500
+  por vez, tudo ou nada; quem já estava assim não ganha revisão nem linha do tempo, e o resultado diz quantas
+  eram. Cada mudança entra na linha do tempo da pessoa com o número do lote, e a trilha registra o lote sem a lista
+  de pessoas. Etiqueta e responsável pedem quem cadastra; a tarefa para outra pessoa, quem distribui tarefas. API:
+  `POST /pessoas/lote/previa` e `POST /pessoas/lote`.
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 
