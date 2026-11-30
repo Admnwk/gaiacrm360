@@ -4098,6 +4098,122 @@ async fn campo_customizado_so_o_administrador_configura_e_o_valor_vai_com_a_fich
     assert_eq!(f.corpo["campos"].as_array().unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_planilha() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+    let g = api.logado("gil", Perfil::Gestor).await;
+    let c = api.logado("cora", Perfil::Consulta).await;
+    for novo in [
+        json!({"rotulo": "Plano", "tipo": "opcao", "opcoes": ["Ouro", "Prata"], "sensivel": true}),
+        json!({"rotulo": "Renda", "tipo": "moeda"}),
+    ] {
+        let r = api.enviar("POST", "/api/v1/campos", Some(&adm), novo).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    }
+    // a planilha mapeia a coluna para o campo e o valor entra pelo tipo
+    let csv = "Nome;Plano;Renda\nAna;Ouro;2.800\nBia;prata;10.000,00\nCaio;;\n";
+    let pedido = json!({"arquivo": "c.csv", "conteudo": em_base64(csv.as_bytes())});
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&g),
+            pedido.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["campos"], json!([null, "plano", "renda"]));
+    assert_eq!(r.corpo["mapa"], json!(["nome", null, null]));
+    let r = api
+        .enviar("POST", "/api/v1/importacoes", Some(&g), pedido)
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    assert_eq!(r.corpo["lote"]["criadas"], 3);
+    // coluna para dois campos: 422 no caminho
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&g),
+            json!({"arquivo": "c.csv", "conteudo": em_base64(csv.as_bytes()),
+                   "mapa": ["nome", "observacao", null], "campos": [null, "plano", "renda"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "campos");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "importacao.coluna_em_dois"
+    );
+
+    // filtro e coluna pela URL
+    let nomes = |corpo: &Value| -> Vec<String> {
+        let mut v: Vec<String> = corpo["itens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["nome"].as_str().unwrap().to_string())
+            .collect();
+        v.sort();
+        v
+    };
+    let r = api
+        .get(
+            "/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=renda,plano",
+            Some(&g),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(nomes(&r.corpo), ["Bia"]);
+    assert_eq!(r.corpo["itens"][0]["campos"][0]["valor"], "10.000,00");
+    assert_eq!(r.corpo["itens"][0]["campos"][1]["valor"], "prata");
+    let r = api
+        .get("/api/v1/pessoas?campo=plano&campo_vazio=true", Some(&g))
+        .await;
+    assert_eq!(nomes(&r.corpo), ["Caio"]);
+    // a consulta: o sensivel sai oculto na coluna e nao filtra pelo valor
+    let r = api
+        .get(
+            "/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=plano",
+            Some(&c),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["itens"][0]["campos"][0]["valor"], "");
+    assert_eq!(r.corpo["itens"][0]["campos"][0]["oculto"], true);
+    let r = api
+        .get("/api/v1/pessoas?campo=plano&campo_valor=ouro", Some(&c))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "campo_valor");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "campo.filtro_oculto"
+    );
+    let r = api
+        .get("/api/v1/pessoas?colunas=plano,renda,x,y", Some(&g))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "campo.colunas_demais"
+    );
+
+    // a exportacao leva os campos depois das colunas fixas
+    let req = Request::get("/api/v1/pessoas/exportar")
+        .header(header::AUTHORIZATION, format!("Bearer {g}"))
+        .body(Body::empty())
+        .unwrap();
+    let (st, _, csv) = api.pedir_texto(req).await;
+    assert_eq!(st, StatusCode::OK);
+    let mut linhas = csv.lines();
+    assert!(linhas.next().unwrap().ends_with(";Criado em;Plano;Renda"));
+    assert!(csv
+        .lines()
+        .any(|l| l.starts_with("Ana;") && l.ends_with(";ouro;2.800,00")));
+}
+
 // ------------------------------------------------------------------ mensagem pelo WhatsApp
 
 async fn finalidade_da_instalacao(api: &Api, t: &str, sistema: &str) -> i64 {

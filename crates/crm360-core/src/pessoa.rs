@@ -1266,6 +1266,16 @@ pub async fn listar(
         onde.push("p.responsavel_id = ?".into());
         binds.push(Valor::Inteiro(r));
     }
+    let mut c = b.pool().acquire().await?;
+    if let Some((sql, valores)) = campo::filtro_da_lista(&mut c, busca, visao.ver_pii).await? {
+        onde.push(sql);
+        binds.extend(valores.into_iter().map(|v| match v {
+            campo::Filtro::Texto(s) => Valor::Texto(s),
+            campo::Filtro::Inteiro(i) => Valor::Inteiro(i),
+            campo::Filtro::Numero(n) => Valor::Real(n),
+        }));
+    }
+    let colunas = campo::colunas_da_lista(&mut c, &busca.colunas).await?;
     if let Some(a) = busca.antes_de {
         onde.push("p.id < ?".into());
         binds.push(Valor::Inteiro(a));
@@ -1293,9 +1303,10 @@ pub async fn listar(
         q = match v {
             Valor::Texto(s) => q.bind(s),
             Valor::Inteiro(i) => q.bind(i),
+            Valor::Real(n) => q.bind(n),
         };
     }
-    let linhas = q.bind(limite + 1).fetch_all(b.pool()).await?;
+    let linhas = q.bind(limite + 1).fetch_all(&mut *c).await?;
     let mais = linhas.len() as i64 > limite;
     let mut itens: Vec<PessoaResumo> = linhas
         .into_iter()
@@ -1326,9 +1337,15 @@ pub async fn listar(
                 telefone: r.get(7),
                 email: r.get(8),
                 tags,
+                campos: Vec::new(),
             }
         })
         .collect();
+    let ids: Vec<i64> = itens.iter().map(|p| p.id).collect();
+    let mut valores = campo::das_pessoas(&mut c, &colunas, &ids, visao.ver_pii).await?;
+    for p in &mut itens {
+        p.campos = valores.remove(&p.id).unwrap_or_default();
+    }
     if !visao.ver_pii {
         for p in &mut itens {
             p.telefone = mascara::telefone(&p.telefone);
@@ -1346,6 +1363,7 @@ pub async fn listar(
 enum Valor {
     Texto(String),
     Inteiro(i64),
+    Real(f64),
 }
 
 /// A semelhanca minima (0 a 1) para avisar nome parecido.

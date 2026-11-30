@@ -9,11 +9,13 @@
 //! o mesmo de quando ela foi pedida.
 
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::campo::{CampoDef, Campos, TipoCampo, ValorCampo};
 use crm360_tipos::pessoa::{Estagio, Etiqueta, Pagina, PessoaResumo, TipoPessoa};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi};
 use crate::entrar::Falha;
+use crate::extras::exibir;
 use crate::formato::{
     classe_do_estagio, codificar, dias_sem_contato, iniciais, nome_do_estagio, tom_dos_dias,
 };
@@ -26,13 +28,141 @@ pub(crate) struct Filtro {
     pub(crate) texto: String,
     pub(crate) estagio: Option<Estagio>,
     pub(crate) tag: Option<String>,
+    /// O filtro por campo customizado (vazio = nenhum).
+    pub(crate) campo: FiltroCampo,
+}
+
+/// O filtro por um campo customizado: a chave e a condicao.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct FiltroCampo {
+    pub(crate) chave: String,
+    /// `v:<valor>` (opcao, sim/nao), `faixa`, `com` ou `sem`.
+    pub(crate) condicao: String,
+    pub(crate) de: String,
+    pub(crate) ate: String,
 }
 
 impl Filtro {
     /// Algum filtro ligado (para o vazio dizer "ninguem com este filtro" e oferecer limpar).
     pub(crate) fn filtrando(&self) -> bool {
-        !self.texto.trim().is_empty() || self.estagio.is_some() || self.tag.is_some()
+        !self.texto.trim().is_empty()
+            || self.estagio.is_some()
+            || self.tag.is_some()
+            || !self.campo.chave.is_empty()
     }
+}
+
+/// Quantos campos cabem como coluna (o mesmo teto do servidor).
+pub(crate) const MAX_COLUNAS: usize = 3;
+/// Onde o navegador guarda as colunas escolhidas.
+const CHAVE_COLUNAS: &str = "crm360.pessoas.colunas";
+
+/// As condicoes do filtro pelo tipo do campo: `(valor do seletor, texto)`. Sem dado pessoal (`ver_pii` falso), o
+/// campo sensivel so' filtra por ter ou nao ter valor (o servidor recusa o resto).
+pub(crate) fn condicoes(d: &CampoDef, ver_pii: bool) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = match d.tipo {
+        _ if d.sensivel && !ver_pii => Vec::new(),
+        TipoCampo::Opcao => d
+            .opcoes
+            .iter()
+            .filter(|o| o.ativa)
+            .map(|o| (format!("v:{}", o.chave), o.rotulo.clone()))
+            .collect(),
+        TipoCampo::SimNao => vec![
+            ("v:sim".into(), t("extra.sim").into()),
+            ("v:nao".into(), t("extra.nao").into()),
+        ],
+        TipoCampo::Numero | TipoCampo::Moeda | TipoCampo::Data => {
+            vec![("faixa".into(), t("pessoas.campo_faixa").into())]
+        }
+        TipoCampo::Texto => Vec::new(),
+    };
+    v.push(("com".into(), t("pessoas.campo_com").into()));
+    v.push(("sem".into(), t("pessoas.campo_sem").into()));
+    v
+}
+
+/// O filtro com o campo escolhido: a primeira condicao dele ja' vale (a faixa espera os limites).
+pub(crate) fn com_campo(campos: &[CampoDef], chave: &str, ver_pii: bool) -> FiltroCampo {
+    let condicao = campos
+        .iter()
+        .find(|d| d.chave == chave)
+        .and_then(|d| condicoes(d, ver_pii).into_iter().next())
+        .map(|c| c.0)
+        .unwrap_or_default();
+    FiltroCampo {
+        chave: chave.to_string(),
+        condicao,
+        ..Default::default()
+    }
+}
+
+/// Os parametros do filtro por campo na URL; faixa sem nenhum limite ainda nao filtra.
+fn parametros_do_campo(f: &FiltroCampo) -> String {
+    if f.chave.is_empty() {
+        return String::new();
+    }
+    let campo = format!("&campo={}", codificar(&f.chave));
+    match f.condicao.as_str() {
+        "com" => format!("{campo}&campo_vazio=false"),
+        "sem" => format!("{campo}&campo_vazio=true"),
+        "faixa" => {
+            let mut s = String::new();
+            for (nome, v) in [("campo_de", &f.de), ("campo_ate", &f.ate)] {
+                if !v.trim().is_empty() {
+                    s.push_str(&format!("&{nome}={}", codificar(v.trim())));
+                }
+            }
+            if s.is_empty() {
+                s
+            } else {
+                format!("{campo}{s}")
+            }
+        }
+        c => match c.strip_prefix("v:") {
+            Some(v) => format!("{campo}&campo_valor={}", codificar(v)),
+            None => String::new(),
+        },
+    }
+}
+
+/// As colunas guardadas que ainda existem (campo apagado ou desativado sai), na ordem guardada.
+pub(crate) fn colunas_validas(guardadas: &[String], campos: &[CampoDef]) -> Vec<String> {
+    guardadas
+        .iter()
+        .filter(|k| campos.iter().any(|d| &d.chave == *k))
+        .take(MAX_COLUNAS)
+        .cloned()
+        .collect()
+}
+
+/// Liga ou desliga a coluna; cheia, a nova nao entra.
+pub(crate) fn alternar_coluna(colunas: &[String], chave: &str) -> Vec<String> {
+    if colunas.iter().any(|k| k == chave) {
+        colunas.iter().filter(|k| *k != chave).cloned().collect()
+    } else if colunas.len() < MAX_COLUNAS {
+        let mut v = colunas.to_vec();
+        v.push(chave.to_string());
+        v
+    } else {
+        colunas.to_vec()
+    }
+}
+
+/// As colunas da linha: `Rotulo: valor`, o oculto dito, o vazio de fora.
+pub(crate) fn resumo_das_colunas(campos: &[ValorCampo]) -> String {
+    campos
+        .iter()
+        .filter_map(|c| {
+            let v = if c.oculto {
+                t("pessoas.coluna_oculta").to_string()
+            } else {
+                exibir(c)
+            };
+            (!v.is_empty()).then(|| format!("{}: {v}", c.rotulo))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 /// Quantas etiquetas aparecem como atalho de filtro.
@@ -57,8 +187,8 @@ pub(crate) fn etiquetas_do_filtro(todas: &[Etiqueta], escolhida: Option<&str>) -
 /// Quantas linhas por pedido.
 const POR_PAGINA: i64 = 30;
 
-/// O caminho da API para o filtro e o cursor.
-pub(crate) fn caminho(f: &Filtro, antes_de: Option<i64>) -> String {
+/// O caminho da API para o filtro, as colunas e o cursor.
+pub(crate) fn caminho(f: &Filtro, colunas: &[String], antes_de: Option<i64>) -> String {
     let mut c = format!("/pessoas?limite={POR_PAGINA}");
     let texto = f.texto.trim();
     if !texto.is_empty() {
@@ -69,6 +199,10 @@ pub(crate) fn caminho(f: &Filtro, antes_de: Option<i64>) -> String {
     }
     if let Some(tag) = &f.tag {
         c.push_str(&format!("&tag={}", codificar(tag)));
+    }
+    c.push_str(&parametros_do_campo(&f.campo));
+    if !colunas.is_empty() {
+        c.push_str(&format!("&colunas={}", codificar(&colunas.join(","))));
     }
     if let Some(a) = antes_de {
         c.push_str(&format!("&antes_de={a}"));
@@ -140,13 +274,37 @@ pub(crate) fn Pessoas() -> Element {
     };
     let mut carregando_mais = use_signal(|| false);
     let mut erro_mais = use_signal(|| None::<ErroApi>);
+    // os campos customizados ativos da ficha (para o filtro e as colunas); sem eles, nada aparece
+    let definidos = use_resource(move || async move {
+        api.ler::<Campos>("/campos?alvo=pessoa")
+            .await
+            .map(|c| c.itens.into_iter().filter(|d| d.ativo).collect::<Vec<_>>())
+            .ok()
+    });
+    let mut guardadas = use_signal(|| {
+        crate::armazem::ler(CHAVE_COLUNAS)
+            .map(|v| {
+                v.split(',')
+                    .filter(|k| !k.is_empty())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    });
+    // so' vai a coluna que ainda existe; ate' os campos chegarem, nenhuma
+    let colunas = use_memo(move || match &*definidos.read() {
+        Some(Some(d)) => colunas_validas(&guardadas(), d),
+        _ => Vec::new(),
+    });
 
     let mut primeira = use_resource(move || async move {
         let f = filtro();
+        let colunas = colunas();
         if !f.texto.trim().is_empty() {
             esperar(300).await;
         }
-        api.ler::<Pagina<PessoaResumo>>(&caminho(&f, None)).await
+        api.ler::<Pagina<PessoaResumo>>(&caminho(&f, &colunas, None))
+            .await
     });
 
     let carregar_mais = move |cursor: i64| async move {
@@ -157,7 +315,7 @@ pub(crate) fn Pessoas() -> Element {
         erro_mais.set(None);
         let geracao = seguintes.peek().geracao;
         match api
-            .ler::<Pagina<PessoaResumo>>(&caminho(&filtro.peek(), Some(cursor)))
+            .ler::<Pagina<PessoaResumo>>(&caminho(&filtro.peek(), &colunas.peek(), Some(cursor)))
             .await
         {
             Ok(p) => seguintes.write().juntar(geracao, p),
@@ -240,6 +398,26 @@ pub(crate) fn Pessoas() -> Element {
                 }
             }
         }
+        if let Some(Some(defs)) = definidos.read().clone() {
+            if !defs.is_empty() {
+                PorCampo {
+                    defs,
+                    atual: f.campo.clone(),
+                    colunas: colunas(),
+                    mudar: move |c: FiltroCampo| {
+                        filtro.write().campo = c;
+                        seguintes.write().recomecar();
+                    },
+                    alternar: move |chave: String| {
+                        let nova = alternar_coluna(&colunas.peek(), &chave);
+                        crate::armazem::gravar(CHAVE_COLUNAS, &nova.join(","));
+                        guardadas.set(nova);
+                        seguintes.write().recomecar();
+                    },
+                    ver_pii: eu.perfil.pode(Permissao::DadoPessoalVer),
+                }
+            }
+        }
         if f.filtrando() {
             div { class: "acoes",
                 button { class: "link", id: "limpar-filtros", onclick: move |_| limpar(), {t("pessoas.limpar_filtros")} }
@@ -301,8 +479,108 @@ pub(crate) fn Pessoas() -> Element {
     }
 }
 
+/// "Campos customizados": filtrar por um campo e escolher ate' 3 como coluna da lista.
+#[component]
+fn PorCampo(
+    defs: Vec<CampoDef>,
+    atual: FiltroCampo,
+    colunas: Vec<String>,
+    mudar: Callback<FiltroCampo>,
+    alternar: Callback<String>,
+    ver_pii: bool,
+) -> Element {
+    let escolhido = defs.iter().find(|d| d.chave == atual.chave).cloned();
+    // aberto ou fechado e' da pessoa: nasce aberto se ja' ha' filtro ou coluna e nao muda sozinho a cada resposta
+    let inicial = !atual.chave.is_empty() || !colunas.is_empty();
+    let mut aberto = use_signal(move || inicial);
+    let cheio = colunas.len() >= MAX_COLUNAS;
+    let defs_escolha = defs.clone();
+    rsx! {
+        details { class: "cartao suave por-campo", id: "por-campo", open: aberto(),
+            summary {
+                onclick: move |ev: MouseEvent| {
+                    ev.prevent_default();
+                    aberto.toggle();
+                },
+                {t("pessoas.por_campo")}
+            }
+            div { class: "linha-campo",
+                label { class: "campo",
+                    span { {t("pessoas.filtrar_por")} }
+                    select {
+                        id: "filtro-campo",
+                        onchange: move |ev: FormEvent| mudar.call(com_campo(&defs_escolha, &ev.value(), ver_pii)),
+                        option { value: "", selected: atual.chave.is_empty(), {t("pessoas.nenhum_campo")} }
+                        for d in defs.iter() {
+                            option { value: "{d.chave}", selected: atual.chave == d.chave, "{d.rotulo}" }
+                        }
+                    }
+                }
+                if let Some(d) = escolhido.clone() {
+                    label { class: "campo",
+                        span { {t("pessoas.condicao")} }
+                        select {
+                            id: "filtro-condicao",
+                            onchange: {
+                                let atual = atual.clone();
+                                move |ev: FormEvent| mudar.call(FiltroCampo { condicao: ev.value(), de: String::new(), ate: String::new(), ..atual.clone() })
+                            },
+                            for (v, nome) in condicoes(&d, ver_pii) {
+                                option { value: "{v}", selected: atual.condicao == v, "{nome}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if let (Some(d), true) = (escolhido, atual.condicao == "faixa") {
+                div { class: "lado-a-lado",
+                    for (nome, id, valor) in [(t("pessoas.campo_de"), "filtro-de", atual.de.clone()), (t("pessoas.campo_ate"), "filtro-ate", atual.ate.clone())] {
+                        label { class: "campo", key: "{id}",
+                            span { "{nome}" }
+                            input {
+                                id: "{id}",
+                                r#type: if d.tipo == TipoCampo::Data { "date" } else { "text" },
+                                inputmode: if d.tipo == TipoCampo::Data { "" } else { "decimal" },
+                                value: "{valor}",
+                                onchange: {
+                                    let atual = atual.clone();
+                                    move |ev: FormEvent| {
+                                        let mut n = atual.clone();
+                                        if id == "filtro-de" { n.de = ev.value() } else { n.ate = ev.value() }
+                                        mudar.call(n);
+                                    }
+                                },
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "legenda", {t("pessoas.colunas_dica")} }
+            div { class: "chips", role: "group", id: "colunas-campo",
+                for d in defs.iter() {
+                    {
+                        let ligada = colunas.contains(&d.chave);
+                        let chave = d.chave.clone();
+                        rsx! {
+                            button {
+                                class: if ligada { "chip ativo" } else { "chip" },
+                                "aria-pressed": if ligada { "true" } else { "false" },
+                                "data-coluna": "{d.chave}",
+                                disabled: cheio && !ligada,
+                                onclick: move |_| alternar.call(chave.clone()),
+                                "{d.rotulo}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn Linha(p: PessoaResumo) -> Element {
+    let colunas = resumo_das_colunas(&p.campos);
     let legenda = {
         let mut partes: Vec<String> = Vec::new();
         if !p.fantasia.is_empty() {
@@ -323,6 +601,9 @@ fn Linha(p: PessoaResumo) -> Element {
             div { class: "meio",
                 div { b { "{p.nome}" } }
                 div { class: "legenda", "{legenda}" }
+                if !colunas.is_empty() {
+                    div { class: "legenda colunas-da-linha", "{colunas}" }
+                }
             }
             div { class: "lado",
                 span { class: "pilula {classe_do_estagio(p.estagio)}", {nome_do_estagio(p.estagio)} }
@@ -350,6 +631,7 @@ mod testes {
             atualizado_em: String::new(),
             ultimo_contato: None,
             dias_sem_contato: None,
+            campos: vec![],
         }
     }
 
@@ -366,16 +648,197 @@ mod testes {
 
     #[test]
     fn o_caminho_leva_so_o_que_foi_filtrado() {
-        assert_eq!(caminho(&Filtro::default(), None), "/pessoas?limite=30");
+        assert_eq!(caminho(&Filtro::default(), &[], None), "/pessoas?limite=30");
         let f = Filtro {
             texto: "  são paulo ".into(),
             estagio: Some(Estagio::EmNegociacao),
             tag: Some("cliente antigo".into()),
+            campo: FiltroCampo::default(),
         };
         assert_eq!(
-            caminho(&f, Some(41)),
+            caminho(&f, &[], Some(41)),
             "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&tag=cliente%20antigo&antes_de=41"
         );
+    }
+
+    fn com(chave: &str, condicao: &str, de: &str, ate: &str) -> Filtro {
+        Filtro {
+            campo: FiltroCampo {
+                chave: chave.into(),
+                condicao: condicao.into(),
+                de: de.into(),
+                ate: ate.into(),
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn o_filtro_por_campo_e_as_colunas_vao_na_url() {
+        let base = "/pessoas?limite=30";
+        assert_eq!(
+            caminho(&com("plano", "v:ouro", "", ""), &[], None),
+            format!("{base}&campo=plano&campo_valor=ouro")
+        );
+        assert_eq!(
+            caminho(&com("plano", "sem", "", ""), &[], None),
+            format!("{base}&campo=plano&campo_vazio=true")
+        );
+        assert_eq!(
+            caminho(&com("plano", "com", "", ""), &[], None),
+            format!("{base}&campo=plano&campo_vazio=false")
+        );
+        assert_eq!(
+            caminho(&com("renda", "faixa", " 2.800 ", ""), &[], None),
+            format!("{base}&campo=renda&campo_de=2.800")
+        );
+        assert_eq!(
+            caminho(&com("renda", "faixa", "1", "2,5"), &[], None),
+            format!("{base}&campo=renda&campo_de=1&campo_ate=2%2C5")
+        );
+        assert_eq!(
+            caminho(&com("renda", "faixa", " ", ""), &[], None),
+            base,
+            "faixa sem limite ainda nao filtra"
+        );
+        assert_eq!(
+            caminho(
+                &Filtro::default(),
+                &["renda".into(), "plano".into()],
+                Some(9)
+            ),
+            format!("{base}&colunas=renda%2Cplano&antes_de=9")
+        );
+        assert!(
+            com("x", "", "", "").filtrando(),
+            "campo escolhido conta como filtro"
+        );
+    }
+
+    fn def(chave: &str, tipo: TipoCampo) -> CampoDef {
+        CampoDef {
+            chave: chave.into(),
+            rotulo: chave.to_uppercase(),
+            tipo,
+            ativo: true,
+            opcoes: vec![
+                crm360_tipos::campo::OpcaoCampo {
+                    chave: "ouro".into(),
+                    rotulo: "Ouro".into(),
+                    ativa: true,
+                },
+                crm360_tipos::campo::OpcaoCampo {
+                    chave: "velha".into(),
+                    rotulo: "Velha".into(),
+                    ativa: false,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn as_condicoes_seguem_o_tipo_e_a_primeira_ja_vale() {
+        let valores = |d: &CampoDef| {
+            condicoes(d, true)
+                .into_iter()
+                .map(|c| c.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            valores(&def("p", TipoCampo::Opcao)),
+            ["v:ouro", "com", "sem"],
+            "arquivada fora"
+        );
+        assert_eq!(
+            valores(&def("v", TipoCampo::SimNao)),
+            ["v:sim", "v:nao", "com", "sem"]
+        );
+        for tipo in [TipoCampo::Numero, TipoCampo::Moeda, TipoCampo::Data] {
+            assert_eq!(valores(&def("n", tipo)), ["faixa", "com", "sem"]);
+        }
+        assert_eq!(
+            valores(&def("t", TipoCampo::Texto)),
+            ["com", "sem"],
+            "texto nao filtra pelo valor"
+        );
+        let mut sensivel = def("s", TipoCampo::Opcao);
+        sensivel.sensivel = true;
+        assert_eq!(
+            condicoes(&sensivel, true).len(),
+            3,
+            "quem ve, filtra pelo valor"
+        );
+        assert_eq!(
+            condicoes(&sensivel, false)
+                .into_iter()
+                .map(|c| c.0)
+                .collect::<Vec<_>>(),
+            ["com", "sem"],
+            "sem dado pessoal, o sensivel so' por ter ou nao ter"
+        );
+        let defs = vec![
+            def("p", TipoCampo::Opcao),
+            def("t", TipoCampo::Texto),
+            sensivel,
+        ];
+        assert_eq!(com_campo(&defs, "s", false).condicao, "com");
+        assert_eq!(com_campo(&defs, "p", true).condicao, "v:ouro");
+        assert_eq!(com_campo(&defs, "t", true).condicao, "com");
+        assert_eq!(
+            com_campo(&defs, "", true).condicao,
+            "",
+            "nenhum campo, nenhuma condicao"
+        );
+    }
+
+    #[test]
+    fn colunas_ate_3_e_so_as_que_existem() {
+        let defs = vec![
+            def("a", TipoCampo::Texto),
+            def("b", TipoCampo::Texto),
+            def("c", TipoCampo::Texto),
+            def("d", TipoCampo::Texto),
+        ];
+        let g = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            colunas_validas(&g(&["x", "b", "a"]), &defs),
+            g(&["b", "a"]),
+            "apagado sai"
+        );
+        assert_eq!(colunas_validas(&g(&["a", "b", "c", "d"]), &defs).len(), 3);
+        assert_eq!(alternar_coluna(&g(&["a"]), "b"), g(&["a", "b"]));
+        assert_eq!(alternar_coluna(&g(&["a", "b"]), "a"), g(&["b"]));
+        assert_eq!(
+            alternar_coluna(&g(&["a", "b", "c"]), "d"),
+            g(&["a", "b", "c"]),
+            "cheia nao entra"
+        );
+        assert_eq!(
+            alternar_coluna(&g(&["a", "b", "c"]), "c"),
+            g(&["a", "b"]),
+            "cheia ainda tira"
+        );
+    }
+
+    #[test]
+    fn a_linha_mostra_as_colunas_com_valor_e_o_oculto() {
+        let v = |rotulo: &str, tipo, valor: &str, oculto| ValorCampo {
+            rotulo: rotulo.into(),
+            tipo,
+            valor: valor.into(),
+            oculto,
+            ..Default::default()
+        };
+        assert_eq!(
+            resumo_das_colunas(&[
+                v("Renda", TipoCampo::Moeda, "2.800,00", false),
+                v("Plano", TipoCampo::Opcao, "", true),
+                v("Vazio", TipoCampo::Texto, "", false),
+            ]),
+            "Renda: R$ 2.800,00 · Plano: oculto"
+        );
+        assert_eq!(resumo_das_colunas(&[]), "");
     }
 
     #[test]

@@ -29,6 +29,7 @@ fn pedido(arquivo: &str, conteudo: &[u8]) -> PedidoImportacao {
         arquivo: arquivo.into(),
         conteudo: BASE64.encode(conteudo),
         mapa: None,
+        campos: None,
     }
 }
 
