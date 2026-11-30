@@ -13,13 +13,16 @@
 //! * cada bloco e' uma consulta agregada; a que falha derruba o painel com erro, nunca vira zero;
 //! * ficha excluida (ou anonimizada, ou mesclada) e negocio excluido nao contam em nada;
 //! * "vencida" e "dias sem contato" sao as mesmas regras da tela Hoje e da lista de pessoas;
-//! * os numeros de cada pessoa da equipe, lado a lado, so' para quem gerencia.
+//! * os numeros de cada pessoa da equipe, lado a lado, so' para quem gerencia;
+//! * o historico do funil vem da foto diaria ([`fotografar`]): a mesma conta do bloco do funil, guardada por dia,
+//!   etapa e responsavel. Dia sem foto e' "sem foto", nunca zero.
 
 use std::collections::BTreeMap;
 
 use crm360_tipos::painel::{
-    BuscaPainel, ContatoPainel, Coorte, EtapaPainel, Fechados, FunilPainel, Janela, Medida,
-    MembroPainel, NovasPainel, OrigemPainel, Painel, PerdaPainel, Periodo, Ponto, TarefasPainel,
+    BuscaPainel, ContatoPainel, Coorte, EtapaPainel, Fechados, FotoFunil, FunilPainel, Janela,
+    Medida, MembroPainel, NovasPainel, OrigemPainel, Painel, PerdaPainel, Periodo, Ponto,
+    PontoFunil, TarefasPainel,
 };
 use crm360_tipos::pessoa::FaixaContato;
 use sqlx::{Row, SqliteConnection};
@@ -701,6 +704,95 @@ async fn bloco_equipe(
     Ok(linhas)
 }
 
+/// Tira a foto do funil no dia da organizacao de `agora`: abertos, valor e parados por etapa ativa e responsavel, a
+/// mesma conta do bloco do funil (ficha e negocio vivos). A foto do mesmo dia e' trocada (a ultima do dia fica).
+/// Devolve o dia.
+pub async fn fotografar(b: &Banco, agora: OffsetDateTime) -> Resultado<String> {
+    let fuso = b.fuso();
+    let hoje = tempo::data_local(agora, fuso);
+    let dia = tempo::data_texto(hoje);
+    let deslocamento = format!("{:+} minutes", fuso.whole_minutes());
+    let mut tx = b.pool().begin().await?;
+    sqlx::query("DELETE FROM painel_dia WHERE dia = ?")
+        .bind(&dia)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO painel_foto (dia, tirada_em) VALUES (?1, ?2)
+         ON CONFLICT (dia) DO UPDATE SET tirada_em = excluded.tirada_em",
+    )
+    .bind(&dia)
+    .bind(tempo::texto(agora))
+    .execute(&mut *tx)
+    .await?;
+    // parado: a conta do bloco do funil, com o dia da foto no lugar de hoje
+    let sql = format!(
+        "INSERT INTO painel_dia (dia, funil_id, etapa_id, responsavel_id, abertos, valor_centavos, parados)
+         SELECT ?1, e.funil_id, e.id, n.responsavel_id, COUNT(*), COALESCE(SUM(n.valor_centavos), 0),
+                COALESCE(SUM(e.dias_parado > 0
+                             AND julianday(?2) - julianday(date(n.etapa_desde, ?3)) > e.dias_parado), 0)
+         {NEGOCIO_E_PESSOA} JOIN etapa e ON e.id = n.etapa_id
+         WHERE n.estado = 'aberto' AND n.excluido_em IS NULL AND p.excluido_em IS NULL AND e.arquivada_em IS NULL
+         GROUP BY e.id, n.responsavel_id"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(&dia)
+        .bind(hoje.to_string())
+        .bind(&deslocamento)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(dia)
+}
+
+/// O funil `funil_id` em cada dia de `de` a `ate`, pelas fotos; so' do responsavel `?` quando pedido.
+async fn bloco_historico(
+    c: &mut SqliteConnection,
+    funil_id: Option<i64>,
+    responsavel: Option<i64>,
+    de: Date,
+    ate: Date,
+) -> Resultado<Vec<PontoFunil>> {
+    let Some(funil_id) = funil_id else {
+        return Ok(Vec::new());
+    };
+    let linhas = sqlx::query(
+        "SELECT f.dia, COALESCE(SUM(x.abertos), 0), COALESCE(SUM(x.valor_centavos), 0), COALESCE(SUM(x.parados), 0)
+         FROM painel_foto f
+         LEFT JOIN painel_dia x ON x.dia = f.dia AND x.funil_id = ?1 AND (?2 IS NULL OR x.responsavel_id = ?2)
+         WHERE f.dia BETWEEN ?3 AND ?4
+         GROUP BY f.dia",
+    )
+    .bind(funil_id)
+    .bind(responsavel)
+    .bind(tempo::data_texto(de))
+    .bind(tempo::data_texto(ate))
+    .fetch_all(&mut *c)
+    .await?;
+    let mut fotos: BTreeMap<String, FotoFunil> = linhas
+        .into_iter()
+        .map(|r| {
+            (
+                r.get(0),
+                FotoFunil {
+                    abertos: r.get(1),
+                    valor_centavos: r.get(2),
+                    parados: r.get(3),
+                },
+            )
+        })
+        .collect();
+    let mut pontos = Vec::new();
+    let mut d = de;
+    while d <= ate {
+        let dia = tempo::data_texto(d);
+        let foto = fotos.remove(&dia);
+        pontos.push(PontoFunil { dia, foto });
+        d += Duration::days(1);
+    }
+    Ok(pontos)
+}
+
 /// O painel do periodo pedido. `equipe` = quem pede compara as pessoas da equipe (o bloco `equipe`).
 pub async fn ler(
     b: &Banco,
@@ -716,6 +808,7 @@ pub async fn ler(
     let r = q.responsavel_id;
     let mut c = b.pool().acquire().await?;
     let funil = bloco_funil(&mut c, q.funil_id, r, hoje, fuso).await?;
+    let historico = bloco_historico(&mut c, funil.funil_id, r, d.de, d.ate).await?;
     let fechados = bloco_fechados(&mut c, r, &periodo, &anterior).await?;
     let coorte = bloco_coorte(&mut c, r, &periodo, d.ate, hoje).await?;
     let perdas = bloco_perdas(&mut c, r, &periodo).await?;
@@ -748,5 +841,6 @@ pub async fn ler(
         novas,
         equipe_visivel: equipe,
         equipe: equipe_linhas,
+        historico,
     })
 }

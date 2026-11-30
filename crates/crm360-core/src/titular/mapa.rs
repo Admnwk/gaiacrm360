@@ -679,6 +679,28 @@ pub const MAPA: &[Tabela] = &[
             ("arquivado_em", Fora),
         ],
     },
+    // a foto diaria do funil: dias, ids de funil, etapa e usuario e numeros somados; nenhuma pessoa dentro
+    Tabela {
+        nome: "painel_foto",
+        ancora: "",
+        ordem: "dia",
+        colunas: &[("dia", Fora), ("tirada_em", Fora)],
+    },
+    Tabela {
+        nome: "painel_dia",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("dia", Fora),
+            ("funil_id", Fora),
+            ("etapa_id", Fora),
+            ("responsavel_id", Fora),
+            ("abertos", Fora),
+            ("valor_centavos", Fora),
+            ("parados", Fora),
+        ],
+    },
     Tabela {
         nome: "campo_valor",
         ancora: "pessoa_id IN {P} OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {P})",
