@@ -470,7 +470,7 @@ details summary{cursor:pointer;padding:6px 0}
 .contagem-segmento{margin:8px 0}
 /* painel */
 .t-sucesso{color:var(--sucesso)}
-.filtros-painel{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-end}
+.filtros-painel{display:flex;flex-wrap:wrap;gap:0 12px;align-items:flex-start}
 .filtros-painel .campo{flex:1 1 160px;max-width:260px;margin-bottom:12px}
 .numero-do-painel .numero{overflow-wrap:anywhere}
 .variacao{font-size:13px;line-height:18px;font-weight:600;margin-top:2px}

@@ -507,8 +507,8 @@ fn Novas(p: DadosPainel) -> Element {
     let n = p.novas;
     let maior = n.serie.iter().map(|x| x.valor).max().unwrap_or(0);
     let pontos = n.serie.len().max(1) as i64;
-    // cada coluna ocupa 10 unidades, com 2 de folga; a altura e' 40
-    let largura_total = pontos * 10;
+    // cada coluna ocupa 10 unidades, com 2 de folga, e o grafico reserva ao menos 7: um dia so nao vira um bloco; a altura e 40
+    let largura_total = pontos.max(7) * 10;
     let v = n.total.variacao;
     let resumo = t("painel.novas_resumo")
         .replace("{n}", &n.total.atual.to_string())
