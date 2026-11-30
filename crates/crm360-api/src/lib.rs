@@ -195,6 +195,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::mensagens::rotas())
         .merge(rotas::negocios::rotas())
         .merge(rotas::segmentos::rotas())
+        .merge(rotas::lote::rotas())
         .merge(rotas::tarefas::rotas())
         .merge(rotas::entradas::rotas())
         .merge(rotas::importacao::rotas())
