@@ -1151,7 +1151,11 @@ pub(crate) async fn filtro_da_lista(
     let chave = busca.campo.trim();
     let com_valor = !valor.is_empty();
     let com_faixa = !de.is_empty() || !ate.is_empty();
-    let lado = if de.is_empty() { "campo_ate" } else { "campo_de" };
+    let lado = if de.is_empty() {
+        "campo_ate"
+    } else {
+        "campo_de"
+    };
     if chave.is_empty() {
         if com_valor || com_faixa || busca.campo_vazio.is_some() {
             return Err(Erro::campo("campo", "campo.filtro_invalido"));
@@ -1169,7 +1173,10 @@ pub(crate) async fn filtro_da_lista(
             return Err(Erro::campo("campo_vazio", "campo.filtro_invalido"));
         }
         let nao = if vazio { "NOT " } else { "" };
-        return Ok(Some((format!("{nao}{existe})"), vec![Filtro::Inteiro(d.id)])));
+        return Ok(Some((
+            format!("{nao}{existe})"),
+            vec![Filtro::Inteiro(d.id)],
+        )));
     }
     if !com_valor && !com_faixa {
         return Err(Erro::campo("campo", "campo.filtro_invalido"));

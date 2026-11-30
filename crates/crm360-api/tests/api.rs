@@ -4115,7 +4115,12 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
     let csv = "Nome;Plano;Renda\nAna;Ouro;2.800\nBia;prata;10.000,00\nCaio;;\n";
     let pedido = json!({"arquivo": "c.csv", "conteudo": em_base64(csv.as_bytes())});
     let r = api
-        .enviar("POST", "/api/v1/importacoes/simular", Some(&g), pedido.clone())
+        .enviar(
+            "POST",
+            "/api/v1/importacoes/simular",
+            Some(&g),
+            pedido.clone(),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     assert_eq!(r.corpo["campos"], json!([null, "plano", "renda"]));
@@ -4137,7 +4142,10 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "campos");
-    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "importacao.coluna_em_dois");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "importacao.coluna_em_dois"
+    );
 
     // filtro e coluna pela URL
     let nomes = |corpo: &Value| -> Vec<String> {
@@ -4151,7 +4159,10 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
         v
     };
     let r = api
-        .get("/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=renda,plano", Some(&g))
+        .get(
+            "/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=renda,plano",
+            Some(&g),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     assert_eq!(nomes(&r.corpo), ["Bia"]);
@@ -4163,7 +4174,10 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
     assert_eq!(nomes(&r.corpo), ["Caio"]);
     // a consulta: o sensivel sai oculto na coluna e nao filtra pelo valor
     let r = api
-        .get("/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=plano", Some(&c))
+        .get(
+            "/api/v1/pessoas?campo=renda&campo_de=3.000&colunas=plano",
+            Some(&c),
+        )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     assert_eq!(r.corpo["itens"][0]["campos"][0]["valor"], "");
@@ -4173,12 +4187,18 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "campo_valor");
-    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "campo.filtro_oculto");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "campo.filtro_oculto"
+    );
     let r = api
         .get("/api/v1/pessoas?colunas=plano,renda,x,y", Some(&g))
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(r.corpo["erro"]["campos"][0]["codigo"], "campo.colunas_demais");
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "campo.colunas_demais"
+    );
 
     // a exportacao leva os campos depois das colunas fixas
     let req = Request::get("/api/v1/pessoas/exportar")
@@ -4189,7 +4209,9 @@ async fn campo_customizado_filtra_e_vira_coluna_na_lista_e_vai_e_volta_pela_plan
     assert_eq!(st, StatusCode::OK);
     let mut linhas = csv.lines();
     assert!(linhas.next().unwrap().ends_with(";Criado em;Plano;Renda"));
-    assert!(csv.lines().any(|l| l.starts_with("Ana;") && l.ends_with(";ouro;2.800,00")));
+    assert!(csv
+        .lines()
+        .any(|l| l.starts_with("Ana;") && l.ends_with(";ouro;2.800,00")));
 }
 
 // ------------------------------------------------------------------ mensagem pelo WhatsApp

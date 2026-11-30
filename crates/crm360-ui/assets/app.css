@@ -423,6 +423,14 @@ blockquote.termo{margin:6px 0;padding:10px 12px;border-left:3px solid var(--prim
 .campo-lido{margin:10px 0}
 .campo-lido .legenda{margin-bottom:2px}
 details summary{cursor:pointer;padding:6px 0}
+/* lista de pessoas: filtro e colunas por campo customizado */
+.por-campo{margin:0 0 12px;padding:8px 16px}
+.por-campo[open]{padding-bottom:4px}
+.por-campo summary{font-weight:600}
+.por-campo .linha-campo{margin-top:8px}
+.por-campo .campo{margin-bottom:8px}
+.por-campo .chips{flex-wrap:wrap;overflow-x:visible;padding-top:0}
+.linha .meio .colunas-da-linha{color:var(--texto);white-space:normal;overflow-wrap:anywhere}
 .so-imprime{display:none}
 @media print{
   .topo,nav,.mais,.nao-imprime{display:none!important}

@@ -43,11 +43,11 @@ use time::OffsetDateTime;
 
 use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
-use crm360_tipos::campo::TipoCampo;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo, Origem};
 use crate::mensagens::{texto as mensagem, Codigo, Idioma};
 use crate::{acaso, documento, pessoa, tempo, texto, titular};
+use crm360_tipos::campo::TipoCampo;
 
 /// O maior arquivo, em bytes.
 pub const BYTES_MAX: usize = 10 * 1024 * 1024;
@@ -445,7 +445,10 @@ fn entrada_da_linha(
         .iter()
         .enumerate()
         .filter_map(|(i, k)| {
-            let v = celulas.get(i).map(|v| v.trim().to_string()).unwrap_or_default();
+            let v = celulas
+                .get(i)
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default();
             k.clone().map(|k| (k, v))
         })
         .collect();
@@ -783,15 +786,8 @@ pub async fn simular(b: &Banco, p: &PedidoImportacao, autor: &Autor) -> Resultad
         origem: Origem::Importacao,
         ..*autor
     };
-    let (linhas, contas) = rodar(
-        &mut tx,
-        b,
-        &lido,
-        &autor,
-        &origem_padrao(&p.arquivo),
-        None,
-    )
-    .await?;
+    let (linhas, contas) =
+        rodar(&mut tx, b, &lido, &autor, &origem_padrao(&p.arquivo), None).await?;
     tx.rollback().await?;
     Ok(simulacao(p, lido, linhas, contas, ja))
 }

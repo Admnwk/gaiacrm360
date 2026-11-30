@@ -9,6 +9,7 @@
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::campo::Campos;
 use crm360_tipos::importacao::{
     AcaoLinha, CampoPlanilha, Desfeita, Importacao, Importada, LinhaSimulada, PedidoImportacao,
     Simulacao,
@@ -65,6 +66,47 @@ pub(crate) fn trocar_campo(
         .collect()
 }
 
+/// O campo de cada coluna: o fixo (`mapa`) e o customizado (`campos`).
+pub(crate) type Colunas = (Vec<Option<CampoPlanilha>>, Vec<Option<String>>);
+
+/// O valor da opcao do seletor de um campo customizado.
+pub(crate) fn opcao_do_campo(chave: &str) -> String {
+    format!("campo:{chave}")
+}
+
+/// A coluna `i` vai para o que o seletor escolheu (`""` ignora, o codigo de um campo fixo ou `campo:<chave>`): o
+/// destino sai da coluna que o tinha (um campo, uma coluna) e a coluna fica com um so'.
+pub(crate) fn escolher_coluna(
+    mapa: &[Option<CampoPlanilha>],
+    campos: &[Option<String>],
+    i: usize,
+    valor: &str,
+) -> Colunas {
+    let n = mapa.len();
+    let mut campos: Vec<Option<String>> =
+        (0..n).map(|j| campos.get(j).cloned().flatten()).collect();
+    match valor.strip_prefix("campo:") {
+        Some(chave) => {
+            let mapa = trocar_campo(mapa, i, None);
+            for (j, c) in campos.iter_mut().enumerate() {
+                if j == i {
+                    *c = Some(chave.to_string());
+                } else if c.as_deref() == Some(chave) {
+                    *c = None;
+                }
+            }
+            (mapa, campos)
+        }
+        None => {
+            campos[i] = None;
+            (
+                trocar_campo(mapa, i, CampoPlanilha::do_codigo(valor)),
+                campos,
+            )
+        }
+    }
+}
+
 /// A frase da linha que fica de fora: por que.
 pub(crate) fn por_que(l: &LinhaSimulada, catalogo: &Catalogo) -> String {
     match l.acao {
@@ -110,16 +152,21 @@ pub(crate) fn Importar() -> Element {
         };
     }
 
-    let simular = move |mapa: Option<Vec<Option<CampoPlanilha>>>| async move {
+    let simular = move |colunas: Option<Colunas>| async move {
         let Some((nome, conteudo)) = arquivo() else {
             return;
         };
         ocupado.set(true);
         erro.set(None);
+        let (mapa, campos) = match colunas {
+            Some((m, c)) => (Some(m), Some(c)),
+            None => (None, None),
+        };
         let p = PedidoImportacao {
             arquivo: nome,
             conteudo,
             mapa,
+            campos,
         };
         match api
             .enviar::<Simulacao, _>(Metodo::Post, "/importacoes/simular", &p)
@@ -165,6 +212,7 @@ pub(crate) fn Importar() -> Element {
             arquivo: nome,
             conteudo,
             mapa: Some(s.mapa.clone()),
+            campos: Some(s.campos.clone()),
         };
         match api
             .enviar::<Importada, _>(Metodo::Post, "/importacoes", &p)
@@ -217,14 +265,23 @@ pub(crate) fn Importar() -> Element {
 #[component]
 fn Conferir(
     s: Simulacao,
-    simular: Callback<Option<Vec<Option<CampoPlanilha>>>>,
+    simular: Callback<Option<Colunas>>,
     importar: Callback<MouseEvent>,
     ocupado: Signal<bool>,
 ) -> Element {
+    let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
     let cat = catalogo.read().clone();
+    let definidos = use_resource(move || async move {
+        api.ler::<Campos>("/campos?alvo=pessoa")
+            .await
+            .map(|c| c.itens.into_iter().filter(|d| d.ativo).collect::<Vec<_>>())
+            .unwrap_or_default()
+    });
+    let definidos = definidos.read().clone().unwrap_or_default();
     let mapa = s.mapa.clone();
+    let campos = s.campos.clone();
     let fora: Vec<LinhaSimulada> = s
         .linhas
         .iter()
@@ -264,14 +321,27 @@ fn Conferir(
                             disabled: ocupado(),
                             onchange: {
                                 let mapa = mapa.clone();
+                                let campos = campos.clone();
                                 move |ev: FormEvent| {
-                                    let campo = CampoPlanilha::do_codigo(&ev.value());
-                                    simular.call(Some(trocar_campo(&mapa, i, campo)));
+                                    simular.call(Some(escolher_coluna(&mapa, &campos, i, &ev.value())));
                                 }
                             },
-                            option { value: "", selected: mapa.get(i).copied().flatten().is_none(), {t("importar.ignorar")} }
-                            for c in CampoPlanilha::TODOS {
-                                option { value: "{c.codigo()}", selected: mapa.get(i).copied().flatten() == Some(c), {nome_do_campo(c)} }
+                            {
+                                let fixo = mapa.get(i).copied().flatten();
+                                let meu = campos.get(i).cloned().flatten();
+                                rsx! {
+                                    option { value: "", selected: fixo.is_none() && meu.is_none(), {t("importar.ignorar")} }
+                                    for c in CampoPlanilha::TODOS {
+                                        option { value: "{c.codigo()}", selected: fixo == Some(c), {nome_do_campo(c)} }
+                                    }
+                                    if !definidos.is_empty() {
+                                        optgroup { label: t("importar.campos_customizados"),
+                                            for d in definidos.iter() {
+                                                option { value: opcao_do_campo(&d.chave), selected: meu.as_deref() == Some(d.chave.as_str()), "{d.rotulo}" }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -419,6 +489,48 @@ mod testes {
             trocar_campo(&mapa, 1, Some(Telefone)),
             vec![Some(Nome), Some(Telefone), Some(Email)]
         );
+    }
+
+    #[test]
+    fn a_coluna_vai_para_um_campo_fixo_ou_customizado_e_so_um() {
+        use CampoPlanilha::*;
+        let mapa = vec![Some(Nome), Some(Origem), None];
+        let campos = vec![None, None, Some("renda".to_string())];
+        // a coluna 1 passa para o campo customizado "canal": sai da origem
+        assert_eq!(
+            escolher_coluna(&mapa, &campos, 1, "campo:canal"),
+            (
+                vec![Some(Nome), None, None],
+                vec![None, Some("canal".into()), Some("renda".into())]
+            )
+        );
+        // o mesmo campo customizado em outra coluna sai da primeira
+        assert_eq!(
+            escolher_coluna(&mapa, &campos, 1, "campo:renda"),
+            (
+                vec![Some(Nome), None, None],
+                vec![None, Some("renda".into()), None]
+            )
+        );
+        // a coluna do campo customizado volta para um fixo: o customizado sai
+        assert_eq!(
+            escolher_coluna(&mapa, &campos, 2, "email"),
+            (
+                vec![Some(Nome), Some(Origem), Some(Email)],
+                vec![None, None, None]
+            )
+        );
+        // ignorar limpa os dois
+        assert_eq!(
+            escolher_coluna(&mapa, &campos, 2, ""),
+            (vec![Some(Nome), Some(Origem), None], vec![None, None, None])
+        );
+        // campos mais curto que o mapa (resposta antiga) nao quebra
+        assert_eq!(
+            escolher_coluna(&mapa, &[], 0, "campo:x").1,
+            vec![Some("x".to_string()), None, None]
+        );
+        assert_eq!(opcao_do_campo("renda"), "campo:renda");
     }
 
     #[test]

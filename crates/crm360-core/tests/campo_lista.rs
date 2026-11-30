@@ -188,7 +188,11 @@ async fn filtra_numero_moeda_e_data_por_faixa_com_os_dois_lados_inclusive() {
     let mut q = busca("renda");
     q.campo_de = "2.800".into();
     q.campo_ate = "2.800,00".into();
-    assert_eq!(nomes(&b, &q, VE).await, ["Ana"], "2.800 sao dois mil e oitocentos reais");
+    assert_eq!(
+        nomes(&b, &q, VE).await,
+        ["Ana"],
+        "2.800 sao dois mil e oitocentos reais"
+    );
     q.campo_ate = "10.000".into();
     assert_eq!(nomes(&b, &q, VE).await, ["Ana", "Bia"]);
 
@@ -382,7 +386,10 @@ async fn as_colunas_vem_na_ordem_pedida_com_o_valor_de_cada_ficha() {
     let sem = pessoa::listar(&b, &BuscaPessoas::default(), VE, tempo::agora())
         .await
         .unwrap();
-    assert!(sem.itens.iter().all(|i| i.campos.is_empty()), "sem colunas, nada");
+    assert!(
+        sem.itens.iter().all(|i| i.campos.is_empty()),
+        "sem colunas, nada"
+    );
 }
 
 #[tokio::test]
@@ -403,14 +410,20 @@ async fn a_coluna_sai_mascarada_como_na_ficha() {
         texto: "ana".into(),
         ..Default::default()
     };
-    let p = pessoa::listar(&b, &q, NAO_VE, tempo::agora()).await.unwrap();
+    let p = pessoa::listar(&b, &q, NAO_VE, tempo::agora())
+        .await
+        .unwrap();
     let ana = &p.itens[0];
     assert_eq!(
         ana.campos
             .iter()
             .map(|c| (c.chave.as_str(), c.valor.as_str(), c.oculto))
             .collect::<Vec<_>>(),
-        [("plano", "", true), ("apelido", "", true), ("area", "50", false)]
+        [
+            ("plano", "", true),
+            ("apelido", "", true),
+            ("area", "50", false)
+        ]
     );
 }
 
@@ -529,9 +542,13 @@ async fn obrigatorio_mapeado_vale_na_linha_e_o_nao_mapeado_fica_pendente() {
     let cpf = criar(&b, "Indicado por", TipoCampo::Texto, &[]).await;
     mudar(&b, plano, |a| a.obrigatorio = true).await;
     mudar(&b, cpf, |a| a.obrigatorio = true).await;
-    let s = importacao::simular(&b, &pedido("Nome;Plano\nAna;Ouro\nBia;\n"), &Autor::sistema())
-        .await
-        .unwrap();
+    let s = importacao::simular(
+        &b,
+        &pedido("Nome;Plano\nAna;Ouro\nBia;\n"),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     assert_eq!((s.criar, s.erros), (1, 1));
     let erro = s.linhas.iter().find(|l| l.acao == AcaoLinha::Erro).unwrap();
     assert_eq!(
@@ -563,10 +580,18 @@ async fn o_mapa_de_campos_escolhido_e_conferido() {
     criar(&b, "Renda", TipoCampo::Moeda, &[]).await;
     let mut p = pedido("Nome;Coluna\nAna;Ouro\n");
     p.mapa = Some(vec![Some(CampoPlanilha::Nome), None]);
-    let s = importacao::simular(&b, &p, &Autor::sistema()).await.unwrap();
-    assert_eq!(s.campos, [None, None], "com mapa e sem campos, nada sugerido");
+    let s = importacao::simular(&b, &p, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(
+        s.campos,
+        [None, None],
+        "com mapa e sem campos, nada sugerido"
+    );
     p.campos = Some(vec![None, Some("plano".into())]);
-    let s = importacao::simular(&b, &p, &Autor::sistema()).await.unwrap();
+    let s = importacao::simular(&b, &p, &Autor::sistema())
+        .await
+        .unwrap();
     assert_eq!(s.campos, [None, Some("plano".to_string())]);
     assert_eq!(s.criar, 1);
     let erro = |p: &PedidoImportacao| {
@@ -606,7 +631,12 @@ async fn a_exportacao_leva_os_campos_ativos_e_volta_pela_importacao() {
     criar(&b, "Renda", TipoCampo::Moeda, &[]).await;
     criar(&b, "Canal", TipoCampo::Opcao, &["Site", "Loja"]).await;
     let velho = criar(&b, "Velho", TipoCampo::Texto, &[]).await;
-    salvar(&b, "Ana", &[("renda", "2.800"), ("canal", "loja"), ("velho", "x")]).await;
+    salvar(
+        &b,
+        "Ana",
+        &[("renda", "2.800"), ("canal", "loja"), ("velho", "x")],
+    )
+    .await;
     mudar(&b, velho, |a| a.ativo = false).await;
     let csv = importacao::exportar(&b, &Autor::sistema(), tempo::agora())
         .await
