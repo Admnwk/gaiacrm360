@@ -4776,3 +4776,130 @@ async fn segmento_roda_com_a_mascara_de_quem_pede() {
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
 }
+
+// ------------------------------------------------------------------ acao em lote
+
+#[tokio::test]
+async fn lote_pela_api_conta_confere_e_aplica_com_a_permissao_da_acao() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedora", Perfil::Vendedor).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    for (nome, estagio) in [
+        ("Ana Cliente", "cliente"),
+        ("Bia Cliente", "cliente"),
+        ("Caio", "interessado"),
+    ] {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/pessoas",
+                Some(&vendedor),
+                json!({"nome": nome, "estagio": estagio, "ignorar_parecidas": true}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    }
+    let vip = json!({"acao": "etiqueta_por", "etiqueta": "VIP"});
+    let busca = json!({"estagio": "cliente"});
+    // a previa conta a selecao (o filtro da lista), com o teto
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote/previa",
+            Some(&vendedor),
+            json!({"busca": busca, "acao": vip}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo, json!({"total": 2, "teto": 500}));
+    // quem so' le nao conta nem aplica
+    for caminho in ["/api/v1/pessoas/lote/previa", "/api/v1/pessoas/lote"] {
+        let r = api
+            .enviar(
+                "POST",
+                caminho,
+                Some(&consulta),
+                json!({"busca": busca, "acao": vip, "total": 2}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{caminho}: {:?}", r.corpo);
+    }
+    // a contagem velha nao aplica
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote",
+            Some(&vendedor),
+            json!({"busca": busca, "acao": vip, "total": 3}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+    assert!(r.corpo.to_string().contains("lote.mudou"), "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote",
+            Some(&vendedor),
+            json!({"busca": busca, "acao": vip, "total": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        (
+            r.corpo["total"].as_i64(),
+            r.corpo["alterados"].as_i64(),
+            r.corpo["sem_mudanca"].as_i64()
+        ),
+        (Some(2), Some(2), Some(0))
+    );
+    let l = api.get("/api/v1/pessoas?tag=vip", Some(&vendedor)).await;
+    assert_eq!(
+        l.corpo["itens"].as_array().unwrap().len(),
+        2,
+        "{:?}",
+        l.corpo
+    );
+    // nada na selecao
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote",
+            Some(&vendedor),
+            json!({"busca": {"estagio": "inativo"}, "acao": vip, "total": 0}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(r.corpo.to_string().contains("lote.vazio"), "{:?}", r.corpo);
+    // tarefa para outro: o vendedor nao pode, o gestor pode
+    let dia = (crm360_core::tempo::agora() + std::time::Duration::from_secs(3 * 86_400))
+        .date()
+        .to_string();
+    let tarefa = |resp: i64| json!({"acao": "tarefa", "titulo": "Ligar", "tipo_tarefa": "ligacao", "dia": &dia, "responsavel_id": resp});
+    let eu = api.get("/api/v1/eu", Some(&gestor)).await.corpo["id"]
+        .as_i64()
+        .unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote",
+            Some(&vendedor),
+            json!({"busca": busca, "acao": tarefa(eu), "total": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas/lote",
+            Some(&vendedor),
+            json!({"busca": busca, "acao": {"acao": "tarefa", "titulo": "Ligar", "dia": &dia}, "total": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["alterados"], 2);
+    // a trilha tem o lote, sem a lista
+    let t = api.get("/api/v1/trilha", Some(&gestor)).await;
+    let txt = t.corpo.to_string();
+    assert!(txt.contains("lote.aplicado"), "{txt}");
+}

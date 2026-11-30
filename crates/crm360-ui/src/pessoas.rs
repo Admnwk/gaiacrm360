@@ -19,6 +19,7 @@ use crate::extras::exibir;
 use crate::formato::{
     classe_do_estagio, codificar, dias_sem_contato, iniciais, nome_do_estagio, tom_dos_dias,
 };
+use crate::lote::FolhaLote;
 use crate::segmentos::{Edicao, Editor, Seletor};
 use crate::textos::t;
 use crate::{use_eu, FolhaAberta, Rota};
@@ -276,7 +277,7 @@ pub(crate) fn Pessoas() -> Element {
     let mut folha = use_context::<Signal<FolhaAberta>>();
     let mut filtro = use_context::<Signal<Filtro>>();
     let mut seguintes = use_signal(Seguintes::default);
-    let etiquetas = use_resource(move || async move {
+    let mut etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
             .unwrap_or_default()
@@ -317,6 +318,7 @@ pub(crate) fn Pessoas() -> Element {
         api.ler::<Segmentos>("/segmentos").await.ok()
     });
     let mut edicao = use_signal(|| None::<Edicao>);
+    let mut lote_aberto = use_signal(|| false);
 
     let mut primeira = use_resource(move || async move {
         let f = filtro();
@@ -363,6 +365,9 @@ pub(crate) fn Pessoas() -> Element {
         div { class: "cabeca quebra",
             h1 { {t("pessoas.titulo")} }
             div { class: "acoes",
+                if pode_criar {
+                    button { class: "botao contorno pequeno", id: "abrir-lote", onclick: move |_| lote_aberto.set(true), {t("lote.abrir")} }
+                }
                 if eu.perfil.pode(Permissao::CampoConfigurar) {
                     Link { class: "botao contorno pequeno", id: "ir-campos", to: Rota::ConfigurarCampos {}, {t("extra.config_link")} }
                 }
@@ -384,6 +389,18 @@ pub(crate) fn Pessoas() -> Element {
                 seguintes.write().recomecar();
             },
             editar: move |e: Edicao| edicao.set(Some(e)),
+        }
+        if lote_aberto() {
+            FolhaLote {
+                filtro: f.clone(),
+                feito: move |_| {
+                    seguintes.write().recomecar();
+                    primeira.restart();
+                    etiquetas.restart();
+                    recarga += 1;
+                },
+                fechar: move |_| lote_aberto.set(false),
+            }
         }
         if let Some(e) = edicao() {
             Editor {

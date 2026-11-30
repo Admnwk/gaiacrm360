@@ -44,6 +44,58 @@
         ],
         "type": "string"
       },
+      "AcaoLote": {
+        "description": "A acao. Estrutura plana: o campo que a acao nao usa tem de vir vazio (`lote.acao_invalida`).",
+        "properties": {
+          "acao": {
+            "$ref": "#/components/schemas/TipoAcaoLote",
+            "default": "etiqueta_por",
+            "description": "O que fazer."
+          },
+          "dia": {
+            "default": "",
+            "description": "O dia da tarefa, `AAAA-MM-DD`.",
+            "type": "string"
+          },
+          "etiqueta": {
+            "default": "",
+            "description": "A etiqueta (por e tirar).",
+            "type": "string"
+          },
+          "hora": {
+            "default": "",
+            "description": "A hora da tarefa, `HH:MM`, ou vazia.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "default": null,
+            "description": "O responsavel (da ficha ou da tarefa).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tipo_tarefa": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TipoTarefa",
+                "description": "O tipo da tarefa."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "titulo": {
+            "default": "",
+            "description": "O titulo da tarefa.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "AcaoPedido": {
         "description": "Atender ou recusar.",
         "enum": [
@@ -961,6 +1013,115 @@
           "total",
           "itens"
         ],
+        "type": "object"
+      },
+      "BuscaPessoas": {
+        "description": "O filtro da lista de pessoas.",
+        "properties": {
+          "antes_de": {
+            "default": null,
+            "description": "O cursor devolvido pela pagina anterior.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "campo": {
+            "default": "",
+            "description": "Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com\n`campo_de`/`campo_ate` ou com `campo_vazio`.",
+            "type": "string"
+          },
+          "campo_ate": {
+            "default": "",
+            "description": "Ate' (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "type": "string"
+          },
+          "campo_de": {
+            "default": "",
+            "description": "A partir de (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "type": "string"
+          },
+          "campo_valor": {
+            "default": "",
+            "description": "O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.",
+            "type": "string"
+          },
+          "campo_vazio": {
+            "default": null,
+            "description": "`true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "colunas": {
+            "default": "",
+            "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
+            "type": "string"
+          },
+          "estagio": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Estagio",
+                "description": "So' deste estagio."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limite": {
+            "default": 0,
+            "description": "Quantos por pagina (1 a 200; 0 = 50).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "responsavel_id": {
+            "default": null,
+            "description": "So' deste responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "segmento_id": {
+            "default": null,
+            "description": "So' quem atende este segmento (junta com os outros filtros).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tag": {
+            "default": null,
+            "description": "So' com esta etiqueta.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "texto": {
+            "default": "",
+            "description": "Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.",
+            "type": "string"
+          },
+          "tipo": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TipoPessoa",
+                "description": "So' pessoas fisicas ou so' empresas."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Campanha": {
@@ -3654,6 +3815,38 @@
         ],
         "type": "object"
       },
+      "LoteFeito": {
+        "description": "O lote aplicado.",
+        "properties": {
+          "alterados": {
+            "description": "Em quantas algo mudou.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "lote_id": {
+            "description": "O id do lote (o evento da trilha; cada evento das pessoas leva `lote_id`).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sem_mudanca": {
+            "description": "Quantas ja' estavam assim (nada gravado nelas).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Quantas pessoas a selecao pegou.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lote_id",
+          "total",
+          "alterados",
+          "sem_mudanca"
+        ],
+        "type": "object"
+      },
       "Meio": {
         "description": "Por onde os titulares foram avisados (art. 9 pars. 2 e 3).",
         "enum": [
@@ -5585,6 +5778,51 @@
         },
         "type": "object"
       },
+      "PedidoLote": {
+        "description": "O pedido: a selecao (o filtro da lista; cursor, limite e colunas nao contam), a acao e a contagem que a previa\nmostrou.",
+        "properties": {
+          "acao": {
+            "$ref": "#/components/schemas/AcaoLote",
+            "default": {
+              "acao": "etiqueta_por",
+              "dia": "",
+              "etiqueta": "",
+              "hora": "",
+              "responsavel_id": null,
+              "tipo_tarefa": null,
+              "titulo": ""
+            },
+            "description": "O que fazer."
+          },
+          "busca": {
+            "$ref": "#/components/schemas/BuscaPessoas",
+            "default": {
+              "antes_de": null,
+              "campo": "",
+              "campo_ate": "",
+              "campo_de": "",
+              "campo_valor": "",
+              "campo_vazio": null,
+              "colunas": "",
+              "estagio": null,
+              "limite": 0,
+              "responsavel_id": null,
+              "segmento_id": null,
+              "tag": null,
+              "texto": "",
+              "tipo": null
+            },
+            "description": "A selecao."
+          },
+          "total": {
+            "default": 0,
+            "description": "Quantas pessoas a previa mostrou. Se a selecao mudou ate' o clique, nada muda (`lote.mudou`).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "PedidoMescla": {
         "description": "O pedido de plano (ou de mescla, com as escolhas e o hash do plano visto).",
         "properties": {
@@ -6342,6 +6580,26 @@
           "pedidos",
           "impressoes",
           "hash"
+        ],
+        "type": "object"
+      },
+      "PreviaLote": {
+        "description": "A previa: quantas pessoas a selecao pega agora.",
+        "properties": {
+          "teto": {
+            "description": "O maximo de um lote: acima dele, estreite o filtro.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Quantas pessoas.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "teto"
         ],
         "type": "object"
       },
@@ -7409,6 +7667,16 @@
           "duracao_ms"
         ],
         "type": "object"
+      },
+      "TipoAcaoLote": {
+        "description": "O que o lote faz em cada pessoa.",
+        "enum": [
+          "etiqueta_por",
+          "etiqueta_tirar",
+          "responsavel",
+          "tarefa"
+        ],
+        "type": "string"
       },
       "TipoAnexo": {
         "description": "O tipo do arquivo, conferido pelos bytes (nunca pela extensao nem pelo que o navegador diz).",
@@ -13916,6 +14184,177 @@
         "summary": "As pessoas em planilha CSV (`;`, UTF-8 com BOM), com o dado pessoal sem mascara. Fica na trilha.",
         "tags": [
           "importacao"
+        ]
+      }
+    },
+    "/pessoas/lote": {
+      "post": {
+        "operationId": "aplicar_lote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoLote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoteFeito"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento de outro usuario"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "lote.mudou, segmento.orfao ou segmento.oculto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "lote.vazio, lote.demais, lote.acao_invalida e os campos"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Aplica a acao em todas as pessoas da selecao, numa transacao: poe ou tira uma etiqueta, troca o responsavel ou\nagenda uma tarefa. `total` e' a contagem que a previa mostrou: se a lista mudou, nada muda (`lote.mudou`). Quem\nja' esta como o lote deixaria nao ganha revisao nem evento.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/pessoas/lote/previa": {
+      "post": {
+        "operationId": "previa_lote",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoLote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaLote"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento de outro usuario"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento.orfao ou segmento.oculto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantas pessoas a selecao pega agora (o filtro da lista; cursor, limite e colunas nao contam), com a permissao da\nacao. Acima de `teto`, o lote recusa.",
+        "tags": [
+          "pessoas"
         ]
       }
     },

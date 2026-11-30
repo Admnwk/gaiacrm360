@@ -54,6 +54,14 @@ mod limite {
     pub(super) const NOTA: usize = 10_000;
 }
 
+/// O tamanho maximo de uma etiqueta.
+pub(crate) const TAG_MAX: usize = limite::TAG;
+
+/// A etiqueta como se grava: espacos simples e minuscula (vazia = nenhuma).
+pub(crate) fn etiqueta_limpa(t: &str) -> String {
+    texto::espacos_simples(t).to_lowercase()
+}
+
 // ------------------------------------------------------------------ estado gravado
 
 #[derive(sqlx::FromRow)]
@@ -390,7 +398,7 @@ fn limpar(
     let mut tags: Vec<String> = e
         .tags
         .iter()
-        .map(|t| texto::espacos_simples(t).to_lowercase())
+        .map(|t| etiqueta_limpa(t))
         .filter(|t| !t.is_empty())
         .collect();
     tags.sort();
@@ -1233,61 +1241,8 @@ pub async fn listar_de(
     } else {
         busca.limite.min(200)
     };
-    let mut onde = vec!["p.excluido_em IS NULL".to_string()];
-    let mut binds: Vec<Valor> = Vec::new();
-    let t = busca.texto.trim();
-    if !t.is_empty() {
-        let mut ou = vec!["p.nome_busca LIKE ? ESCAPE char(92)".to_string()];
-        binds.push(Valor::Texto(format!(
-            "%{}%",
-            texto::escapar_like(&texto::comparavel(t))
-        )));
-        let doc = documento::normalizar(t);
-        if doc.len() >= 11 {
-            ou.push("p.documento = ?".into());
-            binds.push(Valor::Texto(doc));
-        }
-        let pais = b.pais();
-        for chave in [pais.telefone_chave(t), pais.email_chave(t)]
-            .into_iter()
-            .flatten()
-        {
-            ou.push(
-                "EXISTS (SELECT 1 FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.chave = ?)"
-                    .into(),
-            );
-            binds.push(Valor::Texto(chave));
-        }
-        onde.push(format!("({})", ou.join(" OR ")));
-    }
-    if let Some(e) = busca.estagio {
-        onde.push("p.estagio = ?".into());
-        binds.push(Valor::Texto(e.codigo().into()));
-    }
-    if let Some(tag) = &busca.tag {
-        onde.push(
-            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
-        );
-        binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
-    }
-    if let Some(tp) = busca.tipo {
-        onde.push("p.tipo = ?".into());
-        binds.push(Valor::Texto(tp.codigo().into()));
-    }
-    if let Some(r) = busca.responsavel_id {
-        onde.push("p.responsavel_id = ?".into());
-        binds.push(Valor::Inteiro(r));
-    }
     let mut c = b.pool().acquire().await?;
-    if let Some((sql, valores)) = campo::filtro_da_lista(&mut c, busca, visao.ver_pii).await? {
-        onde.push(sql);
-        binds.extend(valores.into_iter().map(Valor::do_filtro));
-    }
-    if let Some(id) = busca.segmento_id {
-        let (sql, valores) = segmento::filtro(&mut c, b.fuso(), id, quem, agora).await?;
-        onde.push(sql);
-        binds.extend(valores.into_iter().map(Valor::do_filtro));
-    }
+    let (mut onde, mut binds) = onde_da_lista(&mut c, b, busca, quem, agora).await?;
     let colunas = campo::colunas_da_lista(&mut c, &busca.colunas).await?;
     if let Some(a) = busca.antes_de {
         onde.push("p.id < ?".into());
@@ -1311,15 +1266,10 @@ pub async fn listar_de(
         onde.join(" AND ")
     );
     let hoje = tempo::data_local(agora, b.fuso());
-    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
-    for v in binds {
-        q = match v {
-            Valor::Texto(s) => q.bind(s),
-            Valor::Inteiro(i) => q.bind(i),
-            Valor::Real(n) => q.bind(n),
-        };
-    }
-    let linhas = q.bind(limite + 1).fetch_all(&mut *c).await?;
+    let linhas = com_binds(sqlx::query(sqlx::AssertSqlSafe(sql)), binds)
+        .bind(limite + 1)
+        .fetch_all(&mut *c)
+        .await?;
     let mais = linhas.len() as i64 > limite;
     let mut itens: Vec<PessoaResumo> = linhas
         .into_iter()
@@ -1371,6 +1321,124 @@ pub async fn listar_de(
         None
     };
     Ok(Pagina { itens, proxima })
+}
+
+/// As fichas que o filtro da lista pega (sem cursor nem limite), da mais nova para a mais antiga, ate' `maximo`
+/// (`maximo + 1` linhas dizem que passou). E' a selecao do lote: o MESMO filtro da lista, na conexao de quem chama.
+pub(crate) async fn ids_da_lista(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    busca: &BuscaPessoas,
+    quem: &segmento::Quem,
+    agora: OffsetDateTime,
+    maximo: i64,
+) -> Resultado<Vec<i64>> {
+    let (onde, binds) = onde_da_lista(&mut *c, b, busca, quem, agora).await?;
+    let sql = format!(
+        "SELECT p.id FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
+        onde.join(" AND ")
+    );
+    let linhas = com_binds(sqlx::query(sqlx::AssertSqlSafe(sql)), binds)
+        .bind(maximo + 1)
+        .fetch_all(&mut *c)
+        .await?;
+    Ok(linhas.into_iter().map(|r| r.get(0)).collect())
+}
+
+/// Quantas fichas o filtro da lista pega (sem cursor nem limite).
+pub(crate) async fn contar_da_lista(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    busca: &BuscaPessoas,
+    quem: &segmento::Quem,
+    agora: OffsetDateTime,
+) -> Resultado<i64> {
+    let (onde, binds) = onde_da_lista(&mut *c, b, busca, quem, agora).await?;
+    let sql = format!("SELECT COUNT(*) FROM pessoa p WHERE {}", onde.join(" AND "));
+    Ok(com_binds(sqlx::query(sqlx::AssertSqlSafe(sql)), binds)
+        .fetch_one(&mut *c)
+        .await?
+        .get(0))
+}
+
+fn com_binds<'q>(
+    mut q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
+    binds: Vec<Valor>,
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
+    for v in binds {
+        q = match v {
+            Valor::Texto(s) => q.bind(s),
+            Valor::Inteiro(i) => q.bind(i),
+            Valor::Real(n) => q.bind(n),
+        };
+    }
+    q
+}
+
+/// O WHERE da lista (texto, estagio, etiqueta, tipo, responsavel, campo e segmento), sem o cursor.
+async fn onde_da_lista(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    busca: &BuscaPessoas,
+    quem: &segmento::Quem,
+    agora: OffsetDateTime,
+) -> Resultado<(Vec<String>, Vec<Valor>)> {
+    let visao = quem.visao;
+    let mut onde = vec!["p.excluido_em IS NULL".to_string()];
+    let mut binds: Vec<Valor> = Vec::new();
+    let t = busca.texto.trim();
+    if !t.is_empty() {
+        let mut ou = vec!["p.nome_busca LIKE ? ESCAPE char(92)".to_string()];
+        binds.push(Valor::Texto(format!(
+            "%{}%",
+            texto::escapar_like(&texto::comparavel(t))
+        )));
+        let doc = documento::normalizar(t);
+        if doc.len() >= 11 {
+            ou.push("p.documento = ?".into());
+            binds.push(Valor::Texto(doc));
+        }
+        let pais = b.pais();
+        for chave in [pais.telefone_chave(t), pais.email_chave(t)]
+            .into_iter()
+            .flatten()
+        {
+            ou.push(
+                "EXISTS (SELECT 1 FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.chave = ?)"
+                    .into(),
+            );
+            binds.push(Valor::Texto(chave));
+        }
+        onde.push(format!("({})", ou.join(" OR ")));
+    }
+    if let Some(e) = busca.estagio {
+        onde.push("p.estagio = ?".into());
+        binds.push(Valor::Texto(e.codigo().into()));
+    }
+    if let Some(tag) = &busca.tag {
+        onde.push(
+            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
+        );
+        binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
+    }
+    if let Some(tp) = busca.tipo {
+        onde.push("p.tipo = ?".into());
+        binds.push(Valor::Texto(tp.codigo().into()));
+    }
+    if let Some(r) = busca.responsavel_id {
+        onde.push("p.responsavel_id = ?".into());
+        binds.push(Valor::Inteiro(r));
+    }
+    if let Some((sql, valores)) = campo::filtro_da_lista(&mut *c, busca, visao.ver_pii).await? {
+        onde.push(sql);
+        binds.extend(valores.into_iter().map(Valor::do_filtro));
+    }
+    if let Some(id) = busca.segmento_id {
+        let (sql, valores) = segmento::filtro(&mut *c, b.fuso(), id, quem, agora).await?;
+        onde.push(sql);
+        binds.extend(valores.into_iter().map(Valor::do_filtro));
+    }
+    Ok((onde, binds))
 }
 
 enum Valor {

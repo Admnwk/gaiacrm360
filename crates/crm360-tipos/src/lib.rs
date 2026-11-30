@@ -40,6 +40,7 @@ pub mod entrada;
 pub mod erro;
 pub mod importacao;
 pub mod incidente;
+pub mod lote;
 pub mod mensagem;
 pub mod mescla;
 pub mod negocio;

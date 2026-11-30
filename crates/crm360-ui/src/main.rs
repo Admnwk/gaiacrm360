@@ -29,6 +29,7 @@ mod hoje;
 mod icones;
 mod importar;
 mod incidente;
+mod lote;
 mod mesclar;
 mod negocio;
 mod novo;

@@ -30,6 +30,7 @@ pub mod evento;
 pub mod funil;
 pub mod importacao;
 pub mod incidente;
+pub mod lote;
 pub mod mascara;
 pub mod mensagem;
 pub mod mensagens;
