@@ -1503,9 +1503,8 @@ async fn onde_da_lista(
                         hoje - Duration::days(maximo),
                         b.fuso(),
                     )));
-                } else {
-                    onde.push(format!("{ultimo} IS NOT NULL"));
                 }
+                // sem teto ("mais de 90"), o piso abaixo ja' deixa de fora quem nunca teve contato (NULL < ? e' falso)
                 if minimo > i64::MIN {
                     onde.push(format!("{ultimo} < ?"));
                     binds.push(Valor::Texto(tempo::inicio_do_dia(

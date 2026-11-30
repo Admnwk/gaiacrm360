@@ -1164,6 +1164,15 @@ mod testes {
             ..Default::default()
         }
         .filtrando());
+        // so' o recorte do painel: filtra (mostra a contagem e o "Limpar filtros")
+        assert!(Filtro {
+            recorte: Recorte {
+                contato: Some(FaixaContato::Nunca),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .filtrando());
     }
 
     #[test]
