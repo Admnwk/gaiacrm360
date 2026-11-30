@@ -3461,6 +3461,32 @@
         ],
         "type": "object"
       },
+      "FotoFunil": {
+        "description": "O estoque do funil num dia: a ultima foto tirada nele (a do dia que ainda corre muda ate' ele acabar).",
+        "properties": {
+          "abertos": {
+            "description": "Negocios abertos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "parados": {
+            "description": "Quantos deles estavam parados naquele dia.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "valor_centavos": {
+            "description": "A soma do valor deles, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "abertos",
+          "valor_centavos",
+          "parados"
+        ],
+        "type": "object"
+      },
       "Funil": {
         "description": "Um funil com as etapas, na ordem.",
         "properties": {
@@ -5976,6 +6002,13 @@
             "$ref": "#/components/schemas/FunilPainel",
             "description": "O funil, agora."
           },
+          "historico": {
+            "description": "Como o funil do bloco `funil` estava em cada dia do periodo, do primeiro ao ultimo (vazio sem funil).",
+            "items": {
+              "$ref": "#/components/schemas/PontoFunil"
+            },
+            "type": "array"
+          },
           "janela": {
             "$ref": "#/components/schemas/Janela",
             "description": "Os dias do periodo e do anterior."
@@ -6014,7 +6047,8 @@
           "origens",
           "novas",
           "equipe_visivel",
-          "equipe"
+          "equipe",
+          "historico"
         ],
         "type": "object"
       },
@@ -7029,6 +7063,30 @@
         "required": [
           "dia",
           "valor"
+        ],
+        "type": "object"
+      },
+      "PontoFunil": {
+        "description": "Um dia do historico do funil.",
+        "properties": {
+          "dia": {
+            "description": "O dia, `AAAA-MM-DD`.",
+            "type": "string"
+          },
+          "foto": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FotoFunil",
+                "description": "A foto do dia; vazio = o programa nao estava no ar nesse dia (sem foto, que nao e' zero)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dia"
         ],
         "type": "object"
       },
