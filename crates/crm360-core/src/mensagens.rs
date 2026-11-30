@@ -479,4 +479,9 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("lote.demais", "No máximo 500 pessoas por vez. Estreite o filtro."),
     ("lote.mudou", "A lista mudou desde a contagem. Confira o novo número e confirme de novo."),
     ("evento.lote.aplicado", "Ação em lote"),
+    ("painel.datas_so_personalizado", "As datas só valem no período personalizado."),
+    ("painel.data_invalida", "Data inválida."),
+    ("painel.periodo_invertido", "A data final vem antes da inicial."),
+    ("painel.periodo_futuro", "O período vai no máximo até hoje."),
+    ("painel.periodo_longo", "No máximo 366 dias."),
 ];
