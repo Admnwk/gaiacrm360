@@ -81,6 +81,9 @@ pub enum Permissao {
     /// Arquivar o segmento compartilhado de outro usuario. So' o administrador: o segmento pessoal e' de quem o
     /// criou, e so' quem criou altera.
     SegmentoDeTodos,
+    /// Ver no painel os numeros de cada pessoa da equipe lado a lado. Gestor e administrador: comparar quem vende e'
+    /// de quem gerencia.
+    PainelEquipe,
 }
 
 impl Perfil {

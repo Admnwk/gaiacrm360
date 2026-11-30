@@ -26,7 +26,7 @@ use crm360_tipos::pessoa::{
 };
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
@@ -1248,9 +1248,7 @@ pub async fn listar_de(
         onde.push("p.id < ?".into());
         binds.push(Valor::Inteiro(a));
     }
-    // os tipos de contato real sao constantes do codigo, nunca texto de quem pede: entram como literais e nao
-    // misturam marcadores numerados com os `?` do filtro
-    let contato_real = tipo::literais(tipo::CONTATO_REAL);
+    let ultimo_contato = sql_ultimo_contato();
     let sql = format!(
         "SELECT p.id, p.tipo, p.nome, p.fantasia, p.estagio, p.responsavel_id, p.atualizado_em,
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id
@@ -1258,10 +1256,7 @@ pub async fn listar_de(
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'email'
                       ORDER BY c.principal DESC, c.id LIMIT 1), ''),
             COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), ''),
-            (SELECT MAX(e.em) FROM evento e WHERE e.tipo IN ({contato_real})
-                AND (e.pessoa_id = p.id
-                     OR e.pessoa_id IN (SELECT m.saiu_id FROM mescla m WHERE m.ficou_id = p.id
-                                        AND m.desfeita_em IS NULL)))
+            {ultimo_contato}
          FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
         onde.join(" AND ")
     );
@@ -1283,10 +1278,7 @@ pub async fn listar_de(
                 .collect();
             tags.sort();
             let ultimo_contato: Option<String> = r.get(10);
-            let dias_sem_contato = ultimo_contato
-                .as_deref()
-                .and_then(tempo::ler)
-                .map(|u| (hoje - tempo::data_local(u, b.fuso())).whole_days());
+            let dias_sem_contato = dias_sem_contato(ultimo_contato.as_deref(), hoje, b.fuso());
             PessoaResumo {
                 ultimo_contato,
                 dias_sem_contato,
@@ -1321,6 +1313,26 @@ pub async fn listar_de(
         None
     };
     Ok(Pagina { itens, proxima })
+}
+
+/// O ultimo contato real da ficha `p` (com o das fichas que se juntaram a ela na mescla), como subconsulta. Os tipos
+/// de contato real sao constantes do codigo, nunca texto de quem pede: entram como literais e nao misturam
+/// marcadores numerados com os `?` de quem usa.
+pub(crate) fn sql_ultimo_contato() -> String {
+    let contato_real = tipo::literais(tipo::CONTATO_REAL);
+    format!(
+        "(SELECT MAX(e.em) FROM evento e WHERE e.tipo IN ({contato_real})
+            AND (e.pessoa_id = p.id
+                 OR e.pessoa_id IN (SELECT m.saiu_id FROM mescla m WHERE m.ficou_id = p.id
+                                    AND m.desfeita_em IS NULL)))"
+    )
+}
+
+/// Dias desde o ultimo contato real, nas datas do fuso; `None` = nunca houve.
+pub(crate) fn dias_sem_contato(ultimo: Option<&str>, hoje: Date, fuso: UtcOffset) -> Option<i64> {
+    ultimo
+        .and_then(tempo::ler)
+        .map(|u| (hoje - tempo::data_local(u, fuso)).whole_days())
 }
 
 /// As fichas que o filtro da lista pega (sem cursor nem limite), da mais nova para a mais antiga, ate' `maximo`

@@ -4903,3 +4903,91 @@ async fn lote_pela_api_conta_confere_e_aplica_com_a_permissao_da_acao() {
     let txt = t.corpo.to_string();
     assert!(txt.contains("lote.aplicado"), "{txt}");
 }
+
+#[tokio::test]
+async fn painel_pela_api_conta_o_dia_e_so_quem_gerencia_ve_a_equipe() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedora", Perfil::Vendedor).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena Prado", "origem": "site", "ignorar_parecidas": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&vendedor),
+            json!({"pessoa_id": p, "titulo": "Kit", "valor_centavos": 280000}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            &format!("/api/v1/negocios/{id}/ganhar"),
+            Some(&vendedor),
+            json!({"rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    // quem gerencia: o dia de hoje com o ganho, a origem e a equipe
+    let g = api.get("/api/v1/painel?periodo=hoje", Some(&gestor)).await;
+    assert_eq!(g.status, StatusCode::OK, "{:?}", g.corpo);
+    assert_eq!(g.corpo["fechados"]["ganhos"]["atual"], 1);
+    assert_eq!(g.corpo["fechados"]["ganhos_valor"]["atual"], 280000);
+    assert_eq!(g.corpo["fechados"]["ganhos"]["variacao"], Value::Null);
+    assert_eq!(g.corpo["fechados"]["conversao"], 1000);
+    assert_eq!(g.corpo["novas"]["total"]["atual"], 1);
+    assert_eq!(g.corpo["origens"][0]["origem"], "site");
+    assert_eq!(g.corpo["janela"]["de"], g.corpo["janela"]["ate"]);
+    assert_eq!(g.corpo["equipe_visivel"], true);
+    assert!(!g.corpo["equipe"].as_array().unwrap().is_empty());
+    // quem vende e quem consulta veem os mesmos numeros, sem a equipe
+    for quem in [&vendedor, &consulta] {
+        let v = api.get("/api/v1/painel?periodo=hoje", Some(quem)).await;
+        assert_eq!(v.status, StatusCode::OK, "{:?}", v.corpo);
+        assert_eq!(v.corpo["equipe_visivel"], false);
+        assert_eq!(v.corpo["equipe"], json!([]));
+        assert_eq!(v.corpo["fechados"], g.corpo["fechados"]);
+    }
+    // sem periodo: os ultimos 30 dias
+    let d = api.get("/api/v1/painel", Some(&vendedor)).await;
+    assert_eq!(d.status, StatusCode::OK, "{:?}", d.corpo);
+    assert_eq!(d.corpo["novas"]["serie"].as_array().unwrap().len(), 30);
+    // periodo errado aponta o campo; periodo que nao existe e' pedido invalido; funil que nao existe, 404
+    let r = api
+        .get(
+            "/api/v1/painel?periodo=personalizado&de=2026-11-10&ate=2026-11-01",
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("painel.periodo_invertido"),
+        "{:?}",
+        r.corpo
+    );
+    let r = api.get("/api/v1/painel?periodo=ano", Some(&vendedor)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("geral.requisicao_invalida"),
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .get("/api/v1/painel?funil_id=999", Some(&vendedor))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.corpo);
+    // sem sessao, nada
+    let r = api.get("/api/v1/painel", None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.corpo);
+}

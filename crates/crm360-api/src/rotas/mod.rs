@@ -26,6 +26,7 @@ pub(crate) mod lote;
 pub(crate) mod mensagens;
 pub(crate) mod mescla;
 pub(crate) mod negocios;
+pub(crate) mod painel;
 pub(crate) mod passos;
 pub(crate) mod pessoas;
 pub(crate) mod saidas;

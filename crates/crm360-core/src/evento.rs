@@ -287,6 +287,7 @@ pub mod tipo {
         crate::mensagem::tipo::ENVIADA,
         crate::mensagem::tipo::MODELO_CONFIGURADO,
         crate::segmento::tipo::CONFIGURADO,
+        crate::lote::tipo::APLICADO,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
         crate::backup::tipo::POLITICA,

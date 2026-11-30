@@ -19,6 +19,8 @@ pub(crate) enum NomeIcone {
     Entradas,
     /// Funil: `funnel`.
     Funil,
+    /// Painel (os numeros do periodo): `chart-column`.
+    Painel,
     /// Configuracoes (engrenagem): `settings`.
     Configuracoes,
     /// Buscar: `search`.
@@ -46,11 +48,12 @@ pub(crate) enum NomeIcone {
 impl NomeIcone {
     /// Todos, para o teste conferir cada desenho.
     #[cfg(test)]
-    pub(crate) const TODOS: [NomeIcone; 15] = [
+    pub(crate) const TODOS: [NomeIcone; 16] = [
         NomeIcone::Hoje,
         NomeIcone::Pessoas,
         NomeIcone::Entradas,
         NomeIcone::Funil,
+        NomeIcone::Painel,
         NomeIcone::Configuracoes,
         NomeIcone::Buscar,
         NomeIcone::Mais,
@@ -78,6 +81,9 @@ impl NomeIcone {
             }
             NomeIcone::Funil => {
                 r#"<path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"/>"#
+            }
+            NomeIcone::Painel => {
+                r#"<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>"#
             }
             NomeIcone::Configuracoes => {
                 r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
