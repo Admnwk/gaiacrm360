@@ -29,7 +29,7 @@ pub const LOTE_MAX: i64 = 500;
 pub mod tipo {
     use crate::mensagens::Codigo;
 
-    /// Lote aplicado (trilha); `dados`: `acao`, `total`, `alterados`, `segmento_id`. Nunca a lista de pessoas.
+    /// Lote aplicado (trilha); `dados`: `acao`, `total`, `segmento_id`. Nunca a lista de pessoas.
     pub const APLICADO: Codigo = "lote.aplicado";
 }
 

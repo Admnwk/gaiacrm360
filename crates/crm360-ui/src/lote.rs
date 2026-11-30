@@ -134,13 +134,20 @@ pub(crate) fn texto_do_botao(p: &PreviaLote) -> String {
 
 /// O resultado em uma linha.
 pub(crate) fn texto_do_resultado(f: &LoteFeito) -> String {
-    let mut s = t("lote.feito").replace("{n}", &f.alterados.to_string());
+    let n = |chave_uma: &str, chave_varias: &str, v: i64| match v {
+        1 => t(chave_uma).to_string(),
+        v => t(chave_varias).replace("{n}", &v.to_string()),
+    };
+    if f.alterados == 0 {
+        return n("lote.nada_mudou_uma", "lote.nada_mudou", f.sem_mudanca);
+    }
+    let mut s = n("lote.feito_uma", "lote.feito", f.alterados);
     if f.sem_mudanca > 0 {
-        s.push_str(&t("lote.ja_estavam").replace("{n}", &f.sem_mudanca.to_string()));
+        s.push(' ');
+        s.push_str(&n("lote.ja_estava", "lote.ja_estavam", f.sem_mudanca));
     }
     s
 }
-
 /// A permissao que a acao pede (a mesma do servidor).
 fn pode(perfil: crm360_tipos::acesso::Perfil, a: TipoAcaoLote) -> bool {
     use crm360_tipos::acesso::Permissao;
@@ -499,8 +506,20 @@ mod testes {
         };
         assert_eq!(texto_do_resultado(&f(3, 0)), "Feito em 3 pessoas.");
         assert_eq!(
+            texto_do_resultado(&f(1, 2)),
+            "Feito em 1 pessoa. 2 já estavam assim."
+        );
+        assert_eq!(
+            texto_do_resultado(&f(0, 1)),
+            "Nada mudou: ela já estava assim."
+        );
+        assert_eq!(
+            texto_do_resultado(&f(0, 2)),
+            "Nada mudou: as 2 já estavam assim."
+        );
+        assert_eq!(
             texto_do_resultado(&f(2, 1)),
-            "Feito em 2 pessoas. 1 já estavam assim."
+            "Feito em 2 pessoas. 1 já estava assim."
         );
     }
 
