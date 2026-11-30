@@ -67,6 +67,8 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("pessoa.vinculo_so_pf", "Só pessoa física tem vínculo com empresa; na empresa, o vínculo é feito pela ficha da pessoa."),
     ("pessoa.responsavel_invalido", "O responsável tem de ser um usuário ativo."),
     ("pessoa.nota_vazia", "Escreva a nota."),
+    ("pessoa.data_invalida", "Data inválida."),
+    ("pessoa.periodo_invertido", "A data final vem antes da inicial."),
     // negocio
     ("negocio.valor_invalido", "Valor de R$ 0,00 até R$ 10 bilhões."),
     ("negocio.previsao_invalida", "Data inválida."),
@@ -76,6 +78,9 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("negocio.aberto", "Este negócio já está aberto."),
     ("negocio.motivo_invalido", "Escolha um motivo da lista."),
     ("negocio.motivo_texto", "Conte em poucas palavras por que perdeu."),
+    ("negocio.data_invalida", "Data inválida."),
+    ("negocio.periodo_invertido", "A data final vem antes da inicial."),
+    ("negocio.responsavel_duplo", "Escolha um responsável ou \"sem responsável\", não os dois."),
     // funil
     ("funil.sem_etapa", "Não há funil com etapa ativa. Crie uma etapa na configuração do funil."),
     ("funil.precisa_etapa", "O funil precisa de pelo menos uma etapa."),

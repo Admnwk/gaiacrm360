@@ -6,7 +6,9 @@
 
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
-use time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+
+use crate::erro::{Erro, Problema, Resultado};
 
 /// Agora, em UTC.
 pub fn agora() -> OffsetDateTime {
@@ -51,4 +53,41 @@ pub fn ler_data(texto: &str) -> Option<Date> {
 pub fn data_texto(d: Date) -> String {
     d.format(format_description!("[year]-[month]-[day]"))
         .unwrap_or_default()
+}
+
+/// Um filtro "de/ate" em dias da organizacao, como os instantes do banco `[inicio, fim)`: do comeco do dia `de` ao
+/// comeco do dia seguinte a `ate`. Vazio = sem limite daquele lado. `de` e `ate` sao `(campo, texto)`; data que nao
+/// le da' `invalida` no campo, e `ate` antes de `de` da' `invertido` no campo do `ate`.
+pub(crate) fn intervalo_de_dias(
+    de: (&str, &str),
+    ate: (&str, &str),
+    codigos: (&'static str, &'static str),
+    fuso: UtcOffset,
+) -> Resultado<(Option<String>, Option<String>)> {
+    let (invalida, invertido) = codigos;
+    let mut problemas = Vec::new();
+    let mut ler_dia = |(campo, texto): (&str, &str)| {
+        let t = texto.trim();
+        if t.is_empty() {
+            return None;
+        }
+        let d = ler_data(t);
+        if d.is_none() {
+            problemas.push(Problema::novo(campo, invalida));
+        }
+        d
+    };
+    let (d1, d2) = (ler_dia(de), ler_dia(ate));
+    if !problemas.is_empty() {
+        return Err(Erro::Campos(problemas));
+    }
+    if let (Some(a), Some(b)) = (d1, d2) {
+        if b < a {
+            return Err(Erro::campo(ate.0, invertido));
+        }
+    }
+    Ok((
+        d1.map(|d| inicio_do_dia(d, fuso)),
+        d2.map(|d| inicio_do_dia(d + Duration::days(1), fuso)),
+    ))
 }

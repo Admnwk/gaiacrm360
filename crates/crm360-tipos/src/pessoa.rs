@@ -521,6 +521,75 @@ pub struct BuscaPessoas {
     pub colunas: String,
     /// So' quem atende este segmento (junta com os outros filtros).
     pub segmento_id: Option<i64>,
+    /// Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.
+    pub criada_de: String,
+    /// Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.
+    pub criada_ate: String,
+    /// So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.
+    pub origem: Option<String>,
+    /// So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente).
+    pub contato: Option<FaixaContato>,
+}
+
+/// Faixa de dias sem contato real. So' conta quem se acompanha: interessado, em negociacao e cliente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum FaixaContato {
+    /// Contato real nos ultimos 7 dias.
+    #[serde(rename = "ate_7")]
+    Ate7,
+    /// De 8 a 30 dias.
+    #[serde(rename = "de_8_a_30")]
+    De8a30,
+    /// De 31 a 90 dias.
+    #[serde(rename = "de_31_a_90")]
+    De31a90,
+    /// Mais de 90 dias.
+    #[serde(rename = "mais_de_90")]
+    MaisDe90,
+    /// Nunca houve contato real.
+    #[serde(rename = "nunca")]
+    Nunca,
+}
+
+codigos!(FaixaContato {
+    Ate7 => "ate_7",
+    De8a30 => "de_8_a_30",
+    De31a90 => "de_31_a_90",
+    MaisDe90 => "mais_de_90",
+    Nunca => "nunca",
+});
+
+impl FaixaContato {
+    /// Os dias sem contato da faixa, `(de, ate)`; `ate` vazio = sem teto. A faixa `nunca` nao tem dias.
+    pub fn dias(self) -> Option<(i64, Option<i64>)> {
+        match self {
+            FaixaContato::Ate7 => Some((i64::MIN, Some(7))),
+            FaixaContato::De8a30 => Some((8, Some(30))),
+            FaixaContato::De31a90 => Some((31, Some(90))),
+            FaixaContato::MaisDe90 => Some((91, None)),
+            FaixaContato::Nunca => None,
+        }
+    }
+
+    /// A faixa de quem esta ha' `dias` sem contato real (`None` = nunca houve).
+    pub fn de(dias: Option<i64>) -> Self {
+        match dias {
+            None => FaixaContato::Nunca,
+            Some(d) if d <= 7 => FaixaContato::Ate7,
+            Some(d) if d <= 30 => FaixaContato::De8a30,
+            Some(d) if d <= 90 => FaixaContato::De31a90,
+            Some(_) => FaixaContato::MaisDe90,
+        }
+    }
+}
+
+/// Quantas pessoas o filtro da lista pega.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContagemPessoas {
+    /// Pessoas vivas que o filtro pega (sem cursor nem limite).
+    pub pessoas: i64,
 }
 
 /// Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.
