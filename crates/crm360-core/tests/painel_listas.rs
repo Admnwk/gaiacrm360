@@ -134,7 +134,9 @@ async fn perdido_em(b: &Banco, (id, rev): (i64, i64), motivo_id: i64, em: &str) 
 }
 
 async fn negocios(b: &Banco, q: &BuscaNegocios) -> (i64, i64) {
-    let l = negocio::listar(b, q, AGORA).await.expect("lista de negocios");
+    let l = negocio::listar(b, q, AGORA)
+        .await
+        .expect("lista de negocios");
     (l.quantidade, l.total_centavos)
 }
 
@@ -284,7 +286,9 @@ async fn confere(b: &Banco, p: &Painel, responsavel: Option<i64>) {
     }
     for x in &p.funil.etapas {
         assert_eq!(
-            negocios(b, &abrir::parados(x.etapa_id, responsavel)).await.0,
+            negocios(b, &abrir::parados(x.etapa_id, responsavel))
+                .await
+                .0,
             x.parados,
             "parados de {}",
             x.nome
@@ -292,7 +296,9 @@ async fn confere(b: &Banco, p: &Painel, responsavel: Option<i64>) {
     }
     for x in &p.equipe {
         assert_eq!(
-            negocios(b, &abrir::membro(j, x.usuario_id, EstadoNegocio::Aberto)).await.0,
+            negocios(b, &abrir::membro(j, x.usuario_id, EstadoNegocio::Aberto))
+                .await
+                .0,
             x.abertos,
             "abertos de {:?}",
             x.usuario_id
@@ -304,7 +310,9 @@ async fn confere(b: &Banco, p: &Painel, responsavel: Option<i64>) {
             x.usuario_id
         );
         assert_eq!(
-            negocios(b, &abrir::membro(j, x.usuario_id, EstadoNegocio::Perdido)).await.0,
+            negocios(b, &abrir::membro(j, x.usuario_id, EstadoNegocio::Perdido))
+                .await
+                .0,
             x.perdidos,
             "perdidos de {:?}",
             x.usuario_id
@@ -364,7 +372,10 @@ async fn todo_cartao_abre_a_lista_com_o_mesmo_numero() {
     let p = painel::ler(&b, &BuscaPainel::default(), true, AGORA)
         .await
         .unwrap();
-    assert_eq!((p.fechados.ganhos.atual, p.fechados.ganhos_valor.atual), (2, 3500));
+    assert_eq!(
+        (p.fechados.ganhos.atual, p.fechados.ganhos_valor.atual),
+        (2, 3500)
+    );
     assert_eq!(p.fechados.perdidos.atual, 3);
     assert_eq!(p.perdas.len(), 2);
     assert_eq!(p.coorte.criados, 6);
@@ -398,9 +409,18 @@ async fn pessoas_por_dia_de_cadastro_no_fuso() {
         criada_ate: ate.into(),
         ..Default::default()
     };
-    assert_eq!(nomes(&b, &q("2026-11-01", "2026-11-10")).await, ["Primeira", "Ultima"]);
-    assert_eq!(nomes(&b, &q("2026-11-01", "")).await, ["Depois", "Primeira", "Ultima"]);
-    assert_eq!(nomes(&b, &q("", "2026-11-10")).await, ["Antes", "Primeira", "Ultima"]);
+    assert_eq!(
+        nomes(&b, &q("2026-11-01", "2026-11-10")).await,
+        ["Primeira", "Ultima"]
+    );
+    assert_eq!(
+        nomes(&b, &q("2026-11-01", "")).await,
+        ["Depois", "Primeira", "Ultima"]
+    );
+    assert_eq!(
+        nomes(&b, &q("", "2026-11-10")).await,
+        ["Antes", "Primeira", "Ultima"]
+    );
     assert_eq!(pessoas(&b, &q("2026-11-01", "2026-11-10")).await, 2);
 }
 
@@ -516,7 +536,11 @@ async fn negocios_do_mais_novo_com_os_numeros_de_tudo_e_cursor() {
     let ana = pessoa_com(&b, "Ana", |_| {}).await;
     let mut ids = Vec::new();
     for v in [100, 200, 300] {
-        ids.push(negocio_em(&b, ana, e[0], v, None, "2026-11-10T12:00:00Z").await.0);
+        ids.push(
+            negocio_em(&b, ana, e[0], v, None, "2026-11-10T12:00:00Z")
+                .await
+                .0,
+        );
     }
     let q = BuscaNegocios {
         limite: 2,
@@ -539,12 +563,18 @@ async fn negocios_do_mais_novo_com_os_numeros_de_tudo_e_cursor() {
     )
     .await
     .unwrap();
-    assert_eq!(p2.itens.iter().map(|n| n.id).collect::<Vec<_>>(), vec![ids[0]]);
+    assert_eq!(
+        p2.itens.iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![ids[0]]
+    );
     assert_eq!(p2.proxima, None);
     // os numeros sao do filtro inteiro, nao da pagina
     assert_eq!((p2.quantidade, p2.total_centavos), (3, 600));
     let l = &p1.itens[0];
-    assert_eq!((l.pessoa_nome.as_str(), l.estado), ("Ana", EstadoNegocio::Aberto));
+    assert_eq!(
+        (l.pessoa_nome.as_str(), l.estado),
+        ("Ana", EstadoNegocio::Aberto)
+    );
     assert!(!l.etapa_nome.is_empty() && !l.funil_nome.is_empty());
 }
 
@@ -558,17 +588,43 @@ async fn negocios_por_estado_motivo_responsavel_e_sem_responsavel() {
     let abre = "2026-11-10T12:00:00Z";
     negocio_em(&b, ana, e[0], 1, Some(vera), abre).await;
     negocio_em(&b, ana, e[0], 2, None, abre).await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 4, Some(vera), abre).await, abre).await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 8, None, abre).await, m[0], abre).await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 16, None, abre).await, m[1], abre).await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 4, Some(vera), abre).await,
+        abre,
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 8, None, abre).await,
+        m[0],
+        abre,
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 16, None, abre).await,
+        m[1],
+        abre,
+    )
+    .await;
     let q = |f: fn(&mut BuscaNegocios)| {
         let mut x = BuscaNegocios::default();
         f(&mut x);
         x
     };
-    assert_eq!(negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Aberto))).await, (2, 3));
-    assert_eq!(negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Ganho))).await, (1, 4));
-    assert_eq!(negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Perdido))).await, (2, 24));
+    assert_eq!(
+        negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Aberto))).await,
+        (2, 3)
+    );
+    assert_eq!(
+        negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Ganho))).await,
+        (1, 4)
+    );
+    assert_eq!(
+        negocios(&b, &q(|x| x.estado = Some(EstadoNegocio::Perdido))).await,
+        (2, 24)
+    );
     let motivo = BuscaNegocios {
         motivo_perda_id: Some(m[1]),
         ..Default::default()
@@ -579,7 +635,10 @@ async fn negocios_por_estado_motivo_responsavel_e_sem_responsavel() {
         ..Default::default()
     };
     assert_eq!(negocios(&b, &dela).await, (2, 5));
-    assert_eq!(negocios(&b, &q(|x| x.sem_responsavel = true)).await, (3, 26));
+    assert_eq!(
+        negocios(&b, &q(|x| x.sem_responsavel = true)).await,
+        (3, 26)
+    );
     let perdido = negocio::listar(&b, &motivo, AGORA).await.unwrap();
     assert!(!perdido.itens[0].motivo_perda.is_empty());
     let r = negocio::listar(
@@ -603,10 +662,30 @@ async fn negocios_por_dia_de_fechamento_e_de_abertura_no_fuso() {
     let b = banco().await;
     let e = etapas(&b).await;
     let ana = pessoa_com(&b, "Ana", |_| {}).await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 1, None, "2026-11-01T02:59:59Z").await, "2026-11-01T02:59:59Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 2, None, "2026-11-01T03:00:00Z").await, "2026-11-01T03:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 4, None, "2026-11-11T02:59:59Z").await, "2026-11-11T02:59:59Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 8, None, "2026-11-11T03:00:00Z").await, "2026-11-11T03:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, None, "2026-11-01T02:59:59Z").await,
+        "2026-11-01T02:59:59Z",
+    )
+    .await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 2, None, "2026-11-01T03:00:00Z").await,
+        "2026-11-01T03:00:00Z",
+    )
+    .await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 4, None, "2026-11-11T02:59:59Z").await,
+        "2026-11-11T02:59:59Z",
+    )
+    .await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 8, None, "2026-11-11T03:00:00Z").await,
+        "2026-11-11T03:00:00Z",
+    )
+    .await;
     let fechado = |de: &str, ate: &str| BuscaNegocios {
         fechado_de: de.into(),
         fechado_ate: ate.into(),
@@ -617,14 +696,23 @@ async fn negocios_por_dia_de_fechamento_e_de_abertura_no_fuso() {
         criado_ate: ate.into(),
         ..Default::default()
     };
-    assert_eq!(negocios(&b, &fechado("2026-11-01", "2026-11-10")).await, (2, 6));
+    assert_eq!(
+        negocios(&b, &fechado("2026-11-01", "2026-11-10")).await,
+        (2, 6)
+    );
     assert_eq!(negocios(&b, &fechado("2026-11-01", "")).await, (3, 14));
     assert_eq!(negocios(&b, &fechado("", "2026-11-10")).await, (3, 7));
-    assert_eq!(negocios(&b, &criado("2026-11-01", "2026-11-10")).await, (2, 6));
+    assert_eq!(
+        negocios(&b, &criado("2026-11-01", "2026-11-10")).await,
+        (2, 6)
+    );
     assert_eq!(negocios(&b, &criado("2026-11-11", "")).await, (1, 8));
     // aberto nao tem fechamento: o filtro de fechamento nunca o pega
     negocio_em(&b, ana, e[0], 16, None, "2026-11-05T12:00:00Z").await;
-    assert_eq!(negocios(&b, &fechado("2026-11-01", "2026-11-10")).await, (2, 6));
+    assert_eq!(
+        negocios(&b, &fechado("2026-11-01", "2026-11-10")).await,
+        (2, 6)
+    );
 }
 
 #[tokio::test]
@@ -671,14 +759,22 @@ async fn negocios_parados_funil_e_etapa() {
     // "novo" tem limite de 3 dias: 10 dias parado, 1 dia nao; fechado nunca e' parado
     let (velho, _) = negocio_em(&b, ana, e[0], 1, None, "2026-11-20T15:00:00Z").await;
     negocio_em(&b, ana, e[0], 2, None, "2026-11-29T15:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 4, None, "2026-11-01T15:00:00Z").await, "2026-11-30T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 4, None, "2026-11-01T15:00:00Z").await,
+        "2026-11-30T12:00:00Z",
+    )
+    .await;
     negocio_em(&b, ana, e[1], 8, None, "2026-11-29T15:00:00Z").await;
     let parados = BuscaNegocios {
         parado: true,
         ..Default::default()
     };
     let l = negocio::listar(&b, &parados, AGORA).await.unwrap();
-    assert_eq!(l.itens.iter().map(|n| n.id).collect::<Vec<_>>(), vec![velho]);
+    assert_eq!(
+        l.itens.iter().map(|n| n.id).collect::<Vec<_>>(),
+        vec![velho]
+    );
     assert!(l.itens[0].parado && l.itens[0].dias_na_etapa == 10);
     let etapa = BuscaNegocios {
         etapa_id: Some(e[0]),
@@ -707,8 +803,20 @@ async fn negocio_excluido_e_de_ficha_excluida_nao_aparecem() {
     let (id, _) = negocio_em(&b, ana, e[0], 1, None, "2026-11-10T12:00:00Z").await;
     negocio_em(&b, ana, e[0], 2, None, "2026-11-10T12:00:00Z").await;
     negocio_em(&b, bia, e[0], 4, None, "2026-11-10T12:00:00Z").await;
-    sql(&b, "UPDATE negocio SET excluido_em = ? WHERE id = ?", id, "2026-11-30T12:00:00Z").await;
-    sql(&b, "UPDATE pessoa SET excluido_em = ? WHERE id = ?", bia, "2026-11-30T12:00:00Z").await;
+    sql(
+        &b,
+        "UPDATE negocio SET excluido_em = ? WHERE id = ?",
+        id,
+        "2026-11-30T12:00:00Z",
+    )
+    .await;
+    sql(
+        &b,
+        "UPDATE pessoa SET excluido_em = ? WHERE id = ?",
+        bia,
+        "2026-11-30T12:00:00Z",
+    )
+    .await;
     assert_eq!(negocios(&b, &BuscaNegocios::default()).await, (1, 2));
 }
 
@@ -745,7 +853,10 @@ fn celula_da_equipe_sem_usuario_e_os_sem_responsavel() {
     };
     let sem = abrir::membro(&j, None, EstadoNegocio::Ganho);
     assert!(sem.sem_responsavel && sem.responsavel_id.is_none());
-    assert_eq!((sem.fechado_de.as_str(), sem.fechado_ate.as_str()), ("2026-11-01", "2026-11-30"));
+    assert_eq!(
+        (sem.fechado_de.as_str(), sem.fechado_ate.as_str()),
+        ("2026-11-01", "2026-11-30")
+    );
     let aberto = abrir::membro(&j, Some(7), EstadoNegocio::Aberto);
     assert_eq!(aberto.responsavel_id, Some(7));
     assert!(!aberto.sem_responsavel && aberto.fechado_de.is_empty());

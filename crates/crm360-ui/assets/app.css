@@ -498,3 +498,11 @@ details summary{cursor:pointer;padding:6px 0}
 .tabela-painel td{padding:8px;border-bottom:1px solid var(--contorno)}
 .tabela-painel tr:last-child td{border-bottom:none}
 .tabela-painel .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* numero do painel que abre a lista dele: sublinhado pontilhado, cheio ao passar */
+.numero-abre{padding:0;text-align:inherit;text-decoration:underline dotted;text-decoration-thickness:1px;
+  text-underline-offset:4px}
+.numero-abre:hover{color:var(--primaria);text-decoration-style:solid}
+.numero-abre.numero{display:block}
+.barra-numero.numero-abre{font-size:13px;line-height:18px}
+.parados-do-funil{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px}
+.parados-do-funil .chip{height:32px;text-decoration:none}

@@ -10,14 +10,18 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::campo::{CampoDef, Campos, TipoCampo, ValorCampo};
-use crm360_tipos::pessoa::{Estagio, Etiqueta, Pagina, PessoaResumo, TipoPessoa};
+use crm360_tipos::pessoa::{
+    BuscaPessoas, ContagemPessoas, Estagio, Etiqueta, FaixaContato, Pagina, PessoaResumo,
+    Responsavel, TipoPessoa,
+};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi};
 use crate::entrar::Falha;
 use crate::extras::exibir;
 use crate::formato::{
-    classe_do_estagio, codificar, dias_sem_contato, iniciais, nome_do_estagio, tom_dos_dias,
+    classe_do_estagio, codificar, data_do_dia, dias_sem_contato, iniciais, nome_da_origem,
+    nome_do_estagio, tom_dos_dias,
 };
 use crate::lote::FolhaLote;
 use crate::segmentos::{Edicao, Editor, Seletor};
@@ -35,6 +39,163 @@ pub(crate) struct Filtro {
     pub(crate) campo: FiltroCampo,
     /// So' quem atende este segmento (junta com o resto).
     pub(crate) segmento: Option<i64>,
+    /// O recorte que veio de um numero do painel.
+    pub(crate) recorte: Recorte,
+}
+
+/// O recorte que um numero do painel abre: responsavel, dias de cadastro, origem e faixa de dias sem contato. Cada
+/// pedaco aparece como chip e sai sozinho.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Recorte {
+    pub(crate) responsavel: Option<i64>,
+    pub(crate) criada_de: String,
+    pub(crate) criada_ate: String,
+    /// `Some("")` = so' as sem origem.
+    pub(crate) origem: Option<String>,
+    pub(crate) contato: Option<FaixaContato>,
+}
+
+/// Um pedaco do recorte (para tirar so' ele).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PecaRecorte {
+    Responsavel,
+    Cadastro,
+    Origem,
+    Contato,
+}
+
+impl Recorte {
+    /// O recorte da busca que o painel montou.
+    pub(crate) fn da_busca(b: &BuscaPessoas) -> Self {
+        Self {
+            responsavel: b.responsavel_id,
+            criada_de: b.criada_de.clone(),
+            criada_ate: b.criada_ate.clone(),
+            origem: b.origem.clone(),
+            contato: b.contato,
+        }
+    }
+
+    /// Algum pedaco ligado.
+    pub(crate) fn ligado(&self) -> bool {
+        *self != Recorte::default()
+    }
+
+    /// Os pedacos na busca (o mesmo que vai na URL).
+    pub(crate) fn na_busca(&self, b: &mut BuscaPessoas) {
+        b.responsavel_id = self.responsavel;
+        b.criada_de = self.criada_de.clone();
+        b.criada_ate = self.criada_ate.clone();
+        b.origem = self.origem.clone();
+        b.contato = self.contato;
+    }
+
+    /// Os pedacos como parametros da URL (cada um com `&` na frente).
+    pub(crate) fn parametros(&self) -> String {
+        let mut c = String::new();
+        if let Some(r) = self.responsavel {
+            c.push_str(&format!("&responsavel_id={r}"));
+        }
+        if !self.criada_de.is_empty() {
+            c.push_str(&format!("&criada_de={}", codificar(&self.criada_de)));
+        }
+        if !self.criada_ate.is_empty() {
+            c.push_str(&format!("&criada_ate={}", codificar(&self.criada_ate)));
+        }
+        if let Some(o) = &self.origem {
+            c.push_str(&format!("&origem={}", codificar(o)));
+        }
+        if let Some(f) = self.contato {
+            c.push_str(&format!("&contato={}", f.codigo()));
+        }
+        c
+    }
+
+    /// Os chips: o pedaco e o texto dele.
+    pub(crate) fn chips(&self, responsaveis: &[Responsavel]) -> Vec<(PecaRecorte, String)> {
+        let mut v = Vec::new();
+        if let Some(r) = self.responsavel {
+            let nome = responsaveis
+                .iter()
+                .find(|x| x.id == r)
+                .map(|x| x.nome.clone())
+                .unwrap_or_else(|| format!("#{r}"));
+            v.push((
+                PecaRecorte::Responsavel,
+                t("recorte.responsavel").replace("{nome}", &nome),
+            ));
+        }
+        if !self.criada_de.is_empty() || !self.criada_ate.is_empty() {
+            v.push((
+                PecaRecorte::Cadastro,
+                texto_de_dias("recorte.cadastro", &self.criada_de, &self.criada_ate),
+            ));
+        }
+        if let Some(o) = &self.origem {
+            let nome = if o.is_empty() {
+                t("painel.sem_origem").to_string()
+            } else {
+                nome_da_origem(o)
+            };
+            v.push((
+                PecaRecorte::Origem,
+                t("recorte.origem").replace("{o}", &nome),
+            ));
+        }
+        if let Some(f) = self.contato {
+            v.push((
+                PecaRecorte::Contato,
+                t("recorte.contato").replace("{f}", nome_da_faixa(f)),
+            ));
+        }
+        v
+    }
+
+    /// Tira um pedaco.
+    pub(crate) fn tirar(&mut self, p: PecaRecorte) {
+        match p {
+            PecaRecorte::Responsavel => self.responsavel = None,
+            PecaRecorte::Cadastro => {
+                self.criada_de.clear();
+                self.criada_ate.clear();
+            }
+            PecaRecorte::Origem => self.origem = None,
+            PecaRecorte::Contato => self.contato = None,
+        }
+    }
+}
+
+/// Os dias de um filtro "de/ate" no texto da chave (`{d}`): um dia so', de-a, desde ou ate'.
+pub(crate) fn texto_de_dias(chave: &str, de: &str, ate: &str) -> String {
+    let dias = match (de.is_empty(), ate.is_empty()) {
+        (false, false) if de == ate => t("recorte.no_dia").replace("{de}", &data_do_dia(de)),
+        (false, false) => t("recorte.de_a")
+            .replace("{de}", &data_do_dia(de))
+            .replace("{ate}", &data_do_dia(ate)),
+        (false, true) => t("recorte.desde").replace("{de}", &data_do_dia(de)),
+        _ => t("recorte.ate").replace("{ate}", &data_do_dia(ate)),
+    };
+    t(chave).replace("{d}", &dias)
+}
+
+/// O nome da faixa de dias sem contato (o mesmo do painel).
+pub(crate) fn nome_da_faixa(f: FaixaContato) -> &'static str {
+    match f {
+        FaixaContato::Ate7 => t("painel.ate_7"),
+        FaixaContato::De8a30 => t("painel.de_8_a_30"),
+        FaixaContato::De31a90 => t("painel.de_31_a_90"),
+        FaixaContato::MaisDe90 => t("painel.mais_de_90"),
+        FaixaContato::Nunca => t("painel.nunca"),
+    }
+}
+
+/// Quantas pessoas o filtro pega, por extenso.
+pub(crate) fn texto_da_contagem(n: i64) -> String {
+    match n {
+        0 => t("pessoas.contagem_0").to_string(),
+        1 => t("pessoas.contagem_1").to_string(),
+        n => t("pessoas.contagem").replace("{n}", &n.to_string()),
+    }
 }
 
 /// O filtro por um campo customizado: a chave e a condicao.
@@ -55,6 +216,7 @@ impl Filtro {
             || self.tag.is_some()
             || !self.campo.chave.is_empty()
             || self.segmento.is_some()
+            || self.recorte.ligado()
     }
 }
 
@@ -215,6 +377,7 @@ pub(crate) fn caminho(f: &Filtro, colunas: &[String], antes_de: Option<i64>) -> 
     if let Some(s) = f.segmento {
         c.push_str(&format!("&segmento_id={s}"));
     }
+    c.push_str(&f.recorte.parametros());
     if !colunas.is_empty() {
         c.push_str(&format!("&colunas={}", codificar(&colunas.join(","))));
     }
@@ -222,6 +385,15 @@ pub(crate) fn caminho(f: &Filtro, colunas: &[String], antes_de: Option<i64>) -> 
         c.push_str(&format!("&antes_de={a}"));
     }
     c
+}
+
+/// O caminho da contagem do filtro (sem colunas nem cursor).
+pub(crate) fn caminho_da_contagem(f: &Filtro) -> String {
+    caminho(f, &[], None).replacen(
+        &format!("/pessoas?limite={POR_PAGINA}&"),
+        "/pessoas/contagem?",
+        1,
+    )
 }
 
 /// As paginas que vieram depois da primeira.
@@ -328,6 +500,26 @@ pub(crate) fn Pessoas() -> Element {
         }
         api.ler::<Pagina<PessoaResumo>>(&caminho(&f, &colunas, None))
             .await
+    });
+
+    // quantas pessoas o filtro pega: o numero do cartao do painel que abriu a lista
+    let contagem = use_resource(move || async move {
+        let f = filtro();
+        if !f.filtrando() {
+            return None;
+        }
+        if !f.texto.trim().is_empty() {
+            esperar(300).await;
+        }
+        api.ler::<ContagemPessoas>(&caminho_da_contagem(&f))
+            .await
+            .ok()
+            .map(|c| c.pessoas)
+    });
+    let responsaveis = use_resource(move || async move {
+        api.ler::<Vec<Responsavel>>("/responsaveis")
+            .await
+            .unwrap_or_default()
     });
 
     let carregar_mais = move |cursor: i64| async move {
@@ -483,8 +675,27 @@ pub(crate) fn Pessoas() -> Element {
                 }
             }
         }
+        if f.recorte.ligado() {
+            div { class: "chips", role: "group", id: "recorte", "aria-label": t("recorte.titulo"),
+                for (peca, texto) in f.recorte.chips(&responsaveis.read().clone().unwrap_or_default()) {
+                    button {
+                        class: "chip ativo",
+                        title: t("recorte.tirar"),
+                        onclick: move |_| {
+                            filtro.write().recorte.tirar(peca);
+                            seguintes.write().recomecar();
+                        },
+                        "{texto} "
+                        span { "aria-hidden": "true", "\u{d7}" }
+                    }
+                }
+            }
+        }
         if f.filtrando() {
             div { class: "acoes",
+                if let Some(Some(n)) = contagem() {
+                    span { class: "suave", id: "contagem", {texto_da_contagem(n)} }
+                }
                 button { class: "link", id: "limpar-filtros", onclick: move |_| limpar(), {t("pessoas.limpar_filtros")} }
             }
         }
@@ -723,6 +934,7 @@ mod testes {
             tag: Some("cliente antigo".into()),
             campo: FiltroCampo::default(),
             segmento: Some(5),
+            recorte: Recorte::default(),
         };
         assert_eq!(
             caminho(&f, &[], Some(41)),

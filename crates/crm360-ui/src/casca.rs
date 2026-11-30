@@ -68,7 +68,7 @@ impl OpcaoNovo {
 /// resto.
 pub(crate) fn opcoes_do_novo(perfil: Perfil, rota: &Rota) -> Vec<OpcaoNovo> {
     let primeira = match rota {
-        Rota::Funil {} | Rota::Negocio { .. } => OpcaoNovo::Negocio,
+        Rota::Funil {} | Rota::Negocio { .. } | Rota::Negocios {} => OpcaoNovo::Negocio,
         Rota::Hoje {} => OpcaoNovo::Tarefa,
         _ => OpcaoNovo::Pessoa,
     };
@@ -143,7 +143,10 @@ pub(crate) fn Casca() -> Element {
             | Rota::Mesclar { .. }
             | Rota::TrilhaDaFicha { .. }
     );
-    let em_funil = matches!(rota, Rota::Funil {} | Rota::Negocio { .. });
+    let em_funil = matches!(
+        rota,
+        Rota::Funil {} | Rota::Negocio { .. } | Rota::Negocios {}
+    );
     let em_painel = matches!(rota, Rota::Painel {});
     let em_config = em_configuracoes(&rota);
     let em_hoje = matches!(rota, Rota::Hoje {});

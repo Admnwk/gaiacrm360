@@ -12,8 +12,8 @@ use crm360_core::{pessoa, usuario, visto};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{
-    BuscaEventos, BuscaPessoas, ContagemPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota, Pagina, Parecida,
-    PedidoParecidas, PessoaEntrada, PessoaResumo, Responsavel, Revisao,
+    BuscaEventos, BuscaPessoas, ContagemPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota,
+    Pagina, Parecida, PedidoParecidas, PessoaEntrada, PessoaResumo, Responsavel, Revisao,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;

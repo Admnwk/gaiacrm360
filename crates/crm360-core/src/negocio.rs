@@ -222,7 +222,10 @@ pub async fn listar(
             fuso,
         )
     };
-    let fechado = datas(("fechado_de", &q.fechado_de), ("fechado_ate", &q.fechado_ate));
+    let fechado = datas(
+        ("fechado_de", &q.fechado_de),
+        ("fechado_ate", &q.fechado_ate),
+    );
     let criado = datas(("criado_de", &q.criado_de), ("criado_ate", &q.criado_ate));
     let (fechado, criado) = match (fechado, criado) {
         (Ok(f), Ok(c)) => (f, c),
@@ -279,7 +282,8 @@ pub async fn listar(
         binds.push(Valor::Texto(format!("{:+} minutes", fuso.whole_minutes())));
     }
     let onde = onde.join(" AND ");
-    let base = "FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id JOIN etapa e ON e.id = n.etapa_id";
+    let base =
+        "FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id JOIN etapa e ON e.id = n.etapa_id";
     let mut c = b.pool().acquire().await?;
     let mut contar = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*), COALESCE(SUM(n.valor_centavos), 0) {base} WHERE {onde}"
@@ -335,7 +339,11 @@ pub async fn listar(
             }
         })
         .collect();
-    let proxima = if mais { itens.last().map(|n| n.id) } else { None };
+    let proxima = if mais {
+        itens.last().map(|n| n.id)
+    } else {
+        None
+    };
     Ok(ListaNegocios {
         itens,
         proxima,

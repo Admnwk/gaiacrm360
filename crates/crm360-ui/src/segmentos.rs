@@ -107,10 +107,18 @@ pub(crate) fn campo_da_condicao(c: &Condicao) -> FiltroCampo {
     }
 }
 
-/// A pergunta que nasce do filtro de agora: estagio, etiqueta e campo. A busca por texto fica de fora; sem filtro,
-/// uma condicao para comecar.
+/// A pergunta que nasce do filtro de agora: estagio, etiqueta, campo e o responsavel do recorte. A busca por texto
+/// e os dias, a origem e a faixa do recorte do painel ficam de fora (o segmento conta dias ate' hoje, nao datas);
+/// sem filtro, uma condicao para comecar.
 pub(crate) fn definicao_do_filtro(f: &Filtro) -> Definicao {
     let mut condicoes = Vec::new();
+    if let Some(u) = f.recorte.responsavel {
+        condicoes.push(Condicao {
+            tipo: TipoCondicao::Responsavel,
+            usuario_id: Some(u),
+            ..Default::default()
+        });
+    }
     if let Some(e) = f.estagio {
         condicoes.push(Condicao {
             tipo: TipoCondicao::Estagio,
@@ -653,6 +661,23 @@ mod testes {
     use crm360_tipos::erro::ErroCampo;
 
     #[test]
+    fn o_responsavel_do_recorte_entra_e_as_datas_nao() {
+        let f = Filtro {
+            recorte: crate::pessoas::Recorte {
+                responsavel: Some(4),
+                criada_de: "2026-11-01".into(),
+                origem: Some("site".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let d = definicao_do_filtro(&f);
+        assert_eq!(d.condicoes.len(), 1);
+        assert_eq!(d.condicoes[0].tipo, TipoCondicao::Responsavel);
+        assert_eq!(d.condicoes[0].usuario_id, Some(4));
+    }
+
+    #[test]
     fn a_pergunta_nasce_do_filtro_sem_o_texto() {
         let f = Filtro {
             texto: "ana".into(),
@@ -664,6 +689,7 @@ mod testes {
                 ..Default::default()
             },
             segmento: None,
+            recorte: crate::pessoas::Recorte::default(),
         };
         let d = definicao_do_filtro(&f);
         assert_eq!(d.modo, ModoSegmento::Todos);

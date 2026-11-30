@@ -29,6 +29,7 @@ mod hoje;
 mod icones;
 mod importar;
 mod incidente;
+mod lista_negocios;
 mod lote;
 mod mesclar;
 mod negocio;
@@ -66,6 +67,7 @@ use funil::Funil;
 use hoje::Hoje;
 use importar::Importar;
 use incidente::{IncidenteDetalhe, Livro};
+use lista_negocios::Negocios;
 use mesclar::Mesclar;
 use negocio::Negocio;
 use painel::Painel;
@@ -90,8 +92,8 @@ mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades,
-        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Painel,
-        Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
+        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Negocios,
+        Painel, Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -110,6 +112,8 @@ mod rota {
         Mesclar { id: i64 },
         #[route("/funil")]
         Funil {},
+        #[route("/negocios")]
+        Negocios {},
         #[route("/negocios/:id")]
         Negocio { id: i64 },
         #[route("/painel")]
@@ -187,6 +191,7 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(edicao::Rascunhos::default()));
     // o filtro da lista mora acima das telas: voltar da ficha encontra a lista como estava
     use_context_provider(|| Signal::new(pessoas::Filtro::default()));
+    use_context_provider(|| Signal::new(crm360_tipos::negocio::BuscaNegocios::default()));
     use_context_provider(|| Signal::new(FolhaAberta(false)));
     use_context_provider(|| Signal::new(funil::SoMeus::default()));
     use_context_provider(|| Signal::new(funil::FunilEscolhido::default()));

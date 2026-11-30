@@ -264,6 +264,7 @@ fn Vista(
     let mut so_meus = use_context::<Signal<SoMeus>>();
     let mut recarga = use_context::<Signal<RecargaNegocios>>();
     let mut folha_negocio = use_context::<Signal<FolhaNegocio>>();
+    let mut filtro_lista = use_context::<Signal<crm360_tipos::negocio::BuscaNegocios>>();
     let pode = eu.perfil.pode(Permissao::NegocioEscrever);
     let mut vista = use_signal(|| q.clone());
     let mut arraste = use_signal(|| None::<Arraste>);
@@ -398,6 +399,21 @@ fn Vista(
                 }
             }
             div { class: "acoes",
+                button {
+                    class: "botao contorno",
+                    id: "ver-lista",
+                    onclick: {
+                        let funil_id = v.funil_id;
+                        move |_| {
+                            filtro_lista.set(crm360_tipos::negocio::BuscaNegocios {
+                                funil_id: Some(funil_id),
+                                ..Default::default()
+                            });
+                            navegador.push(Rota::Negocios {});
+                        }
+                    },
+                    {t("funil.ver_lista")}
+                }
                 if pode_configurar {
                     Link { class: "botao", id: "configurar", to: Rota::Configurar {}, {t("funil.configurar")} }
                 }
