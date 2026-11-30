@@ -493,6 +493,7 @@ details summary{cursor:pointer;padding:6px 0}
 .coluna-parada{fill:var(--atencao)}
 .coluna-sem-foto{fill:var(--texto-suave);opacity:.35}
 .eixo{display:flex;justify-content:space-between;margin-top:4px}
+.explica-grafico{margin-top:10px}
 .rolar-tabela{overflow-x:auto}
 .tabela-painel{width:100%;border-collapse:collapse;font-size:14px;line-height:20px}
 .tabela-painel th{text-align:left;font-size:12px;font-weight:600;color:var(--texto-suave);padding:6px 8px;

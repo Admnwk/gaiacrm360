@@ -220,6 +220,18 @@ async fn a_foto_guardada_e_o_funil_do_painel_naquele_dia() {
     // e o numero esperado, para a conferencia acima nao passar com os dois lados vazios
     assert_eq!(guardado(&c.b, None, None).await, foto(2, 3500, 1));
     assert_eq!(guardado(&c.b, None, Some(c.vera)).await, foto(1, 1000, 1));
+    // negocio que sobrou numa etapa arquivada (reaberto, por exemplo) fica fora dos dois lados
+    sqlx::query(
+        "UPDATE etapa SET arquivada_em = '2026-11-30T14:00:00Z' WHERE id = (SELECT etapa_id FROM negocio WHERE id = ?)",
+    )
+    .bind(c.sem_responsavel.0)
+    .execute(c.b.pool())
+    .await
+    .unwrap();
+    painel::fotografar(&c.b, AGORA).await.unwrap();
+    let naquele_dia = ler(&c.b, hoje(None)).await;
+    assert_eq!(guardado(&c.b, None, None).await, soma(&naquele_dia));
+    assert_eq!(guardado(&c.b, None, None).await, foto(1, 1000, 1));
 }
 
 #[tokio::test]
@@ -241,8 +253,8 @@ async fn o_dia_que_corre_e_o_funil_de_agora_mesmo_com_foto_velha() {
 #[tokio::test]
 async fn dia_que_passou_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
     let c = cena().await;
-    // 24/11: o da Vera esta' ha' 4 dias na etapa (limite 5), ainda nao parado
-    painel::fotografar(&c.b, datetime!(2026-11-24 15:00 UTC))
+    // 25/11: o da Vera esta' ha' 5 dias na etapa (limite 5): ainda nao parado (parado e' passar do limite)
+    painel::fotografar(&c.b, datetime!(2026-11-25 15:00 UTC))
         .await
         .unwrap();
     let p = ler(&c.b, dias("2026-11-23", "2026-11-30", None, None)).await;
@@ -250,8 +262,8 @@ async fn dia_que_passou_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
         p.historico,
         [
             ponto("2026-11-23", None),
-            ponto("2026-11-24", foto(2, 3500, 0)),
-            ponto("2026-11-25", None),
+            ponto("2026-11-24", None),
+            ponto("2026-11-25", foto(2, 3500, 0)),
             ponto("2026-11-26", None),
             ponto("2026-11-27", None),
             ponto("2026-11-28", None),
@@ -264,8 +276,8 @@ async fn dia_que_passou_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
     assert_eq!(
         p.historico,
         [
-            ponto("2026-11-24", foto(2, 3500, 0)),
-            ponto("2026-11-25", None)
+            ponto("2026-11-24", None),
+            ponto("2026-11-25", foto(2, 3500, 0))
         ]
     );
 }

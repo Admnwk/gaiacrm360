@@ -821,7 +821,7 @@ fn Historico(p: DadosPainel) -> Element {
                 span { "{primeiro}" }
                 span { "{ultimo}" }
             }
-            p { class: "legenda", {t("painel.historico_explica")} }
+            p { class: "legenda explica-grafico", {t("painel.historico_explica")} }
         }
     }
 }
