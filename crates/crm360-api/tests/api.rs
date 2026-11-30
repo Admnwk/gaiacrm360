@@ -4991,3 +4991,122 @@ async fn painel_pela_api_conta_o_dia_e_so_quem_gerencia_ve_a_equipe() {
     let r = api.get("/api/v1/painel", None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.corpo);
 }
+
+#[tokio::test]
+async fn cartao_do_painel_abre_a_lista_com_o_mesmo_numero_pela_api() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedora", Perfil::Vendedor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    let mut pessoas = Vec::new();
+    for (nome, origem) in [("Helena Prado", "site"), ("Iris Lago", ""), ("Joao Reis", "site")] {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/pessoas",
+                Some(&vendedor),
+                json!({"nome": nome, "origem": origem, "ignorar_parecidas": true}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+        pessoas.push(r.corpo["id"].as_i64().unwrap());
+    }
+    for (p, valor) in [(pessoas[0], 1000), (pessoas[1], 2000), (pessoas[1], 4000)] {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/negocios",
+                Some(&vendedor),
+                json!({"pessoa_id": p, "titulo": "Kit", "valor_centavos": valor}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+        if valor == 4000 {
+            let id = r.corpo["id"].as_i64().unwrap();
+            let r = api
+                .enviar(
+                    "POST",
+                    &format!("/api/v1/negocios/{id}/ganhar"),
+                    Some(&vendedor),
+                    json!({"rev": 1}),
+                )
+                .await;
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+        }
+    }
+    let p = api.get("/api/v1/painel?periodo=hoje", Some(&consulta)).await;
+    assert_eq!(p.status, StatusCode::OK, "{:?}", p.corpo);
+    let dia = p.corpo["janela"]["de"].as_str().unwrap().to_string();
+    // ganhos de hoje: a lista de negocios da' o numero e o valor do cartao
+    let g = api
+        .get(
+            &format!("/api/v1/negocios?estado=ganho&fechado_de={dia}&fechado_ate={dia}"),
+            Some(&consulta),
+        )
+        .await;
+    assert_eq!(g.status, StatusCode::OK, "{:?}", g.corpo);
+    assert_eq!(g.corpo["quantidade"], p.corpo["fechados"]["ganhos"]["atual"]);
+    assert_eq!(g.corpo["total_centavos"], p.corpo["fechados"]["ganhos_valor"]["atual"]);
+    assert_eq!(g.corpo["itens"][0]["pessoa_nome"], "Iris Lago");
+    // coorte de hoje, limite 1: os numeros sao de tudo, a pagina tem 1 e o cursor
+    let c = api
+        .get(
+            &format!("/api/v1/negocios?criado_de={dia}&criado_ate={dia}&limite=1"),
+            Some(&consulta),
+        )
+        .await;
+    assert_eq!(c.status, StatusCode::OK, "{:?}", c.corpo);
+    assert_eq!(c.corpo["quantidade"], p.corpo["coorte"]["criados"]);
+    assert_eq!(c.corpo["quantidade"], 3);
+    assert_eq!(c.corpo["total_centavos"], 7000);
+    assert_eq!(c.corpo["itens"].as_array().unwrap().len(), 1);
+    assert!(c.corpo["proxima"].is_i64());
+    // pessoas novas, por origem e sem origem (`origem=` vazio), e a faixa "nunca"
+    let novas = api
+        .get(
+            &format!("/api/v1/pessoas/contagem?criada_de={dia}&criada_ate={dia}"),
+            Some(&consulta),
+        )
+        .await;
+    assert_eq!(novas.status, StatusCode::OK, "{:?}", novas.corpo);
+    assert_eq!(novas.corpo["pessoas"], p.corpo["novas"]["total"]["atual"]);
+    for o in p.corpo["origens"].as_array().unwrap() {
+        let origem = o["origem"].as_str().unwrap();
+        let r = api
+            .get(
+                &format!(
+                    "/api/v1/pessoas/contagem?criada_de={dia}&criada_ate={dia}&origem={origem}"
+                ),
+                Some(&consulta),
+            )
+            .await;
+        assert_eq!(r.corpo["pessoas"], o["novas"], "origem {origem:?}");
+    }
+    let nunca = api
+        .get("/api/v1/pessoas/contagem?contato=nunca", Some(&consulta))
+        .await;
+    assert_eq!(nunca.corpo["pessoas"], p.corpo["contato"]["nunca"]);
+    assert_eq!(nunca.corpo["pessoas"], 3);
+    // a lista com os mesmos filtros pega as mesmas pessoas
+    let l = api
+        .get("/api/v1/pessoas?origem=site&contato=nunca", Some(&consulta))
+        .await;
+    assert_eq!(l.status, StatusCode::OK, "{:?}", l.corpo);
+    assert_eq!(l.corpo["itens"].as_array().unwrap().len(), 2);
+    // filtro errado aponta o campo
+    let r = api
+        .get("/api/v1/negocios?responsavel_id=1&sem_responsavel=true", Some(&consulta))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(r.corpo.to_string().contains("negocio.responsavel_duplo"), "{:?}", r.corpo);
+    let r = api
+        .get("/api/v1/pessoas/contagem?criada_de=amanha", Some(&consulta))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(r.corpo.to_string().contains("pessoa.data_invalida"), "{:?}", r.corpo);
+    let r = api.get("/api/v1/pessoas?contato=sempre", Some(&consulta)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    // sem sessao, nada
+    for rota in ["/api/v1/negocios", "/api/v1/pessoas/contagem"] {
+        assert_eq!(api.get(rota, None).await.status, StatusCode::UNAUTHORIZED, "{rota}");
+    }
+}

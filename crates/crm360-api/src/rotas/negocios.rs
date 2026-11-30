@@ -11,8 +11,9 @@ use crm360_core::{evento, funil, mascara, negocio, tempo};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::negocio::{
-    AlteraEtapa, AlteraFunil, AlteraNegocio, ArquivarEtapa, BuscaQuadro, Funil, MotivoEntrada,
-    MotivoPerda, Mover, Negocio, NovaEtapa, NovoFunil, NovoNegocio, OrdemEtapas, Perder, Quadro,
+    AlteraEtapa, AlteraFunil, AlteraNegocio, ArquivarEtapa, BuscaNegocios, BuscaQuadro, Funil,
+    ListaNegocios, MotivoEntrada, MotivoPerda, Mover, Negocio, NovaEtapa, NovoFunil, NovoNegocio,
+    OrdemEtapas, Perder, Quadro,
 };
 use crm360_tipos::pessoa::{Evento, Gravado, Pagina, Revisao};
 use serde::Deserialize;
@@ -34,7 +35,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(quadro))
         .routes(routes!(listar_motivos, criar_motivo))
         .routes(routes!(alterar_motivo))
-        .routes(routes!(criar_negocio))
+        .routes(routes!(listar_negocios, criar_negocio))
         .routes(routes!(um_negocio, alterar_negocio, excluir_negocio))
         .routes(routes!(mover))
         .routes(routes!(ganhar))
@@ -251,6 +252,22 @@ async fn alterar_motivo(
 }
 
 // ------------------------------------------------------------------ negocios
+
+/// A lista de negocios (abertos e fechados), do mais novo para o mais antigo, com o filtro dos cartoes do painel.
+/// `quantidade` e `total_centavos` contam tudo que o filtro pega, nao so' a pagina.
+#[utoipa::path(get, path = "/negocios", tag = "negocios", params(BuscaNegocios),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = ListaNegocios),
+        (status = 422, body = Envelope, description = "negocio.data_invalida, .periodo_invertido, .responsavel_duplo"),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn listar_negocios(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Consulta(b): Consulta<BuscaNegocios>,
+) -> Res<Json<ListaNegocios>> {
+    s.exigir(Permissao::NegocioLer)?;
+    Ok(Json(negocio::listar(&e.banco, &b, tempo::agora()).await?))
+}
 
 /// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.
 #[utoipa::path(post, path = "/negocios", tag = "negocios", request_body = NovoNegocio,
