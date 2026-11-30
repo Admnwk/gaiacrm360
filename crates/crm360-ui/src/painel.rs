@@ -415,7 +415,8 @@ fn Coorte(p: DadosPainel) -> Element {
                 }
                 div {
                     div { class: "numero", id: "coorte-abertos", "{c.abertos}" }
-                    div { class: "legenda", {t("painel.ainda_abertos").replace("{n}", &c.perdidos.to_string())} }
+                    div { class: "legenda", {t("painel.ainda_abertos")} }
+                    div { class: "legenda", id: "coorte-perdidos", {t("painel.coorte_perdidos").replace("{n}", &c.perdidos.to_string())} }
                 }
             }
         }

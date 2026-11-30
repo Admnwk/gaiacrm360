@@ -488,7 +488,7 @@ details summary{cursor:pointer;padding:6px 0}
 .barra-cheia.b-neutra{fill:var(--texto-suave)}
 .tres-numeros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
 .colunas-svg{display:block;width:100%;height:96px;margin-top:8px}
-.coluna-fundo{fill:var(--superficie-variante)}
+.coluna-fundo{fill:var(--superficie-variante);opacity:.45}
 .coluna-cheia{fill:var(--primaria)}
 .eixo{display:flex;justify-content:space-between;margin-top:4px}
 .rolar-tabela{overflow-x:auto}
