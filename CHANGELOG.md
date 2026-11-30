@@ -6,6 +6,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* O número do painel abre a lista por trás dele, com o mesmo número: ganhos, perdidos, valores, negócios abertos no
+  período, cada motivo de perda, os parados de cada etapa e as células da equipe abrem a nova lista de negócios
+  (abertos e fechados, com a quantidade e a soma de tudo que o filtro pega); pessoas novas, cada origem e cada faixa
+  de dias sem contato abrem a lista de pessoas, que mostra quantas o filtro pega. Cada filtro aparece como chip e sai
+  sozinho; a ação em lote e "Salvar como segmento" partem do mesmo filtro. "Ver em lista" no quadro do funil. API:
+  `GET /negocios` (estado, funil, etapa, motivo, responsável ou sem responsável, dias de fechamento e de abertura,
+  parados) e `GET /pessoas/contagem`; `criada_de`, `criada_ate`, `origem` e `contato` em `GET /pessoas`.
 * Conversa no WhatsApp com mensagem pronta: botão na ficha (número, modelo, texto que se pode mudar) que registra
   a conversa na linha do tempo e abre o WhatsApp com o texto; "Marquei como enviada" conta como contato. Modelos
   de mensagem em Configurações (gestor e administrador), com variáveis de uma lista fechada e a finalidade de cada
