@@ -423,7 +423,9 @@ fn rotina_do_painel(banco: Banco) {
         relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             relogio.tick().await;
-            if let Err(e) = crm360_core::painel::fotografar(&banco, crm360_core::tempo::agora()).await {
+            if let Err(e) =
+                crm360_core::painel::fotografar(&banco, crm360_core::tempo::agora()).await
+            {
                 tracing::error!(codigo = e.codigo(), "foto do funil falhou");
             }
         }

@@ -3462,7 +3462,7 @@
         "type": "object"
       },
       "FotoFunil": {
-        "description": "O estoque do funil num dia: a ultima foto tirada nele (a do dia que ainda corre muda ate' ele acabar).",
+        "description": "O estoque do funil num dia: a ultima foto tirada nele; hoje, o funil de agora.",
         "properties": {
           "abertos": {
             "description": "Negocios abertos.",
@@ -7077,7 +7077,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/FotoFunil",
-                "description": "A foto do dia; vazio = o programa nao estava no ar nesse dia (sem foto, que nao e' zero)."
+                "description": "A foto do dia; vazio = o dia passou sem o programa no ar (sem foto, que nao e' zero)."
               },
               {
                 "type": "null"

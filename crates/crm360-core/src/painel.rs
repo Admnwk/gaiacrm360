@@ -15,7 +15,8 @@
 //! * "vencida" e "dias sem contato" sao as mesmas regras da tela Hoje e da lista de pessoas;
 //! * os numeros de cada pessoa da equipe, lado a lado, so' para quem gerencia;
 //! * o historico do funil vem da foto diaria ([`fotografar`]): a mesma conta do bloco do funil, guardada por dia,
-//!   etapa e responsavel. Dia sem foto e' "sem foto", nunca zero.
+//!   etapa e responsavel. O dia que corre e' o funil de agora (o bloco do funil); dia que passou sem foto e' "sem
+//!   foto", nunca zero.
 
 use std::collections::BTreeMap;
 
@@ -808,7 +809,18 @@ pub async fn ler(
     let r = q.responsavel_id;
     let mut c = b.pool().acquire().await?;
     let funil = bloco_funil(&mut c, q.funil_id, r, hoje, fuso).await?;
-    let historico = bloco_historico(&mut c, funil.funil_id, r, d.de, d.ate).await?;
+    let mut historico = bloco_historico(&mut c, funil.funil_id, r, d.de, d.ate).await?;
+    // o dia que corre e' o funil de agora: a foto dele so' fica quando o dia acaba
+    if d.ate == hoje {
+        if let Some(ultimo) = historico.last_mut() {
+            let e = &funil.etapas;
+            ultimo.foto = Some(FotoFunil {
+                abertos: e.iter().map(|x| x.abertos).sum(),
+                valor_centavos: e.iter().map(|x| x.valor_centavos).sum(),
+                parados: e.iter().map(|x| x.parados).sum(),
+            });
+        }
+    }
     let fechados = bloco_fechados(&mut c, r, &periodo, &anterior).await?;
     let coorte = bloco_coorte(&mut c, r, &periodo, d.ate, hoje).await?;
     let perdas = bloco_perdas(&mut c, r, &periodo).await?;

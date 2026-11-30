@@ -277,7 +277,7 @@ pub struct Painel {
     pub historico: Vec<PontoFunil>,
 }
 
-/// O estoque do funil num dia: a ultima foto tirada nele (a do dia que ainda corre muda ate' ele acabar).
+/// O estoque do funil num dia: a ultima foto tirada nele; hoje, o funil de agora.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FotoFunil {
@@ -295,7 +295,7 @@ pub struct FotoFunil {
 pub struct PontoFunil {
     /// O dia, `AAAA-MM-DD`.
     pub dia: String,
-    /// A foto do dia; vazio = o programa nao estava no ar nesse dia (sem foto, que nao e' zero).
+    /// A foto do dia; vazio = o dia passou sem o programa no ar (sem foto, que nao e' zero).
     pub foto: Option<FotoFunil>,
 }
 

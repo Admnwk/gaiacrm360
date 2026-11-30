@@ -4951,18 +4951,10 @@ async fn painel_pela_api_conta_o_dia_e_so_quem_gerencia_ve_a_equipe() {
     assert_eq!(g.corpo["janela"]["de"], g.corpo["janela"]["ate"]);
     assert_eq!(g.corpo["equipe_visivel"], true);
     assert!(!g.corpo["equipe"].as_array().unwrap().is_empty());
-    // o historico do funil: hoje sem foto e' `null`; com a foto, o funil vazio e' zero (o negocio foi ganho)
+    // o historico do funil: hoje e' o funil de agora (vazio: o negocio foi ganho)
     assert_eq!(
         g.corpo["historico"],
-        json!([{"dia": g.corpo["janela"]["de"], "foto": null}])
-    );
-    crm360_core::painel::fotografar(&api.banco, crm360_core::tempo::agora())
-        .await
-        .unwrap();
-    let f = api.get("/api/v1/painel?periodo=hoje", Some(&gestor)).await;
-    assert_eq!(
-        f.corpo["historico"][0]["foto"],
-        json!({"abertos": 0, "valor_centavos": 0, "parados": 0})
+        json!([{"dia": g.corpo["janela"]["de"], "foto": {"abertos": 0, "valor_centavos": 0, "parados": 0}}])
     );
     // quem vende e quem consulta veem os mesmos numeros, sem a equipe
     for quem in [&vendedor, &consulta] {
@@ -4976,6 +4968,11 @@ async fn painel_pela_api_conta_o_dia_e_so_quem_gerencia_ve_a_equipe() {
     let d = api.get("/api/v1/painel", Some(&vendedor)).await;
     assert_eq!(d.status, StatusCode::OK, "{:?}", d.corpo);
     assert_eq!(d.corpo["novas"]["serie"].as_array().unwrap().len(), 30);
+    // os dias que passaram sem o programa no ar: sem foto (`null`), nao zero
+    let h = d.corpo["historico"].as_array().unwrap();
+    assert_eq!(h.len(), 30);
+    assert!(h[..29].iter().all(|x| x["foto"].is_null()), "{h:?}");
+    assert!(h[29]["foto"].is_object());
     // periodo errado aponta o campo; periodo que nao existe e' pedido invalido; funil que nao existe, 404
     let r = api
         .get(

@@ -105,7 +105,13 @@ async fn cena() -> Cena {
     negocio::excluir(&b, x, rev, &eu()).await.unwrap();
     let rui = pessoa(&b, "Rui").await;
     negocio_em(&b, rui, e[0], 300, Some(vera), "2026-11-02T12:00:00Z").await;
-    sql(&b, "UPDATE pessoa SET excluido_em = ? WHERE id = ?", rui, "2026-11-29T12:00:00Z").await;
+    sql(
+        &b,
+        "UPDATE pessoa SET excluido_em = ? WHERE id = ?",
+        rui,
+        "2026-11-29T12:00:00Z",
+    )
+    .await;
     let outro_funil = funil::criar_funil(
         &b,
         &NovoFunil {
@@ -133,8 +139,38 @@ async fn cena() -> Cena {
     }
 }
 
+async fn ler_em(b: &Banco, q: BuscaPainel, agora: OffsetDateTime) -> Painel {
+    painel::ler(b, &q, true, agora).await.unwrap()
+}
+
 async fn ler(b: &Banco, q: BuscaPainel) -> Painel {
-    painel::ler(b, &q, true, AGORA).await.unwrap()
+    ler_em(b, q, AGORA).await
+}
+
+fn dias(de: &str, ate: &str, funil_id: Option<i64>, responsavel_id: Option<i64>) -> BuscaPainel {
+    BuscaPainel {
+        periodo: Periodo::Personalizado,
+        de: de.into(),
+        ate: ate.into(),
+        funil_id,
+        responsavel_id,
+    }
+}
+
+/// O dia 30/11 lido no dia seguinte: o que ficou guardado na foto.
+async fn guardado(
+    b: &Banco,
+    funil_id: Option<i64>,
+    responsavel_id: Option<i64>,
+) -> Option<FotoFunil> {
+    let p = ler_em(
+        b,
+        dias("2026-11-30", "2026-11-30", funil_id, responsavel_id),
+        AGORA + Duration::days(1),
+    )
+    .await;
+    assert_eq!(p.historico.len(), 1);
+    p.historico[0].foto
 }
 
 fn hoje(responsavel_id: Option<i64>) -> BuscaPainel {
@@ -153,6 +189,15 @@ fn foto(abertos: i64, valor_centavos: i64, parados: i64) -> Option<FotoFunil> {
     })
 }
 
+fn soma(p: &Painel) -> Option<FotoFunil> {
+    let e = &p.funil.etapas;
+    foto(
+        e.iter().map(|x| x.abertos).sum(),
+        e.iter().map(|x| x.valor_centavos).sum(),
+        e.iter().map(|x| x.parados).sum(),
+    )
+}
+
 fn ponto(dia: &str, foto: Option<FotoFunil>) -> PontoFunil {
     PontoFunil {
         dia: dia.into(),
@@ -161,40 +206,46 @@ fn ponto(dia: &str, foto: Option<FotoFunil>) -> PontoFunil {
 }
 
 #[tokio::test]
-async fn a_foto_de_hoje_e_o_funil_do_painel() {
+async fn a_foto_guardada_e_o_funil_do_painel_naquele_dia() {
     let c = cena().await;
     assert_eq!(painel::fotografar(&c.b, AGORA).await.unwrap(), "2026-11-30");
     for r in [None, Some(c.vera)] {
-        let p = ler(&c.b, hoje(r)).await;
-        let e = &p.funil.etapas;
-        let soma = foto(
-            e.iter().map(|x| x.abertos).sum(),
-            e.iter().map(|x| x.valor_centavos).sum(),
-            e.iter().map(|x| x.parados).sum(),
+        let naquele_dia = ler(&c.b, hoje(r)).await;
+        assert_eq!(
+            guardado(&c.b, None, r).await,
+            soma(&naquele_dia),
+            "responsavel {r:?}"
         );
-        assert_eq!(p.historico, [ponto("2026-11-30", soma)], "responsavel {r:?}");
     }
     // e o numero esperado, para a conferencia acima nao passar com os dois lados vazios
-    assert_eq!(ler(&c.b, hoje(None)).await.historico[0].foto, foto(2, 3500, 1));
-    assert_eq!(ler(&c.b, hoje(Some(c.vera))).await.historico[0].foto, foto(1, 1000, 1));
+    assert_eq!(guardado(&c.b, None, None).await, foto(2, 3500, 1));
+    assert_eq!(guardado(&c.b, None, Some(c.vera)).await, foto(1, 1000, 1));
 }
 
 #[tokio::test]
-async fn dia_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
+async fn o_dia_que_corre_e_o_funil_de_agora_mesmo_com_foto_velha() {
+    let c = cena().await;
+    // sem foto nenhuma: hoje ja' aparece
+    let p = ler(&c.b, hoje(None)).await;
+    assert_eq!(p.historico, [ponto("2026-11-30", foto(2, 3500, 1))]);
+    assert_eq!(p.historico[0].foto, soma(&p));
+    // a foto das 12:00 ficou para tras: o ganho depois dela ja' conta hoje
+    painel::fotografar(&c.b, AGORA).await.unwrap();
+    let (id, rev) = c.sem_responsavel;
+    negocio::ganhar(&c.b, id, rev, &eu()).await.unwrap();
+    let p = ler(&c.b, hoje(None)).await;
+    assert_eq!(p.historico, [ponto("2026-11-30", foto(1, 1000, 1))]);
+    assert_eq!(p.historico[0].foto, soma(&p));
+}
+
+#[tokio::test]
+async fn dia_que_passou_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
     let c = cena().await;
     // 24/11: o da Vera esta' ha' 4 dias na etapa (limite 5), ainda nao parado
-    painel::fotografar(&c.b, datetime!(2026-11-24 15:00 UTC)).await.unwrap();
-    painel::fotografar(&c.b, AGORA).await.unwrap();
-    let p = ler(
-        &c.b,
-        BuscaPainel {
-            periodo: Periodo::Personalizado,
-            de: "2026-11-23".into(),
-            ate: "2026-11-30".into(),
-            ..Default::default()
-        },
-    )
-    .await;
+    painel::fotografar(&c.b, datetime!(2026-11-24 15:00 UTC))
+        .await
+        .unwrap();
+    let p = ler(&c.b, dias("2026-11-23", "2026-11-30", None, None)).await;
     assert_eq!(
         p.historico,
         [
@@ -208,16 +259,33 @@ async fn dia_sem_foto_e_sem_foto_e_o_parado_e_o_do_dia_da_foto() {
             ponto("2026-11-30", foto(2, 3500, 1)),
         ]
     );
+    // periodo que acaba antes de hoje: so' fotos
+    let p = ler(&c.b, dias("2026-11-24", "2026-11-25", None, None)).await;
+    assert_eq!(
+        p.historico,
+        [
+            ponto("2026-11-24", foto(2, 3500, 0)),
+            ponto("2026-11-25", None)
+        ]
+    );
 }
 
 #[tokio::test]
 async fn funil_vazio_na_foto_e_zero_e_nao_sem_foto() {
     let b = Banco::em_memoria().await.unwrap();
-    assert_eq!(ler(&b, hoje(None)).await.historico, [ponto("2026-11-30", None)]);
     painel::fotografar(&b, AGORA).await.unwrap();
+    let p = ler_em(
+        &b,
+        dias("2026-11-29", "2026-11-30", None, None),
+        AGORA + Duration::days(1),
+    )
+    .await;
     assert_eq!(
-        ler(&b, hoje(None)).await.historico,
-        [ponto("2026-11-30", foto(0, 0, 0))]
+        p.historico,
+        [
+            ponto("2026-11-29", None),
+            ponto("2026-11-30", foto(0, 0, 0))
+        ]
     );
 }
 
@@ -227,8 +295,10 @@ async fn a_foto_do_dia_que_corre_se_refaz_sem_duplicar() {
     painel::fotografar(&c.b, AGORA).await.unwrap();
     let (id, rev) = c.sem_responsavel;
     negocio::ganhar(&c.b, id, rev, &eu()).await.unwrap();
-    painel::fotografar(&c.b, AGORA + Duration::minutes(10)).await.unwrap();
-    assert_eq!(ler(&c.b, hoje(None)).await.historico[0].foto, foto(1, 1000, 1));
+    painel::fotografar(&c.b, AGORA + Duration::minutes(10))
+        .await
+        .unwrap();
+    assert_eq!(guardado(&c.b, None, None).await, foto(1, 1000, 1));
     let (fotos, tirada): (i64, String) =
         sqlx::query_as("SELECT COUNT(*), MAX(tirada_em) FROM painel_foto")
             .fetch_one(c.b.pool())
@@ -256,26 +326,13 @@ async fn o_dia_da_foto_e_o_da_organizacao() {
 async fn cada_funil_tem_o_seu_historico() {
     let c = cena().await;
     painel::fotografar(&c.b, AGORA).await.unwrap();
-    let p = ler(
-        &c.b,
-        BuscaPainel {
-            periodo: Periodo::Hoje,
-            funil_id: Some(c.outro_funil),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(p.historico, [ponto("2026-11-30", foto(1, 9900, 0))]);
+    assert_eq!(
+        guardado(&c.b, Some(c.outro_funil), None).await,
+        foto(1, 9900, 0)
+    );
     // a Vera nao tem negocio no outro funil: zero na foto, nao "sem foto"
-    let p = ler(
-        &c.b,
-        BuscaPainel {
-            periodo: Periodo::Hoje,
-            funil_id: Some(c.outro_funil),
-            responsavel_id: Some(c.vera),
-        ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(p.historico, [ponto("2026-11-30", foto(0, 0, 0))]);
+    assert_eq!(
+        guardado(&c.b, Some(c.outro_funil), Some(c.vera)).await,
+        foto(0, 0, 0)
+    );
 }
