@@ -4971,11 +4971,21 @@ async fn painel_pela_api_conta_o_dia_e_so_quem_gerencia_ve_a_equipe() {
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
-    assert!(r.corpo.to_string().contains("painel.periodo_invertido"), "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("painel.periodo_invertido"),
+        "{:?}",
+        r.corpo
+    );
     let r = api.get("/api/v1/painel?periodo=ano", Some(&vendedor)).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
-    assert!(r.corpo.to_string().contains("geral.requisicao_invalida"), "{:?}", r.corpo);
-    let r = api.get("/api/v1/painel?funil_id=999", Some(&vendedor)).await;
+    assert!(
+        r.corpo.to_string().contains("geral.requisicao_invalida"),
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .get("/api/v1/painel?funil_id=999", Some(&vendedor))
+        .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.corpo);
     // sem sessao, nada
     let r = api.get("/api/v1/painel", None).await;

@@ -42,6 +42,14 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   eram. Cada mudança entra na linha do tempo da pessoa com o número do lote, e a trilha registra o lote sem a lista
   de pessoas. Etiqueta e responsável pedem quem cadastra; a tarefa para outra pessoa, quem distribui tarefas. API:
   `POST /pessoas/lote/previa` e `POST /pessoas/lote`.
+* Painel, na barra lateral: os números de hoje, 7 dias, 30 dias, este mês, mês passado ou de datas escolhidas (até
+  366 dias), cada um comparado com o mesmo trecho anterior (o mês até hoje contra o mês anterior até o mesmo dia).
+  Ganhos, valor ganho, perdidos e conversão; o funil de agora por etapa, com os parados; por que perdemos; tarefas
+  vencidas, para hoje e feitas; os negócios abertos no período e como estão ("ainda vai mudar" enquanto é cedo);
+  tempo sem contato em faixas; de onde vieram as pessoas novas e quantas viraram ganho; pessoas novas por dia (por
+  semana acima de 31 dias). Sem base para comparar, o painel diz isso em vez de inventar um percentual; uma conta
+  que falha mostra o erro, nunca zero. Filtra por funil e por pessoa da equipe; a tabela da equipe lado a lado é só
+  de gestor e administrador. API: `GET /painel`.
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 

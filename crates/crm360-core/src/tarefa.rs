@@ -196,7 +196,8 @@ const SELECAO: &str = "SELECT t.id, t.titulo, t.tipo, t.dia, t.hora, t.pessoa_id
     LEFT JOIN negocio n ON n.id = t.negocio_id";
 
 /// A tarefa viva: nao excluida, de ficha viva (ou sem ficha).
-pub(crate) const VIVA: &str = "t.excluido_em IS NULL AND (t.pessoa_id IS NULL OR p.excluido_em IS NULL)";
+pub(crate) const VIVA: &str =
+    "t.excluido_em IS NULL AND (t.pessoa_id IS NULL OR p.excluido_em IS NULL)";
 
 /// O "agora" no fuso da organizacao: o dia e a hora.
 pub(crate) fn local(agora: OffsetDateTime, fuso: UtcOffset) -> (Date, Time) {

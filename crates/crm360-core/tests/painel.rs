@@ -198,11 +198,26 @@ fn medida(atual: i64, anterior: i64, variacao: Option<i64>) -> Medida {
 #[test]
 fn janela_dos_periodos_prontos() {
     let casos = [
-        (Periodo::Hoje, janela("2026-11-30", "2026-11-30", "2026-11-29", "2026-11-29")),
-        (Periodo::Dias7, janela("2026-11-24", "2026-11-30", "2026-11-17", "2026-11-23")),
-        (Periodo::Dias30, janela("2026-11-01", "2026-11-30", "2026-10-02", "2026-10-31")),
-        (Periodo::Mes, janela("2026-11-01", "2026-11-30", "2026-10-01", "2026-10-30")),
-        (Periodo::MesAnterior, janela("2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30")),
+        (
+            Periodo::Hoje,
+            janela("2026-11-30", "2026-11-30", "2026-11-29", "2026-11-29"),
+        ),
+        (
+            Periodo::Dias7,
+            janela("2026-11-24", "2026-11-30", "2026-11-17", "2026-11-23"),
+        ),
+        (
+            Periodo::Dias30,
+            janela("2026-11-01", "2026-11-30", "2026-10-02", "2026-10-31"),
+        ),
+        (
+            Periodo::Mes,
+            janela("2026-11-01", "2026-11-30", "2026-10-01", "2026-10-30"),
+        ),
+        (
+            Periodo::MesAnterior,
+            janela("2026-10-01", "2026-10-31", "2026-09-01", "2026-09-30"),
+        ),
     ];
     for (p, esperada) in casos {
         assert_eq!(painel::janela(&busca(p), HOJE).unwrap(), esperada, "{p:?}");
@@ -293,7 +308,10 @@ fn variacao_sem_base_nao_inventa_percentual() {
     // arredonda o meio para longe do zero
     assert_eq!(painel::variacao(1, 3), Some(-667));
     assert_eq!(painel::variacao(2, 3), Some(-333));
-    assert_eq!(painel::variacao(1_000_000_000_000_000, 1), Some(999_999_999_999_999_000));
+    assert_eq!(
+        painel::variacao(1_000_000_000_000_000, 1),
+        Some(999_999_999_999_999_000)
+    );
     assert_eq!(painel::proporcao(0, 0), None);
     assert_eq!(painel::proporcao(1, 3), Some(333));
     assert_eq!(painel::proporcao(2, 3), Some(667));
@@ -352,13 +370,39 @@ async fn fechados_no_periodo_e_no_anterior_pelo_dia_local() {
     let ana = pessoa(&b, "Ana").await;
     let abre = "2026-09-01T12:00:00Z";
     // periodo: 01/11..30/11; anterior: 02/10..31/10 (Brasilia)
-    ganho_em(&b, negocio_em(&b, ana, e[0], 1000, None, abre).await, "2026-11-30T12:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 3000, None, abre).await, "2026-11-01T03:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1000, None, abre).await,
+        "2026-11-30T12:00:00Z",
+    )
+    .await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 3000, None, abre).await,
+        "2026-11-01T03:00:00Z",
+    )
+    .await;
     // 01/11 02:00 UTC = 31/10 23:00 em Brasilia: e' do anterior
-    ganho_em(&b, negocio_em(&b, ana, e[0], 500, None, abre).await, "2026-11-01T02:00:00Z").await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 800, None, abre).await, m[0].0, "2026-11-10T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 500, None, abre).await,
+        "2026-11-01T02:00:00Z",
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 800, None, abre).await,
+        m[0].0,
+        "2026-11-10T12:00:00Z",
+    )
+    .await;
     // 01/10 e' antes do anterior: nao conta
-    ganho_em(&b, negocio_em(&b, ana, e[0], 9999, None, abre).await, "2026-10-01T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 9999, None, abre).await,
+        "2026-10-01T12:00:00Z",
+    )
+    .await;
     let f = ler(&b, &busca(Periodo::Dias30)).await.fechados;
     assert_eq!(f.ganhos, medida(2, 1, Some(1000)));
     assert_eq!(f.ganhos_valor, medida(4000, 500, Some(7000)));
@@ -385,12 +429,28 @@ async fn coorte_conta_os_abertos_no_periodo_e_diz_se_ja_amadureceu() {
     let m = motivos(&b).await;
     let ana = pessoa(&b, "Ana").await;
     let no_mes = "2026-11-05T12:00:00Z";
-    ganho_em(&b, negocio_em(&b, ana, e[0], 1, None, no_mes).await, "2026-11-20T12:00:00Z").await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 1, None, no_mes).await, m[0].0, "2026-11-21T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, None, no_mes).await,
+        "2026-11-20T12:00:00Z",
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, None, no_mes).await,
+        m[0].0,
+        "2026-11-21T12:00:00Z",
+    )
+    .await;
     negocio_em(&b, ana, e[0], 1, None, no_mes).await;
     negocio_em(&b, ana, e[0], 1, None, no_mes).await;
     // aberto antes do periodo e ganho dentro: e' do resultado, nao da coorte
-    ganho_em(&b, negocio_em(&b, ana, e[0], 1, None, "2026-10-15T12:00:00Z").await, "2026-11-20T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, None, "2026-10-15T12:00:00Z").await,
+        "2026-11-20T12:00:00Z",
+    )
+    .await;
     let c = ler(&b, &busca(Periodo::Mes)).await.coorte;
     assert_eq!((c.criados, c.ganhos, c.perdidos, c.abertos), (4, 1, 1, 2));
     assert_eq!(c.conversao, Some(250));
@@ -413,7 +473,12 @@ async fn coorte_sem_aberto_ja_e_madura() {
     let b = banco().await;
     let e = etapas(&b).await;
     let ana = pessoa(&b, "Ana").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 1, None, "2026-11-29T12:00:00Z").await, "2026-11-30T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, None, "2026-11-29T12:00:00Z").await,
+        "2026-11-30T12:00:00Z",
+    )
+    .await;
     let c = ler(&b, &busca(Periodo::Dias7)).await.coorte;
     assert_eq!((c.criados, c.ganhos, c.conversao), (1, 1, Some(1000)));
     assert!(c.madura);
@@ -427,11 +492,35 @@ async fn perdas_por_motivo_da_maior_para_a_menor() {
     let ana = pessoa(&b, "Ana").await;
     let abre = "2026-10-01T12:00:00Z";
     let dia = "2026-11-15T12:00:00Z";
-    perdido_em(&b, negocio_em(&b, ana, e[0], 100, None, abre).await, m[0].0, dia).await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 100, None, abre).await, m[1].0, dia).await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 300, None, abre).await, m[1].0, dia).await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 100, None, abre).await,
+        m[0].0,
+        dia,
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 100, None, abre).await,
+        m[1].0,
+        dia,
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 300, None, abre).await,
+        m[1].0,
+        dia,
+    )
+    .await;
     // fora do periodo
-    perdido_em(&b, negocio_em(&b, ana, e[0], 100, None, abre).await, m[2].0, "2026-10-15T12:00:00Z").await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 100, None, abre).await,
+        m[2].0,
+        "2026-10-15T12:00:00Z",
+    )
+    .await;
     let p = ler(&b, &busca(Periodo::Dias30)).await.perdas;
     let linhas: Vec<(i64, &str, i64, i64)> = p
         .iter()
@@ -457,7 +546,7 @@ async fn tarefas_vencidas_de_hoje_e_feitas() {
     tarefa(&b, ana, "2026-11-30", "15:00", u, None).await; // de hoje
     tarefa(&b, ana, "2026-11-30", "", u, None).await; // de hoje (o dia todo)
     tarefa(&b, ana, "2026-12-01", "", u, None).await; // futura
-    // 7 dias: 24/11..30/11; anterior: 17/11..23/11
+                                                      // 7 dias: 24/11..30/11; anterior: 17/11..23/11
     tarefa(&b, ana, "2026-11-20", "", u, Some("2026-11-25T12:00:00Z")).await; // no periodo
     tarefa(&b, ana, "2026-11-20", "", u, Some("2026-11-24T02:00:00Z")).await; // 23/11 local: anterior
     tarefa(&b, ana, "2026-11-20", "", u, Some("2026-11-17T12:00:00Z")).await; // anterior
@@ -501,9 +590,15 @@ async fn origens_das_novas_com_ganhos_e_outras() {
     let e = etapas(&b).await;
     let mut ids = Vec::new();
     // 9 origens com 9..1 pessoas e 1 sem origem: as 8 maiores, depois as outras somadas
-    for (i, origem) in ["a", "b", "c", "d", "e", "f", "g", "h", "i"].iter().enumerate() {
+    for (i, origem) in ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+        .iter()
+        .enumerate()
+    {
         for k in 0..(9 - i) {
-            let id = pessoa_com(&b, &format!("P {origem} {k}"), |x| x.origem = (*origem).into()).await;
+            let id = pessoa_com(&b, &format!("P {origem} {k}"), |x| {
+                x.origem = (*origem).into()
+            })
+            .await;
             cadastrada_em(&b, id, "2026-11-10T12:00:00Z").await;
             ids.push(id);
         }
@@ -513,7 +608,12 @@ async fn origens_das_novas_com_ganhos_e_outras() {
     // cadastrada antes do periodo: nao e' nova, mas o ganho dela conta na origem
     let velha = pessoa_com(&b, "Velha", |x| x.origem = "b".into()).await;
     cadastrada_em(&b, velha, "2026-01-10T12:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, velha, e[0], 1, None, "2026-11-01T12:00:00Z").await, "2026-11-20T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, velha, e[0], 1, None, "2026-11-01T12:00:00Z").await,
+        "2026-11-20T12:00:00Z",
+    )
+    .await;
     let o = ler(&b, &busca(Periodo::Dias30)).await.origens;
     let linhas: Vec<(&str, bool, i64, i64)> = o
         .iter()
@@ -565,7 +665,9 @@ async fn novas_por_dia_e_por_semana() {
         ]
     );
     // 32 dias: por semana, a ultima mais curta
-    let n = ler(&b, &personalizado("2026-10-30", "2026-11-30")).await.novas;
+    let n = ler(&b, &personalizado("2026-10-30", "2026-11-30"))
+        .await
+        .novas;
     assert!(n.por_semana);
     let serie: Vec<(&str, i64)> = n.serie.iter().map(|p| (p.dia.as_str(), p.valor)).collect();
     assert_eq!(
@@ -579,7 +681,9 @@ async fn novas_por_dia_e_por_semana() {
         ]
     );
     // 31 dias ainda e' por dia
-    let n = ler(&b, &personalizado("2026-10-31", "2026-11-30")).await.novas;
+    let n = ler(&b, &personalizado("2026-10-31", "2026-11-30"))
+        .await
+        .novas;
     assert!(!n.por_semana);
     assert_eq!(n.serie.len(), 31);
 }
@@ -593,9 +697,25 @@ async fn equipe_so_para_quem_compara_e_com_os_sem_responsavel() {
     let rui = usuario(&b, "rui").await;
     let ana = pessoa(&b, "Ana").await;
     let abre = "2026-11-02T12:00:00Z";
-    ganho_em(&b, negocio_em(&b, ana, e[0], 500, Some(vera), abre).await, "2026-11-20T12:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 900, Some(rui), abre).await, "2026-11-20T12:00:00Z").await;
-    perdido_em(&b, negocio_em(&b, ana, e[0], 1, Some(rui), abre).await, m[0].0, "2026-11-21T12:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 500, Some(vera), abre).await,
+        "2026-11-20T12:00:00Z",
+    )
+    .await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 900, Some(rui), abre).await,
+        "2026-11-20T12:00:00Z",
+    )
+    .await;
+    perdido_em(
+        &b,
+        negocio_em(&b, ana, e[0], 1, Some(rui), abre).await,
+        m[0].0,
+        "2026-11-21T12:00:00Z",
+    )
+    .await;
     negocio_em(&b, ana, e[0], 1, Some(vera), abre).await;
     negocio_em(&b, ana, e[0], 1, None, abre).await;
     tarefa(&b, ana, "2026-11-20", "", vera, None).await;
@@ -604,7 +724,16 @@ async fn equipe_so_para_quem_compara_e_com_os_sem_responsavel() {
     let linhas: Vec<(Option<i64>, i64, i64, i64, i64, i64)> = p
         .equipe
         .iter()
-        .map(|x| (x.usuario_id, x.abertos, x.ganhos, x.ganhos_valor, x.perdidos, x.tarefas_vencidas))
+        .map(|x| {
+            (
+                x.usuario_id,
+                x.abertos,
+                x.ganhos,
+                x.ganhos_valor,
+                x.perdidos,
+                x.tarefas_vencidas,
+            )
+        })
         .collect();
     assert_eq!(
         linhas,
@@ -640,13 +769,21 @@ async fn responsavel_filtra_todos_os_blocos() {
     cadastrada_em(&b, do_rui, "2026-11-30T12:00:00Z").await;
     negocio_em(&b, da_vera, e[0], 10, Some(vera), "2026-11-30T12:00:00Z").await;
     negocio_em(&b, do_rui, e[0], 20, Some(rui), "2026-11-30T12:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, do_rui, e[0], 30, Some(rui), "2026-11-30T12:00:00Z").await, "2026-11-30T13:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, do_rui, e[0], 30, Some(rui), "2026-11-30T12:00:00Z").await,
+        "2026-11-30T13:00:00Z",
+    )
+    .await;
     tarefa(&b, do_rui, "2026-11-29", "", rui, None).await;
     tarefa(&b, da_vera, "2026-11-30", "", vera, None).await;
     let mut q = busca(Periodo::Hoje);
     q.responsavel_id = Some(vera);
     let p = ler(&b, &q).await;
-    assert_eq!((p.funil.etapas[0].abertos, p.funil.etapas[0].valor_centavos), (1, 10));
+    assert_eq!(
+        (p.funil.etapas[0].abertos, p.funil.etapas[0].valor_centavos),
+        (1, 10)
+    );
     assert_eq!(p.fechados.ganhos.atual, 0);
     assert_eq!(p.coorte.criados, 1);
     assert_eq!((p.tarefas.vencidas, p.tarefas.hoje), (0, 1));
@@ -666,9 +803,20 @@ async fn ficha_excluida_nao_conta_em_nada() {
     let ana = pessoa(&b, "Ana").await;
     cadastrada_em(&b, ana, "2026-11-30T12:00:00Z").await;
     negocio_em(&b, ana, e[0], 10, None, "2026-11-30T12:00:00Z").await;
-    ganho_em(&b, negocio_em(&b, ana, e[0], 10, None, "2026-11-30T12:00:00Z").await, "2026-11-30T13:00:00Z").await;
+    ganho_em(
+        &b,
+        negocio_em(&b, ana, e[0], 10, None, "2026-11-30T12:00:00Z").await,
+        "2026-11-30T13:00:00Z",
+    )
+    .await;
     tarefa(&b, ana, "2026-11-29", "", u, None).await;
-    sql(&b, "UPDATE pessoa SET excluido_em = ? WHERE id = ?", ana, "2026-11-30T14:00:00Z").await;
+    sql(
+        &b,
+        "UPDATE pessoa SET excluido_em = ? WHERE id = ?",
+        ana,
+        "2026-11-30T14:00:00Z",
+    )
+    .await;
     let p = ler(&b, &busca(Periodo::Hoje)).await;
     assert_eq!(p.funil.etapas[0].abertos, 0);
     assert_eq!(p.fechados.ganhos.atual, 0);
@@ -677,7 +825,10 @@ async fn ficha_excluida_nao_conta_em_nada() {
     assert_eq!(p.novas.total.atual, 0);
     assert_eq!(p.contato.nunca, 0);
     assert!(p.origens.is_empty());
-    assert!(p.equipe.iter().all(|m| m.abertos == 0 && m.ganhos == 0 && m.tarefas_vencidas == 0));
+    assert!(p
+        .equipe
+        .iter()
+        .all(|m| m.abertos == 0 && m.ganhos == 0 && m.tarefas_vencidas == 0));
 }
 
 #[tokio::test]
@@ -686,7 +837,13 @@ async fn negocio_excluido_nao_conta() {
     let e = etapas(&b).await;
     let ana = pessoa(&b, "Ana").await;
     let (id, _) = negocio_em(&b, ana, e[0], 10, None, "2026-11-30T12:00:00Z").await;
-    sql(&b, "UPDATE negocio SET excluido_em = ? WHERE id = ?", id, "2026-11-30T14:00:00Z").await;
+    sql(
+        &b,
+        "UPDATE negocio SET excluido_em = ? WHERE id = ?",
+        id,
+        "2026-11-30T14:00:00Z",
+    )
+    .await;
     let p = ler(&b, &busca(Periodo::Hoje)).await;
     assert_eq!(p.funil.etapas[0].abertos, 0);
     assert_eq!(p.coorte.criados, 0);
@@ -718,13 +875,23 @@ async fn periodo_errado_nao_consulta() {
 async fn hoje_e_o_dia_do_fuso_da_organizacao() {
     // 01/12 01:00 UTC ainda e' 30/11 em Brasilia
     let b = banco().await;
-    let p = painel::ler(&b, &busca(Periodo::Hoje), true, datetime!(2026-12-01 01:00 UTC))
-        .await
-        .unwrap();
+    let p = painel::ler(
+        &b,
+        &busca(Periodo::Hoje),
+        true,
+        datetime!(2026-12-01 01:00 UTC),
+    )
+    .await
+    .unwrap();
     assert_eq!(p.janela.de, "2026-11-30");
     let b = banco().await.com_fuso(UtcOffset::UTC);
-    let p = painel::ler(&b, &busca(Periodo::Hoje), true, datetime!(2026-12-01 01:00 UTC))
-        .await
-        .unwrap();
+    let p = painel::ler(
+        &b,
+        &busca(Periodo::Hoje),
+        true,
+        datetime!(2026-12-01 01:00 UTC),
+    )
+    .await
+    .unwrap();
     assert_eq!(p.janela.de, "2026-12-01");
 }

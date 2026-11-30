@@ -144,6 +144,7 @@ pub(crate) fn Casca() -> Element {
             | Rota::TrilhaDaFicha { .. }
     );
     let em_funil = matches!(rota, Rota::Funil {} | Rota::Negocio { .. });
+    let em_painel = matches!(rota, Rota::Painel {});
     let em_config = em_configuracoes(&rota);
     let em_hoje = matches!(rota, Rota::Hoje {});
     // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
@@ -401,6 +402,16 @@ pub(crate) fn Casca() -> Element {
                         title: t("casca.funil"),
                         Icone { nome: NomeIcone::Funil }
                         span { class: "texto-nav", {t("casca.funil")} }
+                    }
+                }
+                if eu.perfil.pode(Permissao::NegocioLer) && eu.perfil.pode(Permissao::PessoaLer) {
+                    Link {
+                        class: if em_painel { "ativa" } else { "" },
+                        id: "ir-painel",
+                        to: Rota::Painel {},
+                        title: t("casca.painel"),
+                        Icone { nome: NomeIcone::Painel }
+                        span { class: "texto-nav", {t("casca.painel")} }
                     }
                 }
                 Link {

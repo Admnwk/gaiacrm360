@@ -33,6 +33,7 @@ mod lote;
 mod mesclar;
 mod negocio;
 mod novo;
+mod painel;
 mod pessoas;
 mod preferencias;
 mod saidas;
@@ -67,6 +68,7 @@ use importar::Importar;
 use incidente::{IncidenteDetalhe, Livro};
 use mesclar::Mesclar;
 use negocio::Negocio;
+use painel::Painel;
 use pessoas::Pessoas;
 use preferencias::Preferencias;
 use saidas::Avisos;
@@ -88,8 +90,8 @@ mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades,
-        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Pessoas,
-        Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
+        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Painel,
+        Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -110,6 +112,8 @@ mod rota {
         Funil {},
         #[route("/negocios/:id")]
         Negocio { id: i64 },
+        #[route("/painel")]
+        Painel {},
         #[route("/entradas")]
         Entradas {},
         // a trilha de uma ficha abre da ficha, nao de Configuracoes

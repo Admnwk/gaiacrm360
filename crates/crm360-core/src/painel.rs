@@ -185,7 +185,10 @@ pub fn variacao(atual: i64, anterior: i64) -> Option<i64> {
     if anterior == 0 {
         return (atual == 0).then_some(0);
     }
-    milesimos(i128::from(atual) - i128::from(anterior), i128::from(anterior))
+    milesimos(
+        i128::from(atual) - i128::from(anterior),
+        i128::from(anterior),
+    )
 }
 
 /// `parte / todo` em milesimos; `todo` zero = `None`.
@@ -676,9 +679,7 @@ async fn bloco_equipe(
     };
     let mut linhas: Vec<MembroPainel> = por
         .into_iter()
-        .filter(|(u, m)| {
-            u.is_some() || m.abertos + m.ganhos + m.perdidos + m.tarefas_vencidas > 0
-        })
+        .filter(|(u, m)| u.is_some() || m.abertos + m.ganhos + m.perdidos + m.tarefas_vencidas > 0)
         .map(|(u, mut m)| {
             m.usuario_id = u;
             m.nome = u.and_then(|id| nomes.get(&id).cloned()).unwrap_or_default();
