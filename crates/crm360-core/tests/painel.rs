@@ -760,7 +760,13 @@ async fn equipe_sem_quem_so_consulta_a_menos_que_tenha_numero() {
     let vera = usuario(&b, "vera").await;
     let paula = usuario(&b, "paula").await;
     let saiu = usuario(&b, "saiu").await;
-    sql(&b, "UPDATE usuario SET perfil = ? WHERE id = ?", paula, "consulta").await;
+    sql(
+        &b,
+        "UPDATE usuario SET perfil = ? WHERE id = ?",
+        paula,
+        "consulta",
+    )
+    .await;
     let ana = pessoa(&b, "Ana").await;
     // quem saiu da empresa ainda tem negocio aberto: aparece, com o nome
     negocio_em(&b, ana, e[0], 1, Some(saiu), "2026-11-02T12:00:00Z").await;
@@ -783,7 +789,11 @@ async fn equipe_sem_quem_so_consulta_a_menos_que_tenha_numero() {
     // a consulta com um negocio entra
     negocio_em(&b, ana, e[0], 1, Some(paula), "2026-11-02T12:00:00Z").await;
     let p = ler(&b, &busca(Periodo::Dias30)).await;
-    assert!(ids(&p).contains(&(Some(paula), "paula".into())), "{:?}", ids(&p));
+    assert!(
+        ids(&p).contains(&(Some(paula), "paula".into())),
+        "{:?}",
+        ids(&p)
+    );
 }
 
 #[tokio::test]
