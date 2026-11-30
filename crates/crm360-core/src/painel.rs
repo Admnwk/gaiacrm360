@@ -639,11 +639,13 @@ async fn bloco_equipe(
     .fetch_all(&mut *c)
     .await?;
     let mut por: BTreeMap<Option<i64>, MembroPainel> = BTreeMap::new();
-    let ativos: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, nome FROM usuario WHERE ativo = 1 AND (?1 IS NULL OR id = ?1)")
-            .bind(responsavel)
-            .fetch_all(&mut *c)
-            .await?;
+    // quem trabalha a carteira aparece mesmo zerado; quem so' consulta, ou ja' saiu, so' com numero
+    let ativos: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, nome FROM usuario WHERE ativo = 1 AND perfil <> 'consulta' AND (?1 IS NULL OR id = ?1)",
+    )
+    .bind(responsavel)
+    .fetch_all(&mut *c)
+    .await?;
     for (id, _) in &ativos {
         por.entry(Some(*id)).or_default();
     }

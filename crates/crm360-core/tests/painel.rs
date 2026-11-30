@@ -754,6 +754,39 @@ async fn equipe_so_para_quem_compara_e_com_os_sem_responsavel() {
 }
 
 #[tokio::test]
+async fn equipe_sem_quem_so_consulta_a_menos_que_tenha_numero() {
+    let b = banco().await;
+    let e = etapas(&b).await;
+    let vera = usuario(&b, "vera").await;
+    let paula = usuario(&b, "paula").await;
+    let saiu = usuario(&b, "saiu").await;
+    sql(&b, "UPDATE usuario SET perfil = ? WHERE id = ?", paula, "consulta").await;
+    let ana = pessoa(&b, "Ana").await;
+    // quem saiu da empresa ainda tem negocio aberto: aparece, com o nome
+    negocio_em(&b, ana, e[0], 1, Some(saiu), "2026-11-02T12:00:00Z").await;
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
+        .bind(saiu)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let ids = |p: &crm360_tipos::painel::Painel| -> Vec<(Option<i64>, String)> {
+        p.equipe
+            .iter()
+            .map(|m| (m.usuario_id, m.nome.clone()))
+            .collect()
+    };
+    let p = ler(&b, &busca(Periodo::Dias30)).await;
+    assert_eq!(
+        ids(&p),
+        vec![(Some(saiu), "saiu".into()), (Some(vera), "vera".into())]
+    );
+    // a consulta com um negocio entra
+    negocio_em(&b, ana, e[0], 1, Some(paula), "2026-11-02T12:00:00Z").await;
+    let p = ler(&b, &busca(Periodo::Dias30)).await;
+    assert!(ids(&p).contains(&(Some(paula), "paula".into())), "{:?}", ids(&p));
+}
+
+#[tokio::test]
 async fn responsavel_filtra_todos_os_blocos() {
     let b = banco().await;
     let e = etapas(&b).await;
