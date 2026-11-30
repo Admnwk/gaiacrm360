@@ -685,7 +685,7 @@ async fn estagio_tipo_etiqueta_e_responsavel_com_nao_e_alguma() {
         quem_atende(
             &b,
             &q,
-            todas(vec![com_valor(TipoCondicao::Etiqueta, " vip ")])
+            todas(vec![com_valor(TipoCondicao::Etiqueta, " VIP ")])
         )
         .await,
         ["Ana Cliente"],
@@ -833,6 +833,22 @@ async fn negocio_aberto_e_tarefa_atrasada() {
     )
     .await
     .unwrap();
+    // o negocio ganho ja' fechou: nao conta como aberto
+    let ganhou = pessoa(&b, "Ganhou", |_| {}).await;
+    let g = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: ganhou,
+            titulo: "Venda fechada".into(),
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    negocio::ganhar(&b, g.id, g.rev, &Autor::sistema())
+        .await
+        .unwrap();
     let atrasada = pessoa(&b, "Atrasada", |_| {}).await;
     let em_dia = pessoa(&b, "Em dia", |_| {}).await;
     let hoje = tempo::data_local(agora(), b.fuso());
@@ -1049,5 +1065,34 @@ async fn sem_dado_pessoal_o_valor_do_campo_sensivel_nao_roda() {
     assert_eq!(
         rodar(&b, pelo_valor, &como(leitor)).await.unwrap(),
         ["Ouro"]
+    );
+}
+
+#[tokio::test]
+async fn o_contato_da_ficha_mesclada_conta_para_a_que_ficou() {
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let q = como(u);
+    let ficou = pessoa(&b, "Ana Souza", |_| {}).await;
+    criada_ha(&b, ficou, 60).await;
+    let saiu = pessoa(&b, "Ana S.", |_| {}).await;
+    b.registrar_nota_em_para_teste(saiu, &tempo::texto(agora() - Duration::days(2)))
+        .await
+        .unwrap();
+    let d = || todas(vec![dias(TipoCondicao::SemContato, 30)]);
+    assert_eq!(segmento::contar(&b, &d(), &q, agora()).await.unwrap(), 1);
+    let mut p = crm360_tipos::mescla::PedidoMescla {
+        ficou_id: ficou,
+        saiu_id: saiu,
+        ..Default::default()
+    };
+    p.hash = crm360_core::mescla::planejar(&b, &p).await.unwrap().hash;
+    crm360_core::mescla::mesclar(&b, &p, &Autor::sistema(), agora())
+        .await
+        .unwrap();
+    assert_eq!(
+        segmento::contar(&b, &d(), &q, agora()).await.unwrap(),
+        0,
+        "a nota da que saiu e' contato da que ficou, como na lista"
     );
 }

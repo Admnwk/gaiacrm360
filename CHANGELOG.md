@@ -22,6 +22,19 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   pelo tipo e exige o obrigatório na coluna mapeada; a exportação leva os campos ativos no fim e volta pela
   importação. API: `campo`, `campo_valor`, `campo_de`, `campo_ate`, `campo_vazio` e `colunas` em `GET /pessoas`;
   `campos` no pedido e na simulação da importação.
+* Segmentos: uma pergunta salva sobre as pessoas ("clientes com a etiqueta vip", "sem contato há 30 dias"), que
+  roda de novo a cada vez, nunca uma lista guardada. Na lista de pessoas, o seletor "Segmento" traz os prontos
+  (Minhas pessoas, Sem contato há 30 dias, Com tarefa atrasada, Interessados da semana, Sem responsável), os seus e
+  os que os outros compartilharam, cada um com quantas pessoas atendem agora; o segmento escolhido junta com a
+  busca e os outros filtros. "Salvar como segmento" parte do filtro de agora (a busca por texto não entra) e o
+  editor monta a pergunta: todas ou alguma de até 20 condições, cada uma com "é" ou "não é" (estágio, tipo,
+  etiqueta, responsável, "o responsável sou eu", campo customizado, dias sem contato, cadastrada nos últimos dias,
+  negócio aberto, tarefa atrasada), mostrando a contagem enquanto edita. Pergunta sem condição ou com valor vazio
+  é recusada (pegaria todo mundo). O segmento roda com a permissão e a máscara de quem roda: para quem não vê dado
+  pessoal, o que filtra pelo valor de um campo sensível não roda nem conta. Campo desativado deixa o segmento
+  "não roda", com a condição apontada. Cada usuário tem até 50; só quem criou altera; o administrador arquiva o
+  compartilhado de outro; os prontos não se alteram. API: `GET/POST /segmentos`, `POST /segmentos/contagem`,
+  `PUT/DELETE /segmentos/{id}` e `segmento_id` em `GET /pessoas`.
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 

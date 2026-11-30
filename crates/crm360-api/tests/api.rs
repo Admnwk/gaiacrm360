@@ -4639,6 +4639,15 @@ async fn segmento_pela_api_cria_conta_roda_na_lista_e_arquiva() {
         .get(&format!("/api/v1/pessoas?segmento_id={id}"), Some(&outro))
         .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.corpo);
+    // quem criou roda o pessoal
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas?segmento_id={id}"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["itens"].as_array().unwrap().len(), 1);
     let r = api
         .enviar(
             "DELETE",
