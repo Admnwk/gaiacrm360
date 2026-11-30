@@ -474,4 +474,9 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("segmento.pronto_interessados_semana", "Interessados da semana"),
     ("segmento.pronto_sem_responsavel", "Sem responsável"),
     ("evento.segmento.configurado", "Segmento configurado"),
+    ("lote.acao_invalida", "Esta ação não usa este campo. Deixe-o vazio."),
+    ("lote.vazio", "Nenhuma pessoa na lista: mude o filtro."),
+    ("lote.demais", "No máximo 500 pessoas por vez. Estreite o filtro."),
+    ("lote.mudou", "A lista mudou desde a contagem. Confira o novo número e confirme de novo."),
+    ("evento.lote.aplicado", "Ação em lote"),
 ];

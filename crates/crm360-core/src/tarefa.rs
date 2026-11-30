@@ -76,7 +76,7 @@ impl Alcance {
         }
     }
 
-    fn e_eu(&self, usuario: Option<i64>) -> bool {
+    pub(crate) fn e_eu(&self, usuario: Option<i64>) -> bool {
         usuario.is_some() && usuario == self.autor.usuario_id
     }
 
@@ -115,7 +115,7 @@ fn hora_texto(t: Time) -> String {
 
 /// O dia conferido: valido, nao passado e nao absurdo. `gravado` = o dia que a tarefa ja' tem (manter o dia de uma
 /// tarefa atrasada nao e' mudar para o passado).
-fn conferir_dia(
+pub(crate) fn conferir_dia(
     texto: &str,
     hoje: Date,
     gravado: Option<&str>,
@@ -140,7 +140,7 @@ fn conferir_dia(
     }
 }
 
-fn conferir_hora(texto: &str, problemas: &mut Vec<Problema>) -> String {
+pub(crate) fn conferir_hora(texto: &str, problemas: &mut Vec<Problema>) -> String {
     let t = texto.trim();
     if t.is_empty() {
         return String::new();
@@ -154,7 +154,7 @@ fn conferir_hora(texto: &str, problemas: &mut Vec<Problema>) -> String {
     }
 }
 
-fn conferir_titulo(texto_titulo: &str, problemas: &mut Vec<Problema>) -> String {
+pub(crate) fn conferir_titulo(texto_titulo: &str, problemas: &mut Vec<Problema>) -> String {
     let t = texto::espacos_simples(texto_titulo);
     if t.is_empty() {
         problemas.push(Problema::novo("titulo", "geral.obrigatorio"));
@@ -199,7 +199,7 @@ const SELECAO: &str = "SELECT t.id, t.titulo, t.tipo, t.dia, t.hora, t.pessoa_id
 const VIVA: &str = "t.excluido_em IS NULL AND (t.pessoa_id IS NULL OR p.excluido_em IS NULL)";
 
 /// O "agora" no fuso da organizacao: o dia e a hora.
-fn local(agora: OffsetDateTime, fuso: UtcOffset) -> (Date, Time) {
+pub(crate) fn local(agora: OffsetDateTime, fuso: UtcOffset) -> (Date, Time) {
     let l = agora.to_offset(fuso);
     (l.date(), l.time())
 }
@@ -318,7 +318,7 @@ pub async fn do_negocio(
 
 // ------------------------------------------------------------------ gravar
 
-async fn registrar(
+pub(crate) async fn registrar(
     c: &mut SqliteConnection,
     autor: &Autor,
     em: &str,
@@ -344,7 +344,7 @@ async fn registrar(
 }
 
 /// O responsavel novo e' um usuario ativo.
-async fn conferir_responsavel(
+pub(crate) async fn conferir_responsavel(
     c: &mut SqliteConnection,
     responsavel: i64,
     problemas: &mut Vec<Problema>,
