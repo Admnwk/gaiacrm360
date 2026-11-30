@@ -14,6 +14,14 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   negócio aparece na folha de negócio novo, no cartão "Campos" e na edição do negócio, com as mesmas regras da ficha
   (tipo conferido no servidor, obrigatório que não trava negócio antigo nem o que a triagem abre, sensível e texto
   ocultos para quem não vê dado pessoal, linha do tempo só com o nome do campo).
+* Campos customizados na lista e na planilha: a lista de pessoas filtra por um campo (opção e sim/não pelo valor;
+  número, valor em reais e data por faixa; qualquer campo por "Preenchido" ou "Sem valor", que mostra as fichas
+  pendentes) e mostra até 3 campos como coluna, lembrados no navegador. Para quem não vê dado pessoal, o campo
+  sensível aparece "oculto" na coluna e só filtra por ter ou não ter valor. A importação manda a coluna para um
+  campo customizado (sugerido pelo nome do campo, pela chave ou por `campo:<chave>` no cabeçalho), confere o valor
+  pelo tipo e exige o obrigatório na coluna mapeada; a exportação leva os campos ativos no fim e volta pela
+  importação. API: `campo`, `campo_valor`, `campo_de`, `campo_ate`, `campo_vazio` e `colunas` em `GET /pessoas`;
+  `campos` no pedido e na simulação da importação.
 * Tutorial do primeiro dia (`docs/TUTORIAL.md`), telas no README e a lista do que vem depois (vários idiomas,
   aplicativo nativo para Android).
 
