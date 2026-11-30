@@ -31,6 +31,7 @@ pub(crate) fn busca_do_filtro(f: &Filtro) -> BuscaPessoas {
         ..Default::default()
     };
     campo_na_busca(&f.campo, &mut b);
+    f.recorte.na_busca(&mut b);
     b
 }
 
@@ -412,6 +413,7 @@ mod testes {
                 ..Default::default()
             },
             segmento: Some(7),
+            recorte: crate::pessoas::Recorte::default(),
         };
         let b = busca_do_filtro(&f);
         assert_eq!(b.texto, "ana");
@@ -424,6 +426,27 @@ mod testes {
         assert_eq!(b.segmento_id, Some(7));
         assert_eq!((b.limite, b.antes_de), (0, None));
         assert!(b.colunas.is_empty());
+    }
+
+    #[test]
+    fn o_recorte_do_painel_entra_na_selecao() {
+        let b = busca_do_filtro(&Filtro {
+            recorte: crate::pessoas::Recorte {
+                responsavel: Some(3),
+                criada_de: "2026-11-01".into(),
+                criada_ate: "2026-11-30".into(),
+                origem: Some(String::new()),
+                contato: Some(crm360_tipos::pessoa::FaixaContato::Nunca),
+            },
+            ..Default::default()
+        });
+        assert_eq!(b.responsavel_id, Some(3));
+        assert_eq!(
+            (b.criada_de.as_str(), b.criada_ate.as_str()),
+            ("2026-11-01", "2026-11-30")
+        );
+        assert_eq!(b.origem.as_deref(), Some(""));
+        assert_eq!(b.contato, Some(crm360_tipos::pessoa::FaixaContato::Nunca));
     }
 
     #[test]

@@ -16,10 +16,13 @@
 //!   ([`estagio_apos`]).
 
 use crm360_tipos::campo::AlvoCampo;
-use crm360_tipos::negocio::{AlteraNegocio, EstadoNegocio, Mover, Negocio, NovoNegocio, Perder};
+use crm360_tipos::negocio::{
+    AlteraNegocio, BuscaNegocios, EstadoNegocio, ListaNegocios, Mover, Negocio, NegocioLinha,
+    NovoNegocio, Perder,
+};
 use crm360_tipos::pessoa::{Estagio, Gravado};
 use serde_json::{json, Value};
-use sqlx::SqliteConnection;
+use sqlx::{Row, SqliteConnection};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
@@ -197,6 +200,161 @@ pub async fn por_id(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<Nego
     let mut n = vivo(&mut c, id).await?.negocio(agora, b.fuso());
     n.campos = campo::do_negocio(&mut c, id).await?;
     Ok(n)
+}
+
+/// A lista de negocios vivos de fichas vivas, do mais novo para o mais antigo, com filtro e cursor. `quantidade` e
+/// `total_centavos` contam tudo que o filtro pega. "Parado" e' a conta do quadro e do painel (dias entre a data
+/// local de entrada na etapa e hoje, acima do limite da etapa), so' nos abertos.
+pub async fn listar(
+    b: &Banco,
+    q: &BuscaNegocios,
+    agora: OffsetDateTime,
+) -> Resultado<ListaNegocios> {
+    let fuso = b.fuso();
+    if q.sem_responsavel && q.responsavel_id.is_some() {
+        return Err(Erro::campo("sem_responsavel", "negocio.responsavel_duplo"));
+    }
+    let datas = |de: (&'static str, &str), ate: (&'static str, &str)| {
+        tempo::intervalo_de_dias(
+            de,
+            ate,
+            ("negocio.data_invalida", "negocio.periodo_invertido"),
+            fuso,
+        )
+    };
+    let fechado = datas(
+        ("fechado_de", &q.fechado_de),
+        ("fechado_ate", &q.fechado_ate),
+    );
+    let criado = datas(("criado_de", &q.criado_de), ("criado_ate", &q.criado_ate));
+    let (fechado, criado) = match (fechado, criado) {
+        (Ok(f), Ok(c)) => (f, c),
+        (Err(Erro::Campos(mut a)), Err(Erro::Campos(b))) => {
+            a.extend(b);
+            return Err(Erro::Campos(a));
+        }
+        (Err(e), _) | (_, Err(e)) => return Err(e),
+    };
+    let limite = if q.limite <= 0 { 50 } else { q.limite.min(200) };
+    let hoje = tempo::data_local(agora, fuso);
+    let mut onde = vec![
+        "n.excluido_em IS NULL".to_string(),
+        "p.excluido_em IS NULL".to_string(),
+    ];
+    let mut binds: Vec<Valor> = Vec::new();
+    if let Some(e) = q.estado {
+        onde.push("n.estado = ?".into());
+        binds.push(Valor::Texto(e.codigo().into()));
+    }
+    for (coluna, id) in [
+        ("e.funil_id", q.funil_id),
+        ("n.etapa_id", q.etapa_id),
+        ("n.motivo_perda_id", q.motivo_perda_id),
+        ("n.responsavel_id", q.responsavel_id),
+    ] {
+        if let Some(id) = id {
+            onde.push(format!("{coluna} = ?"));
+            binds.push(Valor::Inteiro(id));
+        }
+    }
+    for (sql, valor) in [
+        ("n.fechado_em >= ?", fechado.0),
+        ("n.fechado_em < ?", fechado.1),
+        ("n.criado_em >= ?", criado.0),
+        ("n.criado_em < ?", criado.1),
+    ] {
+        if let Some(v) = valor {
+            onde.push(sql.into());
+            binds.push(Valor::Texto(v));
+        }
+    }
+    if q.sem_responsavel {
+        onde.push("n.responsavel_id IS NULL".into());
+    }
+    if q.parado {
+        // a conta do painel: dias entre a data local de entrada na etapa e hoje, acima do limite da etapa
+        onde.push(
+            "n.estado = 'aberto' AND e.dias_parado > 0
+             AND julianday(?) - julianday(date(n.etapa_desde, ?)) > e.dias_parado"
+                .into(),
+        );
+        binds.push(Valor::Texto(hoje.to_string()));
+        binds.push(Valor::Texto(format!("{:+} minutes", fuso.whole_minutes())));
+    }
+    let onde = onde.join(" AND ");
+    let base =
+        "FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id JOIN etapa e ON e.id = n.etapa_id";
+    let mut c = b.pool().acquire().await?;
+    let mut contar = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*), COALESCE(SUM(n.valor_centavos), 0) {base} WHERE {onde}"
+    )));
+    for v in &binds {
+        contar = match v {
+            Valor::Texto(t) => contar.bind(t.clone()),
+            Valor::Inteiro(i) => contar.bind(*i),
+        };
+    }
+    let r = contar.fetch_one(&mut *c).await?;
+    let (quantidade, total_centavos): (i64, i64) = (r.get(0), r.get(1));
+    let cursor = if q.antes_de.is_some() {
+        " AND n.id < ?"
+    } else {
+        ""
+    };
+    let mut ler = sqlx::query_as::<_, Linha>(sqlx::AssertSqlSafe(format!(
+        "{SELECAO} WHERE {onde}{cursor} ORDER BY n.id DESC LIMIT ?"
+    )));
+    for v in &binds {
+        ler = match v {
+            Valor::Texto(t) => ler.bind(t.clone()),
+            Valor::Inteiro(i) => ler.bind(*i),
+        };
+    }
+    if let Some(a) = q.antes_de {
+        ler = ler.bind(a);
+    }
+    let linhas = ler.bind(limite + 1).fetch_all(&mut *c).await?;
+    let mais = linhas.len() as i64 > limite;
+    let itens: Vec<NegocioLinha> = linhas
+        .into_iter()
+        .take(limite as usize)
+        .map(|l| {
+            let n = l.negocio(agora, fuso);
+            NegocioLinha {
+                id: n.id,
+                titulo: n.titulo,
+                pessoa_id: n.pessoa_id,
+                pessoa_nome: n.pessoa_nome,
+                funil_nome: n.funil_nome,
+                etapa_nome: n.etapa_nome,
+                estado: n.estado,
+                valor_centavos: n.valor_centavos,
+                responsavel_id: n.responsavel_id,
+                responsavel_nome: n.responsavel_nome,
+                motivo_perda: n.motivo_perda,
+                criado_em: n.criado_em,
+                fechado_em: n.fechado_em,
+                dias_na_etapa: n.dias_na_etapa,
+                parado: n.parado,
+            }
+        })
+        .collect();
+    let proxima = if mais {
+        itens.last().map(|n| n.id)
+    } else {
+        None
+    };
+    Ok(ListaNegocios {
+        itens,
+        proxima,
+        quantidade,
+        total_centavos,
+    })
+}
+
+enum Valor {
+    Texto(String),
+    Inteiro(i64),
 }
 
 /// Os negocios da pessoa: os abertos primeiro (do mais antigo na etapa), depois os fechados (do mais recente).

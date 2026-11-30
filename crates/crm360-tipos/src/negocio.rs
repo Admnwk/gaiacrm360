@@ -377,3 +377,86 @@ pub struct MotivoEntrada {
 fn verdadeiro() -> bool {
     true
 }
+
+/// O filtro da lista de negocios. Os filtros se juntam; as datas sao dias da organizacao (o fuso da instalacao).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[serde(default)]
+pub struct BuscaNegocios {
+    /// So' neste estado; vazio = todos.
+    pub estado: Option<EstadoNegocio>,
+    /// So' deste funil.
+    pub funil_id: Option<i64>,
+    /// So' desta etapa (a ultima, no negocio fechado).
+    pub etapa_id: Option<i64>,
+    /// So' perdidos por este motivo.
+    pub motivo_perda_id: Option<i64>,
+    /// So' deste responsavel.
+    pub responsavel_id: Option<i64>,
+    /// `true` = so' os sem responsavel (nao vai junto com `responsavel_id`).
+    pub sem_responsavel: bool,
+    /// Fechados a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub fechado_de: String,
+    /// Fechados ate' este dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub fechado_ate: String,
+    /// Abertos (criados) a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub criado_de: String,
+    /// Abertos (criados) ate' este dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub criado_ate: String,
+    /// `true` = so' os abertos parados (mais dias na etapa que o limite dela), a conta do quadro.
+    pub parado: bool,
+    /// O cursor devolvido pela pagina anterior.
+    pub antes_de: Option<i64>,
+    /// Quantos por pagina (1 a 200; 0 = 50).
+    pub limite: i64,
+}
+
+/// Uma linha da lista de negocios.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct NegocioLinha {
+    /// Id do negocio.
+    pub id: i64,
+    /// O que se negocia.
+    pub titulo: String,
+    /// A pessoa.
+    pub pessoa_id: i64,
+    /// O nome dela.
+    pub pessoa_nome: String,
+    /// O nome do funil.
+    pub funil_nome: String,
+    /// O nome da etapa (a ultima, no fechado).
+    pub etapa_nome: String,
+    /// Aberto, ganho ou perdido.
+    pub estado: EstadoNegocio,
+    /// Valor, em centavos.
+    pub valor_centavos: i64,
+    /// O responsavel.
+    pub responsavel_id: Option<i64>,
+    /// O nome do responsavel; vazio sem responsavel.
+    pub responsavel_nome: String,
+    /// O motivo da perda (so' no perdido).
+    pub motivo_perda: String,
+    /// Quando foi aberto (UTC).
+    pub criado_em: String,
+    /// Quando fechou (UTC); vazio no aberto.
+    pub fechado_em: Option<String>,
+    /// Dias na etapa (so' conta no aberto).
+    pub dias_na_etapa: i64,
+    /// Aberto e na etapa ha' mais dias que o limite dela.
+    pub parado: bool,
+}
+
+/// Uma pagina da lista de negocios, com os numeros de TUDO que o filtro pega (nao so' da pagina).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ListaNegocios {
+    /// As linhas, do mais novo para o mais antigo.
+    pub itens: Vec<NegocioLinha>,
+    /// O cursor da proxima pagina; vazio na ultima.
+    pub proxima: Option<i64>,
+    /// Quantos negocios o filtro pega.
+    pub quantidade: i64,
+    /// A soma do valor deles, em centavos.
+    pub total_centavos: i64,
+}

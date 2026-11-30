@@ -21,6 +21,7 @@ use crm360_tipos::painel::{
     BuscaPainel, ContatoPainel, Coorte, EtapaPainel, Fechados, FunilPainel, Janela, Medida,
     MembroPainel, NovasPainel, OrigemPainel, Painel, PerdaPainel, Periodo, Ponto, TarefasPainel,
 };
+use crm360_tipos::pessoa::FaixaContato;
 use sqlx::{Row, SqliteConnection};
 use time::{Date, Duration, Month, OffsetDateTime, Time, UtcOffset};
 
@@ -463,9 +464,9 @@ async fn bloco_contato(
     fuso: UtcOffset,
 ) -> Resultado<ContatoPainel> {
     let sql = format!(
-        "SELECT {} FROM pessoa p
-         WHERE p.estagio IN ('interessado', 'em_negociacao', 'cliente') AND {}",
+        "SELECT {} FROM pessoa p WHERE p.estagio IN ({}) AND {}",
         pessoa::sql_ultimo_contato(),
+        pessoa::ACOMPANHADAS,
         viva_e_de("p.responsavel_id")
     );
     let ultimos: Vec<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
@@ -474,13 +475,13 @@ async fn bloco_contato(
         .await?;
     let mut f = ContatoPainel::default();
     for u in ultimos {
-        match pessoa::dias_sem_contato(u.as_deref(), hoje, fuso) {
-            None => f.nunca += 1,
-            Some(d) if d <= 7 => f.ate_7 += 1,
-            Some(d) if d <= 30 => f.de_8_a_30 += 1,
-            Some(d) if d <= 90 => f.de_31_a_90 += 1,
-            Some(_) => f.mais_de_90 += 1,
-        }
+        *match FaixaContato::de(pessoa::dias_sem_contato(u.as_deref(), hoje, fuso)) {
+            FaixaContato::Ate7 => &mut f.ate_7,
+            FaixaContato::De8a30 => &mut f.de_8_a_30,
+            FaixaContato::De31a90 => &mut f.de_31_a_90,
+            FaixaContato::MaisDe90 => &mut f.mais_de_90,
+            FaixaContato::Nunca => &mut f.nunca,
+        } += 1;
     }
     Ok(f)
 }

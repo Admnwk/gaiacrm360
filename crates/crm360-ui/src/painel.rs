@@ -5,19 +5,23 @@
 //! O painel: os numeros do periodo comparados com o anterior, o funil de agora, as tarefas, o contato com as pessoas,
 //! as origens e, para quem gerencia, a equipe lado a lado.
 //!
+//! Cada numero abre a lista que da' o mesmo numero (`painel::abrir`, o filtro que o servidor confere contra o painel):
+//! o numero vira botao, monta o filtro acima das telas e navega.
+//!
 //! Busca de novo so' quando o filtro muda (nunca por relogio): o `use_resource` cancela o pedido anterior quando o
 //! filtro muda, entao a resposta velha nao chega a tela. Os graficos sao SVG simples, com o numero escrito ao lado
 //! (a barra so' ajuda a comparar; quem nao enxerga le o numero).
 
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::negocio::Funil as DadosFunil;
-use crm360_tipos::painel::{BuscaPainel, Medida, Painel as DadosPainel, Periodo, Ponto};
-use crm360_tipos::pessoa::Responsavel;
+use crm360_tipos::negocio::{BuscaNegocios, EstadoNegocio, Funil as DadosFunil};
+use crm360_tipos::painel::{abrir, BuscaPainel, Medida, Painel as DadosPainel, Periodo, Ponto};
+use crm360_tipos::pessoa::{BuscaPessoas, FaixaContato, Responsavel};
 use dioxus::prelude::*;
 
 use crate::api::use_api;
 use crate::entrar::Falha;
 use crate::formato::{codificar, data_do_dia, nome_da_origem, reais};
+use crate::pessoas::{Filtro, Recorte};
 use crate::textos::t;
 use crate::{use_eu, Rota};
 
@@ -109,6 +113,62 @@ pub(crate) fn rotulo_do_ponto(p: &Ponto, por_semana: bool) -> String {
     }
 }
 
+/// O que um numero do painel abre: a lista de pessoas ou a de negocios, com o filtro que da' o mesmo numero.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Abre {
+    Pessoas(BuscaPessoas),
+    Negocios(BuscaNegocios),
+}
+
+/// O filtro da lista de pessoas que o painel monta (so' o recorte; o resto da lista volta ao padrao).
+pub(crate) fn filtro_de_pessoas(b: &BuscaPessoas) -> Filtro {
+    Filtro {
+        recorte: Recorte::da_busca(b),
+        ..Default::default()
+    }
+}
+
+/// Um numero que abre a lista dele. O texto do botao e' o proprio numero; `dica` diz o que abre.
+#[component]
+fn Numero(
+    id: String,
+    abre: Abre,
+    dica: String,
+    classe: Option<String>,
+    children: Element,
+) -> Element {
+    let mut pessoas = use_context::<Signal<Filtro>>();
+    let mut negocios = use_context::<Signal<BuscaNegocios>>();
+    let navegador = use_navigator();
+    let classe = classe.unwrap_or_default();
+    rsx! {
+        button {
+            class: "numero-abre {classe}",
+            id: "{id}",
+            title: "{dica}",
+            "aria-label": "{dica}",
+            onclick: move |_| match &abre {
+                Abre::Pessoas(b) => {
+                    pessoas.set(filtro_de_pessoas(b));
+                    navegador.push(Rota::Pessoas {});
+                }
+                Abre::Negocios(b) => {
+                    negocios.set(b.clone());
+                    navegador.push(Rota::Negocios {});
+                }
+            },
+            {children}
+        }
+    }
+}
+
+/// A dica do botao: o rotulo e o numero (o leitor de tela le os dois).
+fn dica(rotulo: &str, numero: &str) -> String {
+    t("painel.abrir_lista")
+        .replace("{r}", rotulo)
+        .replace("{n}", numero)
+}
+
 // ------------------------------------------------------------------ tela
 
 #[component]
@@ -166,7 +226,7 @@ pub(crate) fn Painel() -> Element {
         }
         Some(Some(Err(e))) if e.status == 422 => rsx! {},
         Some(Some(Err(e))) => rsx! { div { class: "cartao", Falha { erro: e } } },
-        Some(Some(Ok(p))) => rsx! { Conteudo { p } },
+        Some(Some(Ok(p))) => rsx! { Conteudo { p, responsavel: responsavel() } },
     };
 
     rsx! {
@@ -232,10 +292,13 @@ pub(crate) fn Painel() -> Element {
 }
 
 #[component]
-fn Conteudo(p: DadosPainel) -> Element {
+fn Conteudo(p: DadosPainel, responsavel: Option<i64>) -> Element {
     let eu = use_eu();
     let f = p.fechados;
     let j = &p.janela;
+    let r = responsavel;
+    let ganhos = Abre::Negocios(abrir::fechados(j, r, EstadoNegocio::Ganho));
+    let perdidos = Abre::Negocios(abrir::fechados(j, r, EstadoNegocio::Perdido));
     let periodo_txt = t("painel.janela")
         .replace("{de}", &data_do_dia(&j.de))
         .replace("{ate}", &data_do_dia(&j.ate))
@@ -250,11 +313,11 @@ fn Conteudo(p: DadosPainel) -> Element {
         p { class: "legenda", id: "painel-janela", "{periodo_txt}" }
         div { class: "grade g4", id: "painel-numeros",
             Cartao { id: "num-ganhos", rotulo: t("painel.ganhos"), valor: f.ganhos.atual.to_string(),
-                medida: f.ganhos, subir_e_bom: true, anterior: f.ganhos.anterior.to_string() }
+                medida: f.ganhos, subir_e_bom: true, anterior: f.ganhos.anterior.to_string(), abre: ganhos.clone() }
             Cartao { id: "num-valor-ganho", rotulo: t("painel.valor_ganho"), valor: reais(f.ganhos_valor.atual),
-                medida: f.ganhos_valor, subir_e_bom: true, anterior: reais(f.ganhos_valor.anterior) }
+                medida: f.ganhos_valor, subir_e_bom: true, anterior: reais(f.ganhos_valor.anterior), abre: ganhos }
             Cartao { id: "num-perdidos", rotulo: t("painel.perdidos"), valor: f.perdidos.atual.to_string(),
-                medida: f.perdidos, subir_e_bom: false, anterior: f.perdidos.anterior.to_string() }
+                medida: f.perdidos, subir_e_bom: false, anterior: f.perdidos.anterior.to_string(), abre: perdidos }
             div { class: "cartao numero-do-painel", id: "num-conversao",
                 div { class: "legenda", {t("painel.conversao")} }
                 div { class: "numero", "{conversao}" }
@@ -263,15 +326,15 @@ fn Conteudo(p: DadosPainel) -> Element {
         }
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
-                Funil { f: p.funil.clone() }
-                Perdas { p: p.clone() }
-                Novas { p: p.clone() }
+                Funil { f: p.funil.clone(), r }
+                Perdas { p: p.clone(), r }
+                Novas { p: p.clone(), r }
             }
             div { class: "grade",
                 Tarefas { p: p.clone() }
-                Coorte { p: p.clone() }
-                Contato { p: p.clone() }
-                Origens { p: p.clone() }
+                Coorte { p: p.clone(), r }
+                Contato { p: p.clone(), r }
+                Origens { p: p.clone(), r }
             }
         }
         if p.equipe_visivel && eu.perfil.pode(Permissao::PainelEquipe) {
@@ -288,6 +351,7 @@ fn Cartao(
     medida: Medida,
     subir_e_bom: bool,
     anterior: String,
+    abre: Abre,
 ) -> Element {
     let v = medida.variacao;
     let tom = tom_da_variacao(v, subir_e_bom);
@@ -295,7 +359,9 @@ fn Cartao(
     rsx! {
         div { class: "cartao numero-do-painel", id: "{id}",
             div { class: "legenda", "{rotulo}" }
-            div { class: "numero", "{valor}" }
+            Numero { id: "{id}-abre", abre, dica: dica(&rotulo, &valor), classe: "numero",
+                "{valor}"
+            }
             div { class: "variacao",
                 span { class: "{tom}", "data-variacao": v.map(|x| x.to_string()).unwrap_or_default(),
                     span { "aria-hidden": "true", "{seta(v)} " }
@@ -309,13 +375,27 @@ fn Cartao(
 
 /// Uma linha de barra horizontal: o rotulo e o numero em cima, a barra embaixo.
 #[component]
-fn Barra(rotulo: String, numero: String, valor: i64, maior: i64, tom: String) -> Element {
+fn Barra(
+    rotulo: String,
+    numero: String,
+    valor: i64,
+    maior: i64,
+    tom: String,
+    abre: Option<Abre>,
+    id: Option<String>,
+) -> Element {
     let w = largura(valor, maior);
     rsx! {
         div { class: "barra-linha",
             div { class: "barra-texto",
                 span { class: "barra-rotulo", "{rotulo}" }
-                span { class: "barra-numero", "{numero}" }
+                if let Some(abre) = abre {
+                    Numero { id: id.unwrap_or_default(), abre, dica: dica(&rotulo, &numero), classe: "barra-numero",
+                        "{numero}"
+                    }
+                } else {
+                    span { class: "barra-numero", "{numero}" }
+                }
             }
             svg { class: "barra-svg", view_box: "0 0 100 8", preserve_aspect_ratio: "none",
                 "aria-hidden": "true", "focusable": "false",
@@ -329,8 +409,14 @@ fn Barra(rotulo: String, numero: String, valor: i64, maior: i64, tom: String) ->
 }
 
 #[component]
-fn Funil(f: crm360_tipos::painel::FunilPainel) -> Element {
+fn Funil(f: crm360_tipos::painel::FunilPainel, r: Option<i64>) -> Element {
     let maior = f.etapas.iter().map(|e| e.abertos).max().unwrap_or(0);
+    let com_parados: Vec<(i64, String, i64)> = f
+        .etapas
+        .iter()
+        .filter(|e| e.parados > 0)
+        .map(|e| (e.etapa_id, e.nome.clone(), e.parados))
+        .collect();
     let abertos: i64 = f.etapas.iter().map(|e| e.abertos).sum();
     let valor: i64 = f.etapas.iter().map(|e| e.valor_centavos).sum();
     rsx! {
@@ -356,6 +442,20 @@ fn Funil(f: crm360_tipos::painel::FunilPainel) -> Element {
                     valor: e.abertos,
                     maior,
                     tom: if e.parados > 0 { "b-atencao" } else { "b-primaria" },
+                }
+            }
+            if !com_parados.is_empty() {
+                div { class: "parados-do-funil", id: "parados-do-funil",
+                    span { class: "legenda", {t("painel.parados")} }
+                    for (etapa, nome, n) in com_parados {
+                        Numero {
+                            id: "parados-{etapa}",
+                            abre: Abre::Negocios(abrir::parados(etapa, r)),
+                            dica: dica(&t("painel.parados_em").replace("{e}", &nome), &n.to_string()),
+                            classe: "chip t-atencao",
+                            {t("painel.parados_em_n").replace("{e}", &nome).replace("{n}", &n.to_string())}
+                        }
+                    }
                 }
             }
         }
@@ -392,9 +492,11 @@ fn Tarefas(p: DadosPainel) -> Element {
 }
 
 #[component]
-fn Coorte(p: DadosPainel) -> Element {
+fn Coorte(p: DadosPainel, r: Option<i64>) -> Element {
     let c = p.coorte;
+    let j = p.janela.clone();
     let conversao = c.conversao.map(percentual).unwrap_or_else(|| "-".into());
+    let abre = move |estado: Option<EstadoNegocio>| Abre::Negocios(abrir::coorte(&j, r, estado));
     rsx! {
         section { class: "cartao", id: "painel-coorte", "aria-labelledby": "titulo-coorte",
             div { class: "secao",
@@ -406,17 +508,23 @@ fn Coorte(p: DadosPainel) -> Element {
             p { class: "legenda", {t("painel.coorte_explica")} }
             div { class: "tres-numeros",
                 div {
-                    div { class: "numero", id: "coorte-criados", "{c.criados}" }
+                    Numero { id: "coorte-criados", abre: abre(None), dica: dica(t("painel.criados"), &c.criados.to_string()),
+                        classe: "numero", "{c.criados}" }
                     div { class: "legenda", {t("painel.criados")} }
                 }
                 div {
-                    div { class: "numero", id: "coorte-ganhos", "{c.ganhos}" }
+                    Numero { id: "coorte-ganhos", abre: abre(Some(EstadoNegocio::Ganho)),
+                        dica: dica(t("painel.ganhos"), &c.ganhos.to_string()), classe: "numero", "{c.ganhos}" }
                     div { class: "legenda", {t("painel.ja_ganhos").replace("{p}", &conversao)} }
                 }
                 div {
-                    div { class: "numero", id: "coorte-abertos", "{c.abertos}" }
+                    Numero { id: "coorte-abertos", abre: abre(Some(EstadoNegocio::Aberto)),
+                        dica: dica(t("painel.ainda_abertos"), &c.abertos.to_string()), classe: "numero", "{c.abertos}" }
                     div { class: "legenda", {t("painel.ainda_abertos")} }
-                    div { class: "legenda", id: "coorte-perdidos", {t("painel.coorte_perdidos").replace("{n}", &c.perdidos.to_string())} }
+                    Numero { id: "coorte-perdidos", abre: abre(Some(EstadoNegocio::Perdido)),
+                        dica: dica(t("painel.perdidos"), &c.perdidos.to_string()), classe: "legenda",
+                        {t("painel.coorte_perdidos").replace("{n}", &c.perdidos.to_string())}
+                    }
                 }
             }
         }
@@ -424,7 +532,7 @@ fn Coorte(p: DadosPainel) -> Element {
 }
 
 #[component]
-fn Perdas(p: DadosPainel) -> Element {
+fn Perdas(p: DadosPainel, r: Option<i64>) -> Element {
     let maior = p.perdas.iter().map(|x| x.negocios).max().unwrap_or(0);
     rsx! {
         section { class: "cartao", id: "painel-perdas", "aria-labelledby": "titulo-perdas",
@@ -439,6 +547,8 @@ fn Perdas(p: DadosPainel) -> Element {
                     valor: m.negocios,
                     maior,
                     tom: "b-perigo",
+                    abre: Abre::Negocios(abrir::perdas(&p.janela, r, m.motivo_id)),
+                    id: "perda-{m.motivo_id}",
                 }
             }
         }
@@ -446,29 +556,37 @@ fn Perdas(p: DadosPainel) -> Element {
 }
 
 #[component]
-fn Contato(p: DadosPainel) -> Element {
+fn Contato(p: DadosPainel, r: Option<i64>) -> Element {
     let c = p.contato;
     let faixas = [
-        (t("painel.ate_7"), c.ate_7, "b-sucesso"),
-        (t("painel.de_8_a_30"), c.de_8_a_30, "b-primaria"),
-        (t("painel.de_31_a_90"), c.de_31_a_90, "b-atencao"),
-        (t("painel.mais_de_90"), c.mais_de_90, "b-perigo"),
-        (t("painel.nunca"), c.nunca, "b-neutra"),
+        (FaixaContato::Ate7, c.ate_7, "b-sucesso"),
+        (FaixaContato::De8a30, c.de_8_a_30, "b-primaria"),
+        (FaixaContato::De31a90, c.de_31_a_90, "b-atencao"),
+        (FaixaContato::MaisDe90, c.mais_de_90, "b-perigo"),
+        (FaixaContato::Nunca, c.nunca, "b-neutra"),
     ];
     let maior = faixas.iter().map(|f| f.1).max().unwrap_or(0);
     rsx! {
         section { class: "cartao", id: "painel-contato", "aria-labelledby": "titulo-contato",
             h2 { id: "titulo-contato", {t("painel.contato")} }
             p { class: "legenda", {t("painel.contato_explica")} }
-            for (rotulo, n, tom) in faixas {
-                Barra { rotulo: rotulo.to_string(), numero: n.to_string(), valor: n, maior, tom: tom.to_string() }
+            for (faixa, n, tom) in faixas {
+                Barra {
+                    rotulo: crate::pessoas::nome_da_faixa(faixa).to_string(),
+                    numero: n.to_string(),
+                    valor: n,
+                    maior,
+                    tom: tom.to_string(),
+                    abre: Abre::Pessoas(abrir::contato(faixa, r)),
+                    id: "contato-{faixa.codigo()}",
+                }
             }
         }
     }
 }
 
 #[component]
-fn Origens(p: DadosPainel) -> Element {
+fn Origens(p: DadosPainel, r: Option<i64>) -> Element {
     rsx! {
         section { class: "cartao", id: "painel-origens", "aria-labelledby": "titulo-origens",
             h2 { id: "titulo-origens", {t("painel.origens")} }
@@ -491,7 +609,18 @@ fn Origens(p: DadosPainel) -> Element {
                                     else if o.origem.is_empty() { {t("painel.sem_origem")} }
                                     else { {nome_da_origem(&o.origem)} }
                                 }
-                                td { class: "num", "{o.novas}" }
+                                td { class: "num",
+                                    if o.outras {
+                                        "{o.novas}"
+                                    } else {
+                                        Numero {
+                                            id: "origem-{o.origem}",
+                                            abre: Abre::Pessoas(abrir::origem(&p.janela, r, &o.origem)),
+                                            dica: dica(&if o.origem.is_empty() { t("painel.sem_origem").to_string() } else { nome_da_origem(&o.origem) }, &o.novas.to_string()),
+                                            "{o.novas}"
+                                        }
+                                    }
+                                }
                                 td { class: "num", "{o.ganhos}" }
                             }
                         }
@@ -503,7 +632,8 @@ fn Origens(p: DadosPainel) -> Element {
 }
 
 #[component]
-fn Novas(p: DadosPainel) -> Element {
+fn Novas(p: DadosPainel, r: Option<i64>) -> Element {
+    let abre = Abre::Pessoas(abrir::novas(&p.janela, r));
     let n = p.novas;
     let maior = n.serie.iter().map(|x| x.valor).max().unwrap_or(0);
     let pontos = n.serie.len().max(1) as i64;
@@ -529,7 +659,10 @@ fn Novas(p: DadosPainel) -> Element {
                 h2 { id: "titulo-novas", {t("painel.pessoas_novas")} }
                 span { class: "{tom_da_variacao(v, true)}", "{seta(v)} {texto_da_variacao(v)}" }
             }
-            p { class: "legenda", id: "novas-resumo", "{resumo}" }
+            p { class: "legenda", id: "novas-resumo", "{resumo} "
+                Numero { id: "novas-abre", abre, dica: dica(t("painel.pessoas_novas"), &n.total.atual.to_string()),
+                    classe: "link", {t("painel.ver_pessoas")} }
+            }
             svg { class: "colunas-svg", view_box: "0 0 {largura_total} 40", preserve_aspect_ratio: "none",
                 role: "img", "aria-label": "{resumo}",
                 for (i, ponto) in n.serie.iter().enumerate() {
@@ -579,10 +712,22 @@ fn Equipe(p: DadosPainel) -> Element {
                         for m in p.equipe.clone() {
                             tr {
                                 td { if m.usuario_id.is_none() { {t("painel.sem_responsavel")} } else { "{m.nome}" } }
-                                td { class: "num", "{m.abertos}" }
-                                td { class: "num", "{m.ganhos}" }
+                                td { class: "num",
+                                    Numero { id: "equipe-{m.usuario_id.unwrap_or(0)}-abertos",
+                                        abre: Abre::Negocios(abrir::membro(&p.janela, m.usuario_id, EstadoNegocio::Aberto)),
+                                        dica: dica(t("painel.abertos"), &m.abertos.to_string()), "{m.abertos}" }
+                                }
+                                td { class: "num",
+                                    Numero { id: "equipe-{m.usuario_id.unwrap_or(0)}-ganhos",
+                                        abre: Abre::Negocios(abrir::membro(&p.janela, m.usuario_id, EstadoNegocio::Ganho)),
+                                        dica: dica(t("painel.ganhos"), &m.ganhos.to_string()), "{m.ganhos}" }
+                                }
                                 td { class: "num", {reais(m.ganhos_valor)} }
-                                td { class: "num", "{m.perdidos}" }
+                                td { class: "num",
+                                    Numero { id: "equipe-{m.usuario_id.unwrap_or(0)}-perdidos",
+                                        abre: Abre::Negocios(abrir::membro(&p.janela, m.usuario_id, EstadoNegocio::Perdido)),
+                                        dica: dica(t("painel.perdidos"), &m.perdidos.to_string()), "{m.perdidos}" }
+                                }
                                 td { class: if m.tarefas_vencidas > 0 { "num t-perigo" } else { "num" }, "{m.tarefas_vencidas}" }
                             }
                         }
@@ -672,6 +817,34 @@ mod testes {
         assert_eq!(
             rotulo_do_ponto(&p, true),
             t("painel.semana_de").replace("{d}", "23/11")
+        );
+    }
+
+    #[test]
+    fn numero_de_pessoas_abre_a_lista_com_a_mesma_busca_do_painel() {
+        use crate::lote::busca_do_filtro;
+        let j = crm360_tipos::painel::Janela {
+            de: "2026-11-01".into(),
+            ate: "2026-11-30".into(),
+            ..Default::default()
+        };
+        for b in [
+            abrir::novas(&j, Some(3)),
+            abrir::origem(&j, None, "site"),
+            abrir::origem(&j, Some(3), ""),
+            abrir::contato(FaixaContato::De8a30, Some(3)),
+            abrir::contato(FaixaContato::Nunca, None),
+        ] {
+            assert_eq!(busca_do_filtro(&filtro_de_pessoas(&b)), b, "{b:?}");
+        }
+        let url = crate::pessoas::caminho(
+            &filtro_de_pessoas(&abrir::origem(&j, Some(3), "")),
+            &[],
+            None,
+        );
+        assert_eq!(
+            url,
+            "/pessoas?limite=30&responsavel_id=3&criada_de=2026-11-01&criada_ate=2026-11-30&origem="
         );
     }
 

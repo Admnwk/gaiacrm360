@@ -12,8 +12,8 @@ use crm360_core::{pessoa, usuario, visto};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{
-    BuscaEventos, BuscaPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota, Pagina, Parecida,
-    PedidoParecidas, PessoaEntrada, PessoaResumo, Responsavel, Revisao,
+    BuscaEventos, BuscaPessoas, ContagemPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota,
+    Pagina, Parecida, PedidoParecidas, PessoaEntrada, PessoaResumo, Responsavel, Revisao,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -26,6 +26,7 @@ use crate::Estado;
 pub(crate) fn rotas() -> OpenApiRouter<Estado> {
     OpenApiRouter::new()
         .routes(routes!(listar_pessoas, criar_pessoa))
+        .routes(routes!(contar_pessoas))
         .routes(routes!(ficha, alterar_pessoa, excluir_pessoa))
         .routes(routes!(eventos))
         .routes(routes!(nota))
@@ -75,6 +76,25 @@ async fn listar_pessoas(
         visto::lista(&e.banco, s.eu.id, p.itens.len() as i64, agora).await?;
     }
     Ok(Json(p))
+}
+
+/// Quantas pessoas o filtro da lista pega (o mesmo filtro de `GET /pessoas`, sem cursor nem limite): o numero que a
+/// lista mostra quando abre de um cartao do painel. So' numero, nada de dado pessoal.
+#[utoipa::path(get, path = "/pessoas/contagem", tag = "pessoas", params(BuscaPessoas),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = ContagemPessoas),
+        (status = 409, body = Envelope, description = "segmento.orfao ou segmento.oculto"),
+        (status = 404, body = Envelope, description = "segmento que quem pede nao ve"),
+        (status = 422, body = Envelope, description = "pessoa.data_invalida, .periodo_invertido; filtro de campo"),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn contar_pessoas(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Consulta(busca): Consulta<BuscaPessoas>,
+) -> Res<Json<ContagemPessoas>> {
+    s.exigir(Permissao::PessoaLer)?;
+    let pessoas = pessoa::contar_de(&e.banco, &busca, &s.quem(), tempo::agora()).await?;
+    Ok(Json(ContagemPessoas { pessoas }))
 }
 
 /// Cadastra uma pessoa. Telefone ou e-mail de outra ficha devolve 409 com as parecidas; reenviar com

@@ -9,6 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::negocio::{BuscaNegocios, EstadoNegocio};
+use crate::pessoa::{BuscaPessoas, FaixaContato};
+
 /// O periodo pedido. Os dias sao os da organizacao (o fuso da instalacao).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -270,4 +273,106 @@ pub struct Painel {
     pub equipe_visivel: bool,
     /// Por pessoa da equipe, de quem tem mais ganho para quem tem menos.
     pub equipe: Vec<MembroPainel>,
+}
+
+/// O que cada numero do painel abre: o filtro da lista que da' o MESMO numero (mesma regra, mesmos dias, mesmo
+/// responsavel). A tela usa estas funcoes e o teste do servidor confere o numero do painel contra a lista.
+pub mod abrir {
+    use super::*;
+
+    fn negocios(responsavel: Option<i64>) -> BuscaNegocios {
+        BuscaNegocios {
+            responsavel_id: responsavel,
+            ..Default::default()
+        }
+    }
+
+    fn pessoas(responsavel: Option<i64>) -> BuscaPessoas {
+        BuscaPessoas {
+            responsavel_id: responsavel,
+            ..Default::default()
+        }
+    }
+
+    /// Fechados no periodo neste estado (ganhos ou perdidos, e o valor deles).
+    pub fn fechados(j: &Janela, responsavel: Option<i64>, estado: EstadoNegocio) -> BuscaNegocios {
+        BuscaNegocios {
+            estado: Some(estado),
+            fechado_de: j.de.clone(),
+            fechado_ate: j.ate.clone(),
+            ..negocios(responsavel)
+        }
+    }
+
+    /// Perdidos no periodo por este motivo.
+    pub fn perdas(j: &Janela, responsavel: Option<i64>, motivo_id: i64) -> BuscaNegocios {
+        BuscaNegocios {
+            motivo_perda_id: Some(motivo_id),
+            ..fechados(j, responsavel, EstadoNegocio::Perdido)
+        }
+    }
+
+    /// Abertos (criados) no periodo; com estado, so' os que estao nele agora.
+    pub fn coorte(
+        j: &Janela,
+        responsavel: Option<i64>,
+        estado: Option<EstadoNegocio>,
+    ) -> BuscaNegocios {
+        BuscaNegocios {
+            estado,
+            criado_de: j.de.clone(),
+            criado_ate: j.ate.clone(),
+            ..negocios(responsavel)
+        }
+    }
+
+    /// Os parados de uma etapa, agora.
+    pub fn parados(etapa_id: i64, responsavel: Option<i64>) -> BuscaNegocios {
+        BuscaNegocios {
+            estado: Some(EstadoNegocio::Aberto),
+            etapa_id: Some(etapa_id),
+            parado: true,
+            ..negocios(responsavel)
+        }
+    }
+
+    /// Uma celula da equipe: os abertos agora (estado aberto) ou os fechados no periodo (ganho/perdido) de um
+    /// usuario, ou dos sem responsavel (`usuario` vazio).
+    pub fn membro(j: &Janela, usuario: Option<i64>, estado: EstadoNegocio) -> BuscaNegocios {
+        let mut b = match estado {
+            EstadoNegocio::Aberto => BuscaNegocios {
+                estado: Some(EstadoNegocio::Aberto),
+                ..Default::default()
+            },
+            fechado => fechados(j, None, fechado),
+        };
+        b.responsavel_id = usuario;
+        b.sem_responsavel = usuario.is_none();
+        b
+    }
+
+    /// Pessoas cadastradas no periodo.
+    pub fn novas(j: &Janela, responsavel: Option<i64>) -> BuscaPessoas {
+        BuscaPessoas {
+            criada_de: j.de.clone(),
+            criada_ate: j.ate.clone(),
+            ..pessoas(responsavel)
+        }
+    }
+
+    /// Pessoas cadastradas no periodo com esta origem (vazia = sem origem).
+    pub fn origem(j: &Janela, responsavel: Option<i64>, origem: &str) -> BuscaPessoas {
+        BuscaPessoas {
+            origem: Some(origem.to_string()),
+            ..novas(j, responsavel)
+        }
+    }
+
+    /// Pessoas nesta faixa de dias sem contato, agora.
+    pub fn contato(faixa: FaixaContato, responsavel: Option<i64>) -> BuscaPessoas {
+        BuscaPessoas {
+            contato: Some(faixa),
+            ..pessoas(responsavel)
+        }
+    }
 }

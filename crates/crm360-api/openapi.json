@@ -1060,6 +1060,28 @@
             "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
             "type": "string"
           },
+          "contato": {
+            "default": null,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FaixaContato",
+                "description": "So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "criada_ate": {
+            "default": "",
+            "description": "Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "type": "string"
+          },
+          "criada_de": {
+            "default": "",
+            "description": "Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "type": "string"
+          },
           "estagio": {
             "default": null,
             "oneOf": [
@@ -1077,6 +1099,14 @@
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
             "format": "int64",
             "type": "integer"
+          },
+          "origem": {
+            "default": null,
+            "description": "So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "responsavel_id": {
             "default": null,
@@ -1840,6 +1870,20 @@
         },
         "required": [
           "novas"
+        ],
+        "type": "object"
+      },
+      "ContagemPessoas": {
+        "description": "Quantas pessoas o filtro da lista pega.",
+        "properties": {
+          "pessoas": {
+            "description": "Pessoas vivas que o filtro pega (sem cursor nem limite).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pessoas"
         ],
         "type": "object"
       },
@@ -3127,6 +3171,17 @@
         ],
         "type": "object"
       },
+      "FaixaContato": {
+        "description": "Faixa de dias sem contato real. So' conta quem se acompanha: interessado, em negociacao e cliente.",
+        "enum": [
+          "ate_7",
+          "de_8_a_30",
+          "de_31_a_90",
+          "mais_de_90",
+          "nunca"
+        ],
+        "type": "string"
+      },
       "Fechados": {
         "description": "Negocios fechados no periodo (pela data em que fecharam).",
         "properties": {
@@ -4020,6 +4075,42 @@
         ],
         "type": "object"
       },
+      "ListaNegocios": {
+        "description": "Uma pagina da lista de negocios, com os numeros de TUDO que o filtro pega (nao so' da pagina).",
+        "properties": {
+          "itens": {
+            "description": "As linhas, do mais novo para o mais antigo.",
+            "items": {
+              "$ref": "#/components/schemas/NegocioLinha"
+            },
+            "type": "array"
+          },
+          "proxima": {
+            "description": "O cursor da proxima pagina; vazio na ultima.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quantidade": {
+            "description": "Quantos negocios o filtro pega.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_centavos": {
+            "description": "A soma do valor deles, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itens",
+          "quantidade",
+          "total_centavos"
+        ],
+        "type": "object"
+      },
       "Lote": {
         "description": "O resultado de um lote: as revisoes novas.",
         "properties": {
@@ -4600,6 +4691,98 @@
           "parado",
           "rev",
           "criado_em"
+        ],
+        "type": "object"
+      },
+      "NegocioLinha": {
+        "description": "Uma linha da lista de negocios.",
+        "properties": {
+          "criado_em": {
+            "description": "Quando foi aberto (UTC).",
+            "type": "string"
+          },
+          "dias_na_etapa": {
+            "description": "Dias na etapa (so' conta no aberto).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoNegocio",
+            "description": "Aberto, ganho ou perdido."
+          },
+          "etapa_nome": {
+            "description": "O nome da etapa (a ultima, no fechado).",
+            "type": "string"
+          },
+          "fechado_em": {
+            "description": "Quando fechou (UTC); vazio no aberto.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "funil_nome": {
+            "description": "O nome do funil.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id do negocio.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "motivo_perda": {
+            "description": "O motivo da perda (so' no perdido).",
+            "type": "string"
+          },
+          "parado": {
+            "description": "Aberto e na etapa ha' mais dias que o limite dela.",
+            "type": "boolean"
+          },
+          "pessoa_id": {
+            "description": "A pessoa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoa_nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "responsavel_id": {
+            "description": "O responsavel.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "responsavel_nome": {
+            "description": "O nome do responsavel; vazio sem responsavel.",
+            "type": "string"
+          },
+          "titulo": {
+            "description": "O que se negocia.",
+            "type": "string"
+          },
+          "valor_centavos": {
+            "description": "Valor, em centavos.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "titulo",
+          "pessoa_id",
+          "pessoa_nome",
+          "funil_nome",
+          "etapa_nome",
+          "estado",
+          "valor_centavos",
+          "responsavel_nome",
+          "motivo_perda",
+          "criado_em",
+          "dias_na_etapa",
+          "parado"
         ],
         "type": "object"
       },
@@ -6232,8 +6415,12 @@
               "campo_valor": "",
               "campo_vazio": null,
               "colunas": "",
+              "contato": null,
+              "criada_ate": "",
+              "criada_de": "",
               "estagio": null,
               "limite": 0,
+              "origem": null,
               "responsavel_id": null,
               "segmento_id": null,
               "tag": null,
@@ -13525,6 +13712,207 @@
       }
     },
     "/negocios": {
+      "get": {
+        "operationId": "listar_negocios",
+        "parameters": [
+          {
+            "description": "So' neste estado; vazio = todos.",
+            "in": "path",
+            "name": "estado",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/EstadoNegocio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "description": "So' deste funil.",
+            "in": "path",
+            "name": "funil_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' desta etapa (a ultima, no negocio fechado).",
+            "in": "path",
+            "name": "etapa_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' perdidos por este motivo.",
+            "in": "path",
+            "name": "motivo_perda_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' deste responsavel.",
+            "in": "path",
+            "name": "responsavel_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "`true` = so' os sem responsavel (nao vai junto com `responsavel_id`).",
+            "in": "path",
+            "name": "sem_responsavel",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Fechados a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "fechado_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fechados ate' este dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "fechado_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Abertos (criados) a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criado_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Abertos (criados) ate' este dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criado_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` = so' os abertos parados (mais dias na etapa que o limite dela), a conta do quadro.",
+            "in": "path",
+            "name": "parado",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "O cursor devolvido pela pagina anterior.",
+            "in": "path",
+            "name": "antes_de",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Quantos por pagina (1 a 200; 0 = 50).",
+            "in": "path",
+            "name": "limite",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaNegocios"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "negocio.data_invalida, .periodo_invertido, .responsavel_duplo"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A lista de negocios (abertos e fechados), do mais novo para o mais antigo, com o filtro dos cartoes do painel.\n`quantidade` e `total_centavos` contam tudo que o filtro pega, nao so' a pagina.",
+        "tags": [
+          "negocios"
+        ]
+      },
       "post": {
         "operationId": "criar_negocio",
         "requestBody": {
@@ -14621,6 +15009,52 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criada_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criada_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.",
+            "in": "path",
+            "name": "origem",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente).",
+            "in": "path",
+            "name": "contato",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FaixaContato"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         ],
         "responses": {
@@ -14763,6 +15197,289 @@
           }
         ],
         "summary": "Cadastra uma pessoa. Telefone ou e-mail de outra ficha devolve 409 com as parecidas; reenviar com\n`ignorar_parecidas` grava assim mesmo.",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/pessoas/contagem": {
+      "get": {
+        "operationId": "contar_pessoas",
+        "parameters": [
+          {
+            "description": "Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.",
+            "in": "path",
+            "name": "texto",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "So' deste estagio.",
+            "in": "path",
+            "name": "estagio",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/Estagio"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "description": "So' com esta etiqueta.",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' pessoas fisicas ou so' empresas.",
+            "in": "path",
+            "name": "tipo",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TipoPessoa"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "description": "So' deste responsavel.",
+            "in": "path",
+            "name": "responsavel_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "O cursor devolvido pela pagina anterior.",
+            "in": "path",
+            "name": "antes_de",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Quantos por pagina (1 a 200; 0 = 50).",
+            "in": "path",
+            "name": "limite",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com\n`campo_de`/`campo_ate` ou com `campo_vazio`.",
+            "in": "path",
+            "name": "campo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.",
+            "in": "path",
+            "name": "campo_valor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A partir de (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "in": "path",
+            "name": "campo_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ate' (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "in": "path",
+            "name": "campo_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.",
+            "in": "path",
+            "name": "campo_vazio",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
+            "in": "path",
+            "name": "colunas",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "So' quem atende este segmento (junta com os outros filtros).",
+            "in": "path",
+            "name": "segmento_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criada_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "path",
+            "name": "criada_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.",
+            "in": "path",
+            "name": "origem",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente).",
+            "in": "path",
+            "name": "contato",
+            "required": true,
+            "schema": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FaixaContato"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContagemPessoas"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento que quem pede nao ve"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento.orfao ou segmento.oculto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "pessoa.data_invalida, .periodo_invertido; filtro de campo"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantas pessoas o filtro da lista pega (o mesmo filtro de `GET /pessoas`, sem cursor nem limite): o numero que a\nlista mostra quando abre de um cartao do painel. So' numero, nada de dado pessoal.",
         "tags": [
           "pessoas"
         ]

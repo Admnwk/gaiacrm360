@@ -26,7 +26,7 @@ use crm360_tipos::pessoa::{
 };
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
-use time::{Date, OffsetDateTime, UtcOffset};
+use time::{Date, Duration, OffsetDateTime, UtcOffset};
 
 use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
@@ -1335,6 +1335,27 @@ pub(crate) fn dias_sem_contato(ultimo: Option<&str>, hoje: Date, fuso: UtcOffset
         .map(|u| (hoje - tempo::data_local(u, fuso)).whole_days())
 }
 
+/// Quantas pessoas vivas o filtro da lista pega (sem cursor nem limite), como [`listar`] as filtraria.
+pub async fn contar(
+    b: &Banco,
+    busca: &BuscaPessoas,
+    visao: Visao,
+    agora: OffsetDateTime,
+) -> Resultado<i64> {
+    contar_de(b, busca, &segmento::Quem::leitor(visao), agora).await
+}
+
+/// A contagem de [`contar`] para quem pede (o segmento roda com a permissao e a mascara dele).
+pub async fn contar_de(
+    b: &Banco,
+    busca: &BuscaPessoas,
+    quem: &segmento::Quem,
+    agora: OffsetDateTime,
+) -> Resultado<i64> {
+    let mut c = b.pool().acquire().await?;
+    contar_da_lista(&mut c, b, busca, quem, agora).await
+}
+
 /// As fichas que o filtro da lista pega (sem cursor nem limite), da mais nova para a mais antiga, ate' `maximo`
 /// (`maximo + 1` linhas dizem que passou). E' a selecao do lote: o MESMO filtro da lista, na conexao de quem chama.
 pub(crate) async fn ids_da_lista(
@@ -1450,8 +1471,55 @@ async fn onde_da_lista(
         onde.push(sql);
         binds.extend(valores.into_iter().map(Valor::do_filtro));
     }
+    let (de, ate) = tempo::intervalo_de_dias(
+        ("criada_de", &busca.criada_de),
+        ("criada_ate", &busca.criada_ate),
+        ("pessoa.data_invalida", "pessoa.periodo_invertido"),
+        b.fuso(),
+    )?;
+    if let Some(de) = de {
+        onde.push("p.criado_em >= ?".into());
+        binds.push(Valor::Texto(de));
+    }
+    if let Some(ate) = ate {
+        onde.push("p.criado_em < ?".into());
+        binds.push(Valor::Texto(ate));
+    }
+    if let Some(o) = &busca.origem {
+        onde.push("p.origem = ?".into());
+        binds.push(Valor::Texto(o.clone()));
+    }
+    if let Some(f) = busca.contato {
+        onde.push(format!("p.estagio IN ({ACOMPANHADAS})"));
+        let ultimo = sql_ultimo_contato();
+        match f.dias() {
+            None => onde.push(format!("{ultimo} IS NULL")),
+            Some((minimo, maximo)) => {
+                // `d` dias sem contato = ultimo contato no dia local `hoje - d`: a faixa vira dois instantes
+                let hoje = tempo::data_local(agora, b.fuso());
+                if let Some(maximo) = maximo {
+                    onde.push(format!("{ultimo} >= ?"));
+                    binds.push(Valor::Texto(tempo::inicio_do_dia(
+                        hoje - Duration::days(maximo),
+                        b.fuso(),
+                    )));
+                }
+                // sem teto ("mais de 90"), o piso abaixo ja' deixa de fora quem nunca teve contato (NULL < ? e' falso)
+                if minimo > i64::MIN {
+                    onde.push(format!("{ultimo} < ?"));
+                    binds.push(Valor::Texto(tempo::inicio_do_dia(
+                        hoje - Duration::days(minimo - 1),
+                        b.fuso(),
+                    )));
+                }
+            }
+        }
+    }
     Ok((onde, binds))
 }
+
+/// Os estagios de quem se acompanha (os que contam em "dias sem contato" no painel).
+pub(crate) const ACOMPANHADAS: &str = "'interessado', 'em_negociacao', 'cliente'";
 
 enum Valor {
     Texto(String),
