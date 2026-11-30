@@ -88,6 +88,15 @@ impl Sessao {
         crate::tarefa::Alcance::usuario(self.eu.id, self.eu.perfil.pode(Permissao::TarefaDeTodos))
     }
 
+    /// Quem roda e configura os segmentos.
+    pub fn quem(&self) -> crate::segmento::Quem {
+        crate::segmento::Quem {
+            usuario_id: Some(self.eu.id),
+            visao: self.visao(),
+            de_todos: self.eu.perfil.pode(Permissao::SegmentoDeTodos),
+        }
+    }
+
     /// O que esta sessao ve de dado pessoal.
     pub fn visao(&self) -> Visao {
         Visao {

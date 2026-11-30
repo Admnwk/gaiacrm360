@@ -659,6 +659,26 @@ pub const MAPA: &[Tabela] = &[
             ("atualizado_por", Fora),
         ],
     },
+    // os segmentos sao perguntas salvas: lista fechada, etiqueta, chave de campo, dias e id de usuario; nenhuma
+    // pessoa dentro (nao ha' membro guardado)
+    Tabela {
+        nome: "segmento",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("nome", Fora),
+            ("nome_chave", Fora),
+            ("usuario_id", Fora),
+            ("compartilhado", Fora),
+            ("padrao", Fora),
+            ("definicao", Fora),
+            ("rev", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
+            ("arquivado_em", Fora),
+        ],
+    },
     Tabela {
         nome: "campo_valor",
         ancora: "pessoa_id IN {P} OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {P})",

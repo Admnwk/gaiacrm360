@@ -454,3 +454,17 @@ details summary{cursor:pointer;padding:6px 0}
 #consulta-teste{flex-direction:column;align-items:flex-start;gap:4px}
 .consulta-externa{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin:0 0 14px}
 .consulta-externa .achado{width:100%;margin:0}
+.segmentos{display:flex;gap:8px 12px;align-items:flex-end;flex-wrap:wrap;margin:0 0 4px}
+.segmentos .campo{flex:1;min-width:220px;margin-bottom:8px}
+.segmentos .acoes{margin-bottom:8px}
+.editor-segmento{margin:0 0 12px}
+.editor-segmento .secao{align-items:center}
+.condicoes{display:grid;gap:8px;margin:4px 0 8px}
+.condicao{padding:8px 0;border-top:1px solid var(--contorno)}
+.linha-condicao{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.linha-condicao select,.linha-condicao input{flex:1 1 160px;min-width:0;min-height:44px;border-radius:var(--r-m);
+  border:1px solid var(--contorno);background:var(--superficie);color:var(--texto);font:inherit;padding:0 10px}
+.linha-condicao select:focus,.linha-condicao input:focus{outline:2px solid var(--primaria);border-color:transparent}
+.linha-condicao .nao-condicao{flex:0 0 auto}
+.linha-condicao .dias-condicao{flex:0 1 96px}
+.contagem-segmento{margin:8px 0}

@@ -19,8 +19,10 @@ use crate::extras::exibir;
 use crate::formato::{
     classe_do_estagio, codificar, dias_sem_contato, iniciais, nome_do_estagio, tom_dos_dias,
 };
+use crate::segmentos::{Edicao, Editor, Seletor};
 use crate::textos::t;
 use crate::{use_eu, FolhaAberta, Rota};
+use crm360_tipos::segmento::Segmentos;
 
 /// O filtro da lista.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -30,6 +32,8 @@ pub(crate) struct Filtro {
     pub(crate) tag: Option<String>,
     /// O filtro por campo customizado (vazio = nenhum).
     pub(crate) campo: FiltroCampo,
+    /// So' quem atende este segmento (junta com o resto).
+    pub(crate) segmento: Option<i64>,
 }
 
 /// O filtro por um campo customizado: a chave e a condicao.
@@ -49,6 +53,7 @@ impl Filtro {
             || self.estagio.is_some()
             || self.tag.is_some()
             || !self.campo.chave.is_empty()
+            || self.segmento.is_some()
     }
 }
 
@@ -184,6 +189,11 @@ pub(crate) fn etiquetas_do_filtro(todas: &[Etiqueta], escolhida: Option<&str>) -
     v
 }
 
+/// O erro e' do segmento escolhido (orfao, oculto, arquivado): tentar de novo da' o mesmo.
+pub(crate) fn nao_roda(e: &ErroApi) -> bool {
+    e.codigo.starts_with("segmento.") || e.status == 404
+}
+
 /// Quantas linhas por pedido.
 const POR_PAGINA: i64 = 30;
 
@@ -201,6 +211,9 @@ pub(crate) fn caminho(f: &Filtro, colunas: &[String], antes_de: Option<i64>) -> 
         c.push_str(&format!("&tag={}", codificar(tag)));
     }
     c.push_str(&parametros_do_campo(&f.campo));
+    if let Some(s) = f.segmento {
+        c.push_str(&format!("&segmento_id={s}"));
+    }
     if !colunas.is_empty() {
         c.push_str(&format!("&colunas={}", codificar(&colunas.join(","))));
     }
@@ -297,6 +310,14 @@ pub(crate) fn Pessoas() -> Element {
         _ => Vec::new(),
     });
 
+    // os segmentos com a contagem de agora; salvar ou arquivar pede de novo
+    let mut recarga = use_signal(|| 0_u32);
+    let segmentos = use_resource(move || async move {
+        let _ = recarga();
+        api.ler::<Segmentos>("/segmentos").await.ok()
+    });
+    let mut edicao = use_signal(|| None::<Edicao>);
+
     let mut primeira = use_resource(move || async move {
         let f = filtro();
         let colunas = colunas();
@@ -351,6 +372,33 @@ pub(crate) fn Pessoas() -> Element {
                 if eu.perfil.pode(Permissao::PessoaExportar) && eu.perfil.pode(Permissao::DadoPessoalVer) {
                     a { class: "botao contorno pequeno", id: "exportar", href: "/api/v1/pessoas/exportar", download: "pessoas.csv", {t("pessoas.exportar")} }
                 }
+            }
+        }
+        Seletor {
+            lista: segmentos.read().clone().flatten(),
+            escolhido: f.segmento,
+            filtro: f.clone(),
+            escolher: move |s: Option<i64>| {
+                filtro.write().segmento = s;
+                edicao.set(None);
+                seguintes.write().recomecar();
+            },
+            editar: move |e: Edicao| edicao.set(Some(e)),
+        }
+        if let Some(e) = edicao() {
+            Editor {
+                key: "{e.alterar.map_or(0, |a| a.0)}-{e.alterar.map_or(0, |a| a.1)}",
+                edicao: e,
+                campos: match definidos.read().clone() { Some(Some(d)) => d, _ => Vec::new() },
+                ver_pii: eu.perfil.pode(Permissao::DadoPessoalVer),
+                texto_na_busca: !f.texto.trim().is_empty(),
+                salvo: move |id: Option<i64>| {
+                    edicao.set(None);
+                    recarga += 1;
+                    filtro.write().segmento = id;
+                    seguintes.write().recomecar();
+                },
+                fechar: move |_| edicao.set(None),
             }
         }
         label { class: "campo busca-lista",
@@ -428,7 +476,10 @@ pub(crate) fn Pessoas() -> Element {
             Some(Err(e)) => rsx! {
                 div { class: "cartao",
                     Falha { erro: e.clone() }
-                    button { class: "botao", onclick: move |_| primeira.restart(), {t("geral.tentar_de_novo")} }
+                    // o segmento que nao roda nao melhora tentando de novo: o caminho e' editar ou trocar
+                    if !nao_roda(e) {
+                        button { class: "botao", onclick: move |_| primeira.restart(), {t("geral.tentar_de_novo")} }
+                    }
                 }
             },
             Some(Ok(p)) => {
@@ -654,10 +705,11 @@ mod testes {
             estagio: Some(Estagio::EmNegociacao),
             tag: Some("cliente antigo".into()),
             campo: FiltroCampo::default(),
+            segmento: Some(5),
         };
         assert_eq!(
             caminho(&f, &[], Some(41)),
-            "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&tag=cliente%20antigo&antes_de=41"
+            "/pessoas?limite=30&texto=s%C3%A3o%20paulo&estagio=em_negociacao&tag=cliente%20antigo&segmento_id=5&antes_de=41"
         );
     }
 
@@ -842,6 +894,20 @@ mod testes {
     }
 
     #[test]
+    fn o_segmento_que_nao_roda_nao_oferece_tentar_de_novo() {
+        let e = |status, codigo: &str| ErroApi {
+            status,
+            codigo: codigo.into(),
+            ..Default::default()
+        };
+        assert!(nao_roda(&e(409, "segmento.oculto")));
+        assert!(nao_roda(&e(409, "segmento.orfao")));
+        assert!(nao_roda(&e(404, "geral.nao_encontrado")));
+        assert!(!nao_roda(&ErroApi::rede()));
+        assert!(!nao_roda(&e(500, "geral.interno")));
+    }
+
+    #[test]
     fn qualquer_filtro_ligado_conta_como_filtrando() {
         assert!(!Filtro::default().filtrando());
         assert!(!Filtro {
@@ -861,6 +927,11 @@ mod testes {
         .filtrando());
         assert!(Filtro {
             tag: Some("vip".into()),
+            ..Default::default()
+        }
+        .filtrando());
+        assert!(Filtro {
+            segmento: Some(1),
             ..Default::default()
         }
         .filtrando());

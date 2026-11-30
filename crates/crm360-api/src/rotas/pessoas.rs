@@ -53,10 +53,16 @@ async fn responsaveis(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Ve
 }
 
 /// A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal; para
-/// quem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas).
+/// quem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas). Com `segmento_id`, so' quem atende o
+/// segmento, rodado com a permissao de quem pede (404 se nao ve o segmento; 409 `segmento.orfao` ou
+/// `segmento.oculto` se ele nao roda).
 #[utoipa::path(get, path = "/pessoas", tag = "pessoas", params(BuscaPessoas),
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = Pagina<PessoaResumo>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+    responses((status = 200, body = Pagina<PessoaResumo>),
+        (status = 409, body = Envelope, description = "segmento.orfao ou segmento.oculto"),
+        (status = 404, body = Envelope, description = "segmento que quem pede nao ve"),
+        (status = 422, body = Envelope),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn listar_pessoas(
     State(e): State<Estado>,
     Logado(s): Logado,
@@ -64,7 +70,7 @@ async fn listar_pessoas(
 ) -> Res<Json<Pagina<PessoaResumo>>> {
     s.exigir(Permissao::PessoaLer)?;
     let agora = tempo::agora();
-    let p = pessoa::listar(&e.banco, &busca, s.visao(), agora).await?;
+    let p = pessoa::listar_de(&e.banco, &busca, &s.quem(), agora).await?;
     if s.visao().ver_pii {
         visto::lista(&e.banco, s.eu.id, p.itens.len() as i64, agora).await?;
     }

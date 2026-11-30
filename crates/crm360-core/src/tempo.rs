@@ -6,7 +6,7 @@
 
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
-use time::{Date, OffsetDateTime, UtcOffset};
+use time::{Date, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 /// Agora, em UTC.
 pub fn agora() -> OffsetDateTime {
@@ -35,6 +35,11 @@ pub fn ler(texto: &str) -> Option<OffsetDateTime> {
 /// A data no fuso dado.
 pub fn data_local(t: OffsetDateTime, fuso: UtcOffset) -> Date {
     t.to_offset(fuso).date()
+}
+
+/// O comeco do dia local `dia`, como instante do banco (UTC).
+pub fn inicio_do_dia(dia: Date, fuso: UtcOffset) -> String {
+    texto(PrimitiveDateTime::new(dia, Time::MIDNIGHT).assume_offset(fuso))
 }
 
 /// Data `AAAA-MM-DD`.

@@ -35,6 +35,7 @@ mod novo;
 mod pessoas;
 mod preferencias;
 mod saidas;
+mod segmentos;
 mod tarefa;
 mod textos;
 mod titular;
