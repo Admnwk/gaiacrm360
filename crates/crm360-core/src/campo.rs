@@ -21,7 +21,10 @@
 //!   nem no negocio que ela abre (quem preencheu o formulario de fora nao ve campo interno);
 //! * para quem nao ve dado pessoal, o valor do campo `sensivel` e o de todo campo de texto (texto livre, como a
 //!   observacao) nao aparece;
-//! * o evento da configuracao guarda a chave e o rotulo, nunca valor de ficha.
+//! * o evento da configuracao guarda a chave e o rotulo, nunca valor de ficha;
+//! * a lista de pessoas filtra por um campo (opcao e sim/nao pelo valor; numero, moeda e data por faixa; qualquer
+//!   tipo por ter ou nao ter valor) e mostra ate' [`MAX_COLUNAS`] campos como coluna. Sem dado pessoal, o campo
+//!   sensivel nao filtra pelo valor (diria o que a mascara esconde).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -29,6 +32,7 @@ use crm360_tipos::campo::{
     AlteraCampo, AlvoCampo, CampoDef, Campos, NovoCampo, OpcaoCampo, OrdemCampos, TipoCampo,
     ValorCampo,
 };
+use crm360_tipos::pessoa::BuscaPessoas;
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
 use time::Date;
@@ -821,6 +825,9 @@ pub(crate) enum Obrigatorio {
     Exigir,
     /// Vem de fora (triagem): a ficha nasce pendente.
     Pendente,
+    /// Vem da planilha: o que veio (a coluna mapeada) vale como na tela, vazio no obrigatorio e' erro; o que nao veio
+    /// fica pendente.
+    Enviados,
 }
 
 /// Uma mudanca de valor a gravar: `None` = limpar.
@@ -902,7 +909,7 @@ pub(crate) async fn conferir(
             }
             Some("") => {
                 if d.obrigatorio
-                    && regra == Obrigatorio::Exigir
+                    && regra != Obrigatorio::Pendente
                     && (id_alvo.is_none() || gravado.is_some())
                 {
                     problemas.push(Problema::novo(caminho, "geral.obrigatorio"));
@@ -1075,6 +1082,249 @@ pub(crate) async fn dos_negocios_da_pessoa(
         .iter()
         .map(|id| (*id, montar(&defs, por_negocio.get(id).unwrap_or(&nada))))
         .collect())
+}
+
+// ------------------------------------------------------------------ lista e planilha
+
+/// Quantos campos cabem como coluna na lista de pessoas.
+pub const MAX_COLUNAS: usize = 3;
+
+/// Um valor do filtro, na coluna do tipo.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Filtro {
+    /// Texto (chave da opcao, data `AAAA-MM-DD`).
+    Texto(String),
+    /// Centavos ou sim/nao.
+    Inteiro(i64),
+    /// Numero.
+    Numero(f64),
+}
+
+/// A coluna de `campo_valor` que guarda o valor do tipo.
+fn coluna_do_tipo(tipo: TipoCampo) -> &'static str {
+    match tipo {
+        TipoCampo::Moeda | TipoCampo::SimNao => "inteiro",
+        TipoCampo::Numero => "numero",
+        TipoCampo::Texto | TipoCampo::Data | TipoCampo::Opcao => "texto",
+    }
+}
+
+/// Um lado da faixa, conferido pelo tipo.
+fn lado_da_faixa(d: &Def, t: &str) -> Result<Filtro, Codigo> {
+    match d.tipo {
+        TipoCampo::Numero => ler_numero(t).map(Filtro::Numero),
+        TipoCampo::Moeda => ler_moeda(t)
+            .map(Filtro::Inteiro)
+            .ok_or("campo.moeda_invalida"),
+        _ => ler_data(t)
+            .map(|x| Filtro::Texto(tempo::data_texto(x)))
+            .ok_or("campo.data_invalida"),
+    }
+}
+
+/// O valor procurado (opcao ou sim/nao). A opcao arquivada tambem se procura: a ficha antiga ainda a usa.
+fn valor_procurado(d: &Def, t: &str) -> Result<Filtro, Codigo> {
+    if d.tipo == TipoCampo::SimNao {
+        return ler_sim_nao(t)
+            .map(|b| Filtro::Inteiro(i64::from(b)))
+            .ok_or("campo.sim_nao_invalido");
+    }
+    let alvo = texto::comparavel(t);
+    d.opcoes
+        .iter()
+        .find(|o| o.chave == t || texto::comparavel(&o.rotulo) == alvo)
+        .map(|o| Filtro::Texto(o.chave.clone()))
+        .ok_or("campo.opcao_invalida")
+}
+
+/// O filtro da lista de pessoas por um campo customizado: o pedaco do `WHERE` (sobre `pessoa p`) e os valores, na
+/// ordem dos `?`. Sem `campo`, nada. Para quem nao ve dado pessoal, o campo sensivel so' filtra por ter ou nao ter
+/// valor (o filtro pelo valor diria o que a mascara esconde).
+pub(crate) async fn filtro_da_lista(
+    c: &mut SqliteConnection,
+    busca: &BuscaPessoas,
+    ver_pii: bool,
+) -> Resultado<Option<(String, Vec<Filtro>)>> {
+    let valor = busca.campo_valor.trim();
+    let de = busca.campo_de.trim();
+    let ate = busca.campo_ate.trim();
+    let chave = busca.campo.trim();
+    let com_valor = !valor.is_empty();
+    let com_faixa = !de.is_empty() || !ate.is_empty();
+    let lado = if de.is_empty() { "campo_ate" } else { "campo_de" };
+    if chave.is_empty() {
+        if com_valor || com_faixa || busca.campo_vazio.is_some() {
+            return Err(Erro::campo("campo", "campo.filtro_invalido"));
+        }
+        return Ok(None);
+    }
+    let d = defs_em(&mut *c, AlvoCampo::Pessoa, true)
+        .await?
+        .into_iter()
+        .find(|d| d.chave == chave)
+        .ok_or_else(|| Erro::campo("campo", "campo.desconhecido"))?;
+    let existe = "EXISTS (SELECT 1 FROM campo_valor v WHERE v.pessoa_id = p.id AND v.campo_id = ?";
+    if let Some(vazio) = busca.campo_vazio {
+        if com_valor || com_faixa {
+            return Err(Erro::campo("campo_vazio", "campo.filtro_invalido"));
+        }
+        let nao = if vazio { "NOT " } else { "" };
+        return Ok(Some((format!("{nao}{existe})"), vec![Filtro::Inteiro(d.id)])));
+    }
+    if !com_valor && !com_faixa {
+        return Err(Erro::campo("campo", "campo.filtro_invalido"));
+    }
+    let por_faixa = matches!(
+        d.tipo,
+        TipoCampo::Numero | TipoCampo::Moeda | TipoCampo::Data
+    );
+    let por_valor = matches!(d.tipo, TipoCampo::Opcao | TipoCampo::SimNao);
+    if com_valor && !por_valor {
+        return Err(Erro::campo("campo_valor", "campo.filtro_invalido"));
+    }
+    if com_faixa && !por_faixa {
+        return Err(Erro::campo(lado, "campo.filtro_invalido"));
+    }
+    if d.sensivel && !ver_pii {
+        let onde = if com_valor { "campo_valor" } else { lado };
+        return Err(Erro::campo(onde, "campo.filtro_oculto"));
+    }
+    let col = coluna_do_tipo(d.tipo);
+    let mut sql = existe.to_string();
+    let mut binds = vec![Filtro::Inteiro(d.id)];
+    if com_valor {
+        let v = valor_procurado(&d, valor).map_err(|c| Erro::campo("campo_valor", c))?;
+        sql.push_str(&format!(" AND v.{col} = ?"));
+        binds.push(v);
+    } else {
+        let mut problemas = Vec::new();
+        for (nome, t, op) in [("campo_de", de, ">="), ("campo_ate", ate, "<=")] {
+            if t.is_empty() {
+                continue;
+            }
+            match lado_da_faixa(&d, t) {
+                Ok(v) => {
+                    sql.push_str(&format!(" AND v.{col} {op} ?"));
+                    binds.push(v);
+                }
+                Err(codigo) => problemas.push(Problema::novo(nome, codigo)),
+            }
+        }
+        falhar_se(problemas)?;
+    }
+    sql.push(')');
+    Ok(Some((sql, binds)))
+}
+
+/// As definicoes pedidas como coluna da lista (`a,b`): ativas da ficha, na ordem pedida, sem repetir, ate'
+/// [`MAX_COLUNAS`].
+pub(crate) async fn colunas_da_lista(
+    c: &mut SqliteConnection,
+    colunas: &str,
+) -> Resultado<Vec<Def>> {
+    let mut chaves: Vec<&str> = Vec::new();
+    for k in colunas.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if !chaves.contains(&k) {
+            chaves.push(k);
+        }
+    }
+    if chaves.is_empty() {
+        return Ok(Vec::new());
+    }
+    if chaves.len() > MAX_COLUNAS {
+        return Err(Erro::campo("colunas", "campo.colunas_demais"));
+    }
+    let defs = defs_em(&mut *c, AlvoCampo::Pessoa, true).await?;
+    chaves
+        .iter()
+        .map(|k| {
+            defs.iter()
+                .find(|d| d.chave == *k)
+                .cloned()
+                .ok_or_else(|| Erro::campo("colunas", "campo.desconhecido"))
+        })
+        .collect()
+}
+
+/// Os valores das `defs` para cada uma das `pessoas`, pelo id da pessoa (uma consulta so'). Sem dado pessoal, passam
+/// por [`esconder`].
+pub(crate) async fn das_pessoas(
+    c: &mut SqliteConnection,
+    defs: &[Def],
+    pessoas: &[i64],
+    ver_pii: bool,
+) -> Resultado<BTreeMap<i64, Vec<ValorCampo>>> {
+    if defs.is_empty() || pessoas.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let marcas = |n: usize| vec!["?"; n].join(", ");
+    let sql = format!(
+        "SELECT pessoa_id, campo_id, texto, inteiro, numero FROM campo_valor
+         WHERE campo_id IN ({}) AND pessoa_id IN ({})",
+        marcas(defs.len()),
+        marcas(pessoas.len())
+    );
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for d in defs {
+        q = q.bind(d.id);
+    }
+    for p in pessoas {
+        q = q.bind(*p);
+    }
+    let mut por_pessoa: BTreeMap<i64, BTreeMap<i64, Valor>> = BTreeMap::new();
+    for r in &q.fetch_all(&mut *c).await? {
+        por_pessoa
+            .entry(r.get::<i64, _>(0))
+            .or_default()
+            .insert(r.get::<i64, _>(1), valor_da_linha(r, 2));
+    }
+    let nada = BTreeMap::new();
+    Ok(pessoas
+        .iter()
+        .map(|id| {
+            let mut v = montar(defs, por_pessoa.get(id).unwrap_or(&nada));
+            if !ver_pii {
+                v.iter_mut().for_each(esconder);
+            }
+            (*id, v)
+        })
+        .collect())
+}
+
+/// Os campos ativos da ficha para a planilha: `(id, chave, rotulo, tipo)` na ordem.
+pub(crate) async fn da_planilha(
+    c: &mut SqliteConnection,
+) -> Resultado<Vec<(i64, String, String, TipoCampo)>> {
+    Ok(defs_em(c, AlvoCampo::Pessoa, true)
+        .await?
+        .into_iter()
+        .map(|d| (d.id, d.chave, d.rotulo, d.tipo))
+        .collect())
+}
+
+/// Os valores de todas as fichas nos campos `ids`, na forma de editar: pessoa -> campo -> texto.
+pub(crate) async fn valores_da_planilha(
+    c: &mut SqliteConnection,
+    campos: &[(i64, String, String, TipoCampo)],
+) -> Resultado<BTreeMap<i64, BTreeMap<i64, String>>> {
+    let mut v: BTreeMap<i64, BTreeMap<i64, String>> = BTreeMap::new();
+    if campos.is_empty() {
+        return Ok(v);
+    }
+    let linhas = sqlx::query(
+        "SELECT pessoa_id, campo_id, texto, inteiro, numero FROM campo_valor WHERE pessoa_id IS NOT NULL",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    for r in &linhas {
+        let campo_id: i64 = r.get(1);
+        if let Some((_, _, _, tipo)) = campos.iter().find(|x| x.0 == campo_id) {
+            v.entry(r.get::<i64, _>(0))
+                .or_default()
+                .insert(campo_id, valor_da_linha(r, 2).para_editar(*tipo));
+        }
+    }
+    Ok(v)
 }
 
 #[cfg(test)]

@@ -4966,6 +4966,13 @@
                   "description": "Ultima alteracao (UTC).",
                   "type": "string"
                 },
+                "campos": {
+                  "description": "Os campos pedidos em `colunas`, na ordem pedida (mascarados como na ficha para quem nao ve dado pessoal).",
+                  "items": {
+                    "$ref": "#/components/schemas/ValorCampo"
+                  },
+                  "type": "array"
+                },
                 "dias_sem_contato": {
                   "description": "Dias desde o ultimo contato real, na data do fuso da organizacao.",
                   "format": "int64",
@@ -5386,6 +5393,20 @@
             "description": "O nome do arquivo (so' para mostrar).",
             "type": "string"
           },
+          "campos": {
+            "default": null,
+            "description": "O campo customizado da ficha de cada coluna (a chave), na ordem do cabecalho; `null` = nenhum. A coluna vai\npara um so': um campo de `mapa` ou um daqui. Sem `mapa` e sem `campos`, os dois sao sugeridos pelo cabecalho.",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "conteudo": {
             "default": "",
             "description": "O conteudo do arquivo em base64.",
@@ -5736,6 +5757,13 @@
           "atualizado_em": {
             "description": "Ultima alteracao (UTC).",
             "type": "string"
+          },
+          "campos": {
+            "description": "Os campos pedidos em `colunas`, na ordem pedida (mascarados como na ficha para quem nao ve dado pessoal).",
+            "items": {
+              "$ref": "#/components/schemas/ValorCampo"
+            },
+            "type": "array"
           },
           "dias_sem_contato": {
             "description": "Dias desde o ultimo contato real, na data do fuso da organizacao.",
@@ -6687,6 +6715,16 @@
             "description": "O cabecalho.",
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "campos": {
+            "description": "O campo customizado de cada coluna (o pedido ou o sugerido).",
+            "items": {
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "type": "array"
           },
@@ -13351,6 +13389,63 @@
             "schema": {
               "format": "int64",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com\n`campo_de`/`campo_ate` ou com `campo_vazio`.",
+            "in": "path",
+            "name": "campo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.",
+            "in": "path",
+            "name": "campo_valor",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A partir de (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "in": "path",
+            "name": "campo_de",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ate' (numero, moeda ou data, como se digita); vazio = sem limite.",
+            "in": "path",
+            "name": "campo_ate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.",
+            "in": "path",
+            "name": "campo_vazio",
+            "required": true,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
+            "in": "path",
+            "name": "colunas",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],

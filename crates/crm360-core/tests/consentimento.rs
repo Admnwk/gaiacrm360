@@ -663,6 +663,7 @@ async fn quem_vem_da_planilha_nunca_entra_como_consentiu() {
         arquivo: "x.csv".into(),
         conteudo: BASE64.encode(planilha.as_bytes()),
         mapa: None,
+        campos: None,
     };
     importacao::importar(&b, &p, &Autor::sistema(), tempo::agora())
         .await

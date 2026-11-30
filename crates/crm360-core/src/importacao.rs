@@ -17,9 +17,14 @@
 //! * cada importacao e' um lote (arquivo, hash, contagens, mapa, quem e quando); as fichas apontam para ele. O mesmo
 //!   arquivo de novo e' avisado. Desfazer exclui (logicamente) as fichas do lote sem movimento depois da importacao
 //!   (negocio, tarefa, nota, edicao, entrada juntada, vinculo); as com movimento ficam e sao listadas;
+//! * a coluna pode ir para um campo customizado da ficha (pelo rotulo, pela chave ou por `campo:<chave>` no
+//!   cabecalho, depois dos campos fixos); o valor e' conferido pelo tipo e o obrigatorio vale na coluna mapeada
+//!   (celula vazia = erro na linha); o campo que nao veio fica pendente. O lote guarda `campo:<chave>` no mapa;
 //! * importado nao tem consentimento presumido (a planilha nao prova consentimento);
 //! * a exportacao neutraliza celula que o Excel leria como formula (`= @ + -`, TAB, CR, inclusive as formas de
 //!   largura total) com um apostrofo na frente; telefone so' de digitos e sinais (`+55 34 ...`) nao e' formula e fica.
+//!   Os campos customizados ativos da ficha vem depois das colunas fixas, com o rotulo no cabecalho (ou
+//!   `campo:<chave>`, se o rotulo seria lido como campo fixo).
 
 use std::collections::HashMap;
 
@@ -37,7 +42,8 @@ use sqlx::{Row, SqliteConnection};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
-use crate::campo::Obrigatorio;
+use crate::campo::{self, Obrigatorio};
+use crm360_tipos::campo::TipoCampo;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo, Origem};
 use crate::mensagens::{texto as mensagem, Codigo, Idioma};
@@ -367,6 +373,46 @@ pub fn sugerir_mapa(cabecalho: &[String]) -> Vec<Option<CampoPlanilha>> {
         .collect()
 }
 
+/// O cabecalho de um campo customizado na planilha: o rotulo, ou `campo:<chave>` quando o rotulo seria lido como
+/// um campo fixo (sinonimo ou cabecalho da exportacao).
+fn cabecalho_do_campo(chave: &str, rotulo: &str) -> String {
+    let r = cabecalho_comparavel(rotulo);
+    let fixo = SINONIMOS.iter().any(|(_, ss)| ss.contains(&r.as_str()))
+        || CABECALHO.iter().any(|c| cabecalho_comparavel(c) == r);
+    if fixo {
+        format!("campo:{chave}")
+    } else {
+        rotulo.to_string()
+    }
+}
+
+/// O campo customizado de cada coluna que o campo fixo nao pegou: pelo rotulo, pela chave ou por `campo:<chave>`
+/// (sem diferenciar acento nem maiuscula). Cada campo vai para a primeira coluna que o pede.
+fn sugerir_campos(
+    cabecalho: &[String],
+    mapa: &[Option<CampoPlanilha>],
+    campos: &[(i64, String, String, TipoCampo)],
+) -> Vec<Option<String>> {
+    let mut usados: Vec<&str> = Vec::new();
+    cabecalho
+        .iter()
+        .zip(mapa)
+        .map(|(c, fixo)| {
+            if fixo.is_some() {
+                return None;
+            }
+            let c = cabecalho_comparavel(c);
+            let achado = campos.iter().find(|(_, chave, rotulo, _)| {
+                let k = cabecalho_comparavel(chave);
+                !usados.contains(&chave.as_str())
+                    && (c == cabecalho_comparavel(rotulo) || c == k || c == format!("campo {k}"))
+            })?;
+            usados.push(&achado.1);
+            Some(achado.1.clone())
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------ a linha vira ficha
 
 /// `dd/mm/aaaa` (ou `d/m/aaaa`) vira `aaaa-mm-dd`; o resto passa como veio (o cadastro confere).
@@ -390,9 +436,19 @@ fn entrada_da_linha(
     b: &Banco,
     celulas: &[String],
     mapa: &[Option<CampoPlanilha>],
+    campos: &[Option<String>],
     origem_padrao: &str,
     responsavel: Option<i64>,
 ) -> PessoaEntrada {
+    // a coluna mapeada vai sempre, vazia ou nao: vazia no obrigatorio e' erro na linha
+    let customizados = campos
+        .iter()
+        .enumerate()
+        .filter_map(|(i, k)| {
+            let v = celulas.get(i).map(|v| v.trim().to_string()).unwrap_or_default();
+            k.clone().map(|k| (k, v))
+        })
+        .collect();
     let valor = |campo: CampoPlanilha| -> String {
         mapa.iter()
             .position(|m| *m == Some(campo))
@@ -472,6 +528,7 @@ fn entrada_da_linha(
         enderecos: vec![endereco],
         tags,
         ignorar_parecidas: true,
+        campos: customizados,
         ..PessoaEntrada::default()
     }
 }
@@ -499,7 +556,15 @@ fn hash_hex(bytes: &[u8]) -> String {
     acaso::hex(&Sha256::digest(bytes))
 }
 
-fn ler_pedido(p: &PedidoImportacao) -> Resultado<(Vec<u8>, Planilha, Vec<Option<CampoPlanilha>>)> {
+/// O pedido conferido: os bytes, a planilha, o campo fixo e o campo customizado de cada coluna.
+struct Lido {
+    bytes: Vec<u8>,
+    planilha: Planilha,
+    mapa: Vec<Option<CampoPlanilha>>,
+    campos: Vec<Option<String>>,
+}
+
+async fn ler_pedido(c: &mut SqliteConnection, p: &PedidoImportacao) -> Resultado<Lido> {
     // base64 de 10 MB = 13,4 MB de texto
     if p.conteudo.len() > BYTES_MAX / 3 * 4 + 4 {
         return Err(Erro::campo("conteudo", "importacao.grande"));
@@ -508,10 +573,11 @@ fn ler_pedido(p: &PedidoImportacao) -> Resultado<(Vec<u8>, Planilha, Vec<Option<
         .decode(p.conteudo.trim())
         .map_err(|_| Erro::campo("conteudo", "importacao.nao_e_texto"))?;
     let planilha = ler(&bytes).map_err(|c| Erro::campo("conteudo", c))?;
+    let n = planilha.cabecalho.len();
     let mapa = match &p.mapa {
         None => sugerir_mapa(&planilha.cabecalho),
         Some(m) => {
-            if m.len() != planilha.cabecalho.len() {
+            if m.len() != n {
                 return Err(Erro::campo("mapa", "importacao.mapa_invalido"));
             }
             m.clone()
@@ -524,10 +590,40 @@ fn ler_pedido(p: &PedidoImportacao) -> Resultado<(Vec<u8>, Planilha, Vec<Option<
         }
         vistos.push(*c);
     }
+    let definidos = campo::da_planilha(&mut *c).await?;
+    let campos = match (&p.campos, &p.mapa) {
+        (None, None) => sugerir_campos(&planilha.cabecalho, &mapa, &definidos),
+        (None, Some(_)) => vec![None; n],
+        (Some(cs), _) => {
+            if cs.len() != n {
+                return Err(Erro::campo("campos", "importacao.mapa_invalido"));
+            }
+            let mut vistos: Vec<&str> = Vec::new();
+            for (k, fixo) in cs.iter().zip(&mapa) {
+                let Some(k) = k else { continue };
+                if fixo.is_some() {
+                    return Err(Erro::campo("campos", "importacao.coluna_em_dois"));
+                }
+                if !definidos.iter().any(|d| &d.1 == k) {
+                    return Err(Erro::campo("campos", "campo.desconhecido"));
+                }
+                if vistos.contains(&k.as_str()) {
+                    return Err(Erro::campo("campos", "importacao.campo_repetido"));
+                }
+                vistos.push(k);
+            }
+            cs.clone()
+        }
+    };
     if !mapa.contains(&Some(CampoPlanilha::Nome)) {
         return Err(Erro::campo("mapa", "importacao.sem_nome"));
     }
-    Ok((bytes, planilha, mapa))
+    Ok(Lido {
+        bytes,
+        planilha,
+        mapa,
+        campos,
+    })
 }
 
 /// A conta de cada linha, dentro da transacao de quem chama (que confirma ou desfaz). `lote` = as fichas criadas
@@ -535,8 +631,7 @@ fn ler_pedido(p: &PedidoImportacao) -> Resultado<(Vec<u8>, Planilha, Vec<Option<
 async fn rodar(
     c: &mut SqliteConnection,
     b: &Banco,
-    planilha: &Planilha,
-    mapa: &[Option<CampoPlanilha>],
+    lido: &Lido,
     autor: &Autor,
     origem_padrao: &str,
     lote: Option<i64>,
@@ -545,8 +640,15 @@ async fn rodar(
     let mut contas = [0i64; 3];
     // chave -> linha do arquivo que ja' virou ficha
     let mut vistos: HashMap<String, i64> = HashMap::new();
-    for (n, celulas) in &planilha.linhas {
-        let e = entrada_da_linha(b, celulas, mapa, origem_padrao, autor.usuario_id);
+    for (n, celulas) in &lido.planilha.linhas {
+        let e = entrada_da_linha(
+            b,
+            celulas,
+            &lido.mapa,
+            &lido.campos,
+            origem_padrao,
+            autor.usuario_id,
+        );
         let nome = texto::espacos_simples(&e.nome);
         let (doc, contatos) = chaves(b, &e);
         let mut minhas: Vec<String> = contatos.iter().map(|(k, _)| k.clone()).collect();
@@ -590,8 +692,8 @@ async fn rodar(
             linhas.push(linha);
             continue;
         }
-        // a planilha ainda nao mapeia campo customizado: o obrigatorio fica pendente na ficha importada
-        match pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Pendente, autor).await {
+        // o obrigatorio vale na coluna mapeada; o campo que nao veio fica pendente na ficha importada
+        match pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Enviados, autor).await {
             Ok(g) => {
                 if let Some(l) = lote {
                     sqlx::query("UPDATE pessoa SET importacao_id = ? WHERE id = ?")
@@ -647,12 +749,12 @@ async fn ja_importado(c: &mut SqliteConnection, hash: &str) -> Resultado<Option<
 
 fn simulacao(
     p: &PedidoImportacao,
-    planilha: &Planilha,
-    mapa: Vec<Option<CampoPlanilha>>,
+    lido: Lido,
     linhas: Vec<LinhaSimulada>,
     contas: [i64; 3],
     ja: Option<String>,
 ) -> Simulacao {
+    let planilha = lido.planilha;
     Simulacao {
         arquivo: p.arquivo.clone(),
         codificacao: planilha.codificacao.into(),
@@ -660,9 +762,10 @@ fn simulacao(
             '\t' => "TAB".into(),
             c => c.to_string(),
         },
-        cabecalho: planilha.cabecalho.clone(),
-        mapa,
         total: planilha.linhas.len() as i64,
+        cabecalho: planilha.cabecalho,
+        mapa: lido.mapa,
+        campos: lido.campos,
         criar: contas[0],
         duplicadas: contas[1],
         erros: contas[2],
@@ -673,9 +776,9 @@ fn simulacao(
 
 /// Simula: a mesma conta da importacao, numa transacao que e' desfeita no fim. Nada fica gravado.
 pub async fn simular(b: &Banco, p: &PedidoImportacao, autor: &Autor) -> Resultado<Simulacao> {
-    let (bytes, planilha, mapa) = ler_pedido(p)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let ja = ja_importado(&mut tx, &hash_hex(&bytes)).await?;
+    let lido = ler_pedido(&mut tx, p).await?;
+    let ja = ja_importado(&mut tx, &hash_hex(&lido.bytes)).await?;
     let autor = Autor {
         origem: Origem::Importacao,
         ..*autor
@@ -683,15 +786,14 @@ pub async fn simular(b: &Banco, p: &PedidoImportacao, autor: &Autor) -> Resultad
     let (linhas, contas) = rodar(
         &mut tx,
         b,
-        &planilha,
-        &mapa,
+        &lido,
         &autor,
         &origem_padrao(&p.arquivo),
         None,
     )
     .await?;
     tx.rollback().await?;
-    Ok(simulacao(p, &planilha, mapa, linhas, contas, ja))
+    Ok(simulacao(p, lido, linhas, contas, ja))
 }
 
 /// Importa as linhas boas numa transacao so' e registra o lote. Devolve o lote e a conta (a mesma da simulacao).
@@ -701,23 +803,32 @@ pub async fn importar(
     autor: &Autor,
     agora: OffsetDateTime,
 ) -> Resultado<(i64, Simulacao)> {
-    let (bytes, planilha, mapa) = ler_pedido(p)?;
     let em = tempo::texto(agora);
-    let hash = hash_hex(&bytes);
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let lido = ler_pedido(&mut tx, p).await?;
+    let hash = hash_hex(&lido.bytes);
     let ja = ja_importado(&mut tx, &hash).await?;
     let arquivo: String = texto::espacos_simples(&p.arquivo)
         .chars()
         .take(200)
         .collect();
-    let mapa_json: Vec<Option<&str>> = mapa.iter().map(|m| m.map(CampoPlanilha::codigo)).collect();
+    let mapa_json: Vec<Option<String>> = lido
+        .mapa
+        .iter()
+        .zip(&lido.campos)
+        .map(|(m, k)| match (m, k) {
+            (Some(m), _) => Some(m.codigo().to_string()),
+            (None, Some(k)) => Some(format!("campo:{k}")),
+            (None, None) => None,
+        })
+        .collect();
     let lote = sqlx::query(
         "INSERT INTO importacao (arquivo, arquivo_hash, linhas, criadas, duplicadas, erros, mapa, feita_em, feita_por)
          VALUES (?, ?, ?, 0, 0, 0, ?, ?, ?)",
     )
     .bind(&arquivo)
     .bind(&hash)
-    .bind(planilha.linhas.len() as i64)
+    .bind(lido.planilha.linhas.len() as i64)
     .bind(serde_json::to_string(&mapa_json)?)
     .bind(&em)
     .bind(autor.usuario_id)
@@ -731,8 +842,7 @@ pub async fn importar(
     let (linhas, contas) = rodar(
         &mut tx,
         b,
-        &planilha,
-        &mapa,
+        &lido,
         &autor_lote,
         &origem_padrao(&arquivo),
         Some(lote),
@@ -759,7 +869,7 @@ pub async fn importar(
     )
     .await?;
     tx.commit().await?;
-    Ok((lote, simulacao(p, &planilha, mapa, linhas, contas, ja)))
+    Ok((lote, simulacao(p, lido, linhas, contas, ja)))
 }
 
 // ------------------------------------------------------------------ lotes
@@ -924,10 +1034,36 @@ pub fn celula(valor: &str) -> String {
     }
 }
 
-/// As pessoas vivas em CSV (`;`, UTF-8 com BOM, como o Excel no Brasil abre), com o contato principal de cada tipo e
-/// o endereco principal. Os nomes das colunas voltam pela importacao. Grava o evento na trilha.
+/// O cabecalho fixo da exportacao.
+const CABECALHO: [&str; 18] = [
+    "Nome",
+    "Tipo",
+    "CPF/CNPJ",
+    "Telefone",
+    "WhatsApp",
+    "E-mail",
+    "CEP",
+    "Endereço",
+    "Número",
+    "Complemento",
+    "Bairro",
+    "Cidade",
+    "UF",
+    "Estágio",
+    "Etiquetas",
+    "Origem",
+    "Responsável",
+    "Criado em",
+];
+
+/// As pessoas vivas em CSV (`;`, UTF-8 com BOM, como o Excel no Brasil abre), com o contato principal de cada tipo,
+/// o endereco principal e, depois, os campos customizados ativos da ficha. Os nomes das colunas voltam pela
+/// importacao. Grava o evento na trilha.
 pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Resultado<String> {
     let em = tempo::texto(agora);
+    let mut c = b.pool().acquire().await?;
+    let campos = campo::da_planilha(&mut c).await?;
+    let valores = campo::valores_da_planilha(&mut c, &campos).await?;
     let linhas = sqlx::query(
         "SELECT p.nome, p.tipo, p.documento,
             COALESCE((SELECT valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'telefone'
@@ -941,40 +1077,27 @@ pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Result
             p.estagio,
             COALESCE((SELECT group_concat(tag, ', ') FROM (SELECT tag FROM pessoa_tag t WHERE t.pessoa_id = p.id
                       ORDER BY tag)), ''),
-            p.origem, COALESCE(u.nome, ''), p.criado_em
+            p.origem, COALESCE(u.nome, ''), p.criado_em, p.id
          FROM pessoa p
          LEFT JOIN pessoa_endereco e ON e.pessoa_id = p.id AND e.principal = 1
          LEFT JOIN usuario u ON u.id = p.responsavel_id
          WHERE p.excluido_em IS NULL
          ORDER BY p.nome_busca, p.id",
     )
-    .fetch_all(b.pool())
+    .fetch_all(&mut *c)
     .await?;
-    let cabecalho = [
-        "Nome",
-        "Tipo",
-        "CPF/CNPJ",
-        "Telefone",
-        "WhatsApp",
-        "E-mail",
-        "CEP",
-        "Endereço",
-        "Número",
-        "Complemento",
-        "Bairro",
-        "Cidade",
-        "UF",
-        "Estágio",
-        "Etiquetas",
-        "Origem",
-        "Responsável",
-        "Criado em",
-    ];
+    let mut cabecalho: Vec<String> = CABECALHO.iter().map(|c| c.to_string()).collect();
+    cabecalho.extend(
+        campos
+            .iter()
+            .map(|(_, chave, rotulo, _)| celula(&cabecalho_do_campo(chave, rotulo))),
+    );
     let mut s = String::from("\u{FEFF}");
     s.push_str(&cabecalho.join(";"));
     s.push_str("\r\n");
+    let nada = std::collections::BTreeMap::new();
     for r in &linhas {
-        let campos: Vec<String> = (0..18)
+        let mut celulas: Vec<String> = (0..18)
             .map(|i| {
                 let v: String = r.get(i);
                 let v = match i {
@@ -985,10 +1108,15 @@ pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Result
                 celula(&v)
             })
             .collect();
-        s.push_str(&campos.join(";"));
+        let da_pessoa = valores.get(&r.get::<i64, _>(18)).unwrap_or(&nada);
+        celulas.extend(
+            campos
+                .iter()
+                .map(|(id, ..)| celula(da_pessoa.get(id).map_or("", String::as_str))),
+        );
+        s.push_str(&celulas.join(";"));
         s.push_str("\r\n");
     }
-    let mut c = b.pool().acquire().await?;
     evento::registrar(
         &mut c,
         autor,
@@ -998,7 +1126,7 @@ pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Result
             pessoa_id: None,
             alvo: "",
             alvo_id: None,
-            dados: json!({ "linhas": linhas.len() }),
+            dados: json!({ "linhas": linhas.len(), "campos": campos.len() }),
         },
     )
     .await?;

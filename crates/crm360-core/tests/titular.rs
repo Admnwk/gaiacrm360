@@ -1055,6 +1055,7 @@ async fn a_planilha_nao_traz_de_volta_quem_pediu_a_eliminacao() {
         arquivo: "clientes.csv".into(),
         conteudo: BASE64.encode(planilha.as_bytes()),
         mapa: None,
+        campos: None,
     };
     let (_, s) = importacao::importar(&b, &p, &Autor::sistema(), tempo::agora())
         .await

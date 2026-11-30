@@ -434,6 +434,10 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("campo.data_invalida", "Data inválida (dd/mm/aaaa)."),
     ("campo.sim_nao_invalido", "Responda sim ou não."),
     ("campo.opcao_invalida", "Escolha uma das opções da lista."),
+    ("campo.filtro_invalido", "Filtro de campo incompleto ou que não serve para este tipo de campo."),
+    ("campo.filtro_oculto", "Este campo é oculto para o seu perfil: dá para filtrar só por ter ou não ter valor."),
+    ("campo.colunas_demais", "No máximo 3 campos como coluna."),
+    ("importacao.coluna_em_dois", "Uma coluna está indo para dois campos ao mesmo tempo."),
     ("evento.campo.configurado", "Campo customizado configurado"),
     // mensagem pelo WhatsApp
     ("mensagem.variavel_desconhecida", "Variável que não existe. Use só as da lista."),

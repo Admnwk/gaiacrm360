@@ -472,6 +472,9 @@ pub struct PessoaResumo {
     pub ultimo_contato: Option<String>,
     /// Dias desde o ultimo contato real, na data do fuso da organizacao.
     pub dias_sem_contato: Option<i64>,
+    /// Os campos pedidos em `colunas`, na ordem pedida (mascarados como na ficha para quem nao ve dado pessoal).
+    #[serde(default)]
+    pub campos: Vec<crate::campo::ValorCampo>,
 }
 
 /// Uma pagina da lista.
@@ -503,6 +506,19 @@ pub struct BuscaPessoas {
     pub antes_de: Option<i64>,
     /// Quantos por pagina (1 a 200; 0 = 50).
     pub limite: i64,
+    /// Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com
+    /// `campo_de`/`campo_ate` ou com `campo_vazio`.
+    pub campo: String,
+    /// O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.
+    pub campo_valor: String,
+    /// A partir de (numero, moeda ou data, como se digita); vazio = sem limite.
+    pub campo_de: String,
+    /// Ate' (numero, moeda ou data, como se digita); vazio = sem limite.
+    pub campo_ate: String,
+    /// `true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.
+    pub campo_vazio: Option<bool>,
+    /// Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.
+    pub colunas: String,
 }
 
 /// Pedido de conferencia de duplicidade, enquanto a pessoa digita o cadastro.

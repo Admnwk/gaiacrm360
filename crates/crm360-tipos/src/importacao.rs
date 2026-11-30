@@ -114,6 +114,9 @@ pub struct PedidoImportacao {
     pub conteudo: String,
     /// O campo de cada coluna, na ordem do cabecalho; `null` = ignorar a coluna.
     pub mapa: Option<Vec<Option<CampoPlanilha>>>,
+    /// O campo customizado da ficha de cada coluna (a chave), na ordem do cabecalho; `null` = nenhum. A coluna vai
+    /// para um so': um campo de `mapa` ou um daqui. Sem `mapa` e sem `campos`, os dois sao sugeridos pelo cabecalho.
+    pub campos: Option<Vec<Option<String>>>,
 }
 
 /// O que acontece com uma linha.
@@ -165,6 +168,9 @@ pub struct Simulacao {
     pub cabecalho: Vec<String>,
     /// O campo de cada coluna (o pedido ou o sugerido).
     pub mapa: Vec<Option<CampoPlanilha>>,
+    /// O campo customizado de cada coluna (o pedido ou o sugerido).
+    #[serde(default)]
+    pub campos: Vec<Option<String>>,
     /// Linhas com dado (sem o cabecalho e sem as vazias).
     pub total: i64,
     /// Quantas viram ficha.

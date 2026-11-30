@@ -350,6 +350,7 @@ mod testes {
             atualizado_em: String::new(),
             ultimo_contato: None,
             dias_sem_contato: None,
+            campos: vec![],
         }
     }
 
