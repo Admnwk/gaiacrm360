@@ -6,6 +6,11 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Como o funil estava em cada dia: o programa tira uma foto do funil (abertos, valor e parados por etapa e por
+  responsável) ao abrir e a cada 10 minutos, e a última do dia fica. No painel, o cartão "Como o funil estava" mostra
+  os dias do período, com os parados na base da coluna; hoje é o funil de agora. Dia em que o programa não esteve
+  aberto aparece como "sem foto", nunca como zero. A foto não guarda nada da pessoa (fora da anonimização) e vai no
+  backup com o resto do banco. API: `historico` em `GET /painel`.
 * O número do painel abre a lista por trás dele, com o mesmo número: ganhos, perdidos, valores, negócios abertos no
   período, cada motivo de perda, os parados de cada etapa e as células da equipe abrem a nova lista de negócios
   (abertos e fechados, com a quantidade e a soma de tudo que o filtro pega); pessoas novas, cada origem e cada faixa
