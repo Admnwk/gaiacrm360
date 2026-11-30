@@ -378,6 +378,36 @@
         },
         "type": "object"
       },
+      "AlteraSegmento": {
+        "description": "A alteracao de um segmento (o segmento inteiro).",
+        "properties": {
+          "compartilhado": {
+            "default": false,
+            "description": "`true` = para todos os usuarios.",
+            "type": "boolean"
+          },
+          "definicao": {
+            "$ref": "#/components/schemas/Definicao",
+            "default": {
+              "condicoes": [],
+              "modo": "todos"
+            },
+            "description": "A pergunta."
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome.",
+            "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A versao lida.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "AlteraTarefa": {
         "description": "Mudanca de titulo, tipo, dia, hora e responsavel.",
         "properties": {
@@ -1397,6 +1427,65 @@
         },
         "type": "object"
       },
+      "Condicao": {
+        "description": "Uma condicao.",
+        "properties": {
+          "ate": {
+            "default": "",
+            "description": "Campo: ate' (numero, moeda ou data, como se digita).",
+            "type": "string"
+          },
+          "chave": {
+            "default": "",
+            "description": "A chave do campo customizado.",
+            "type": "string"
+          },
+          "de": {
+            "default": "",
+            "description": "Campo: a partir de (numero, moeda ou data, como se digita).",
+            "type": "string"
+          },
+          "dias": {
+            "default": 0,
+            "description": "Sem contato ha' / cadastrada nos ultimos: quantos dias (1 a 3650).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nao": {
+            "default": false,
+            "description": "`true` = a pessoa NAO atende a condicao.",
+            "type": "boolean"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoCondicao",
+            "default": "estagio",
+            "description": "O que pergunta."
+          },
+          "usuario_id": {
+            "default": null,
+            "description": "Responsavel: o usuario (sem ele, \"sem responsavel\").",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "valor": {
+            "default": "",
+            "description": "O estagio, o tipo de pessoa, a etiqueta, ou o valor do campo (opcao, sim/nao).",
+            "type": "string"
+          },
+          "vazio": {
+            "default": null,
+            "description": "Campo: `true` = sem valor, `false` = com valor.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ConfigConsulta": {
         "description": "Como a consulta esta configurada. Os servicos sao escolhidos de uma lista fixa (o endereco de cada um esta no\nprograma); a ordem da lista e' a ordem em que sao tentados.",
         "properties": {
@@ -1591,6 +1680,18 @@
         "required": [
           "novas"
         ],
+        "type": "object"
+      },
+      "ContagemSegmento": {
+        "description": "Quantas pessoas atendem a pergunta.",
+        "properties": {
+          "pessoas": {
+            "default": 0,
+            "description": "Pessoas vivas.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "Contato": {
@@ -1816,6 +1917,25 @@
             "default": "",
             "description": "O dia do envio (AAAA-MM-DD).",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "Definicao": {
+        "description": "A pergunta do segmento.",
+        "properties": {
+          "condicoes": {
+            "default": [],
+            "description": "De 1 a 20 condicoes.",
+            "items": {
+              "$ref": "#/components/schemas/Condicao"
+            },
+            "type": "array"
+          },
+          "modo": {
+            "$ref": "#/components/schemas/ModoSegmento",
+            "default": "todos",
+            "description": "Todas ou alguma."
           }
         },
         "type": "object"
@@ -3733,6 +3853,14 @@
         },
         "type": "object"
       },
+      "ModoSegmento": {
+        "description": "Como as condicoes se juntam.",
+        "enum": [
+          "todos",
+          "algum"
+        ],
+        "type": "string"
+      },
       "MotivoDescarte": {
         "description": "Por que se descartou.",
         "enum": [
@@ -4427,6 +4555,30 @@
             "$ref": "#/components/schemas/TipoPedido",
             "default": "acesso",
             "description": "O que pediu."
+          }
+        },
+        "type": "object"
+      },
+      "NovoSegmento": {
+        "description": "Um segmento novo.",
+        "properties": {
+          "compartilhado": {
+            "default": false,
+            "description": "`true` = para todos os usuarios.",
+            "type": "boolean"
+          },
+          "definicao": {
+            "$ref": "#/components/schemas/Definicao",
+            "default": {
+              "condicoes": [],
+              "modo": "todos"
+            },
+            "description": "A pergunta."
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome (unico entre os seus, sem diferenciar acento nem maiuscula).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -6638,6 +6790,107 @@
         ],
         "type": "object"
       },
+      "Segmento": {
+        "description": "Um segmento, como quem pede o ve.",
+        "properties": {
+          "autor": {
+            "default": "",
+            "description": "Quem criou (vazio no pronto).",
+            "type": "string"
+          },
+          "compartilhado": {
+            "default": false,
+            "description": "`true` = todos os usuarios veem e rodam.",
+            "type": "boolean"
+          },
+          "definicao": {
+            "$ref": "#/components/schemas/Definicao",
+            "default": {
+              "condicoes": [],
+              "modo": "todos"
+            },
+            "description": "A pergunta."
+          },
+          "id": {
+            "default": 0,
+            "description": "O id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "meu": {
+            "default": false,
+            "description": "`true` = de quem pede (so' quem criou altera).",
+            "type": "boolean"
+          },
+          "motivo": {
+            "default": "",
+            "description": "O texto do problema.",
+            "type": "string"
+          },
+          "nome": {
+            "default": "",
+            "description": "O nome.",
+            "type": "string"
+          },
+          "pessoas": {
+            "default": null,
+            "description": "Quantas pessoas atendem agora, para quem pede; `None` quando o segmento nao roda (ver `problema`).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problema": {
+            "default": "",
+            "description": "Por que nao roda: `segmento.orfao` (algo da pergunta sumiu) ou `segmento.oculto` (pede dado pessoal que\nquem pede nao ve); vazio = roda.",
+            "type": "string"
+          },
+          "problema_em": {
+            "default": "",
+            "description": "A condicao com o problema (`condicoes.2.chave`).",
+            "type": "string"
+          },
+          "pronto": {
+            "default": false,
+            "description": "`true` = pronto do sistema: nao se altera nem se arquiva.",
+            "type": "boolean"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A versao, para a alteracao conferir que ninguem mudou no meio.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "Segmentos": {
+        "description": "Os segmentos que quem pede ve: os prontos, os seus e os compartilhados pelos outros.",
+        "properties": {
+          "itens": {
+            "default": [],
+            "description": "Os prontos primeiro, depois os seus e os dos outros, pelo nome.",
+            "items": {
+              "$ref": "#/components/schemas/Segmento"
+            },
+            "type": "array"
+          },
+          "max_condicoes": {
+            "default": 0,
+            "description": "Quantas condicoes cabem num segmento.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_por_usuario": {
+            "default": 0,
+            "description": "Quantos segmentos cada usuario pode ter.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "SegredoGirado": {
         "description": "O segredo novo, depois de girar. O anterior vale ate' `anterior_ate`, para o outro sistema trocar sem perder envio.",
         "properties": {
@@ -7176,6 +7429,22 @@
           "data",
           "sim_nao",
           "opcao"
+        ],
+        "type": "string"
+      },
+      "TipoCondicao": {
+        "description": "O que a condicao pergunta. Cada tipo usa so' os campos que diz; os outros vem vazios.",
+        "enum": [
+          "estagio",
+          "tipo_pessoa",
+          "etiqueta",
+          "responsavel",
+          "responsavel_eu",
+          "campo",
+          "sem_contato",
+          "criada",
+          "negocio_aberto",
+          "tarefa_atrasada"
         ],
         "type": "string"
       },
@@ -13447,6 +13716,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "So' quem atende este segmento (junta com os outros filtros).",
+            "in": "path",
+            "name": "segmento_id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -13476,6 +13758,35 @@
                 }
               }
             }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento que quem pede nao ve"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento.orfao ou segmento.oculto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13486,7 +13797,7 @@
             "token": []
           }
         ],
-        "summary": "A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal; para\nquem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas).",
+        "summary": "A lista de pessoas, das mais novas para as mais antigas. Contatos mascarados para quem nao ve dado pessoal; para\nquem ve, a pagina fica na trilha de quem viu (usuario, dia, quantas linhas). Com `segmento_id`, so' quem atende o\nsegmento, rodado com a permissao de quem pede (404 se nao ve o segmento; 409 `segmento.orfao` ou\n`segmento.oculto` se ele nao roda).",
         "tags": [
           "pessoas"
         ]
@@ -16066,6 +16377,355 @@
         "summary": "O servidor responde.",
         "tags": [
           "sistema"
+        ]
+      }
+    },
+    "/segmentos": {
+      "get": {
+        "operationId": "listar_segmentos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Segmentos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os segmentos que quem pede ve (os prontos, os seus e os compartilhados), cada um com quantas pessoas atendem\nagora, com a permissao e a mascara de quem pede. O que nao roda vem sem a contagem e com o problema.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "post": {
+        "operationId": "criar_segmento",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NovoSegmento"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Criado"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "segmento.limite"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Cria um segmento de quem pede (pessoal, ou para todos com `compartilhado`).",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/segmentos/contagem": {
+      "post": {
+        "operationId": "contar",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Definicao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContagemSegmento"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantas pessoas atendem a pergunta em edicao, sem salvar (a mesma conferencia de salvar).",
+        "tags": [
+          "pessoas"
+        ]
+      }
+    },
+    "/segmentos/{id}": {
+      "delete": {
+        "operationId": "arquivar_segmento",
+        "parameters": [
+          {
+            "description": "Id do segmento",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "A revisao.",
+            "in": "path",
+            "name": "rev",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "geral.conflito ou segmento.pronto"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Arquiva o segmento (some da lista e libera o nome): quem criou, ou o administrador no compartilhado de outro.",
+        "tags": [
+          "pessoas"
+        ]
+      },
+      "put": {
+        "operationId": "alterar_segmento",
+        "parameters": [
+          {
+            "description": "Id do segmento",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlteraSegmento"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "geral.conflito ou segmento.pronto"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Altera o segmento inteiro (so' quem criou), conferindo a versao lida. O pronto nao se altera.",
+        "tags": [
+          "pessoas"
         ]
       }
     },

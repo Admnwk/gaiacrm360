@@ -201,7 +201,10 @@ fn dias_ok(x: &Condicao, lugar: &str) -> Resultado<i64> {
     if (1..=DIAS_MAX).contains(&x.dias) {
         Ok(x.dias)
     } else {
-        Err(Erro::campo(format!("{lugar}.dias"), "segmento.dias_invalido"))
+        Err(Erro::campo(
+            format!("{lugar}.dias"),
+            "segmento.dias_invalido",
+        ))
     }
 }
 
@@ -222,7 +225,10 @@ async fn condicao(
         TipoCondicao::Estagio => {
             let v = valor_obrigatorio(x, lugar)?;
             let e = Estagio::do_codigo(&v).ok_or_else(valor_invalido)?;
-            ("p.estagio = ?".into(), vec![Filtro::Texto(e.codigo().into())])
+            (
+                "p.estagio = ?".into(),
+                vec![Filtro::Texto(e.codigo().into())],
+            )
         }
         TipoCondicao::TipoPessoa => {
             let v = valor_obrigatorio(x, lugar)?;
@@ -466,7 +472,11 @@ pub async fn listar(b: &Banco, quem: &Quem, agora: OffsetDateTime) -> Resultado<
     for l in linhas {
         let definicao = l.definicao()?;
         let (pessoas, problema, problema_em) = match montar(&mut c, &definicao, quem, r).await {
-            Ok((sql, binds)) => (Some(contar_em(&mut c, &sql, binds).await?), "", String::new()),
+            Ok((sql, binds)) => (
+                Some(contar_em(&mut c, &sql, binds).await?),
+                "",
+                String::new(),
+            ),
             Err(Erro::Campos(p)) => {
                 let (codigo, lugar) = problema_ao_rodar(&p);
                 (None, codigo, lugar)
@@ -688,7 +698,16 @@ pub async fn arquivar(b: &Banco, id: i64, rev: i64, quem: &Quem, autor: &Autor) 
     .bind(rev)
     .execute(&mut *tx)
     .await?;
-    configurado(&mut tx, autor, &em, id, "arquivado", &l.nome, l.compartilhado).await?;
+    configurado(
+        &mut tx,
+        autor,
+        &em,
+        id,
+        "arquivado",
+        &l.nome,
+        l.compartilhado,
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }

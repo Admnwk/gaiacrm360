@@ -278,7 +278,9 @@ async fn os_prontos_existem_e_nao_se_alteram_nem_se_arquivam() {
             "Sem responsável"
         ]
     );
-    assert!(prontos.iter().all(|s| s.compartilhado && !s.meu && s.pessoas == Some(0)));
+    assert!(prontos
+        .iter()
+        .all(|s| s.compartilhado && !s.meu && s.pessoas == Some(0)));
     let p = &prontos[0];
     let r = segmento::alterar(&b, p.id, &altera(p), &admin(u), &Autor::usuario(u)).await;
     assert_eq!(conflito(r), "segmento.pronto");
@@ -326,7 +328,10 @@ async fn minhas_pessoas_e_de_quem_roda() {
         .find(|s| s.nome == "Sem responsável")
         .unwrap();
     assert_eq!(sem_resp.pessoas, Some(1));
-    assert_eq!(rodar(&b, sem_resp.id, &como(ana)).await.unwrap(), ["De ninguem"]);
+    assert_eq!(
+        rodar(&b, sem_resp.id, &como(ana)).await.unwrap(),
+        ["De ninguem"]
+    );
 }
 
 // ------------------------------------------------------------------ salvar confere
@@ -384,9 +389,7 @@ async fn cada_condicao_confere_o_que_usa_e_o_resto_vem_vazio() {
     let q = como(u);
     let erro = |x: Condicao| {
         let b = &b;
-        async move {
-            campos(segmento::contar(b, &todas(vec![x]), &q, agora()).await)
-        }
+        async move { campos(segmento::contar(b, &todas(vec![x]), &q, agora()).await) }
     };
     let p = |campo: &str, codigo| vec![(format!("condicoes.0.{campo}"), codigo)];
     // D10: valor vazio nao vira "todos"
@@ -412,13 +415,19 @@ async fn cada_condicao_confere_o_que_usa_e_o_resto_vem_vazio() {
     );
     // o que o tipo nao usa tem de vir vazio
     let mut sobra = com_valor(TipoCondicao::NegocioAberto, "x");
-    assert_eq!(erro(sobra.clone()).await, p("valor", "segmento.condicao_invalida"));
+    assert_eq!(
+        erro(sobra.clone()).await,
+        p("valor", "segmento.condicao_invalida")
+    );
     sobra = c(TipoCondicao::TarefaAtrasada);
     sobra.dias = 3;
     assert_eq!(erro(sobra).await, p("dias", "segmento.condicao_invalida"));
     sobra = com_valor(TipoCondicao::Estagio, "cliente");
     sobra.usuario_id = Some(u);
-    assert_eq!(erro(sobra).await, p("usuario_id", "segmento.condicao_invalida"));
+    assert_eq!(
+        erro(sobra).await,
+        p("usuario_id", "segmento.condicao_invalida")
+    );
     sobra = com_valor(TipoCondicao::Estagio, "cliente");
     sobra.chave = "x".into();
     assert_eq!(erro(sobra).await, p("chave", "segmento.condicao_invalida"));
@@ -498,12 +507,17 @@ async fn cada_usuario_tem_ate_50_e_arquivar_libera_o_nome_e_a_vaga() {
     assert_eq!(conflito(r), "segmento.limite");
     // o de outro usuario nao conta
     let bia = usuario(&b, "bia").await;
-    assert!(segmento::criar(&b, &novo("Mais um", d()), &como(bia), &Autor::usuario(bia))
-        .await
-        .is_ok());
+    assert!(
+        segmento::criar(&b, &novo("Mais um", d()), &como(bia), &Autor::usuario(bia))
+            .await
+            .is_ok()
+    );
     let s0 = achar(&b, &q, ids[0]).await.unwrap();
     segmento::arquivar(&b, s0.id, s0.rev, &q, &a).await.unwrap();
-    assert!(achar(&b, &q, s0.id).await.is_none(), "arquivado sai da lista");
+    assert!(
+        achar(&b, &q, s0.id).await.is_none(),
+        "arquivado sai da lista"
+    );
     assert!(
         segmento::criar(&b, &novo("S0", d()), &q, &a).await.is_ok(),
         "o nome e a vaga voltam"
@@ -649,24 +663,40 @@ async fn estagio_tipo_etiqueta_e_responsavel_com_nao_e_alguma() {
         .await
         .unwrap();
     let clientes = || com_valor(TipoCondicao::Estagio, "cliente");
-    assert_eq!(quem_atende(&b, &q, todas(vec![clientes()])).await, ["Ana Cliente"]);
+    assert_eq!(
+        quem_atende(&b, &q, todas(vec![clientes()])).await,
+        ["Ana Cliente"]
+    );
     assert_eq!(
         quem_atende(&b, &q, todas(vec![nao(clientes())])).await,
         ["Empresa X", "Sem nada"],
         "excluida nunca entra, nem pelo nao"
     );
     assert_eq!(
-        quem_atende(&b, &q, todas(vec![com_valor(TipoCondicao::TipoPessoa, "pj")])).await,
+        quem_atende(
+            &b,
+            &q,
+            todas(vec![com_valor(TipoCondicao::TipoPessoa, "pj")])
+        )
+        .await,
         ["Empresa X"]
     );
     assert_eq!(
-        quem_atende(&b, &q, todas(vec![com_valor(TipoCondicao::Etiqueta, " vip ")])).await,
+        quem_atende(
+            &b,
+            &q,
+            todas(vec![com_valor(TipoCondicao::Etiqueta, " vip ")])
+        )
+        .await,
         ["Ana Cliente"],
         "etiqueta como a lista grava"
     );
     let mut de_outro = c(TipoCondicao::Responsavel);
     de_outro.usuario_id = Some(outro);
-    assert_eq!(quem_atende(&b, &q, todas(vec![de_outro.clone()])).await, ["Empresa X"]);
+    assert_eq!(
+        quem_atende(&b, &q, todas(vec![de_outro.clone()])).await,
+        ["Empresa X"]
+    );
     assert_eq!(
         quem_atende(&b, &q, todas(vec![nao(de_outro)])).await,
         ["Ana Cliente", "Sem nada"],
@@ -759,7 +789,10 @@ async fn sem_contato_conta_os_dias_como_a_lista() {
     assert_eq!(na_lista, 10);
     for (d, esperado) in [(na_lista, 1), (na_lista + 1, 0)] {
         let def = todas(vec![dias(TipoCondicao::SemContato, d)]);
-        assert_eq!(segmento::contar(&b, &def, &q, agora()).await.unwrap(), esperado);
+        assert_eq!(
+            segmento::contar(&b, &def, &q, agora()).await.unwrap(),
+            esperado
+        );
     }
 }
 
@@ -862,7 +895,11 @@ async fn tarefa_de_hoje_atrasa_depois_da_hora_como_na_regra() {
         .execute(b.pool())
         .await
         .unwrap();
-    let marcada = local.replace_second(0).unwrap().replace_nanosecond(0).unwrap();
+    let marcada = local
+        .replace_second(0)
+        .unwrap()
+        .replace_nanosecond(0)
+        .unwrap();
     let d = todas(vec![c(TipoCondicao::TarefaAtrasada)]);
     let n = |t: OffsetDateTime| segmento::contar(&b, &d, &q, t);
     let regra = |t: OffsetDateTime| tarefa::atrasada(&hoje.to_string(), &hora, hoje, t.time());
@@ -944,7 +981,11 @@ async fn campo_desativado_deixa_o_segmento_orfao_com_a_condicao() {
     .await;
     let mut d = achar(&b, &q, id).await.unwrap().definicao;
     d.condicoes.remove(0);
-    assert_eq!(quem_atende(&b, &q, d).await, ["Ouro"], "pelo rotulo, sem acento");
+    assert_eq!(
+        quem_atende(&b, &q, d).await,
+        ["Ouro"],
+        "pelo rotulo, sem acento"
+    );
     mudar_campo(&b, plano, |a| a.ativo = false).await;
     let s = achar(&b, &q, id).await.unwrap();
     assert_eq!(s.problema, "segmento.orfao");
@@ -1000,7 +1041,13 @@ async fn sem_dado_pessoal_o_valor_do_campo_sensivel_nao_roda() {
         achar(&b, &consulta(leitor), por_ter).await.unwrap().pessoas,
         Some(1)
     );
-    assert_eq!(rodar(&b, por_ter, &consulta(leitor)).await.unwrap(), ["Ouro"]);
+    assert_eq!(
+        rodar(&b, por_ter, &consulta(leitor)).await.unwrap(),
+        ["Ouro"]
+    );
     // quem ve dado pessoal roda
-    assert_eq!(rodar(&b, pelo_valor, &como(leitor)).await.unwrap(), ["Ouro"]);
+    assert_eq!(
+        rodar(&b, pelo_valor, &como(leitor)).await.unwrap(),
+        ["Ouro"]
+    );
 }

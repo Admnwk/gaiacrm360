@@ -4491,3 +4491,279 @@ async fn campo_customizado_do_negocio_grava_com_o_negocio_e_a_consulta_nao_ve_o_
         json!(["campo:concorrente"])
     );
 }
+
+// ------------------------------------------------------------------ segmentos
+
+#[tokio::test]
+async fn segmento_pela_api_cria_conta_roda_na_lista_e_arquiva() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedora", Perfil::Vendedor).await;
+    let outro = api.logado("outro", Perfil::Vendedor).await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    for nome in ["Ana Cliente", "Bia Interessada"] {
+        let estagio = if nome.contains("Cliente") {
+            "cliente"
+        } else {
+            "interessado"
+        };
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/pessoas",
+                Some(&vendedor),
+                json!({"nome": nome, "estagio": estagio, "ignorar_parecidas": true}),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    }
+    let clientes = json!({"modo": "todos", "condicoes": [{"tipo": "estagio", "valor": "cliente"}]});
+    // a contagem da pergunta em edicao, sem salvar; a pergunta vazia recusa (pegaria todo mundo)
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/segmentos/contagem",
+            Some(&vendedor),
+            clientes.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["pessoas"], 1);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/segmentos/contagem",
+            Some(&vendedor),
+            json!({"modo": "todos", "condicoes": []}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("segmento.sem_condicao"),
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/segmentos",
+            Some(&vendedor),
+            json!({"nome": "Clientes", "compartilhado": true, "definicao": clientes}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    // o outro ve o compartilhado com a contagem e roda na lista, junto com o resto do filtro
+    let r = api.get("/api/v1/segmentos", Some(&outro)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["max_por_usuario"], 50);
+    let s = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (s["pessoas"].as_i64(), s["meu"].as_bool()),
+        (Some(1), Some(false))
+    );
+    assert_eq!(s["autor"], "vendedora");
+    let r = api
+        .get(&format!("/api/v1/pessoas?segmento_id={id}"), Some(&outro))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let nomes: Vec<&str> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["nome"].as_str().unwrap())
+        .collect();
+    assert_eq!(nomes, ["Ana Cliente"]);
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas?segmento_id={id}&texto=bia"),
+            Some(&outro),
+        )
+        .await;
+    assert!(
+        r.corpo["itens"].as_array().unwrap().is_empty(),
+        "{:?}",
+        r.corpo
+    );
+    // so' quem criou altera; o administrador arquiva o compartilhado do outro
+    let altera =
+        json!({"nome": "Clientes", "compartilhado": false, "definicao": clientes, "rev": 1});
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/segmentos/{id}"),
+            Some(&outro),
+            altera.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/segmentos/{id}?rev=1"),
+            Some(&outro),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/segmentos/{id}"),
+            Some(&vendedor),
+            altera.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/segmentos/{id}"),
+            Some(&vendedor),
+            altera,
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::CONFLICT,
+        "versao velha: {:?}",
+        r.corpo
+    );
+    // agora pessoal: o outro nem o encontra
+    let r = api
+        .get(&format!("/api/v1/pessoas?segmento_id={id}"), Some(&outro))
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/segmentos/{id}?rev=2"),
+            Some(&admin),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::NOT_FOUND,
+        "pessoal do outro: {:?}",
+        r.corpo
+    );
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/segmentos/{id}?rev=2"),
+            Some(&vendedor),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    // o pronto nao se altera nem com o administrador
+    let r = api.get("/api/v1/segmentos", Some(&admin)).await;
+    let pronto = r.corpo["itens"][0].clone();
+    assert_eq!(pronto["pronto"], true);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/segmentos/{}?rev=1", pronto["id"]),
+            Some(&admin),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("segmento.pronto"),
+        "{:?}",
+        r.corpo
+    );
+}
+
+#[tokio::test]
+async fn segmento_roda_com_a_mascara_de_quem_pede() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/campos",
+            Some(&admin),
+            json!({"alvo": "pessoa", "rotulo": "Plano", "tipo": "opcao", "opcoes": ["Ouro"], "sensivel": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&admin),
+            json!({"nome": "Ana", "campos": {"plano": "ouro"}, "ignorar_parecidas": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let ouro = json!({"modo": "todos", "condicoes": [{"tipo": "campo", "chave": "plano", "valor": "ouro"}]});
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/segmentos",
+            Some(&admin),
+            json!({"nome": "Ouro", "compartilhado": true, "definicao": ouro}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api.get("/api/v1/segmentos", Some(&leitor)).await;
+    let s = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .cloned()
+        .unwrap();
+    assert_eq!(s["problema"], "segmento.oculto");
+    assert!(
+        s["pessoas"].is_null(),
+        "a contagem diria o valor escondido: {s:?}"
+    );
+    let r = api
+        .get(&format!("/api/v1/pessoas?segmento_id={id}"), Some(&leitor))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("segmento.oculto"),
+        "{:?}",
+        r.corpo
+    );
+    let r = api
+        .get(&format!("/api/v1/pessoas?segmento_id={id}"), Some(&admin))
+        .await;
+    assert_eq!(
+        r.corpo["itens"].as_array().unwrap().len(),
+        1,
+        "{:?}",
+        r.corpo
+    );
+    // o leitor salva os seus (e' so' uma pergunta) e nao arquiva o dos outros
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/segmentos",
+            Some(&leitor),
+            json!({"nome": "Novos", "definicao": {"modo": "todos", "condicoes": [{"tipo": "criada", "dias": 7}]}}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "DELETE",
+            &format!("/api/v1/segmentos/{id}?rev=1"),
+            Some(&leitor),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
+}

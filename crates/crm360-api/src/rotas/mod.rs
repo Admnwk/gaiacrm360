@@ -28,6 +28,7 @@ pub(crate) mod negocios;
 pub(crate) mod passos;
 pub(crate) mod pessoas;
 pub(crate) mod saidas;
+pub(crate) mod segmentos;
 pub(crate) mod sessao;
 pub(crate) mod sistema;
 pub(crate) mod tarefas;
