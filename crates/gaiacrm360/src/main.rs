@@ -414,6 +414,24 @@ fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
     });
 }
 
+/// A foto do funil: ao subir e a cada 10 minutos, refaz a foto do dia que corre (a ultima do dia fica). O dia em que o
+/// programa nao sobe fica sem foto, e o painel diz isso.
+fn rotina_do_painel(banco: Banco) {
+    tokio::spawn(async move {
+        // o primeiro tique e' na hora: a foto de hoje existe assim que o servidor sobe
+        let mut relogio = tokio::time::interval(std::time::Duration::from_secs(600));
+        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            relogio.tick().await;
+            if let Err(e) =
+                crm360_core::painel::fotografar(&banco, crm360_core::tempo::agora()).await
+            {
+                tracing::error!(codigo = e.codigo(), "foto do funil falhou");
+            }
+        }
+    });
+}
+
 async fn servir(o: Opcoes) -> Result<(), String> {
     let caminho = o.banco.clone().unwrap_or_else(banco_padrao);
     if let Some(pasta) = caminho.parent() {
@@ -439,6 +457,7 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         o.backup_espelho,
     ));
     rotina_de_backup(banco.clone(), agenda.clone(), o.backup_horas);
+    rotina_do_painel(banco.clone());
     let envio = Arc::new(crm360_saida::Saida::nova(o.saida_local)?);
     if o.saida_local {
         tracing::warn!(

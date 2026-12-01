@@ -273,6 +273,30 @@ pub struct Painel {
     pub equipe_visivel: bool,
     /// Por pessoa da equipe, de quem tem mais ganho para quem tem menos.
     pub equipe: Vec<MembroPainel>,
+    /// Como o funil do bloco `funil` estava em cada dia do periodo, do primeiro ao ultimo (vazio sem funil).
+    pub historico: Vec<PontoFunil>,
+}
+
+/// O estoque do funil num dia: a ultima foto tirada nele; hoje, o funil de agora.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FotoFunil {
+    /// Negocios abertos.
+    pub abertos: i64,
+    /// A soma do valor deles, em centavos.
+    pub valor_centavos: i64,
+    /// Quantos deles estavam parados naquele dia.
+    pub parados: i64,
+}
+
+/// Um dia do historico do funil.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PontoFunil {
+    /// O dia, `AAAA-MM-DD`.
+    pub dia: String,
+    /// A foto do dia; vazio = o dia passou sem o programa no ar (sem foto, que nao e' zero).
+    pub foto: Option<FotoFunil>,
 }
 
 /// O que cada numero do painel abre: o filtro da lista que da' o MESMO numero (mesma regra, mesmos dias, mesmo
