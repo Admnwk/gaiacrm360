@@ -97,6 +97,7 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
             | Rota::ConfigurarCampos {}
             | Rota::Configurar {}
             | Rota::Backup {}
+            | Rota::Exemplos {}
             | Rota::Finalidades {}
             | Rota::Titular {}
             | Rota::Livro {}
@@ -490,6 +491,7 @@ mod testes {
             Rota::Editar { id: 1 },
             Rota::Mesclar { id: 1 },
             Rota::Backup {},
+            Rota::Exemplos {},
             Rota::Importar {},
         ] {
             assert!(!mostra_novo(&rota));

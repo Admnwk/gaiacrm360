@@ -21,6 +21,7 @@ mod consulta;
 mod edicao;
 mod entradas;
 mod entrar;
+mod exemplos;
 mod extras;
 mod ficha;
 mod formato;
@@ -61,6 +62,7 @@ use consentimento::Finalidades;
 use consulta::ConsultaExterna;
 use edicao::Editar;
 use entradas::Entradas;
+use exemplos::Exemplos;
 use extras::ConfigurarCampos;
 use ficha::Ficha;
 use funil::Funil;
@@ -91,9 +93,9 @@ pub(crate) use rota::Rota;
 mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
-        ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Ficha, Finalidades,
-        Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado, Negocio, Negocios,
-        Painel, Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
+        ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Exemplos, Ficha,
+        Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
+        Negocio, Negocios, Painel, Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -147,6 +149,8 @@ mod rota {
         ConsultaExterna {},
         #[route("/backup")]
         Backup {},
+        #[route("/exemplos")]
+        Exemplos {},
         #[route("/finalidades")]
         Finalidades {},
         #[route("/titular")]

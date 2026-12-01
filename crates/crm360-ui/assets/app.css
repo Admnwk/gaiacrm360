@@ -97,6 +97,7 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .p-perigo{background:var(--perigo-suave);color:var(--perigo)}
 /* primeiros passos */
 .passos{margin-bottom:12px;border-color:var(--primaria)}
+.exemplo-passos{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
 .barra-progresso{height:8px;border-radius:999px;background:var(--superficie-variante);overflow:hidden;margin:4px 0 12px}
 .barra-feita{height:100%;background:var(--primaria);border-radius:999px}
 .lista-passos{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:10px}
@@ -162,6 +163,8 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .p-cli{background:var(--sucesso-suave);color:var(--sucesso)}
 .p-ina{background:var(--superficie-variante);color:var(--texto-suave)}
 .p-tag{background:var(--primaria-suave);color:var(--sobre-primaria-suave)}
+.p-exemplo{background:transparent;color:var(--informacao);border:1px dashed currentColor;height:20px;padding:0 8px;
+  font-size:11px;vertical-align:middle}
 .botao{min-height:44px;padding:0 16px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;
   font-weight:600;background:var(--superficie-variante);text-decoration:none;text-align:center}
 .botao.cheio{background:var(--primaria);color:var(--sobre-primaria)}

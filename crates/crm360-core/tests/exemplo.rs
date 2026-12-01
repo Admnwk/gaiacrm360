@@ -965,3 +965,69 @@ async fn tarefa_de_exemplo_feita_aparece_na_previa() {
     let s = exemplo::situacao(&b).await.unwrap();
     assert!(s.mexidos.contains(&titulo), "{:?}", s.mexidos);
 }
+
+#[tokio::test]
+async fn hoje_traz_a_marca_nos_negocios_e_nas_pessoas() {
+    use crm360_tipos::tarefa::BuscaHoje;
+    let b = banco().await;
+    let eu = admin(&b).await;
+    let ana = real(&b, "Ana Real").await;
+    let bia = real(&b, "Bia Real").await;
+    let nr = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: ana,
+            titulo: "Consultoria real".into(),
+            ..Default::default()
+        },
+        &eu,
+    )
+    .await
+    .unwrap()
+    .id;
+    exemplo::carregar(&b, &eu, agora()).await.unwrap();
+    // abrir negocio leva a ficha para "em negociacao": o negocio novo vai na 1a ficha de exemplo, e a 4a (interessada,
+    // sem tarefa nem negocio) fica para o bloco dos interessados
+    let exemplos = pessoas_de_exemplo(&b).await;
+    let quarta = exemplos[3];
+    let ne = negocio::criar(
+        &b,
+        &NovoNegocio {
+            pessoa_id: exemplos[0],
+            titulo: "Negocio novo no exemplo".into(),
+            ..Default::default()
+        },
+        &eu,
+    )
+    .await
+    .unwrap()
+    .id;
+    let h = tarefa::hoje(&b, &BuscaHoje::default(), agora())
+        .await
+        .unwrap();
+    let sem: Vec<(i64, bool)> = h
+        .negocios_sem_tarefa
+        .itens
+        .iter()
+        .map(|n| (n.id, n.exemplo))
+        .collect();
+    assert!(sem.contains(&(nr, false)), "{sem:?}");
+    assert!(sem.contains(&(ne, true)), "{sem:?}");
+    let pessoas: Vec<(i64, bool)> = h
+        .interessados_novos
+        .itens
+        .iter()
+        .map(|p| (p.id, p.exemplo))
+        .collect();
+    assert!(pessoas.contains(&(bia, false)), "{pessoas:?}");
+    assert!(pessoas.contains(&(quarta, true)), "{pessoas:?}");
+    let tarefas: Vec<bool> = h
+        .atrasadas
+        .itens
+        .iter()
+        .chain(&h.para_hoje.itens)
+        .chain(&h.proximas.itens)
+        .map(|t| t.exemplo)
+        .collect();
+    assert_eq!(tarefas, [true, true, true]);
+}

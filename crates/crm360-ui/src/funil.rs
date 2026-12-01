@@ -565,7 +565,7 @@ fn Vista(
                                     }
                                 }
                             }
-                            div { class: "legenda", "{n.pessoa_nome}" }
+                            div { class: "legenda", "{n.pessoa_nome}" if n.exemplo { " " crate::exemplos::SeloExemplo {} } }
                             if n.sem_tarefa {
                                 div { class: "sem-tarefa", title: t("funil.sem_tarefa_explica"), {t("funil.sem_tarefa")} }
                             }

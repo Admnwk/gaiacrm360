@@ -505,6 +505,7 @@ pub(crate) fn BuscaGlobal(ao_criar: EventHandler<OpcaoNovo>) -> Element {
                                                     onmousedown: move |e| e.prevent_default(),
                                                     onclick: move |_| fazer(Item::Abrir(Rota::Ficha { id })),
                                                     span { class: "nome-busca", "{p.nome}" }
+                                                    if p.exemplo { crate::exemplos::SeloExemplo {} }
                                                     span { class: "pilula {classe_do_estagio(p.estagio)}", {nome_do_estagio(p.estagio)} }
                                                 }
                                             }
@@ -539,6 +540,7 @@ pub(crate) fn BuscaGlobal(ao_criar: EventHandler<OpcaoNovo>) -> Element {
                                                         "{ng.titulo}"
                                                         span { class: "suave", " · {ng.pessoa} · {reais(ng.valor_centavos)}" }
                                                     }
+                                                    if ng.exemplo { crate::exemplos::SeloExemplo {} }
                                                     span { class: "pilula {classe_do_estado(ng.estado)}", {nome_do_estado(ng.estado)} }
                                                 }
                                             }
@@ -574,6 +576,7 @@ pub(crate) fn BuscaGlobal(ao_criar: EventHandler<OpcaoNovo>) -> Element {
                                                         "{ta.titulo}"
                                                         span { class: "suave", " · {data_do_dia(&ta.dia)}" }
                                                     }
+                                                    if ta.exemplo { crate::exemplos::SeloExemplo {} }
                                                     if feita {
                                                         span { class: "pilula p-cli", {t("busca.feita")} }
                                                     }
