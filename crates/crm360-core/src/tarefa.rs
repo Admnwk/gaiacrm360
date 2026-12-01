@@ -185,11 +185,12 @@ struct Linha {
     rev: i64,
     criado_em: String,
     criado_por: Option<i64>,
+    exemplo: i64,
 }
 
 const SELECAO: &str = "SELECT t.id, t.titulo, t.tipo, t.dia, t.hora, t.pessoa_id, COALESCE(p.nome, '') AS pessoa_nome,
         t.negocio_id, COALESCE(n.titulo, '') AS negocio_titulo, t.responsavel_id, u.nome AS responsavel_nome,
-        t.estado, t.resultado, t.concluida_em, t.rev, t.criado_em, t.criado_por
+        t.estado, t.resultado, t.concluida_em, t.rev, t.criado_em, t.criado_por, t.exemplo
     FROM tarefa t
     JOIN usuario u ON u.id = t.responsavel_id
     LEFT JOIN pessoa p ON p.id = t.pessoa_id
@@ -238,6 +239,7 @@ impl Linha {
             rev: self.rev,
             criado_em: self.criado_em,
             criado_por: self.criado_por,
+            exemplo: self.exemplo != 0,
         }
     }
 }
@@ -416,10 +418,11 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
     let Some(responsavel) = responsavel else {
         return Err(Erro::Interno("responsavel conferido e ausente".into()));
     };
+    let exemplo = crate::exemplo::marca_de(&mut tx, pessoa_id, n.negocio_id).await?;
     let id = sqlx::query(
         "INSERT INTO tarefa (titulo, titulo_busca, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id, criado_em,
-                             criado_por, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                             criado_por, atualizado_em, exemplo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&titulo)
     .bind(texto::comparavel(&titulo))
@@ -432,6 +435,7 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
     .bind(&em)
     .bind(a.autor.usuario_id)
     .bind(&em)
+    .bind(exemplo)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();

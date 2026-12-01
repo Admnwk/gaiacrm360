@@ -734,6 +734,7 @@ pub async fn fotografar(b: &Banco, agora: OffsetDateTime) -> Resultado<String> {
                              AND julianday(?2) - julianday(date(n.etapa_desde, ?3)) > e.dias_parado), 0)
          {NEGOCIO_E_PESSOA} JOIN etapa e ON e.id = n.etapa_id
          WHERE n.estado = 'aberto' AND n.excluido_em IS NULL AND p.excluido_em IS NULL AND e.arquivada_em IS NULL
+           AND n.exemplo = 0
          GROUP BY e.id, n.responsavel_id"
     );
     sqlx::query(sqlx::AssertSqlSafe(sql))

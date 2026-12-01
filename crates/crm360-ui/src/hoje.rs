@@ -517,6 +517,7 @@ mod testes {
             equipe,
             pessoas,
             negocios,
+            exemplos: 0,
         };
         assert_eq!(passos_feitos(&p(false, false, false)), 0);
         assert_eq!(passos_feitos(&p(true, false, true)), 2);

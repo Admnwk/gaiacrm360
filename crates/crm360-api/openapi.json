@@ -133,6 +133,10 @@
             "$ref": "#/components/schemas/EstadoNegocio",
             "description": "Aberto, ganho ou perdido."
           },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
+          },
           "id": {
             "description": "O negocio.",
             "format": "int64",
@@ -174,6 +178,10 @@
             "$ref": "#/components/schemas/Estagio",
             "description": "O estagio."
           },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
+          },
           "id": {
             "description": "A ficha.",
             "format": "int64",
@@ -206,6 +214,10 @@
           "estado": {
             "$ref": "#/components/schemas/EstadoTarefa",
             "description": "Aberta ou feita."
+          },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
           },
           "id": {
             "description": "A tarefa.",
@@ -1038,6 +1050,10 @@
                   "$ref": "#/components/schemas/EstadoTarefa",
                   "description": "Aberta ou feita."
                 },
+                "exemplo": {
+                  "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+                  "type": "boolean"
+                },
                 "hora": {
                   "description": "A hora, `HH:MM`, no fuso da organizacao; vazia = o dia todo.",
                   "type": "string"
@@ -1467,6 +1483,10 @@
             "description": "Dias na etapa.",
             "format": "int64",
             "type": "integer"
+          },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
           },
           "id": {
             "description": "Id do negocio.",
@@ -3286,6 +3306,40 @@
         ],
         "type": "object"
       },
+      "Exemplos": {
+        "description": "Quantos exemplos estao no sistema agora.",
+        "properties": {
+          "mexidos": {
+            "description": "Os exemplos que alguem ja' mexeu (nome da ficha ou titulo do negocio/tarefa), ate' [`MEXIDOS_MAX`]: saem\njunto ao remover.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "negocios": {
+            "description": "Negocios de exemplo (inclusive os abertos depois numa ficha de exemplo).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoas": {
+            "description": "Fichas de exemplo.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tarefas": {
+            "description": "Tarefas de exemplo (inclusive as criadas depois numa ficha ou negocio de exemplo).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pessoas",
+          "negocios",
+          "tarefas",
+          "mexidos"
+        ],
+        "type": "object"
+      },
       "FaixaContato": {
         "description": "Faixa de dias sem contato real. So' conta quem se acompanha: interessado, em negociacao e cliente.",
         "enum": [
@@ -4815,6 +4869,10 @@
             "description": "O nome da etapa.",
             "type": "string"
           },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
+          },
           "fechado_em": {
             "description": "Quando fechou (UTC); vazio no aberto.",
             "type": [
@@ -4938,6 +4996,10 @@
           "etapa_nome": {
             "description": "O nome da etapa (a ultima, no fechado).",
             "type": "string"
+          },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
           },
           "fechado_em": {
             "description": "Quando fechou (UTC); vazio no aberto.",
@@ -6098,6 +6160,10 @@
                   "$ref": "#/components/schemas/Estagio",
                   "description": "Estagio."
                 },
+                "exemplo": {
+                  "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+                  "type": "boolean"
+                },
                 "fantasia": {
                   "description": "Fantasia.",
                   "type": "string"
@@ -6865,6 +6931,10 @@
             "$ref": "#/components/schemas/Estagio",
             "description": "Estagio."
           },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
+          },
           "fantasia": {
             "description": "Fantasia ou apelido.",
             "type": "string"
@@ -7049,6 +7119,10 @@
           "estagio": {
             "$ref": "#/components/schemas/Estagio",
             "description": "Estagio."
+          },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
           },
           "fantasia": {
             "description": "Fantasia.",
@@ -7532,12 +7606,17 @@
             "description": "Ha' outro usuario ativo alem do primeiro.",
             "type": "boolean"
           },
+          "exemplos": {
+            "description": "Quantas fichas de exemplo estao no sistema.",
+            "format": "int64",
+            "type": "integer"
+          },
           "negocios": {
-            "description": "Ha' ao menos um negocio (nao excluido).",
+            "description": "Ha' ao menos um negocio (nao excluido, e nao de exemplo).",
             "type": "boolean"
           },
           "pessoas": {
-            "description": "Ha' ao menos uma pessoa cadastrada (nao excluida).",
+            "description": "Ha' ao menos uma pessoa cadastrada (nao excluida, e nao de exemplo).",
             "type": "boolean"
           }
         },
@@ -7703,6 +7782,32 @@
           "canal",
           "em",
           "usuario_nome"
+        ],
+        "type": "object"
+      },
+      "RemoverExemplos": {
+        "description": "Remover os exemplos: as contagens que a pessoa viu na confirmacao. Se mudaram, nada sai.",
+        "properties": {
+          "negocios": {
+            "description": "Negocios vistos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pessoas": {
+            "description": "Fichas vistas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tarefas": {
+            "description": "Tarefas vistas.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pessoas",
+          "negocios",
+          "tarefas"
         ],
         "type": "object"
       },
@@ -8358,6 +8463,10 @@
           "estado": {
             "$ref": "#/components/schemas/EstadoTarefa",
             "description": "Aberta ou feita."
+          },
+          "exemplo": {
+            "description": "Dado de exemplo (ficticio): sai ao remover os exemplos.",
+            "type": "boolean"
           },
           "hora": {
             "description": "A hora, `HH:MM`, no fuso da organizacao; vazia = o dia todo.",
@@ -11893,6 +12002,164 @@
         "summary": "Troca a propria senha. Encerra as outras sessoes do usuario; a deste pedido continua.",
         "tags": [
           "sessao"
+        ]
+      }
+    },
+    "/exemplos": {
+      "get": {
+        "operationId": "exemplos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exemplos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantos dados de exemplo estao no sistema e quais ja' foram mexidos (a previa de \"Remover exemplos\").",
+        "tags": [
+          "usuarios"
+        ]
+      },
+      "post": {
+        "operationId": "carregar_exemplos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exemplos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "exemplo.ja_carregado"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Carrega os dados de exemplo (fichas, negocios e tarefas ficticios, marcados) numa transacao; as tarefas ficam\ncom quem carregou. Ja' carregados: `exemplo.ja_carregado`.",
+        "tags": [
+          "usuarios"
+        ]
+      }
+    },
+    "/exemplos/remover": {
+      "post": {
+        "operationId": "remover_exemplos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoverExemplos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "exemplo.mudou"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Remove os dados de exemplo (exclusao logica, numa transacao) com as contagens que a confirmacao mostrou; se\nmudaram, nada sai (`exemplo.mudou`). O dado real nao e' tocado.",
+        "tags": [
+          "usuarios"
         ]
       }
     },

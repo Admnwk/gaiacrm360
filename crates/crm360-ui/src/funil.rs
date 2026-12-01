@@ -780,6 +780,7 @@ mod testes {
             parado,
             sem_tarefa: false,
             rev: 1,
+            exemplo: false,
         }
     }
 

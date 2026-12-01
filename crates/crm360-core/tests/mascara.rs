@@ -237,6 +237,7 @@ fn negocio_e_tarefa_perdem_o_texto_livre() {
         rev: 1,
         criado_em: String::new(),
         campos: Vec::new(),
+        exemplo: false,
     };
     mascara::negocio(&mut n);
     assert_eq!(n.motivo_texto, "");
@@ -260,6 +261,7 @@ fn negocio_e_tarefa_perdem_o_texto_livre() {
         rev: 1,
         criado_em: String::new(),
         criado_por: None,
+        exemplo: false,
     };
     mascara::tarefa(&mut t);
     assert_eq!(t.resultado, "");

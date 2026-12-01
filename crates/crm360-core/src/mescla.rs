@@ -51,12 +51,13 @@ struct Lida {
     responsavel_nome: String,
     observacao: String,
     rev: i64,
+    exemplo: i64,
 }
 
 async fn viva(c: &mut SqliteConnection, id: i64) -> Resultado<Lida> {
     sqlx::query_as(
         "SELECT p.id, p.tipo, p.nome, p.fantasia, p.documento, p.nascimento, p.estagio, p.origem, p.responsavel_id,
-                COALESCE(u.nome, '') AS responsavel_nome, p.observacao, p.rev
+                COALESCE(u.nome, '') AS responsavel_nome, p.observacao, p.rev, p.exemplo
          FROM pessoa p LEFT JOIN usuario u ON u.id = p.responsavel_id
          WHERE p.id = ? AND p.excluido_em IS NULL",
     )
@@ -111,6 +112,10 @@ pub fn sugerido(campo: CampoMescla, ficou: &str, saiu: &str) -> Lado {
 fn bloqueio(f: &Lida, s: &Lida) -> Option<&'static str> {
     if f.tipo != s.tipo {
         return Some("mescla.tipos_diferentes");
+    }
+    // exemplo com real: o real sairia junto ao remover os exemplos (ou o exemplo ficaria como real)
+    if f.exemplo != s.exemplo {
+        return Some("mescla.exemplo");
     }
     if !f.documento.is_empty() && !s.documento.is_empty() && f.documento != s.documento {
         return Some("mescla.documentos_diferentes");

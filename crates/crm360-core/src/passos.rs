@@ -10,12 +10,14 @@ use crm360_tipos::acesso::PrimeirosPassos;
 use crate::banco::Banco;
 use crate::erro::Resultado;
 
-/// A situacao agora. A ficha excluida (e a anonimizada, que tambem fica excluida) nao conta.
+/// A situacao agora. A ficha excluida (e a anonimizada, que tambem fica excluida) nao conta, nem a de exemplo (o
+/// passo e' do cadastro real; os exemplos vem contados a parte).
 pub async fn situacao(b: &Banco) -> Resultado<PrimeirosPassos> {
-    let (equipe, pessoas, negocios): (bool, bool, bool) = sqlx::query_as(
+    let (equipe, pessoas, negocios, exemplos): (bool, bool, bool, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM usuario WHERE ativo = 1) > 1,
-                EXISTS (SELECT 1 FROM pessoa WHERE excluido_em IS NULL),
-                EXISTS (SELECT 1 FROM negocio WHERE excluido_em IS NULL)",
+                EXISTS (SELECT 1 FROM pessoa WHERE excluido_em IS NULL AND exemplo = 0),
+                EXISTS (SELECT 1 FROM negocio WHERE excluido_em IS NULL AND exemplo = 0),
+                (SELECT count(*) FROM pessoa WHERE excluido_em IS NULL AND exemplo = 1)",
     )
     .fetch_one(b.pool())
     .await?;
@@ -23,5 +25,6 @@ pub async fn situacao(b: &Banco) -> Resultado<PrimeirosPassos> {
         equipe,
         pessoas,
         negocios,
+        exemplos,
     })
 }

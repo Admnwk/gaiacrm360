@@ -1077,7 +1077,7 @@ pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Result
          FROM pessoa p
          LEFT JOIN pessoa_endereco e ON e.pessoa_id = p.id AND e.principal = 1
          LEFT JOIN usuario u ON u.id = p.responsavel_id
-         WHERE p.excluido_em IS NULL
+         WHERE p.excluido_em IS NULL AND p.exemplo = 0
          ORDER BY p.nome_busca, p.id",
     )
     .fetch_all(&mut *c)

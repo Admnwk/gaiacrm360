@@ -132,6 +132,9 @@ pub struct Tarefa {
     pub criado_em: String,
     /// Quem criou.
     pub criado_por: Option<i64>,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Tarefa nova. Sem responsavel, e' de quem cria.

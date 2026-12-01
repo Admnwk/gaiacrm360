@@ -309,6 +309,9 @@ pub struct Pessoa {
     pub criado_em: String,
     /// Quando foi alterada pela ultima vez (UTC).
     pub atualizado_em: String,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Contato gravado.
@@ -475,6 +478,9 @@ pub struct PessoaResumo {
     /// Os campos pedidos em `colunas`, na ordem pedida (mascarados como na ficha para quem nao ve dado pessoal).
     #[serde(default)]
     pub campos: Vec<crate::campo::ValorCampo>,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Uma pagina da lista.

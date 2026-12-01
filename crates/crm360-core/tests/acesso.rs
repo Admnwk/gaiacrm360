@@ -790,6 +790,7 @@ async fn primeiros_passos_saem_do_banco() {
         equipe: false,
         pessoas: false,
         negocios: false,
+        exemplos: 0,
     };
     assert_eq!(passos::situacao(&b).await.unwrap(), nada);
 

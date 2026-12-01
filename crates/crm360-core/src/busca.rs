@@ -180,7 +180,7 @@ async fn pessoas(b: &Banco, t: &str, termo: &Termo) -> Resultado<(Vec<AchadoPess
     let nome = termo.todas("p.nome_busca", &mut binds);
     let exato_onde = exato(&mut binds);
     let sql = format!(
-        "SELECT p.id, p.tipo, p.nome, p.estagio,
+        "SELECT p.id, p.tipo, p.nome, p.estagio, p.exemplo,
                 CASE WHEN {exato_ordem} THEN 0 ELSE {ordem_nome} END AS ordem
          FROM pessoa p
          WHERE p.excluido_em IS NULL AND ({nome} OR {exato_onde})
@@ -200,6 +200,7 @@ async fn pessoas(b: &Banco, t: &str, termo: &Termo) -> Resultado<(Vec<AchadoPess
                 nome: l.try_get("nome")?,
                 estagio: Estagio::do_codigo(&estagio)
                     .ok_or_else(|| Erro::Interno(format!("estagio {estagio}")))?,
+                exemplo: l.try_get::<i64, _>("exemplo")? != 0,
             })
         })
         .collect::<Resultado<Vec<_>>>()?;
@@ -214,7 +215,7 @@ async fn negocios(b: &Banco, termo: &Termo) -> Resultado<(Vec<AchadoNegocio>, bo
     // o titulo casa de novo dentro da ordem: so' pelo nome da pessoa = 4
     let titulo_de_novo = termo.todas("n.titulo_busca", &mut binds);
     let sql = format!(
-        "SELECT n.id, n.titulo, n.pessoa_id, p.nome AS pessoa, n.estado, n.valor_centavos,
+        "SELECT n.id, n.titulo, n.pessoa_id, p.nome AS pessoa, n.estado, n.valor_centavos, n.exemplo,
                 {ordem} AS ordem_titulo
          FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id
          WHERE n.excluido_em IS NULL AND p.excluido_em IS NULL AND ({titulo} OR {nome})
@@ -235,6 +236,7 @@ async fn negocios(b: &Banco, termo: &Termo) -> Resultado<(Vec<AchadoNegocio>, bo
                 estado: EstadoNegocio::do_codigo(&estado)
                     .ok_or_else(|| Erro::Interno(format!("estado de negocio {estado}")))?,
                 valor_centavos: l.try_get("valor_centavos")?,
+                exemplo: l.try_get::<i64, _>("exemplo")? != 0,
             })
         })
         .collect::<Resultado<Vec<_>>>()?;
@@ -246,7 +248,7 @@ async fn tarefas(b: &Banco, termo: &Termo) -> Resultado<(Vec<AchadoTarefa>, bool
     let titulo = termo.todas("t.titulo_busca", &mut binds);
     let ordem = termo.ordem("t.titulo_busca", &mut binds);
     let sql = format!(
-        "SELECT t.id, t.titulo, t.dia, t.estado, t.pessoa_id, t.negocio_id
+        "SELECT t.id, t.titulo, t.dia, t.estado, t.pessoa_id, t.negocio_id, t.exemplo
          FROM tarefa t
          WHERE t.excluido_em IS NULL AND {titulo}
          ORDER BY t.estado <> 'aberta', {ordem}, length(t.titulo_busca), t.dia, t.id
@@ -265,6 +267,7 @@ async fn tarefas(b: &Banco, termo: &Termo) -> Resultado<(Vec<AchadoTarefa>, bool
                     .ok_or_else(|| Erro::Interno(format!("estado de tarefa {estado}")))?,
                 pessoa_id: l.try_get("pessoa_id")?,
                 negocio_id: l.try_get("negocio_id")?,
+                exemplo: l.try_get::<i64, _>("exemplo")? != 0,
             })
         })
         .collect::<Resultado<Vec<_>>>()?;

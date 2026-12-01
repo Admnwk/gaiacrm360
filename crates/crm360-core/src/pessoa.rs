@@ -79,11 +79,12 @@ struct LinhaPessoa {
     rev: i64,
     criado_em: String,
     atualizado_em: String,
+    exemplo: i64,
 }
 
 const COLUNAS_PESSOA: &str =
     "id, tipo, nome, fantasia, documento, nascimento, estagio, origem, responsavel_id, \
-                              observacao, rev, criado_em, atualizado_em";
+                              observacao, rev, criado_em, atualizado_em, exemplo";
 
 impl LinhaPessoa {
     fn pessoa(self) -> Pessoa {
@@ -101,6 +102,7 @@ impl LinhaPessoa {
             rev: self.rev,
             criado_em: self.criado_em,
             atualizado_em: self.atualizado_em,
+            exemplo: self.exemplo != 0,
         }
     }
 }
@@ -1256,7 +1258,7 @@ pub async fn listar_de(
             COALESCE((SELECT c.valor FROM pessoa_contato c WHERE c.pessoa_id = p.id AND c.tipo = 'email'
                       ORDER BY c.principal DESC, c.id LIMIT 1), ''),
             COALESCE((SELECT group_concat(t.tag, char(31)) FROM pessoa_tag t WHERE t.pessoa_id = p.id), ''),
-            {ultimo_contato}
+            {ultimo_contato}, p.exemplo
          FROM pessoa p WHERE {} ORDER BY p.id DESC LIMIT ?",
         onde.join(" AND ")
     );
@@ -1293,6 +1295,7 @@ pub async fn listar_de(
                 email: r.get(8),
                 tags,
                 campos: Vec::new(),
+                exemplo: r.get::<i64, _>(11) != 0,
             }
         })
         .collect();
