@@ -40,6 +40,47 @@ impl Drop for Pasta {
 const CLARO: &[u8; 16] = b"SQLite format 3\0";
 const AGORA: OffsetDateTime = datetime!(2026-11-27 15:00:00 UTC);
 
+/// Abrir o banco preenche o titulo de busca que falta (o banco que veio de uma versao sem a coluna).
+#[tokio::test]
+async fn abrir_preenche_o_titulo_de_busca_que_falta() {
+    use crm360_tipos::negocio::NovoNegocio;
+    use crm360_tipos::pessoa::PessoaEntrada;
+    let p = Pasta::nova("titulo-busca");
+    let (b, db, s) = banco_novo(&p).await;
+    let eu = Autor::sistema();
+    let pessoa = crm360_core::pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            nome: "Ana".into(),
+            ..Default::default()
+        },
+        &eu,
+    )
+    .await
+    .unwrap()
+    .id;
+    let n = NovoNegocio {
+        pessoa_id: pessoa,
+        titulo: "Implantação".into(),
+        ..Default::default()
+    };
+    crm360_core::negocio::criar(&b, &n, &eu).await.unwrap();
+    sqlx::query("UPDATE negocio SET titulo_busca = NULL")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let chave = cofre::abrir(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let t: Option<String> = sqlx::query_scalar("SELECT titulo_busca FROM negocio")
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(t.as_deref(), Some("implantacao"));
+    b.fechar().await;
+}
+
 /// Banco cifrado novo, com o segredo ao lado.
 async fn banco_novo(p: &Pasta) -> (Banco, PathBuf, Segredo) {
     let db = p.arq("dados").join("crm.db");

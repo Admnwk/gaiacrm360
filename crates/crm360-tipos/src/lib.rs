@@ -33,6 +33,7 @@ macro_rules! codigos {
 pub mod acesso;
 pub mod anexo;
 pub mod backup;
+pub mod busca;
 pub mod campo;
 pub mod consentimento;
 pub mod consulta;

@@ -19,6 +19,7 @@ mod acaso;
 pub mod anexo;
 pub mod backup;
 pub mod banco;
+pub mod busca;
 pub mod campo;
 pub mod cofre;
 pub mod consentimento;

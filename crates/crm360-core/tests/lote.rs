@@ -373,6 +373,16 @@ async fn tarefa_para_cada_pessoa_de_quem_pede_ou_de_outro_so_com_permissao() {
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].0, "tarefa.criada");
     }
+    // a tarefa do lote e' achada pela busca global, sem acento e fora de ordem
+    let tudo = crm360_core::busca::Fontes {
+        pessoas: true,
+        negocios: true,
+        tarefas: true,
+    };
+    let r = crm360_core::busca::buscar(&b, "RENOVAÇÃO ligar", tudo)
+        .await
+        .unwrap();
+    assert_eq!(r.tarefas.unwrap().itens.len(), 2);
     // o proprio id tambem vale sem poder dar a outro
     assert!(
         aplicar(&b, clientes(), tarefa_para(Some(u)), &como(u, false))

@@ -113,6 +113,18 @@ pub(crate) fn itens_do_grupo(g: Grupo, perfil: Perfil) -> Vec<Rota> {
 }
 
 /// Os grupos que aparecem para o perfil: os que tem ao menos um item que ele pode abrir.
+/// As telas de Configuracoes que o perfil abre, na ordem do menu, com o texto do item (a paleta da busca as oferece).
+pub(crate) fn telas_do_perfil(perfil: Perfil) -> Vec<(Rota, &'static str)> {
+    grupos_do_perfil(perfil)
+        .into_iter()
+        .flat_map(|g| itens_do_grupo(g, perfil))
+        .map(|r| {
+            let texto = texto_do_item(&r);
+            (r, texto)
+        })
+        .collect()
+}
+
 pub(crate) fn grupos_do_perfil(perfil: Perfil) -> Vec<Grupo> {
     GRUPOS
         .into_iter()
