@@ -146,7 +146,7 @@ pub(crate) fn texto_dos_sem_foto(n: usize) -> String {
 /// O resumo do historico: do primeiro ao ultimo dia COM foto; uma foto so', o numero dela; nenhuma, o aviso.
 pub(crate) fn resumo_do_historico(h: &[PontoFunil]) -> String {
     let mut fotos = h.iter().filter_map(|x| x.foto);
-    match (fotos.next(), fotos.last()) {
+    match (fotos.next(), fotos.next_back()) {
         (None, _) => t("painel.historico_vazio").to_string(),
         (Some(a), None) => t("painel.historico_um")
             .replace("{n}", &a.abertos.to_string())
