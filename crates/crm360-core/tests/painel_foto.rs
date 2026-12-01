@@ -348,3 +348,19 @@ async fn cada_funil_tem_o_seu_historico() {
         foto(0, 0, 0)
     );
 }
+
+#[tokio::test]
+async fn dois_responsaveis_na_mesma_etapa_ficam_separados_na_foto() {
+    let b = Banco::em_memoria().await.unwrap();
+    let vera = b.criar_usuario_para_teste("vera", true).await.unwrap();
+    let joao = b.criar_usuario_para_teste("joao", true).await.unwrap();
+    let etapa = funil::funis(&b, false).await.unwrap()[0].etapas[0].id;
+    let ana = pessoa(&b, "Ana").await;
+    negocio_em(&b, ana, etapa, 100, Some(vera), "2026-11-29T12:00:00Z").await;
+    negocio_em(&b, ana, etapa, 200, Some(joao), "2026-11-29T12:00:00Z").await;
+    negocio_em(&b, ana, etapa, 400, None, "2026-11-29T12:00:00Z").await;
+    painel::fotografar(&b, AGORA).await.unwrap();
+    assert_eq!(guardado(&b, None, Some(vera)).await, foto(1, 100, 0));
+    assert_eq!(guardado(&b, None, Some(joao)).await, foto(1, 200, 0));
+    assert_eq!(guardado(&b, None, None).await, foto(3, 700, 0));
+}
