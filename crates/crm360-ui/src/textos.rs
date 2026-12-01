@@ -483,7 +483,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("trilha.titulo", "Trilha de acesso"),
     (
         "trilha.explica",
-        "Quem abriu fichas e a lista de pessoas com os dados pessoais à mostra, e o que tirou dados do sistema. Fica guardado por um ano.",
+        "Quem abriu fichas, a lista de pessoas e a fila de entradas com os dados pessoais à mostra, e o que tirou dados do sistema. Fica guardado por um ano.",
     ),
     ("trilha.sem_acesso", "A trilha de acesso é da gestão e da administração."),
     ("trilha.voltar_ficha", "Voltar para a ficha"),
