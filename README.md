@@ -18,12 +18,14 @@ Para instalar: [docs/INSTALACAO_WINDOWS.md](docs/INSTALACAO_WINDOWS.md). Para o 
 
 | | |
 |---|---|
+| ![Painel: os números do período](docs/telas/vitrine/11_painel.png) | ![Painel no tema escuro: como o funil estava em cada dia](docs/telas/vitrine/12_painel_escuro.png) |
+| **Painel**: ganhos, perdidos e conversão comparados com o período anterior; o funil agora | **Painel**: como o funil estava em cada dia, por que perdemos, tempo sem contato |
 | ![Hoje: o que fazer no dia](docs/telas/vitrine/03_hoje.png) | ![Ficha da pessoa com a linha do tempo](docs/telas/vitrine/06_ficha.png) |
 | **Hoje**: tarefas do dia, atrasadas e próximas, negócios parados | **Ficha 360**: tarefas, negócios, contatos e a linha do tempo |
 | ![Funil de vendas](docs/telas/vitrine/07_funil.png) | ![Pessoas](docs/telas/vitrine/05_pessoas.png) |
 | **Funil**: negócios por etapa, com valor | **Pessoas**: busca por nome, telefone, e-mail ou documento |
-| ![Funil no tema escuro](docs/telas/vitrine/08_funil_escuro.png) | ![Configurações](docs/telas/vitrine/10_configuracoes_escuro.png) |
-| Tema claro e escuro | **Configurações** num lugar só |
+| ![Configurações](docs/telas/vitrine/10_configuracoes_escuro.png) | |
+| **Configurações** num lugar só, no tema escuro | |
 
 ## A fazer
 
