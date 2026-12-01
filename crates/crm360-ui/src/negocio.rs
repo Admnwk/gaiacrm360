@@ -600,6 +600,7 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
             }
             h1 { class: "nome-ficha", id: "titulo-negocio", "{n.titulo}" }
             div { class: "pilulas",
+                if n.exemplo { crate::exemplos::SeloExemplo {} }
                 span { class: "pilula {classe_do_estado(n.estado)}", id: "estado", {nome_do_estado(n.estado)} }
                 span { class: "pilula p-ina", id: "etapa", "{n.etapa_nome}" }
                 if n.parado {

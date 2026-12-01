@@ -908,6 +908,10 @@
                   "description": "A etapa.",
                   "type": "string"
                 },
+                "exemplo": {
+                  "description": "Dado de exemplo (ficticio): a tela mostra o selo.",
+                  "type": "boolean"
+                },
                 "id": {
                   "description": "Id.",
                   "format": "int64",
@@ -974,6 +978,10 @@
                 "criado_em": {
                   "description": "Cadastrada em (UTC).",
                   "type": "string"
+                },
+                "exemplo": {
+                  "description": "Dado de exemplo (ficticio): a tela mostra o selo.",
+                  "type": "boolean"
                 },
                 "id": {
                   "description": "Id.",

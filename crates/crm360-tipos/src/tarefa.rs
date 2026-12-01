@@ -256,6 +256,9 @@ pub struct NegocioDoDia {
     pub dias_na_etapa: i64,
     /// Rev.
     pub rev: i64,
+    /// Dado de exemplo (ficticio): a tela mostra o selo.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Uma pessoa na tela "Hoje".
@@ -270,6 +273,9 @@ pub struct PessoaDoDia {
     pub origem: String,
     /// Cadastrada em (UTC).
     pub criado_em: String,
+    /// Dado de exemplo (ficticio): a tela mostra o selo.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// A tela "Hoje".

@@ -879,7 +879,10 @@ fn Linha(p: PessoaResumo) -> Element {
             div { class: "avatar", {iniciais(&p.nome)} }
             div { class: "meio",
                 div { b { "{p.nome}" } }
-                div { class: "legenda", "{legenda}" }
+                div { class: "legenda",
+                    if p.exemplo { crate::exemplos::SeloExemplo {} " " }
+                    "{legenda}"
+                }
                 if !colunas.is_empty() {
                     div { class: "legenda colunas-da-linha", "{colunas}" }
                 }

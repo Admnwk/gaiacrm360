@@ -800,7 +800,7 @@ async fn bloco_de_negocios(
     .fetch_one(&mut *c)
     .await?;
     let linhas = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT n.id, n.titulo, n.pessoa_id, p.nome, e.nome, n.valor_centavos, n.etapa_desde, n.rev {de}
+        "SELECT n.id, n.titulo, n.pessoa_id, p.nome, e.nome, n.valor_centavos, n.etapa_desde, n.rev, n.exemplo {de}
          WHERE {onde} ORDER BY n.etapa_desde, n.id LIMIT {ITENS_POR_BLOCO}"
     )))
     .bind(responsavel)
@@ -821,6 +821,7 @@ async fn bloco_de_negocios(
                 valor_centavos: r.get(5),
                 dias_na_etapa: dias_na_etapa(&desde, agora, fuso),
                 rev: r.get(7),
+                exemplo: r.get::<i64, _>(8) == 1,
             }
         })
         .collect();
@@ -925,23 +926,25 @@ async fn interessados_novos(
     .bind(&desde)
     .fetch_one(&mut *c)
     .await?;
-    let itens: Vec<(i64, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT p.id, p.nome, p.origem, p.criado_em FROM pessoa p WHERE {onde}
+    let itens: Vec<(i64, String, String, String, i64)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT p.id, p.nome, p.origem, p.criado_em, p.exemplo FROM pessoa p WHERE {onde}
          ORDER BY p.criado_em, p.id LIMIT {ITENS_POR_BLOCO}"
-    )))
-    .bind(responsavel)
-    .bind(&desde)
-    .fetch_all(&mut *c)
-    .await?;
+        )))
+        .bind(responsavel)
+        .bind(&desde)
+        .fetch_all(&mut *c)
+        .await?;
     Ok(Bloco {
         total,
         itens: itens
             .into_iter()
-            .map(|(id, nome, origem, criado_em)| PessoaDoDia {
+            .map(|(id, nome, origem, criado_em, exemplo)| PessoaDoDia {
                 id,
                 nome,
                 origem,
                 criado_em,
+                exemplo: exemplo == 1,
             })
             .collect(),
     })

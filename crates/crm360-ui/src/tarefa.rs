@@ -689,6 +689,7 @@ pub(crate) fn LinhaTarefa(
                     if !tarefa.pessoa_nome.is_empty() { " · {tarefa.pessoa_nome}" }
                 }
                 div { class: "{tom}",
+                    if tarefa.exemplo { crate::exemplos::SeloExemplo {} " " }
                     if tarefa.atrasada { span { class: "so-leitor", {t("tarefa.atrasada")} } }
                     "{texto_quando} · {nome_do_tipo(tarefa.tipo)}"
                     if mostrar_quem { " · {tarefa.responsavel_nome}" }

@@ -161,6 +161,9 @@ fn PrimeirosPassos() -> Element {
     let eu = use_eu();
     let pode = eu.perfil.pode(Permissao::UsuarioGerir);
     let mut dispensado = use_signal(|| crate::armazem::ler(CHAVE_PASSOS).is_some_and(|v| v == "1"));
+    let mut carregando = use_signal(|| false);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let navegador = use_navigator();
     let passos = use_resource(move || async move {
         if !pode || dispensado() {
             return None;
@@ -175,6 +178,29 @@ fn PrimeirosPassos() -> Element {
         return rsx! {};
     }
     let largura = feitos * 100 / 3;
+    let oferece = crate::exemplos::oferece_exemplo(&p, eu.perfil);
+    let com_exemplo = p.exemplos > 0 && eu.perfil.pode(Permissao::ExemploGerir);
+    let ver_exemplo = move |_| async move {
+        if carregando() {
+            return;
+        }
+        carregando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<crm360_tipos::exemplo::Exemplos, _>(
+                Metodo::Post,
+                "/exemplos",
+                &serde_json::json!({}),
+            )
+            .await
+        {
+            Ok(_) => {
+                navegador.push(Rota::Funil {});
+            }
+            Err(x) => erro.set(Some(x)),
+        }
+        carregando.set(false);
+    };
     rsx! {
         section { class: "cartao passos", id: "primeiros-passos", "aria-labelledby": "passos-titulo",
             div { class: "secao",
@@ -205,6 +231,26 @@ fn PrimeirosPassos() -> Element {
                     Link { to: Rota::Funil {}, {t("passos.negocios_link")} }
                 }
             }
+            if oferece {
+                div { class: "exemplo-passos", id: "passos-exemplo",
+                    button {
+                        class: "botao contorno",
+                        id: "ver-exemplo",
+                        disabled: carregando(),
+                        onclick: ver_exemplo,
+                        if carregando() { {t("geral.carregando")} } else { {t("passos.ver_exemplo")} }
+                    }
+                    span { class: "legenda", {t("passos.ver_exemplo_explica")} }
+                }
+            }
+            if com_exemplo {
+                div { class: "legenda", id: "passos-com-exemplo",
+                    {t("passos.com_exemplo")}
+                    " "
+                    Link { to: Rota::Exemplos {}, {t("passos.remover_exemplo")} }
+                }
+            }
+            if let Some(x) = erro() { Falha { erro: x } }
             div { class: "acoes",
                 Link { class: "link", id: "passos-ajustar-funil", to: Rota::Configurar {}, {t("passos.ajustar_funil")} }
                 div { class: "espaco" }
@@ -360,7 +406,9 @@ fn Negocios(
                 div { class: "linha",
                     Link { class: "meio", to: Rota::Negocio { id: n.id },
                         div { b { "{n.titulo}" } " · {n.pessoa_nome}" }
-                        div { class: "legenda", "{n.etapa_nome} · {dias_na_etapa(n.dias_na_etapa)} · {reais(n.valor_centavos)}" }
+                        div { class: "legenda",
+                            if n.exemplo { crate::exemplos::SeloExemplo {} " " }
+                            "{n.etapa_nome} · {dias_na_etapa(n.dias_na_etapa)} · {reais(n.valor_centavos)}" }
                     }
                     if agendar {
                         button {
@@ -399,7 +447,7 @@ fn Interessados(bloco: Bloco<PessoaDoDia>, hoje: Date, agendar: bool) -> Element
             for p in bloco.itens {
                 div { class: "linha",
                     Link { class: "meio", to: Rota::Ficha { id: p.id },
-                        div { b { "{p.nome}" } }
+                        div { b { "{p.nome}" } if p.exemplo { " " crate::exemplos::SeloExemplo {} } }
                         div { class: "legenda", {crate::formato::nome_do_dia(crate::formato::dia_local(&p.criado_em, eu.fuso_minutos), hoje).to_lowercase()} }
                     }
                     if agendar {

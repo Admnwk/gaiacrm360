@@ -76,6 +76,7 @@ impl Grupo {
                 Rota::Importar {},
                 Rota::ConfigurarCampos {},
                 Rota::Backup {},
+                Rota::Exemplos {},
             ],
             Grupo::Funil => vec![Rota::Configurar {}, Rota::ConfigurarModelos {}],
             Grupo::Captura => vec![Rota::Canais {}, Rota::Avisos {}, Rota::ConsultaExterna {}],
@@ -92,6 +93,7 @@ fn porta(item: &Rota) -> Option<Permissao> {
         Rota::Importar {} => Permissao::PessoaImportar,
         Rota::ConfigurarCampos {} => Permissao::CampoConfigurar,
         Rota::Backup {} => Permissao::BackupGerir,
+        Rota::Exemplos {} => Permissao::ExemploGerir,
         Rota::Configurar {} => Permissao::FunilConfigurar,
         Rota::ConfigurarModelos {} => Permissao::ModeloGerir,
         Rota::Canais {} => Permissao::EntradaConfigurar,
@@ -147,6 +149,7 @@ pub(crate) fn em_configuracoes(rota: &Rota) -> bool {
             | Rota::Avisos {}
             | Rota::ConsultaExterna {}
             | Rota::Backup {}
+            | Rota::Exemplos {}
             | Rota::Finalidades {}
             | Rota::Titular {}
             | Rota::Livro {}
@@ -163,6 +166,7 @@ fn id_do_item(item: &Rota) -> &'static str {
         Rota::Importar {} => "cfg-importar",
         Rota::ConfigurarCampos {} => "cfg-configurarcampos",
         Rota::Backup {} => "ir-backup",
+        Rota::Exemplos {} => "cfg-exemplos",
         Rota::Configurar {} => "cfg-configurar",
         Rota::ConfigurarModelos {} => "cfg-modelos",
         Rota::Canais {} => "cfg-canais",
@@ -183,6 +187,7 @@ fn texto_do_item(item: &Rota) -> &'static str {
         Rota::Importar {} => t("cfg.item.importar"),
         Rota::ConfigurarCampos {} => t("cfg.item.campos"),
         Rota::Backup {} => t("cfg.item.backup"),
+        Rota::Exemplos {} => t("cfg.item.exemplos"),
         Rota::Configurar {} => t("cfg.item.funil"),
         Rota::ConfigurarModelos {} => t("cfg.item.modelos"),
         Rota::Canais {} => t("cfg.item.canais"),
@@ -298,6 +303,15 @@ mod testes {
     #[test]
     fn itens_pela_permissao_porta() {
         assert_eq!(itens_do_grupo(Dados, Perfil::Gestor), [Rota::Importar {}]);
+        assert_eq!(
+            itens_do_grupo(Dados, Perfil::Administrador),
+            [
+                Rota::Importar {},
+                Rota::ConfigurarCampos {},
+                Rota::Backup {},
+                Rota::Exemplos {}
+            ]
+        );
         assert_eq!(itens_do_grupo(Captura, Perfil::Gestor), [Rota::Canais {}]);
         assert_eq!(
             itens_do_grupo(Privacidade, Perfil::Administrador),
@@ -316,6 +330,7 @@ mod testes {
             (Rota::Importar {}, Permissao::PessoaImportar),
             (Rota::ConfigurarCampos {}, Permissao::CampoConfigurar),
             (Rota::Backup {}, Permissao::BackupGerir),
+            (Rota::Exemplos {}, Permissao::ExemploGerir),
             (Rota::Configurar {}, Permissao::FunilConfigurar),
             (Rota::ConfigurarModelos {}, Permissao::ModeloGerir),
             (Rota::Canais {}, Permissao::EntradaConfigurar),

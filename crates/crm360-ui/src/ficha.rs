@@ -383,6 +383,7 @@ fn Conteudo(
                         div { class: "suave", "{subtitulo}" }
                     }
                     div { class: "pilulas",
+                        if p.exemplo { crate::exemplos::SeloExemplo {} }
                         span { class: "pilula {classe_do_estagio(p.estagio)}", id: "estagio", {nome_do_estagio(p.estagio)} }
                         if !p.origem.is_empty() {
                             span { class: "pilula p-ina", {nome_da_origem(&p.origem)} }
