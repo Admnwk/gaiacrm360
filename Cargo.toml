@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/crm360-api", "crates/crm360-core", "crates/crm360-saida", "crates/crm360-tipos", "crates/crm360-ui", "crates/gaiacrm360"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.94"
 license = "MPL-2.0"

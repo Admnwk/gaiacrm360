@@ -4,6 +4,12 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.2.0 - 2026-12-01
+
+Painel, segmentos e ação em lote, campos customizados no negócio e na planilha, conversa no WhatsApp. Continua para
+Windows, num computador só. O banco da 0.1.0 abre nesta versão sem nada a fazer (as tabelas novas entram sozinhas, e
+o backup automático ao subir guarda o banco de antes).
+
 ### Adicionado
 
 * Como o funil estava em cada dia: o programa tira uma foto do funil (abertos, valor e parados por etapa e por
