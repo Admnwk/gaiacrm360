@@ -7,7 +7,7 @@
 //!
 //! Regras:
 //! * a marca e' a coluna `exemplo`, nunca o nome; o que nasce depois numa ficha (ou negocio) de exemplo herda a
-//!   marca ([`marca_de`]), entao sai junto;
+//!   marca (`marca_de`), entao sai junto;
 //! * carregar nao grava evento por linha (o exemplo nao tem historia); a trilha leva uma linha com as contagens;
 //! * sem documento e sem telefone; o e-mail e' do dominio reservado `example.com` (RFC 2606): nada que um cadastro
 //!   real repita e que a busca de duplicidade confunda;
