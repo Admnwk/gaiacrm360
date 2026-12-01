@@ -483,7 +483,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("trilha.titulo", "Trilha de acesso"),
     (
         "trilha.explica",
-        "Quem abriu fichas e a lista de pessoas com os dados pessoais à mostra, e o que tirou dados do sistema. Fica guardado por um ano.",
+        "Quem abriu fichas, a lista de pessoas e a fila de entradas com os dados pessoais à mostra, e o que tirou dados do sistema. Fica guardado por um ano.",
     ),
     ("trilha.sem_acesso", "A trilha de acesso é da gestão e da administração."),
     ("trilha.voltar_ficha", "Voltar para a ficha"),
@@ -508,6 +508,12 @@ const PT_BR: &[(&str, &str)] = &[
         "Quantas páginas da lista cada pessoa da equipe pediu no dia e quantas linhas vieram com telefone e e-mail à mostra.",
     ),
     ("trilha.nenhuma_lista", "Ninguém abriu a lista neste filtro."),
+    ("trilha.entradas", "Entradas da fila"),
+    (
+        "trilha.entradas_explica",
+        "Uma linha por pessoa da equipe, entrada e dia: a fila mostra o contato de quem mandou. Na trilha de uma ficha, as entradas que viraram ou foram juntadas a ela.",
+    ),
+    ("trilha.nenhuma_entrada", "Ninguém viu entrada da fila neste filtro."),
     ("trilha.uma_pagina", "1 página"),
     ("trilha.paginas", "{n} páginas"),
     ("trilha.uma_linha", "1 linha"),

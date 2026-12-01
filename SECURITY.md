@@ -88,13 +88,14 @@ medida que entrarem no código.
 * A busca só casa documento, telefone e e-mail inteiros: um pedaço nunca acha, então não dá para adivinhar o valor
   aos poucos. Conferir fichas parecidas (o nome a partir do documento ou do telefone) exige permissão de cadastrar.
 * Quem vê o dado pessoal deixa rastro: cada ficha aberta (usuário, ficha, dia, quantas vezes, primeira e última) e
-  cada página da lista de pessoas (usuário, dia, quantas páginas e linhas). Se o registro falha, a resposta não sai.
+  cada página da lista de pessoas (usuário, dia, quantas páginas e linhas) e cada entrada da fila que vem na tela de
+  quem tria (usuário, entrada, dia, quantas vezes, primeira e última; a anonimizada não conta, porque não mostra mais
+  nada). Se o registro falha, a resposta não sai.
   O banco recusa diminuir as contas, mudar o usuário, a ficha ou o dia e apagar antes de um ano do registro mais
   novo; depois de um ano o registro sai. A trilha de acesso (gestão e administração) mostra isso e as operações que
   tiram dado do sistema (exportar, anonimizar, backup).
 * Limites: a ficha mascarada não serve para editar (endereço e observação voltariam vazios); hoje nenhum perfil
-  cadastra sem ver o dado pessoal, e um teste reprova o perfil que fizer isso. A fila de entradas mostra o contato
-  de quem mandou para quem tria e ainda não deixa rastro na trilha de acesso.
+  cadastra sem ver o dado pessoal, e um teste reprova o perfil que fizer isso.
 
 ### Livro de incidentes
 

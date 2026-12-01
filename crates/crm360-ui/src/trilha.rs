@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A trilha de acesso (administrador e gestor): quem abriu ficha e lista de pessoas com o dado pessoal sem mascara,
-//! e o que tirou dado do sistema (exportar, anonimizar, backup). Responde "quem viu o que" num incidente ou num
+//! A trilha de acesso (administrador e gestor): quem abriu ficha, lista de pessoas e fila de entradas com o dado
+//! pessoal sem mascara, e o que tirou dado do sistema (exportar, anonimizar, backup). Responde "quem viu o que" num incidente ou num
 //! pedido do titular. A guarda e' de um ano.
 
 use crm360_tipos::acesso::{Permissao, Vistos};
@@ -189,6 +189,29 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
                                 b { "{x.usuario_nome}" }
                                 " · "
                                 Link { to: Rota::Ficha { id: x.pessoa_id }, "{x.pessoa_nome}" }
+                                div { class: "legenda",
+                                    {data_do_dia(&x.dia)} " · " {das_as(&x.primeiro_em, &x.ultimo_em, fuso)} " · " {vezes(x.vezes)}
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "cartao", style: "margin-top:12px", id: "entradas-vistas",
+                    h2 { {t("trilha.entradas")} }
+                    p { class: "legenda", {t("trilha.entradas_explica")} }
+                    if v.entradas.is_empty() {
+                        p { class: "suave", id: "sem-entradas", {t("trilha.nenhuma_entrada")} }
+                    }
+                    for (i, x) in v.entradas.iter().enumerate() {
+                        div { class: "item", key: "{i}", "data-entrada": "{x.entrada_id}",
+                            div { class: "meio",
+                                b { "{x.usuario_nome}" }
+                                " · "
+                                if let Some(p) = x.pessoa_id {
+                                    Link { to: Rota::Ficha { id: p }, "{x.entrada_nome}" }
+                                } else {
+                                    span { "{x.entrada_nome}" }
+                                }
                                 div { class: "legenda",
                                     {data_do_dia(&x.dia)} " · " {das_as(&x.primeiro_em, &x.ultimo_em, fuso)} " · " {vezes(x.vezes)}
                                 }

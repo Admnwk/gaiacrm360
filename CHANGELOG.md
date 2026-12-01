@@ -13,6 +13,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   as palavras valem em qualquer ordem. Documento e telefone ou e-mail acham só pelo valor inteiro, e o achado nunca
   mostra o documento nem o contato. Cada grupo aparece só para quem o lê; quem vê dado pessoal fica em "quem viu".
   A tarefa abre o negócio dela, senão a ficha. API: `GET /busca`.
+* A fila de entradas entra em "quem viu": cada entrada que vem na tela de quem tria fica registrada (pessoa da
+  equipe, entrada, dia, quantas vezes), com a mesma guarda de um ano da ficha, e a entrada anonimizada não conta. A
+  trilha de acesso ganha o cartão "Entradas da fila"; na trilha de uma ficha, aparecem as entradas que viraram ou
+  foram juntadas a ela. O registro vai na exportação do titular. API: `GET /trilha/vistos` ganha `entradas`.
 
 ## 0.2.0 - 2026-12-01
 

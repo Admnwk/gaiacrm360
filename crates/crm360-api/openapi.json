@@ -8997,6 +8997,65 @@
         ],
         "type": "object"
       },
+      "VistoEntrada": {
+        "description": "Uma entrada da fila (o que alguem mandou pelo site ou por outro sistema) vista por um usuario num dia: a fila\nmostra o contato de quem mandou a quem tria.",
+        "properties": {
+          "dia": {
+            "description": "O dia, `AAAA-MM-DD`, no fuso da organizacao.",
+            "type": "string"
+          },
+          "entrada_id": {
+            "description": "A entrada.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entrada_nome": {
+            "description": "O nome de quem mandou (o marcador, se a entrada foi anonimizada depois).",
+            "type": "string"
+          },
+          "pessoa_id": {
+            "description": "A ficha em que a entrada virou ou foi juntada, se ja' foi decidida assim.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "primeiro_em": {
+            "description": "A primeira vez no dia (UTC).",
+            "type": "string"
+          },
+          "ultimo_em": {
+            "description": "A ultima vez no dia (UTC).",
+            "type": "string"
+          },
+          "usuario_id": {
+            "description": "Quem viu.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "usuario_nome": {
+            "description": "O nome de quem viu.",
+            "type": "string"
+          },
+          "vezes": {
+            "description": "Quantas vezes a entrada veio na tela no dia.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dia",
+          "usuario_id",
+          "usuario_nome",
+          "entrada_id",
+          "entrada_nome",
+          "vezes",
+          "primeiro_em",
+          "ultimo_em"
+        ],
+        "type": "object"
+      },
       "VistoFicha": {
         "description": "Uma ficha vista sem mascara por um usuario num dia.",
         "properties": {
@@ -9100,6 +9159,13 @@
           "cortado": {
             "description": "`true` = havia mais linhas que o limite: estreite o filtro.",
             "type": "boolean"
+          },
+          "entradas": {
+            "description": "As entradas da fila (ate' 500 linhas); com filtro por ficha, as que viraram ou foram juntadas a ela.",
+            "items": {
+              "$ref": "#/components/schemas/VistoEntrada"
+            },
+            "type": "array"
           },
           "fichas": {
             "description": "As fichas abertas (ate' 500 linhas).",
@@ -10935,7 +11001,7 @@
             "token": []
           }
         ],
-        "summary": "A fila: as entradas do estado pedido (sem filtro, as novas), da mais recente para a mais antiga. Nas novas, as\nfichas parecidas e as outras entradas com o mesmo contato.",
+        "summary": "A fila: as entradas do estado pedido (sem filtro, as novas), da mais recente para a mais antiga. Nas novas, as\nfichas parecidas e as outras entradas com o mesmo contato. Cada entrada que vem fica em \"quem viu\"; se o registro\nfalha, a fila nao sai.",
         "tags": [
           "entradas"
         ]
@@ -11134,7 +11200,7 @@
             "token": []
           }
         ],
-        "summary": "A entrada.",
+        "summary": "A entrada (fica em \"quem viu\", como a fila).",
         "tags": [
           "entradas"
         ]
