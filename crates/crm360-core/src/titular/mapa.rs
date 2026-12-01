@@ -70,6 +70,8 @@ pub const MAPA: &[Tabela] = &[
             ("importacao_id", Fica),
             ("mesclada_em", Fica),
             ("anonimizada_em", Muda),
+            // a marca de dado ficticio (0/1): nao identifica ninguem
+            ("exemplo", Fica),
         ],
     },
     Tabela {
@@ -162,6 +164,7 @@ pub const MAPA: &[Tabela] = &[
             ("criado_por", Fica),
             ("atualizado_em", Muda),
             ("excluido_em", Muda),
+            ("exemplo", Fica),
         ],
     },
     Tabela {
@@ -187,6 +190,7 @@ pub const MAPA: &[Tabela] = &[
             ("criado_por", Fica),
             ("atualizado_em", Muda),
             ("excluido_em", Muda),
+            ("exemplo", Fica),
         ],
     },
     Tabela {
