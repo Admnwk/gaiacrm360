@@ -39,6 +39,7 @@ pub mod consentimento;
 pub mod consulta;
 pub mod entrada;
 pub mod erro;
+pub mod exemplo;
 pub mod importacao;
 pub mod incidente;
 pub mod lote;

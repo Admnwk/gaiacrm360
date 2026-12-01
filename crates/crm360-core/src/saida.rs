@@ -540,7 +540,17 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
         let assinados: Vec<String> =
             serde_json::from_str(&d.get::<String, _>(1)).unwrap_or_default();
         let cursor: i64 = d.get(2);
-        let eventos = sqlx::query("SELECT id, tipo FROM evento WHERE id > ? ORDER BY id LIMIT ?")
+        // o evento de ficha, negocio ou tarefa de exemplo nao sai (o cursor anda por cima dele igual)
+        let eventos = sqlx::query(
+            "SELECT e.id, e.tipo,
+                    COALESCE((SELECT p.exemplo FROM pessoa p WHERE p.id = e.pessoa_id), 0)
+                  | CASE e.alvo
+                        WHEN 'negocio' THEN COALESCE((SELECT n.exemplo FROM negocio n WHERE n.id = e.alvo_id), 0)
+                        WHEN 'tarefa' THEN COALESCE((SELECT t.exemplo FROM tarefa t WHERE t.id = e.alvo_id), 0)
+                        ELSE 0
+                    END
+             FROM evento e WHERE e.id > ? ORDER BY e.id LIMIT ?",
+        )
             .bind(cursor)
             .bind(EVENTOS_POR_VEZ)
             .fetch_all(&mut *tx)
@@ -550,7 +560,7 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
         };
         for e in &eventos {
             let tipo: String = e.get(1);
-            if !assinados.contains(&tipo) {
+            if !assinados.contains(&tipo) || e.get::<i64, _>(2) == 1 {
                 continue;
             }
             criadas += sqlx::query(

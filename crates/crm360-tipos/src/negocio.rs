@@ -150,6 +150,9 @@ pub struct Negocio {
     /// para quem nao ve dado pessoal).
     #[serde(default)]
     pub campos: Vec<crate::campo::ValorCampo>,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Negocio novo.
@@ -252,6 +255,9 @@ pub struct Cartao {
     pub sem_tarefa: bool,
     /// Revisao.
     pub rev: i64,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Uma coluna do quadro. Os numeros contam TODOS os negocios abertos da etapa, nao so' os cartoes que vieram.
@@ -445,6 +451,9 @@ pub struct NegocioLinha {
     pub dias_na_etapa: i64,
     /// Aberto e na etapa ha' mais dias que o limite dela.
     pub parado: bool,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Uma pagina da lista de negocios, com os numeros de TUDO que o filtro pega (nao so' da pagina).

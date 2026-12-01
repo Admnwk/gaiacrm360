@@ -1320,14 +1320,19 @@ pub async fn juntar(b: &Banco, id: i64, j: &Juntar, autor: &Autor) -> Resultado<
     let pais = b.pais();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let l = para_decidir(&mut tx, id, j.rev, EstadoEntrada::Nova).await?;
-    let ficha =
-        sqlx::query("SELECT tipo, documento FROM pessoa WHERE id = ? AND excluido_em IS NULL")
-            .bind(j.pessoa_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| Erro::campo("pessoa_id", "entrada.pessoa_invalida"))?;
+    let ficha = sqlx::query(
+        "SELECT tipo, documento, exemplo FROM pessoa WHERE id = ? AND excluido_em IS NULL",
+    )
+    .bind(j.pessoa_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| Erro::campo("pessoa_id", "entrada.pessoa_invalida"))?;
     let tipo_ficha: String = ficha.get(0);
     let doc_ficha: String = ficha.get(1);
+    // o contato de quem mandou e' real: numa ficha de exemplo, sairia junto ao remover os exemplos
+    if ficha.get::<i64, _>(2) == 1 {
+        return Err(Erro::Conflito("entrada.ficha_exemplo"));
+    }
     let mut campos: Vec<&str> = Vec::new();
 
     if !l.documento.is_empty() && l.documento != doc_ficha {

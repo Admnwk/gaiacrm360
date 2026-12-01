@@ -84,6 +84,8 @@ pub enum Permissao {
     /// Ver no painel os numeros de cada pessoa da equipe lado a lado. Gestor e administrador: comparar quem vende e'
     /// de quem gerencia.
     PainelEquipe,
+    /// Carregar e remover os dados de exemplo. So' o administrador: quem configura o sistema.
+    ExemploGerir,
 }
 
 impl Perfil {
@@ -123,6 +125,7 @@ impl Perfil {
                     | IntegracaoGerir
                     | CampoConfigurar
                     | SegmentoDeTodos
+                    | ExemploGerir
             ),
             Perfil::Vendedor => matches!(
                 p,
@@ -183,10 +186,13 @@ pub struct AvisoEntrada {
 pub struct PrimeirosPassos {
     /// Ha' outro usuario ativo alem do primeiro.
     pub equipe: bool,
-    /// Ha' ao menos uma pessoa cadastrada (nao excluida).
+    /// Ha' ao menos uma pessoa cadastrada (nao excluida, e nao de exemplo).
     pub pessoas: bool,
-    /// Ha' ao menos um negocio (nao excluido).
+    /// Ha' ao menos um negocio (nao excluido, e nao de exemplo).
     pub negocios: bool,
+    /// Quantas fichas de exemplo estao no sistema.
+    #[serde(default)]
+    pub exemplos: i64,
 }
 
 /// Troca da propria senha.

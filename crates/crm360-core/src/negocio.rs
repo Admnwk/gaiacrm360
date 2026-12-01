@@ -137,12 +137,13 @@ struct Linha {
     etapa_desde: String,
     rev: i64,
     criado_em: String,
+    exemplo: i64,
 }
 
 const SELECAO: &str = "SELECT n.id, n.pessoa_id, p.nome AS pessoa_nome, e.funil_id, f.nome AS funil_nome,
         n.etapa_id, e.nome AS etapa_nome, e.dias_parado, n.titulo, n.valor_centavos, n.previsao, n.responsavel_id,
         COALESCE(u.nome, '') AS responsavel_nome, n.estado, n.motivo_perda_id, COALESCE(m.nome, '') AS motivo_perda,
-        n.motivo_texto, n.fechado_em, n.etapa_desde, n.rev, n.criado_em
+        n.motivo_texto, n.fechado_em, n.etapa_desde, n.rev, n.criado_em, n.exemplo
     FROM negocio n
     JOIN pessoa p ON p.id = n.pessoa_id
     JOIN etapa e ON e.id = n.etapa_id
@@ -178,6 +179,7 @@ impl Linha {
             rev: self.rev,
             criado_em: self.criado_em,
             campos: Vec::new(),
+            exemplo: self.exemplo != 0,
         }
     }
 }
@@ -336,6 +338,7 @@ pub async fn listar(
                 fechado_em: n.fechado_em,
                 dias_na_etapa: n.dias_na_etapa,
                 parado: n.parado,
+                exemplo: n.exemplo,
             }
         })
         .collect();
@@ -532,10 +535,11 @@ pub(crate) async fn criar_em(
     let Some((etapa, funil_nome)) = etapa else {
         return Err(Erro::Interno("etapa conferida e ausente".into()));
     };
+    let exemplo = crate::exemplo::marca_de(&mut *tx, Some(n.pessoa_id), None).await?;
     let id = sqlx::query(
         "INSERT INTO negocio (pessoa_id, etapa_id, titulo, titulo_busca, valor_centavos, previsao, responsavel_id,
-                              etapa_desde, criado_em, criado_por, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                              etapa_desde, criado_em, criado_por, atualizado_em, exemplo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(n.pessoa_id)
     .bind(etapa.id)
@@ -548,6 +552,7 @@ pub(crate) async fn criar_em(
     .bind(&em)
     .bind(autor.usuario_id)
     .bind(&em)
+    .bind(exemplo)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();

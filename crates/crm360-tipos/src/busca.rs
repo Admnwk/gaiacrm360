@@ -51,6 +51,9 @@ pub struct AchadoPessoa {
     pub nome: String,
     /// O estagio.
     pub estagio: Estagio,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Um negocio achado.
@@ -69,6 +72,9 @@ pub struct AchadoNegocio {
     pub estado: EstadoNegocio,
     /// O valor, em centavos.
     pub valor_centavos: i64,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Uma tarefa achada.
@@ -87,6 +93,9 @@ pub struct AchadoTarefa {
     pub pessoa_id: Option<i64>,
     /// O negocio, se houver.
     pub negocio_id: Option<i64>,
+    /// Dado de exemplo (ficticio): sai ao remover os exemplos.
+    #[serde(default)]
+    pub exemplo: bool,
 }
 
 /// Os achados de pessoas.

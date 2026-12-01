@@ -47,32 +47,7 @@ pub(crate) async fn semear(pool: &sqlx::SqlitePool) -> Resultado<()> {
         .fetch_one(&mut *tx)
         .await?;
     if funis == 0 {
-        let id = sqlx::query(
-            "INSERT INTO funil (nome, posicao, criado_em, atualizado_em) VALUES (?, 0, ?, ?)",
-        )
-        .bind(msg("semente.funil", Idioma::PtBr))
-        .bind(&em)
-        .bind(&em)
-        .execute(&mut *tx)
-        .await?
-        .last_insert_rowid();
-        let etapas = [
-            ("semente.etapa.novo", 3),
-            ("semente.etapa.qualificado", 7),
-            ("semente.etapa.proposta", 7),
-            ("semente.etapa.negociacao", 10),
-        ];
-        for (i, (nome, dias)) in etapas.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO etapa (funil_id, nome, posicao, dias_parado) VALUES (?, ?, ?, ?)",
-            )
-            .bind(id)
-            .bind(msg(nome, Idioma::PtBr))
-            .bind(i as i64)
-            .bind(dias)
-            .execute(&mut *tx)
-            .await?;
-        }
+        criar_da_semente(&mut tx, &em).await?;
     }
     let motivos: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM motivo_perda")
         .fetch_one(&mut *tx)
@@ -98,6 +73,40 @@ pub(crate) async fn semear(pool: &sqlx::SqlitePool) -> Resultado<()> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Cria o funil da semente (nome e etapas do catalogo) depois dos que existem e devolve o id. Usado na instalacao
+/// nova e pelos dados de exemplo quando nao ha' funil ativo: so' acrescenta, nunca mexe no que existe.
+pub(crate) async fn criar_da_semente(c: &mut SqliteConnection, em: &str) -> Resultado<i64> {
+    let posicao: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(posicao) + 1, 0) FROM funil")
+        .fetch_one(&mut *c)
+        .await?;
+    let id = sqlx::query(
+        "INSERT INTO funil (nome, posicao, criado_em, atualizado_em) VALUES (?, ?, ?, ?)",
+    )
+    .bind(msg("semente.funil", Idioma::PtBr))
+    .bind(posicao)
+    .bind(em)
+    .bind(em)
+    .execute(&mut *c)
+    .await?
+    .last_insert_rowid();
+    let etapas = [
+        ("semente.etapa.novo", 3),
+        ("semente.etapa.qualificado", 7),
+        ("semente.etapa.proposta", 7),
+        ("semente.etapa.negociacao", 10),
+    ];
+    for (i, (nome, dias)) in etapas.iter().enumerate() {
+        sqlx::query("INSERT INTO etapa (funil_id, nome, posicao, dias_parado) VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(msg(nome, Idioma::PtBr))
+            .bind(i as i64)
+            .bind(dias)
+            .execute(&mut *c)
+            .await?;
+    }
+    Ok(id)
 }
 
 // ------------------------------------------------------------------ leitura
@@ -314,7 +323,8 @@ pub async fn quadro(
             "SELECT n.id, n.titulo, n.pessoa_id, p.nome, n.valor_centavos, n.previsao, n.responsavel_id,
                     COALESCE(u.nome, ''), n.etapa_desde, n.rev,
                     NOT EXISTS (SELECT 1 FROM tarefa t WHERE t.negocio_id = n.id AND t.estado = 'aberta'
-                                AND t.excluido_em IS NULL)
+                                AND t.excluido_em IS NULL),
+                    n.exemplo
              FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id LEFT JOIN usuario u ON u.id = n.responsavel_id
              WHERE n.etapa_id = ?1 AND n.estado = 'aberto' AND n.excluido_em IS NULL AND p.excluido_em IS NULL
                AND (?2 IS NULL OR n.responsavel_id = ?2)
@@ -343,6 +353,7 @@ pub async fn quadro(
                     parado: esta_parado(dias, e.dias_parado),
                     sem_tarefa: r.get(10),
                     rev: r.get(9),
+                    exemplo: r.get::<i64, _>(11) != 0,
                 }
             })
             .collect();

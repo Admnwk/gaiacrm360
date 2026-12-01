@@ -688,7 +688,7 @@ async fn primeiros_passos_so_para_quem_gere_usuarios() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     assert_eq!(
         r.corpo,
-        json!({"equipe": false, "pessoas": false, "negocios": false})
+        json!({"equipe": false, "pessoas": false, "negocios": false, "exemplos": 0})
     );
     for (login, perfil) in [("gil", Perfil::Gestor), ("vera", Perfil::Vendedor)] {
         let t = api.logado(login, perfil).await;
@@ -698,6 +698,84 @@ async fn primeiros_passos_so_para_quem_gere_usuarios() {
     }
     let r = api.get("/api/v1/primeiros-passos", Some(&adm)).await;
     assert_eq!(r.corpo["equipe"], true, "os dois usuarios novos contam");
+}
+
+#[tokio::test]
+async fn exemplos_carregam_aparecem_marcados_e_saem_com_a_contagem_vista() {
+    let api = Api::nova().await;
+    let adm = api.logado("chefe", Perfil::Administrador).await;
+    let gil = api.logado("gil", Perfil::Gestor).await;
+    for (metodo, caminho) in [("GET", "/api/v1/exemplos"), ("POST", "/api/v1/exemplos")] {
+        let r = api.enviar(metodo, caminho, Some(&gil), json!({})).await;
+        assert_eq!(
+            r.status,
+            StatusCode::FORBIDDEN,
+            "{metodo} {caminho}: so' o administrador"
+        );
+    }
+    let r = api
+        .enviar("POST", "/api/v1/exemplos", Some(&adm), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        (
+            r.corpo["pessoas"].as_i64(),
+            r.corpo["negocios"].as_i64(),
+            r.corpo["tarefas"].as_i64()
+        ),
+        (Some(5), Some(4), Some(3))
+    );
+    let r = api
+        .enviar("POST", "/api/v1/exemplos", Some(&adm), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "exemplo.ja_carregado");
+    // a lista mostra a marca; os primeiros passos nao contam exemplo
+    let r = api.get("/api/v1/pessoas", Some(&adm)).await;
+    let itens = r.corpo["itens"].as_array().unwrap();
+    assert_eq!(itens.len(), 5);
+    assert!(itens.iter().all(|p| p["exemplo"] == true), "{itens:?}");
+    let r = api.get("/api/v1/primeiros-passos", Some(&adm)).await;
+    assert_eq!(
+        (r.corpo["pessoas"].clone(), r.corpo["exemplos"].clone()),
+        (json!(false), json!(5))
+    );
+    // contagem velha: nada sai
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/exemplos/remover",
+            Some(&adm),
+            json!({"pessoas": 5, "negocios": 4, "tarefas": 2}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "exemplo.mudou");
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/exemplos/remover",
+            Some(&gil),
+            json!({"pessoas": 5, "negocios": 4, "tarefas": 3}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/exemplos/remover",
+            Some(&adm),
+            json!({"pessoas": 5, "negocios": 4, "tarefas": 3}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let r = api.get("/api/v1/exemplos", Some(&adm)).await;
+    assert_eq!(
+        r.corpo,
+        json!({"pessoas": 0, "negocios": 0, "tarefas": 0, "mexidos": []})
+    );
+    let r = api.get("/api/v1/pessoas", Some(&adm)).await;
+    assert_eq!(r.corpo["itens"], json!([]));
 }
 
 #[tokio::test]

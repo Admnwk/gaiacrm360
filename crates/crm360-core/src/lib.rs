@@ -28,6 +28,7 @@ pub mod documento;
 pub mod entrada;
 pub mod erro;
 pub mod evento;
+pub mod exemplo;
 pub mod funil;
 pub mod importacao;
 pub mod incidente;

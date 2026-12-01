@@ -298,6 +298,7 @@ pub(crate) fn dia_escolhido(dia: &str, hoje: Date) -> String {
         rev: 0,
         criado_em: String::new(),
         criado_por: None,
+        exemplo: false,
     };
     quando(&falso, hoje, 0)
 }
@@ -942,6 +943,7 @@ mod testes {
             rev: 1,
             criado_em: String::new(),
             criado_por: Some(1),
+            exemplo: false,
         }
     }
 

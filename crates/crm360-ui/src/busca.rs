@@ -700,6 +700,7 @@ mod testes {
             estado: EstadoTarefa::Aberta,
             pessoa_id: Some(7),
             negocio_id: Some(9),
+            exemplo: false,
         };
         assert_eq!(destino_da_tarefa(&a), Rota::Negocio { id: 9 });
         a.negocio_id = None;
@@ -719,6 +720,7 @@ mod testes {
                     tipo: TipoPessoa::Fisica,
                     nome: "Ana".into(),
                     estagio: Estagio::Cliente,
+                    exemplo: false,
                 }],
                 ..Default::default()
             }),
@@ -730,6 +732,7 @@ mod testes {
                     pessoa: "Ana".into(),
                     estado: EstadoNegocio::Aberto,
                     valor_centavos: 0,
+                    exemplo: false,
                 }],
                 ..Default::default()
             }),
@@ -741,6 +744,7 @@ mod testes {
                     estado: EstadoTarefa::Aberta,
                     pessoa_id: Some(3),
                     negocio_id: None,
+                    exemplo: false,
                 }],
                 ..Default::default()
             }),

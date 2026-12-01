@@ -300,10 +300,11 @@ async fn aplicar_em(
             hora,
             responsavel,
         } => {
+            let exemplo = crate::exemplo::marca_de(&mut *c, Some(id), None).await?;
             let tid = sqlx::query(
                 "INSERT INTO tarefa (titulo, titulo_busca, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id,
-                                     criado_em, criado_por, atualizado_em)
-                 VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                                     criado_em, criado_por, atualizado_em, exemplo)
+                 VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
             )
             .bind(titulo)
             .bind(texto::comparavel(titulo))
@@ -315,6 +316,7 @@ async fn aplicar_em(
             .bind(em)
             .bind(autor.usuario_id)
             .bind(em)
+            .bind(exemplo)
             .execute(&mut *c)
             .await?
             .last_insert_rowid();

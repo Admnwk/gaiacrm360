@@ -1259,6 +1259,7 @@ mod testes {
                 rev: 4,
                 criado_em: String::new(),
                 atualizado_em: String::new(),
+                exemplo: false,
             },
             responsavel_nome: "Marina Souza".into(),
             contatos: vec![
@@ -1307,6 +1308,7 @@ mod testes {
             ultimo_contato: None,
             dias_sem_contato: None,
             campos: vec![],
+            exemplo: false,
         }
     }
 
