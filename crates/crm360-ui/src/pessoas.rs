@@ -878,8 +878,11 @@ fn Linha(p: PessoaResumo) -> Element {
         Link { class: "linha", to: Rota::Ficha { id: p.id },
             div { class: "avatar", {iniciais(&p.nome)} }
             div { class: "meio",
-                div { b { "{p.nome}" } if p.exemplo { " " crate::exemplos::SeloExemplo {} } }
-                div { class: "legenda", "{legenda}" }
+                div { b { "{p.nome}" } }
+                div { class: "legenda",
+                    if p.exemplo { crate::exemplos::SeloExemplo {} " " }
+                    "{legenda}"
+                }
                 if !colunas.is_empty() {
                     div { class: "legenda colunas-da-linha", "{colunas}" }
                 }

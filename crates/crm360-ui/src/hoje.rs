@@ -405,8 +405,10 @@ fn Negocios(
             for n in bloco.itens {
                 div { class: "linha",
                     Link { class: "meio", to: Rota::Negocio { id: n.id },
-                        div { b { "{n.titulo}" } " · {n.pessoa_nome}" if n.exemplo { " " crate::exemplos::SeloExemplo {} } }
-                        div { class: "legenda", "{n.etapa_nome} · {dias_na_etapa(n.dias_na_etapa)} · {reais(n.valor_centavos)}" }
+                        div { b { "{n.titulo}" } " · {n.pessoa_nome}" }
+                        div { class: "legenda",
+                            if n.exemplo { crate::exemplos::SeloExemplo {} " " }
+                            "{n.etapa_nome} · {dias_na_etapa(n.dias_na_etapa)} · {reais(n.valor_centavos)}" }
                     }
                     if agendar {
                         button {

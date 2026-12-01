@@ -97,6 +97,8 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .p-perigo{background:var(--perigo-suave);color:var(--perigo)}
 /* primeiros passos */
 .passos{margin-bottom:12px;border-color:var(--primaria)}
+.aviso.confirma-exemplo{display:block;margin-top:12px}
+.confirma-exemplo ul{margin:4px 0 8px;padding-left:20px}
 .exemplo-passos{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
 .barra-progresso{height:8px;border-radius:999px;background:var(--superficie-variante);overflow:hidden;margin:4px 0 12px}
 .barra-feita{height:100%;background:var(--primaria);border-radius:999px}

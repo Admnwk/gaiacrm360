@@ -393,8 +393,11 @@ fn LinhaNegocio(n: NegocioLinha, fuso: i32) -> Element {
     rsx! {
         Link { class: "linha", to: Rota::Negocio { id: n.id },
             div { class: "meio",
-                div { b { "{n.titulo}" } if n.exemplo { " " crate::exemplos::SeloExemplo {} } }
-                div { class: "legenda", "{legenda}" }
+                div { b { "{n.titulo}" } }
+                div { class: "legenda",
+                    if n.exemplo { crate::exemplos::SeloExemplo {} " " }
+                    "{legenda}"
+                }
             }
             div { class: "lado",
                 span { class: "pilula {classe_do_estado(n.estado)}", {nome_do_estado(n.estado)} }

@@ -193,7 +193,7 @@ fn Painel(e: Situacao, recarga: Signal<Recarga>) -> Element {
                 }
             }
             if confirmando() {
-                div { class: "aviso", id: "confirma-remocao", role: "alert",
+                div { class: "aviso confirma-exemplo", id: "confirma-remocao", role: "alert",
                     p { b { {t("exemplos.saem").replace("{resumo}", &texto)} } }
                     if !e.mexidos.is_empty() {
                         p { {t("exemplos.mexidos")} }
