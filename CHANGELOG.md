@@ -4,8 +4,23 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.3.0 - 2026-12-01
+
+Busca global e paleta de comandos, dados de exemplo para ver o sistema funcionando antes do primeiro cadastro, e a
+fila de entradas em "quem viu". Continua para Windows, num computador só. O banco da 0.2.0 abre nesta versão e as
+colunas novas entram sozinhas na primeira partida; antes de trocar o executável, faça um backup (o passo a passo está
+em "Atualizar para uma versão nova" no guia de instalação).
+
 ### Adicionado
 
+* Dados de exemplo: em Configurações > Dados > "Dados de exemplo" (só o administrador), um clique carrega algumas
+  fichas, negócios e tarefas fictícios para ver o funil, o painel e a tela Hoje funcionando; nos primeiros passos,
+  "Ver com dados de exemplo" faz o mesmo enquanto não há ficha real. Os exemplos não têm documento nem telefone, o
+  e-mail é do domínio reservado `example.com` e cada um aparece com o selo "exemplo" em todas as telas; o negócio ou a
+  tarefa criados depois numa ficha de exemplo também levam a marca. Ficam de fora da planilha, dos avisos para outro
+  sistema, da foto do funil e da mescla. Remover tira tudo de uma vez, depois de confirmar as quantidades (se mudaram
+  no meio, nada sai); o que foi registrado sobre um exemplo mexido fica na linha do tempo. API: `GET /exemplos`,
+  `POST /exemplos` e `POST /exemplos/remover`.
 * Busca global e paleta numa caixa só, no topo: **Ctrl+K** (ou Cmd+K) em qualquer lugar, ou **/** fora de um campo.
   Vazia, mostra o que criar (pessoa, negócio, tarefa) e para onde ir; digitando, as ações que casam (inclusive as
   telas de Configurações e o tema) e, a partir de 2 caracteres, pessoas, negócios e tarefas em grupos, até 5 por
