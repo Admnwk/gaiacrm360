@@ -31,7 +31,7 @@ pub(crate) enum OpcaoNovo {
 }
 
 impl OpcaoNovo {
-    fn porta(self) -> Permissao {
+    pub(crate) fn porta(self) -> Permissao {
         match self {
             OpcaoNovo::Pessoa => Permissao::PessoaEscrever,
             OpcaoNovo::Tarefa => Permissao::TarefaEscrever,
@@ -55,7 +55,7 @@ impl OpcaoNovo {
         }
     }
 
-    fn icone(self) -> NomeIcone {
+    pub(crate) fn icone(self) -> NomeIcone {
         match self {
             OpcaoNovo::Pessoa => NomeIcone::Pessoas,
             OpcaoNovo::Tarefa => NomeIcone::Hoje,
@@ -228,7 +228,7 @@ pub(crate) fn Casca() -> Element {
         div { class: if recolhida() { "casca recolhida" } else { "casca" },
             header { class: if algum_menu { "topo com-menu" } else { "topo" },
                 Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
-                BuscaGlobal {}
+                BuscaGlobal { ao_criar: abrir }
                 if !opcoes.is_empty() {
                     // o Esc fecha com o foco no botao ou no menu
                     div {

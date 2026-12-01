@@ -462,6 +462,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("evento.mensagem.enviada", "Mensagem enviada pelo WhatsApp"),
     ("evento.modelo.configurado", "Modelo de mensagem configurado"),
     // segmentos
+    ("busca.termo_curto", "Digite pelo menos 2 letras ou números."),
     ("segmento.sem_condicao", "Escolha pelo menos uma condição: sem nenhuma, o segmento pegaria todo mundo."),
     ("segmento.condicoes_demais", "No máximo 20 condições."),
     ("segmento.condicao_invalida", "Esta condição não usa este campo. Deixe-o vazio."),

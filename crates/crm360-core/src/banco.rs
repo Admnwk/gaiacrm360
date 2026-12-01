@@ -153,6 +153,7 @@ impl Banco {
         MIGRACOES.run(&pool).await?;
         crate::funil::semear(&pool).await?;
         crate::consentimento::semear(&pool).await?;
+        crate::busca::preencher_pool(&pool).await?;
         let mut chave_supressao = [0u8; 32];
         crate::acaso::encher(&mut chave_supressao)?;
         Ok(Self {

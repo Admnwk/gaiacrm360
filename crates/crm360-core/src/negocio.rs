@@ -533,13 +533,14 @@ pub(crate) async fn criar_em(
         return Err(Erro::Interno("etapa conferida e ausente".into()));
     };
     let id = sqlx::query(
-        "INSERT INTO negocio (pessoa_id, etapa_id, titulo, valor_centavos, previsao, responsavel_id, etapa_desde,
-                              criado_em, criado_por, atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO negocio (pessoa_id, etapa_id, titulo, titulo_busca, valor_centavos, previsao, responsavel_id,
+                              etapa_desde, criado_em, criado_por, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(n.pessoa_id)
     .bind(etapa.id)
     .bind(&d.titulo)
+    .bind(texto::comparavel(&d.titulo))
     .bind(d.valor_centavos)
     .bind(&d.previsao)
     .bind(d.responsavel_id)
@@ -632,10 +633,11 @@ pub async fn alterar(b: &Banco, id: i64, a: &AlteraNegocio, autor: &Autor) -> Re
         return Ok(Gravado { id, rev: atual.rev });
     }
     sqlx::query(
-        "UPDATE negocio SET titulo = ?, valor_centavos = ?, previsao = ?, responsavel_id = ?, rev = rev + 1,
-                atualizado_em = ? WHERE id = ?",
+        "UPDATE negocio SET titulo = ?, titulo_busca = ?, valor_centavos = ?, previsao = ?, responsavel_id = ?,
+                rev = rev + 1, atualizado_em = ? WHERE id = ?",
     )
     .bind(&d.titulo)
+    .bind(texto::comparavel(&d.titulo))
     .bind(d.valor_centavos)
     .bind(&d.previsao)
     .bind(d.responsavel_id)

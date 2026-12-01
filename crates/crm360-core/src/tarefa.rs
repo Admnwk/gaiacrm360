@@ -417,11 +417,12 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
         return Err(Erro::Interno("responsavel conferido e ausente".into()));
     };
     let id = sqlx::query(
-        "INSERT INTO tarefa (titulo, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id, criado_em, criado_por,
-                             atualizado_em)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO tarefa (titulo, titulo_busca, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id, criado_em,
+                             criado_por, atualizado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&titulo)
+    .bind(texto::comparavel(&titulo))
     .bind(n.tipo.codigo())
     .bind(&dia)
     .bind(&hora)
@@ -515,11 +516,12 @@ pub async fn alterar(
     }
     uma_linha(
         sqlx::query(
-            "UPDATE tarefa SET titulo = ?, tipo = ?, dia = ?, hora = ?, responsavel_id = ?, atualizado_em = ?,
-                    rev = rev + 1
+            "UPDATE tarefa SET titulo = ?, titulo_busca = ?, tipo = ?, dia = ?, hora = ?, responsavel_id = ?,
+                    atualizado_em = ?, rev = rev + 1
              WHERE id = ? AND rev = ?",
         )
         .bind(&titulo)
+        .bind(texto::comparavel(&titulo))
         .bind(t.tipo.codigo())
         .bind(&dia)
         .bind(&hora)

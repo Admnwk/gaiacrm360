@@ -767,7 +767,7 @@ async fn anonimizar_em(
         (
             2,
             format!(
-                "UPDATE negocio SET titulo = ?1, motivo_texto = '',
+                "UPDATE negocio SET titulo = ?1, titulo_busca = '', motivo_texto = '',
                      excluido_em = CASE WHEN estado = 'aberto' THEN COALESCE(excluido_em, ?2) ELSE excluido_em END,
                      rev = rev + 1, atualizado_em = ?2
                  WHERE pessoa_id IN {p}"
@@ -776,7 +776,7 @@ async fn anonimizar_em(
         (
             2,
             format!(
-                "UPDATE tarefa SET titulo = ?1, resultado = '',
+                "UPDATE tarefa SET titulo = ?1, titulo_busca = '', resultado = '',
                      excluido_em = CASE WHEN estado = 'aberta' THEN COALESCE(excluido_em, ?2) ELSE excluido_em END,
                      rev = rev + 1, atualizado_em = ?2
                  WHERE pessoa_id IN {p}"

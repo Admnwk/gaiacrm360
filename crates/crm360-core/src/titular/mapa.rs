@@ -148,6 +148,7 @@ pub const MAPA: &[Tabela] = &[
             ("pessoa_id", Fica),
             ("etapa_id", Fica),
             ("titulo", Vira(MARCADOR)),
+            ("titulo_busca", Vira("")),
             ("valor_centavos", Fica),
             ("previsao", Fica),
             ("responsavel_id", Fica),
@@ -170,6 +171,7 @@ pub const MAPA: &[Tabela] = &[
         colunas: &[
             ("id", Fica),
             ("titulo", Vira(MARCADOR)),
+            ("titulo_busca", Vira("")),
             ("tipo", Fica),
             ("dia", Fica),
             ("hora", Fica),

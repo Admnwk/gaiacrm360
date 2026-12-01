@@ -509,3 +509,10 @@ details summary{cursor:pointer;padding:6px 0}
 .barra-numero.numero-abre{font-size:13px;line-height:18px}
 .parados-do-funil{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px}
 .parados-do-funil .chip{height:32px;text-decoration:none}
+
+/* busca global + paleta: titulos de grupo e acao com icone */
+.grupo-busca{padding:10px 12px 4px;font-size:12px;font-weight:700;letter-spacing:.02em;color:var(--texto-suave);
+  text-transform:uppercase}
+.acao-busca{display:flex;align-items:center;gap:10px;min-width:0}
+.acao-busca .icone{width:18px;height:18px;color:var(--texto-suave)}
+.resultados-busca .nome-busca .suave{font-size:13px}

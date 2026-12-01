@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo as ev, Autor, Novo};
-use crate::{pessoa, segmento, tarefa, tempo};
+use crate::{pessoa, segmento, tarefa, tempo, texto};
 
 /// Quantas pessoas um lote mexe de uma vez. Acima disso, estreite o filtro.
 pub const LOTE_MAX: i64 = 500;
@@ -301,11 +301,12 @@ async fn aplicar_em(
             responsavel,
         } => {
             let tid = sqlx::query(
-                "INSERT INTO tarefa (titulo, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id, criado_em,
-                                     criado_por, atualizado_em)
-                 VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                "INSERT INTO tarefa (titulo, titulo_busca, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id,
+                                     criado_em, criado_por, atualizado_em)
+                 VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
             )
             .bind(titulo)
+            .bind(texto::comparavel(titulo))
             .bind(tipo.codigo())
             .bind(dia)
             .bind(hora)

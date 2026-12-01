@@ -5149,3 +5149,91 @@ async fn cartao_do_painel_abre_a_lista_com_o_mesmo_numero_pela_api() {
         );
     }
 }
+
+#[tokio::test]
+async fn busca_global_agrupa_respeita_o_perfil_e_nao_repete_o_documento() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedora", Perfil::Vendedor).await;
+    let consulta = api.logado("consulta", Perfil::Consulta).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena Prado", "documento": "529.982.247-25", "ignorar_parecidas": true,
+                   "contatos": [{"tipo": "telefone", "valor": "(34) 99999-0101", "rotulo": "", "principal": true}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&vendedor),
+            json!({"pessoa_id": p, "titulo": "Kit de inauguração", "valor_centavos": 280000}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/tarefas",
+            Some(&vendedor),
+            json!({"titulo": "Ligar para a Helena", "dia": "2026-12-01", "pessoa_id": p}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+
+    // quem vende: os tres grupos; quem ve dado pessoal fica em "quem viu"
+    let r = api.get("/api/v1/busca?q=helena", Some(&vendedor)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert!(r.corpo.get("termo").is_none(), "{:?}", r.corpo);
+    assert_eq!(r.corpo["pessoas"]["itens"][0]["id"], p);
+    assert_eq!(r.corpo["pessoas"]["itens"][0]["nome"], "Helena Prado");
+    assert_eq!(
+        r.corpo["negocios"]["itens"][0]["titulo"],
+        "Kit de inauguração"
+    );
+    assert_eq!(
+        r.corpo["tarefas"]["itens"][0]["titulo"],
+        "Ligar para a Helena"
+    );
+    let linhas: i64 = sqlx::query_scalar("SELECT coalesce(sum(linhas), 0) FROM visto_lista")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(linhas, 1);
+
+    // pelo CPF inteiro acha, e a resposta nao repete o documento nem o telefone
+    let r = api
+        .get("/api/v1/busca?q=52998224725", Some(&consulta))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["pessoas"]["itens"][0]["id"], p);
+    let texto = r.corpo.to_string();
+    for valor in ["52998224725", "529.982", "99999"] {
+        assert!(!texto.contains(valor), "{valor} em {texto}");
+    }
+    // quem consulta nao ve dado pessoal: nao entra em "quem viu"
+    let linhas: i64 = sqlx::query_scalar("SELECT coalesce(sum(linhas), 0) FROM visto_lista")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(linhas, 1);
+    // e le pessoas e negocios: os tres grupos vem (tarefas: quem le pessoas, como GET /tarefas)
+    assert!(r.corpo["negocios"].is_object(), "{:?}", r.corpo);
+    assert!(r.corpo["tarefas"].is_object(), "{:?}", r.corpo);
+
+    // termo curto aponta o campo
+    let r = api.get("/api/v1/busca?q=%20h%20", Some(&vendedor)).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    assert!(
+        r.corpo.to_string().contains("busca.termo_curto"),
+        "{:?}",
+        r.corpo
+    );
+    // sem sessao, 401
+    let r = api.get("/api/v1/busca?q=helena", None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.corpo);
+}
