@@ -4,6 +4,16 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Adicionado
+
+* Busca global e paleta numa caixa só, no topo: **Ctrl+K** (ou Cmd+K) em qualquer lugar, ou **/** fora de um campo.
+  Vazia, mostra o que criar (pessoa, negócio, tarefa) e para onde ir; digitando, as ações que casam (inclusive as
+  telas de Configurações e o tema) e, a partir de 2 caracteres, pessoas, negócios e tarefas em grupos, até 5 por
+  grupo, do melhor achado para o pior (igual, começa, palavra que começa, contém). Acento e maiúscula não importam e
+  as palavras valem em qualquer ordem. Documento e telefone ou e-mail acham só pelo valor inteiro, e o achado nunca
+  mostra o documento nem o contato. Cada grupo aparece só para quem o lê; quem vê dado pessoal fica em "quem viu".
+  A tarefa abre o negócio dela, senão a ficha. API: `GET /busca`.
+
 ## 0.2.0 - 2026-12-01
 
 Painel, segmentos e ação em lote, campos customizados no negócio e na planilha, conversa no WhatsApp. Continua para

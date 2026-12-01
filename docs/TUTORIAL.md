@@ -63,8 +63,9 @@ dela; dá para escrever o resultado e já agendar a próxima. **Selecionar**, no
 
 ## 8. Busca e atalhos
 
-A tecla **/** em qualquer tela (fora de um campo) abre a busca: digite o nome ou o telefone inteiro e Enter abre a
-ficha. A barra lateral recolhe em **Recolher a barra**, e o tema claro ou escuro fica no menu do seu usuário, no alto
+**Ctrl+K** em qualquer tela, ou a tecla **/** fora de um campo, leva para a caixa do topo. Vazia, ela mostra o que
+criar e para onde ir; digitando, acha pessoas (pelo nome, pelo documento ou pelo telefone inteiro), negócios e
+tarefas, e também as telas de Configurações ("backup", "usuários"). As setas escolhem e Enter abre. A barra lateral recolhe em **Recolher a barra**, e o tema claro ou escuro fica no menu do seu usuário, no alto
 à direita, ou em **Configurações > Minhas preferências**.
 
 ![Tema escuro](telas/vitrine/09_hoje_escuro.png)

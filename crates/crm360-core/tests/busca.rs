@@ -215,6 +215,12 @@ async fn documento_e_contato_so_pelo_valor_inteiro() {
     ] {
         assert!(pessoas(&buscar(&b, trecho).await).is_empty(), "{trecho}");
     }
+    // o documento inteiro e' o achado exato: vem antes de um nome que tem os mesmos digitos
+    pessoa_de(&b, "Loja 52998224725").await;
+    assert_eq!(
+        pessoas(&buscar(&b, "52998224725").await),
+        ["Helena Prado", "Loja 52998224725"]
+    );
 }
 
 #[tokio::test]
@@ -393,8 +399,23 @@ async fn anonimizado_nao_aparece_nem_pelo_titulo_antigo() {
     })
     .await;
     negocio_de(&b, p, "Kit da Helena").await;
+    // o fechado e a feita nao sao excluidos pela anonimizacao: ficam, so' com o titulo apagado
+    let ganho = negocio_de(&b, p, "Consultoria da Helena").await;
+    negocio::ganhar(&b, ganho, 1, &eu()).await.unwrap();
     let u = b.criar_usuario_para_teste("vera", true).await.unwrap();
     tarefa_de(&b, u, Some(p), "Ligar para a Helena").await;
+    let feita = tarefa_de(&b, u, Some(p), "Visitar a Helena").await;
+    tarefa::concluir(
+        &b,
+        feita,
+        &Concluir {
+            rev: 1,
+            resultado: String::new(),
+        },
+        &Alcance::usuario(u, false),
+    )
+    .await
+    .unwrap();
     let pedido = titular::abrir_pedido(
         &b,
         p,
@@ -422,7 +443,15 @@ async fn anonimizado_nao_aparece_nem_pelo_titulo_antigo() {
     )
     .await
     .unwrap();
-    for q in ["helena", "52998224725", "kit", "ligar", "anonimizado"] {
+    for q in [
+        "helena",
+        "52998224725",
+        "kit",
+        "consultoria",
+        "ligar",
+        "visitar",
+        "anonimizado",
+    ] {
         let r = buscar(&b, q).await;
         assert!(pessoas(&r).is_empty(), "{q}");
         assert!(negocios(&r).is_empty(), "{q}");
