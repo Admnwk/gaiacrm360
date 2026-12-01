@@ -353,6 +353,31 @@ pub struct VistoLista {
     pub ultimo_em: String,
 }
 
+/// Uma entrada da fila (o que alguem mandou pelo site ou por outro sistema) vista por um usuario num dia: a fila
+/// mostra o contato de quem mandou a quem tria.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct VistoEntrada {
+    /// O dia, `AAAA-MM-DD`, no fuso da organizacao.
+    pub dia: String,
+    /// Quem viu.
+    pub usuario_id: i64,
+    /// O nome de quem viu.
+    pub usuario_nome: String,
+    /// A entrada.
+    pub entrada_id: i64,
+    /// O nome de quem mandou (o marcador, se a entrada foi anonimizada depois).
+    pub entrada_nome: String,
+    /// A ficha em que a entrada virou ou foi juntada, se ja' foi decidida assim.
+    pub pessoa_id: Option<i64>,
+    /// Quantas vezes a entrada veio na tela no dia.
+    pub vezes: i64,
+    /// A primeira vez no dia (UTC).
+    pub primeiro_em: String,
+    /// A ultima vez no dia (UTC).
+    pub ultimo_em: String,
+}
+
 /// Quem viu dado pessoal sem mascara, do dia mais novo para o mais antigo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -361,6 +386,9 @@ pub struct Vistos {
     pub fichas: Vec<VistoFicha>,
     /// A lista de pessoas (ate' 500 linhas); vazia quando o filtro e' por ficha.
     pub listas: Vec<VistoLista>,
+    /// As entradas da fila (ate' 500 linhas); com filtro por ficha, as que viraram ou foram juntadas a ela.
+    #[serde(default)]
+    pub entradas: Vec<VistoEntrada>,
     /// `true` = havia mais linhas que o limite: estreite o filtro.
     pub cortado: bool,
 }

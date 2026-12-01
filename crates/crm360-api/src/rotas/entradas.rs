@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use crm360_core::erro::Erro;
-use crm360_core::{entrada, tempo};
+use crm360_core::{entrada, tempo, visto};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::entrada::{
     Aceitar, AlteraOrigem, BuscaEntradas, ContagemEntradas, Decidida, Descartar, DescartarLote,
@@ -49,7 +49,8 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
 }
 
 /// A fila: as entradas do estado pedido (sem filtro, as novas), da mais recente para a mais antiga. Nas novas, as
-/// fichas parecidas e as outras entradas com o mesmo contato.
+/// fichas parecidas e as outras entradas com o mesmo contato. Cada entrada que vem fica em "quem viu"; se o registro
+/// falha, a fila nao sai.
 #[utoipa::path(get, path = "/entradas", tag = "entradas", params(BuscaEntradas),
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Pagina<Entrada>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -59,7 +60,10 @@ async fn fila_de_entradas(
     Consulta(b): Consulta<BuscaEntradas>,
 ) -> Res<Json<Pagina<Entrada>>> {
     s.exigir(Permissao::EntradaTriar)?;
-    Ok(Json(entrada::listar(&e.banco, &b).await?))
+    let p = entrada::listar(&e.banco, &b).await?;
+    let ids: Vec<i64> = p.itens.iter().map(|x| x.id).collect();
+    visto::entradas(&e.banco, s.eu.id, &ids, tempo::agora()).await?;
+    Ok(Json(p))
 }
 
 /// Quantas entradas esperam decisao (o numero do menu).
@@ -74,7 +78,7 @@ async fn contagem_de_entradas(
     Ok(Json(entrada::contagem(&e.banco).await?))
 }
 
-/// A entrada.
+/// A entrada (fica em "quem viu", como a fila).
 #[utoipa::path(get, path = "/entradas/{id}", tag = "entradas", params(("id" = i64, Path, description = "Id da entrada")),
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = Entrada), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
@@ -84,7 +88,9 @@ async fn uma_entrada(
     Path(id): Path<i64>,
 ) -> Res<Json<Entrada>> {
     s.exigir(Permissao::EntradaTriar)?;
-    Ok(Json(entrada::por_id(&e.banco, id).await?))
+    let x = entrada::por_id(&e.banco, id).await?;
+    visto::entradas(&e.banco, s.eu.id, &[x.id], tempo::agora()).await?;
+    Ok(Json(x))
 }
 
 /// Aceita como ficha nova (e abre o negocio, se pedido). Ficha parecida = 409 com as parecidas, salvo

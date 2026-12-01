@@ -508,6 +508,12 @@ const PT_BR: &[(&str, &str)] = &[
         "Quantas páginas da lista cada pessoa da equipe pediu no dia e quantas linhas vieram com telefone e e-mail à mostra.",
     ),
     ("trilha.nenhuma_lista", "Ninguém abriu a lista neste filtro."),
+    ("trilha.entradas", "Entradas da fila"),
+    (
+        "trilha.entradas_explica",
+        "Uma linha por pessoa da equipe, entrada e dia: a fila mostra o contato de quem mandou. Na trilha de uma ficha, as entradas que viraram ou foram juntadas a ela.",
+    ),
+    ("trilha.nenhuma_entrada", "Ninguém viu entrada da fila neste filtro."),
     ("trilha.uma_pagina", "1 página"),
     ("trilha.paginas", "{n} páginas"),
     ("trilha.uma_linha", "1 linha"),

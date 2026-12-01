@@ -2,8 +2,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Quem viu dado pessoal sem mascara: a ficha aberta e a lista de pessoas, por usuario e por dia (LGPD arts. 37 e
-//! 46). Responde "quem acessou o que" num incidente ou num pedido do titular.
+//! Quem viu dado pessoal sem mascara: a ficha aberta, a lista de pessoas e as entradas da fila, por usuario e por dia
+//! (LGPD arts. 37 e 46). Responde "quem acessou o que" num incidente ou num pedido do titular.
 //!
 //! Uma linha por usuario, ficha e dia, com a primeira e a ultima vez e quantas vezes; da lista, uma linha por usuario
 //! e dia com quantas paginas e quantas linhas. So' ids, datas e contas: a trilha nao repete o dado que protege. O
@@ -12,7 +12,7 @@
 //!
 //! Quem chama registra DEPOIS de ler e ANTES de responder: se o registro falha, a resposta nao sai.
 
-use crm360_tipos::acesso::{BuscaVistos, VistoFicha, VistoLista, Vistos};
+use crm360_tipos::acesso::{BuscaVistos, VistoEntrada, VistoFicha, VistoLista, Vistos};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
@@ -82,12 +82,50 @@ pub async fn lista(
     Ok(())
 }
 
+/// As entradas `ids` da fila vieram na tela de `usuario_id` em `agora` (a fila mostra o contato de quem mandou). A
+/// anonimizada nao conta (nao mostra mais nada) e id que nao existe e' ignorado.
+pub async fn entradas(
+    b: &Banco,
+    usuario_id: i64,
+    ids: &[i64],
+    agora: OffsetDateTime,
+) -> Resultado<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let dia = tempo::data_texto(tempo::data_local(agora, b.fuso()));
+    let em = tempo::texto(agora);
+    let lista = format!(
+        "[{}]",
+        ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
+    );
+    // `WHERE true` antes do ON CONFLICT: sem ele o SQLite le o ON como parte de um JOIN
+    let vezes: Vec<i64> = sqlx::query_scalar(
+        "INSERT INTO visto_entrada (dia, usuario_id, entrada_id, vezes, primeiro_em, ultimo_em)
+         SELECT ?1, ?2, e.id, 1, ?3, ?3 FROM entrada e
+          WHERE e.id IN (SELECT value FROM json_each(?4)) AND e.anonimizada_em IS NULL AND true
+         ON CONFLICT (dia, usuario_id, entrada_id) DO UPDATE
+            SET vezes = vezes + 1, ultimo_em = max(ultimo_em, excluded.ultimo_em)
+         RETURNING vezes",
+    )
+    .bind(&dia)
+    .bind(usuario_id)
+    .bind(&em)
+    .bind(&lista)
+    .fetch_all(b.pool())
+    .await?;
+    if vezes.contains(&1) {
+        expurgar(b, agora).await?;
+    }
+    Ok(())
+}
+
 /// Tira os registros de mais de [`GUARDA_DIAS`] contados de `agora` e do registro mais novo de cada tabela (o que
 /// vier antes: o banco recusa apagar o que esta' na guarda do mais novo). Devolve quantos saiu.
 pub async fn expurgar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
     let hoje = tempo::data_texto(tempo::data_local(agora, b.fuso()));
     let mut n = 0;
-    for t in ["visto_ficha", "visto_lista"] {
+    for t in ["visto_ficha", "visto_lista", "visto_entrada"] {
         let sql = format!(
             "DELETE FROM {t} WHERE dia < date(?1, '-{GUARDA_DIAS} days')
                AND dia < date((SELECT MAX(dia) FROM {t}), '-{GUARDA_DIAS} days')"
@@ -111,7 +149,8 @@ fn dia_do_filtro(campo: &str, v: &Option<String>) -> Resultado<Option<String>> {
 }
 
 /// Quem viu o que, do dia mais novo para o mais antigo (ate' 500 linhas em cada lista; `cortado` diz se havia
-/// mais). Com filtro por ficha, a lista de pessoas nao vem (ela nao diz que ficha foi vista).
+/// mais). Com filtro por ficha, a lista de pessoas nao vem (ela nao diz que ficha foi vista) e as entradas sao as que
+/// viraram ou foram juntadas a ela.
 pub async fn relatorio(b: &Banco, busca: &BuscaVistos) -> Resultado<Vistos> {
     let desde = dia_do_filtro("desde", &busca.desde)?;
     let ate = dia_do_filtro("ate", &busca.ate)?;
@@ -172,9 +211,55 @@ pub async fn relatorio(b: &Banco, busca: &BuscaVistos) -> Resultado<Vistos> {
         cortado |= listas.len() as i64 > LIMITE;
         listas.truncate(LIMITE as usize);
     }
+    type LinhaEntrada = (
+        String,
+        i64,
+        String,
+        i64,
+        String,
+        Option<i64>,
+        i64,
+        String,
+        String,
+    );
+    let mut entradas: Vec<VistoEntrada> = sqlx::query_as::<_, LinhaEntrada>(
+        "SELECT v.dia, v.usuario_id, COALESCE(u.nome, ''), v.entrada_id, COALESCE(e.nome, ''), e.pessoa_id, v.vezes,
+                v.primeiro_em, v.ultimo_em
+         FROM visto_entrada v LEFT JOIN usuario u ON u.id = v.usuario_id LEFT JOIN entrada e ON e.id = v.entrada_id
+         WHERE (?1 IS NULL OR v.usuario_id = ?1) AND (?2 IS NULL OR e.pessoa_id = ?2)
+           AND (?3 IS NULL OR v.dia >= ?3) AND (?4 IS NULL OR v.dia <= ?4)
+         ORDER BY v.dia DESC, v.ultimo_em DESC, v.usuario_id, v.entrada_id LIMIT ?5",
+    )
+    .bind(busca.usuario_id)
+    .bind(busca.pessoa_id)
+    .bind(&desde)
+    .bind(&ate)
+    .bind(LIMITE + 1)
+    .fetch_all(b.pool())
+    .await?
+    .into_iter()
+    .map(
+        |(dia, usuario_id, usuario_nome, entrada_id, entrada_nome, pessoa_id, vezes, primeiro_em, ultimo_em)| {
+            VistoEntrada {
+                dia,
+                usuario_id,
+                usuario_nome,
+                entrada_id,
+                entrada_nome,
+                pessoa_id,
+                vezes,
+                primeiro_em,
+                ultimo_em,
+            }
+        },
+    )
+    .collect();
+    cortado |= entradas.len() as i64 > LIMITE;
+    entradas.truncate(LIMITE as usize);
     Ok(Vistos {
         fichas,
         listas,
+        entradas,
         cortado,
     })
 }

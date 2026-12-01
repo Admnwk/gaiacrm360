@@ -330,6 +330,20 @@ pub const MAPA: &[Tabela] = &[
         ],
     },
     Tabela {
+        // quem viu os envios do titular na fila: so' ids, dias e contas, como a ficha
+        nome: "visto_entrada",
+        ancora: "entrada_id IN {E}",
+        ordem: "dia, usuario_id, entrada_id",
+        colunas: &[
+            ("dia", Fica),
+            ("usuario_id", Fica),
+            ("entrada_id", Fica),
+            ("vezes", Fica),
+            ("primeiro_em", Fica),
+            ("ultimo_em", Fica),
+        ],
+    },
+    Tabela {
         nome: "visto_lista",
         ancora: "",
         ordem: "dia, usuario_id",

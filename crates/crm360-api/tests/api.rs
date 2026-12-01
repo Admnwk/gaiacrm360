@@ -3068,6 +3068,63 @@ async fn ficha_e_lista_abertas_sem_mascara_ficam_em_quem_viu() {
 }
 
 #[tokio::test]
+async fn fila_de_entradas_fica_em_quem_viu() {
+    let api = Api::nova().await;
+    let (chave, segredo, admin) = canal_ligado(&api).await;
+    let r = api
+        .pedir(envio_assinado(
+            &chave,
+            &segredo,
+            "msg_1",
+            ENVIO,
+            "192.0.2.1:1",
+        ))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    // quem nao tria nao ve a fila e nao deixa linha
+    assert_eq!(
+        api.get("/api/v1/entradas", Some(&leitor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api.get("/api/v1/entradas", Some(&admin)).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        api.get(&format!("/api/v1/entradas/{id}"), Some(&admin))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        api.get("/api/v1/entradas/999999", Some(&admin))
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // a contagem do menu nao mostra contato: nao conta
+    assert_eq!(
+        api.get("/api/v1/entradas/contagem", Some(&admin))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let r = api.get("/api/v1/trilha/vistos", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let entradas = r.corpo["entradas"].as_array().unwrap();
+    assert_eq!(entradas.len(), 1, "{entradas:?}");
+    assert_eq!(entradas[0]["entrada_id"], id);
+    assert_eq!(entradas[0]["entrada_nome"], "Ana Souza");
+    assert_eq!(entradas[0]["usuario_nome"], "admin");
+    assert_eq!(entradas[0]["vezes"], 2);
+    assert!(entradas[0]["pessoa_id"].is_null());
+    // a trilha so' tem ids, nomes, dias e contas: o telefone de quem mandou nao volta por ela
+    assert!(!r.corpo.to_string().contains("99999-0000"));
+}
+
+#[tokio::test]
 async fn trilha_sensivel_mostra_o_que_tira_dado_do_sistema() {
     let api = Api::nova().await;
     let gestor = api.logado("gestora", Perfil::Gestor).await;
