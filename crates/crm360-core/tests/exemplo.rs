@@ -687,6 +687,7 @@ async fn primeiros_passos_nao_contam_exemplo() {
     .unwrap();
     let p = passos::situacao(&b).await.unwrap();
     assert!(p.pessoas && p.negocios, "{p:?}");
+    assert_eq!(p.exemplos, 5, "a ficha real nao entra na conta de exemplos");
 }
 
 #[tokio::test]
