@@ -82,6 +82,11 @@ pub fn de_configuracao(c: &str) -> bool {
     .contains(&c)
 }
 
+/// O servidor recusou de vez (resposta 5xx): tentar de novo da' a mesma resposta, entao o aviso desiste na hora.
+pub fn definitivo(c: &str) -> bool {
+    c == cod_email::RECUSADO
+}
+
 // ------------------------------------------------------------------ quem recebe
 
 /// Um usuario como os avisos olham.
@@ -485,6 +490,8 @@ pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime)
             tentativas,
             tempo::texto(agora + ESPERA_DE_CONFIGURACAO),
         )
+    } else if definitivo(r.codigo) {
+        (EstadoAviso::Falhou, tentativas + 1, em.clone())
     } else {
         let t = tentativas + 1;
         match usize::try_from(t - 1).ok().and_then(|i| ESPERAS.get(i)) {

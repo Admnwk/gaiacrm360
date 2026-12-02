@@ -18,7 +18,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, Recusa, Res, ResLimitada};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -38,14 +38,10 @@ fn envio(e: &Estado) -> Result<&crm360_saida::consulta::Consulta, Erro> {
         .ok_or(Erro::Conflito("consulta.sem_rede"))
 }
 
-fn conferir_limite(e: &Estado, usuario: Option<i64>) -> Result<(), Erro> {
-    if e.limite_de_consulta
+fn conferir_limite(e: &Estado, usuario: Option<i64>) -> Result<(), Recusa> {
+    e.limite_de_consulta
         .tentar(usuario.unwrap_or(0), std::time::Instant::now())
-    {
-        Ok(())
-    } else {
-        Err(Erro::Conflito("consulta.limite_local"))
-    }
+        .map_err(|falta| Recusa::Limite(Erro::Conflito("consulta.limite_local"), falta))
 }
 
 /// Se a consulta esta ligada (a tela de cadastro so' mostra o botao quando esta).
@@ -72,7 +68,7 @@ async fn consultar_cnpj(
     State(e): State<Estado>,
     Logado(s): Logado,
     Corpo(p): Corpo<PedidoConsulta>,
-) -> Res<Json<ConsultaCnpj>> {
+) -> ResLimitada<Json<ConsultaCnpj>> {
     s.exigir(Permissao::PessoaEscrever)?;
     consulta::chave_cnpj(&p.valor)?;
     let c = envio(&e)?;
@@ -89,7 +85,7 @@ async fn consultar_cep(
     State(e): State<Estado>,
     Logado(s): Logado,
     Corpo(p): Corpo<PedidoConsulta>,
-) -> Res<Json<ConsultaCep>> {
+) -> ResLimitada<Json<ConsultaCep>> {
     s.exigir(Permissao::PessoaEscrever)?;
     consulta::chave_cep(&e.banco, &p.valor)?;
     let c = envio(&e)?;

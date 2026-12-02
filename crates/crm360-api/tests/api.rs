@@ -122,6 +122,16 @@ impl Api {
     }
 }
 
+/// Os segundos do `Retry-After` do 429.
+fn espera(h: &axum::http::HeaderMap) -> u64 {
+    h.get(header::RETRY_AFTER)
+        .expect("429 sem Retry-After")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
 fn id_do_cabecalho(r: &Resp) -> String {
     r.headers
         .get(CABECALHO_ID)
@@ -317,6 +327,7 @@ async fn muitas_entradas_do_mesmo_ip_esperam() {
     let api = Api::nova().await;
     let ip: SocketAddr = "192.0.2.7:5000".parse().unwrap();
     let mut ultimo = StatusCode::OK;
+    let mut cabecalhos = axum::http::HeaderMap::new();
     for i in 0..11 {
         let mut req = Request::post("/api/v1/sessao")
             .header(header::CONTENT_TYPE, "application/json")
@@ -325,12 +336,18 @@ async fn muitas_entradas_do_mesmo_ip_esperam() {
             ))
             .unwrap();
         req.extensions_mut().insert(ConnectInfo(ip));
-        ultimo = api.pedir(req).await.status;
+        let r = api.pedir(req).await;
+        ultimo = r.status;
+        cabecalhos = r.headers;
         if i < 10 {
             assert_eq!(ultimo, StatusCode::UNAUTHORIZED, "tentativa {i}");
         }
     }
     assert_eq!(ultimo, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        (1..=60).contains(&espera(&cabecalhos)),
+        "a janela e' de 1 minuto"
+    );
 }
 
 #[tokio::test]
@@ -1614,6 +1631,7 @@ async fn muitos_envios_do_mesmo_endereco_esperam_e_atras_do_tunel_vale_o_enderec
         .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(r.corpo["erro"]["codigo"], "entrada.muitos_envios");
+    assert!((1..=60).contains(&espera(&r.headers)));
     let r = api
         .pedir(pedido("127.0.0.1:9", Some("198.51.100.2"), 1000))
         .await;
@@ -2028,7 +2046,7 @@ async fn formulario_limita_por_endereco_e_recusa_corpo_grande() {
             .await;
         assert_ne!(st, StatusCode::TOO_MANY_REQUESTS, "envio {n}");
     }
-    let (st, _, html) = api
+    let (st, h, html) = api
         .pedir_texto(envio_do_formulario(
             &chave,
             &[("nome", "Ana")],
@@ -2036,6 +2054,10 @@ async fn formulario_limita_por_endereco_e_recusa_corpo_grande() {
         ))
         .await;
     assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
+    assert!(
+        (3500..=3600).contains(&espera(&h)),
+        "a janela do formulario e' de 1 hora"
+    );
     assert!(html.contains("Muitos envios"));
     assert_eq!(api.contagem(&t).await, 0);
 }
@@ -3982,6 +4004,7 @@ async fn muitas_consultas_do_mesmo_usuario_esperam_e_outro_usuario_segue() {
         .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(r.corpo["erro"]["codigo"], "consulta.limite_local");
+    assert!((1..=60).contains(&espera(&r.headers)));
     let r = api
         .enviar(
             "POST",
