@@ -510,12 +510,23 @@ async fn usuario_que_saiu_ou_ficou_sem_email_cancela_o_que_estava_na_fila() {
     let t = SETE - Duration::hours(3);
     entrada(&b, "Cliente Um", t - Duration::minutes(1)).await;
     aviso::enfileirar(&b, t).await.unwrap();
-    sqlx::query("UPDATE usuario SET email = NULL WHERE id = ?")
+    // saiu da equipe
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
         .bind(ana)
         .execute(b.pool())
         .await
         .unwrap();
     let r = aviso::reservar(&b, t, 10).await.unwrap();
+    assert_eq!(
+        aviso::montar(&b, &r[0], t).await.unwrap(),
+        Montagem::Cancelar(codigo::SEM_DESTINO)
+    );
+    // voltou, mas sem e-mail
+    sqlx::query("UPDATE usuario SET ativo = 1, email = NULL WHERE id = ?")
+        .bind(ana)
+        .execute(b.pool())
+        .await
+        .unwrap();
     assert_eq!(
         aviso::montar(&b, &r[0], t).await.unwrap(),
         Montagem::Cancelar(codigo::SEM_DESTINO)
