@@ -229,18 +229,13 @@ pub async fn servidor(b: &Banco) -> Resultado<ServidorEmail> {
     })
 }
 
-/// Um texto que vira linha de cabecalho: todo caractere de controle (inclusive quebra de linha e os separadores de
-/// linha do Unicode) vira espaco, espacos seguidos viram um, sem espaco nas pontas, ate' `max` caracteres.
+/// Um texto que vira linha de cabecalho: todo caractere de controle (inclusive quebra de linha) vira espaco (os
+/// separadores de linha do Unicode ja' sao espaco para a juncao), espacos seguidos viram um, sem espaco nas pontas,
+/// ate' `max` caracteres.
 pub fn linha(texto: &str, max: usize) -> String {
     let trocado: String = texto
         .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-                ' '
-            } else {
-                c
-            }
-        })
+        .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     trocado
         .split_whitespace()

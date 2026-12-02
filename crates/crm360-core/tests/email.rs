@@ -105,6 +105,8 @@ async fn servidor_porta_e_remetente_invalidos_sao_recusados() {
         "-smtp.exemplo.com.br",
         "avisos@smtp.exemplo.com.br",
         &format!("{}.com", "a".repeat(250)),
+        // rotulos validos (60) que somam mais que os 253 do DNS
+        &vec!["a".repeat(60); 5].join("."),
     ] {
         let s = SalvaEmail {
             servidor: ruim.into(),
