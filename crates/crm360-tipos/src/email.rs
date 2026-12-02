@@ -55,7 +55,16 @@ pub struct ConfigEmail {
     pub remetente: String,
     /// O nome que aparece ao lado do remetente.
     pub nome_remetente: String,
+    /// A hora (0 a 23, no fuso da instalacao) em que o resumo da manha comeca a sair; ele so' sai nas 4 horas
+    /// seguintes.
+    pub hora_resumo: u8,
+    /// O endereco do sistema como a equipe abre no navegador (`http://192.168.0.10:8530`), para o link dos avisos.
+    /// Vazio = o aviso sai sem link.
+    pub endereco: String,
 }
+
+/// A hora padrao do resumo da manha.
+pub const HORA_RESUMO_PADRAO: u8 = 7;
 
 impl Default for ConfigEmail {
     fn default() -> Self {
@@ -68,6 +77,8 @@ impl Default for ConfigEmail {
             senha_definida: false,
             remetente: String::new(),
             nome_remetente: String::new(),
+            hora_resumo: HORA_RESUMO_PADRAO,
+            endereco: String::new(),
         }
     }
 }
@@ -94,6 +105,10 @@ pub struct SalvaEmail {
     pub remetente: String,
     /// O nome do remetente.
     pub nome_remetente: String,
+    /// A hora do resumo da manha (0 a 23).
+    pub hora_resumo: u8,
+    /// O endereco do sistema para o link dos avisos (vazio = sem link).
+    pub endereco: String,
 }
 
 impl Default for SalvaEmail {
@@ -108,8 +123,105 @@ impl Default for SalvaEmail {
             senha: None,
             remetente: c.remetente,
             nome_remetente: c.nome_remetente,
+            hora_resumo: c.hora_resumo,
+            endereco: c.endereco,
         }
     }
+}
+
+/// O tipo de aviso por e-mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TipoAviso {
+    /// Entradas novas na fila (agrupadas: no maximo um e-mail a cada 10 minutos).
+    Lead,
+    /// O resumo da manha: tarefas atrasadas, de hoje e a fila.
+    Resumo,
+}
+
+codigos!(TipoAviso {
+    Lead => "lead",
+    Resumo => "resumo",
+});
+
+/// Onde um aviso esta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoAviso {
+    /// Esperando a vez (ou a proxima tentativa).
+    Pendente,
+    /// Reservado por uma rodada de envio.
+    Enviando,
+    /// O servidor aceitou.
+    Enviado,
+    /// Esgotou as tentativas.
+    Falhou,
+    /// Nao saiu de proposito (nada a dizer, fora da janela, destinatario sem e-mail ou desligado).
+    Cancelado,
+}
+
+codigos!(EstadoAviso {
+    Pendente => "pendente",
+    Enviando => "enviando",
+    Enviado => "enviado",
+    Falhou => "falhou",
+    Cancelado => "cancelado",
+});
+
+/// Os avisos por e-mail de quem esta logado.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PreferenciaAvisos {
+    /// Recebe o aviso de entradas novas na fila.
+    pub lead: bool,
+    /// Recebe o resumo da manha.
+    pub resumo: bool,
+    /// O perfil pode triar a fila (sem isso, o aviso de entradas nao se aplica).
+    pub pode_lead: bool,
+    /// O e-mail do cadastro (vazio = nenhum aviso sai).
+    pub email: Option<String>,
+    /// O servidor de e-mail esta ligado.
+    pub servidor_ligado: bool,
+    /// A hora do resumo da manha.
+    pub hora_resumo: u8,
+}
+
+/// O que cada um grava nos proprios avisos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct SalvaPreferenciaAvisos {
+    /// Aviso de entradas novas.
+    pub lead: bool,
+    /// Resumo da manha.
+    pub resumo: bool,
+}
+
+/// Um aviso por e-mail, na lista do administrador (sem o texto: ele e' montado no envio e nao se guarda).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AvisoEmail {
+    /// Id.
+    pub id: i64,
+    /// O tipo.
+    pub tipo: TipoAviso,
+    /// Para quem (nome do usuario).
+    pub usuario: String,
+    /// O estado.
+    pub estado: EstadoAviso,
+    /// Tentativas feitas.
+    pub tentativas: i64,
+    /// Criado (UTC).
+    pub criado_em: String,
+    /// A proxima tentativa (UTC), quando pendente.
+    pub proxima_em: String,
+    /// O codigo do ultimo resultado (`email.enviado`, `email.auth`...), vazio antes da primeira tentativa.
+    pub codigo: String,
+    /// O numero da ultima resposta de recusa do servidor.
+    pub resposta: Option<u16>,
 }
 
 /// O resultado do Testar e do e-mail de teste.

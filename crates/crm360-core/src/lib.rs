@@ -13,10 +13,11 @@
 //! [`consentimento`] e [`titular`] sao a LGPD (finalidades, consentimento, pedidos do titular, exportar e
 //! anonimizar); [`mascara`] e' o que o perfil consulta ve e [`visto`], quem viu dado pessoal sem mascara;
 //! [`pais`] guarda a regra de pais e [`mensagens`], todo texto que a pessoa le; [`saida`] e' a fila dos avisos para
-//! outro sistema (webhook de saida) [`consulta`], a regra da consulta de CNPJ e CEP num servico publico, e [`email`], o servidor de e-mail que manda os avisos.
+//! outro sistema (webhook de saida) [`consulta`], a regra da consulta de CNPJ e CEP num servico publico, [`email`], o servidor de e-mail, e [`aviso_email`], os avisos por e-mail para a equipe.
 
 mod acaso;
 pub mod anexo;
+pub mod aviso_email;
 pub mod backup;
 pub mod banco;
 pub mod busca;

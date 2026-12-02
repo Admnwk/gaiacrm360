@@ -379,6 +379,30 @@ pub const MAPA: &[Tabela] = &[
             ("atualizado_em", Fora),
             // o e-mail de trabalho de quem usa o sistema (equipe), nao de cliente
             ("email", Fora),
+            ("aviso_lead", Fora),
+            ("aviso_resumo", Fora),
+        ],
+    },
+    // os avisos por e-mail para a equipe: so' ids, instantes e codigos (o texto nunca e' guardado)
+    Tabela {
+        nome: "aviso_email",
+        ancora: "",
+        ordem: "id",
+        colunas: &[
+            ("id", Fora),
+            ("tipo", Fora),
+            ("usuario_id", Fora),
+            ("chave", Fora),
+            ("desde", Fora),
+            ("estado", Fora),
+            ("tentativas", Fora),
+            ("proxima_em", Fora),
+            ("reservado_ate", Fora),
+            ("message_id", Fora),
+            ("codigo", Fora),
+            ("resposta", Fora),
+            ("criado_em", Fora),
+            ("atualizado_em", Fora),
         ],
     },
     Tabela {

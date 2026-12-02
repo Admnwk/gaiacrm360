@@ -32,6 +32,7 @@ fn bom() -> SalvaEmail {
         senha: Some("senha do servidor".into()),
         remetente: "avisos@exemplo.com.br".into(),
         nome_remetente: "Loja Exemplo".into(),
+        ..Default::default()
     }
 }
 
@@ -268,6 +269,46 @@ async fn a_trilha_diz_o_que_mudou_na_senha_sem_a_senha() {
     for d in &t {
         assert!(!d.to_string().contains("senha do servidor"), "{d}");
     }
+}
+
+#[tokio::test]
+async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_vale_o_padrao() {
+    let b = banco().await;
+    // configuracao gravada antes destes campos: valem os padroes (7h, sem endereco)
+    sqlx::query(
+        "INSERT INTO configuracao (chave, valor, atualizado_em) VALUES ('email_saida', '{\"ligado\": true}', '2026-12-01T00:00:00Z')",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let c = email::config(&b).await.unwrap();
+    assert_eq!((c.hora_resumo, c.endereco.as_str(), c.porta), (7, "", 465));
+    let s = SalvaEmail {
+        hora_resumo: 24,
+        ..bom()
+    };
+    assert_eq!(
+        campo(email::salvar_config(&b, &s, &eu()).await),
+        ("hora_resumo".into(), codigo::HORA_INVALIDA)
+    );
+    for ruim in ["192.168.0.10:8530", "ftp://servidor", "http://", "http://ana:senha@servidor", "http://ser vidor"] {
+        let s = SalvaEmail {
+            endereco: ruim.into(),
+            ..bom()
+        };
+        assert_eq!(
+            campo(email::salvar_config(&b, &s, &eu()).await),
+            ("endereco".into(), codigo::ENDERECO_INVALIDO),
+            "{ruim:?}"
+        );
+    }
+    let s = SalvaEmail {
+        hora_resumo: 0,
+        endereco: " https://crm.exemplo.com.br/ ".into(),
+        ..bom()
+    };
+    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    assert_eq!((c.hora_resumo, c.endereco.as_str()), (0, "https://crm.exemplo.com.br"));
 }
 
 // ------------------------------------------------------------------ cabecalho
