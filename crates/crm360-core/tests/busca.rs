@@ -67,10 +67,15 @@ async fn negocio_de(b: &Banco, pessoa_id: i64, titulo: &str) -> i64 {
     negocio::criar(b, &n, &eu()).await.unwrap().id
 }
 
+/// Amanha no fuso da organizacao: data fixa vira passado e a tarefa e' recusada (`tarefa.dia_passado`).
+fn amanha(b: &Banco) -> String {
+    (tempo::data_local(tempo::agora(), b.fuso()) + time::Duration::days(1)).to_string()
+}
+
 async fn tarefa_de(b: &Banco, u: i64, pessoa_id: Option<i64>, titulo: &str) -> i64 {
     let n = NovaTarefa {
         titulo: titulo.into(),
-        dia: "2026-12-01".into(),
+        dia: amanha(b),
         pessoa_id,
         ..Default::default()
     };
@@ -334,7 +339,7 @@ async fn titulo_alterado_acha_pelo_novo_e_nao_pelo_antigo() {
     let alt = AlteraTarefa {
         rev: 1,
         titulo: "Visita técnica".into(),
-        dia: "2026-12-01".into(),
+        dia: amanha(&b),
         responsavel_id: u,
         ..Default::default()
     };
