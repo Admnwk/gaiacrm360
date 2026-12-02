@@ -165,6 +165,14 @@ async fn sem_rede_ou_com_ip_publico_o_certificado_e_so_do_proprio_computador() {
         .unwrap();
     confere(&d.autoridade, &d.folha, "localhost", AGORA).unwrap();
     assert!(confere(&d.autoridade, &d.folha, "200.10.20.30", AGORA).is_err());
+    // rede de VPN (100.64/10) e IPv6 local (fc00::/7) sao rede interna: entram
+    for interno in ["100.100.1.2", "fd00::5"] {
+        let e = rede::certificados(&b, Some(ip(interno)), AGORA)
+            .await
+            .unwrap();
+        confere(&e.autoridade, &e.folha, interno, AGORA)
+            .unwrap_or_else(|x| panic!("{interno}: {x:?}"));
+    }
 }
 
 #[tokio::test]

@@ -4300,6 +4300,16 @@ async fn com_a_rede_em_uso_a_tela_mostra_os_enderecos_e_o_cookie_e_seguro() {
     .await;
     let r = api.get("/api/v1/rede", Some(&admin)).await;
     assert_eq!(r.corpo["reiniciar"], false);
+    // outra porta: so' vale ao abrir de novo
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/rede",
+            Some(&admin),
+            json!({"ligado": true, "porta": 8443}),
+        )
+        .await;
+    assert_eq!(r.corpo["reiniciar"], true);
     // o mesmo estado no ouvinte da rede: cookie com Secure; no do proprio computador, sem
     let rede = Api {
         app: roteador(base.com_cookie_seguro(true)),
