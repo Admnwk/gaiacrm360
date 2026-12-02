@@ -2174,6 +2174,25 @@
         ],
         "type": "object"
       },
+      "ContagemRegistro": {
+        "description": "Quantos registros de um meio a pessoa tem.",
+        "properties": {
+          "quantos": {
+            "description": "Quantos.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoRegistro",
+            "description": "O meio."
+          }
+        },
+        "required": [
+          "tipo",
+          "quantos"
+        ],
+        "type": "object"
+      },
       "ContagemSegmento": {
         "description": "Quantas pessoas atendem a pergunta.",
         "properties": {
@@ -5333,11 +5352,15 @@
         "type": "object"
       },
       "NovaNota": {
-        "description": "Uma nota na linha do tempo.",
+        "description": "Um registro na linha do tempo: a nota, ou a ligacao, a visita, a conversa.",
         "properties": {
           "texto": {
             "description": "O texto.",
             "type": "string"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoRegistro",
+            "description": "O meio; sem ele, nota."
           }
         },
         "required": [
@@ -8204,6 +8227,13 @@
               }
             ]
           },
+          "registros": {
+            "description": "Quantos registros de cada meio (so' os que tem algum), na ordem de [`TipoRegistro::TODOS`].",
+            "items": {
+              "$ref": "#/components/schemas/ContagemRegistro"
+            },
+            "type": "array"
+          },
           "tarefas": {
             "description": "Quantos eventos de tarefa.",
             "format": "int64",
@@ -9223,6 +9253,18 @@
         ],
         "type": "string"
       },
+      "TipoRegistro": {
+        "description": "O meio de um registro na linha do tempo: como foi a conversa com a pessoa. Sem meio, e' uma nota.",
+        "enum": [
+          "nota",
+          "ligacao",
+          "whatsapp",
+          "email",
+          "reuniao",
+          "visita"
+        ],
+        "type": "string"
+      },
       "TipoTarefa": {
         "description": "O que a tarefa e'.",
         "enum": [
@@ -9995,9 +10037,9 @@
         "parameters": [
           {
             "description": "O que a pessoa digitou (2 a 80 caracteres; o resto e' cortado).",
-            "in": "path",
+            "in": "query",
             "name": "q",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -10053,9 +10095,9 @@
         "parameters": [
           {
             "description": "Onde aparecem.",
-            "in": "path",
+            "in": "query",
             "name": "alvo",
-            "required": true,
+            "required": false,
             "schema": {
               "$ref": "#/components/schemas/AlvoCampo"
             }
@@ -10241,7 +10283,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -11681,38 +11723,28 @@
         "parameters": [
           {
             "description": "Estado; vazio = novas.",
-            "in": "path",
+            "in": "query",
             "name": "estado",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/EstadoEntrada"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/EstadoEntrada"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 100; 0 = 30).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -12348,22 +12380,19 @@
           },
           {
             "description": "Para onde vao os negocios abertos dela (obrigatorio se houver algum).",
-            "in": "path",
+            "in": "query",
             "name": "destino",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "A revisao que a tela carregou.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -13276,9 +13305,9 @@
         "parameters": [
           {
             "description": "`true` = tambem os funis e as etapas arquivados.",
-            "in": "path",
+            "in": "query",
             "name": "arquivados",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
@@ -13409,7 +13438,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -13754,15 +13783,12 @@
           },
           {
             "description": "So' deste responsavel.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -13824,15 +13850,12 @@
         "parameters": [
           {
             "description": "So' deste responsavel; vazio = de todos.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -15141,144 +15164,122 @@
         "parameters": [
           {
             "description": "So' neste estado; vazio = todos.",
-            "in": "path",
+            "in": "query",
             "name": "estado",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/EstadoNegocio"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/EstadoNegocio"
             }
           },
           {
             "description": "So' deste funil.",
-            "in": "path",
+            "in": "query",
             "name": "funil_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "So' desta etapa (a ultima, no negocio fechado).",
-            "in": "path",
+            "in": "query",
             "name": "etapa_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "So' perdidos por este motivo.",
-            "in": "path",
+            "in": "query",
             "name": "motivo_perda_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "So' deste responsavel.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "`true` = so' os sem responsavel (nao vai junto com `responsavel_id`).",
-            "in": "path",
+            "in": "query",
             "name": "sem_responsavel",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
           },
           {
             "description": "Fechados a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "fechado_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Fechados ate' este dia, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "fechado_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Abertos (criados) a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criado_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Abertos (criados) ate' este dia, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criado_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "`true` = so' os abertos parados (mais dias na etapa que o limite dela), a conta do quadro.",
-            "in": "path",
+            "in": "query",
             "name": "parado",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "boolean"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -15417,7 +15418,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -15653,22 +15654,19 @@
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -16156,55 +16154,49 @@
         "parameters": [
           {
             "description": "O periodo.",
-            "in": "path",
+            "in": "query",
             "name": "periodo",
-            "required": true,
+            "required": false,
             "schema": {
               "$ref": "#/components/schemas/Periodo"
             }
           },
           {
             "description": "So' no personalizado: o primeiro dia, `AAAA-MM-DD`.",
-            "in": "path",
+            "in": "query",
             "name": "de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' no personalizado: o ultimo dia, `AAAA-MM-DD`.",
-            "in": "path",
+            "in": "query",
             "name": "ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "O funil do bloco do funil; vazio = o primeiro ativo.",
-            "in": "path",
+            "in": "query",
             "name": "funil_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "So' deste responsavel; vazio = de todos.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -16277,88 +16269,65 @@
         "parameters": [
           {
             "description": "Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.",
-            "in": "path",
+            "in": "query",
             "name": "texto",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' deste estagio.",
-            "in": "path",
+            "in": "query",
             "name": "estagio",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Estagio"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/Estagio"
             }
           },
           {
             "description": "So' com esta etiqueta.",
-            "in": "path",
+            "in": "query",
             "name": "tag",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "So' pessoas fisicas ou so' empresas.",
-            "in": "path",
+            "in": "query",
             "name": "tipo",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/TipoPessoa"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/TipoPessoa"
             }
           },
           {
             "description": "So' deste responsavel.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -16366,118 +16335,102 @@
           },
           {
             "description": "Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com\n`campo_de`/`campo_ate` ou com `campo_vazio`.",
-            "in": "path",
+            "in": "query",
             "name": "campo",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.",
-            "in": "path",
+            "in": "query",
             "name": "campo_valor",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "A partir de (numero, moeda ou data, como se digita); vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "campo_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Ate' (numero, moeda ou data, como se digita); vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "campo_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "`true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.",
-            "in": "path",
+            "in": "query",
             "name": "campo_vazio",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           },
           {
             "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
-            "in": "path",
+            "in": "query",
             "name": "colunas",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' quem atende este segmento (junta com os outros filtros).",
-            "in": "path",
+            "in": "query",
             "name": "segmento_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criada_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criada_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.",
-            "in": "path",
+            "in": "query",
             "name": "origem",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente).",
-            "in": "path",
+            "in": "query",
             "name": "contato",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/FaixaContato"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/FaixaContato"
             }
           }
         ],
@@ -16632,88 +16585,65 @@
         "parameters": [
           {
             "description": "Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.",
-            "in": "path",
+            "in": "query",
             "name": "texto",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' deste estagio.",
-            "in": "path",
+            "in": "query",
             "name": "estagio",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/Estagio"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/Estagio"
             }
           },
           {
             "description": "So' com esta etiqueta.",
-            "in": "path",
+            "in": "query",
             "name": "tag",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "So' pessoas fisicas ou so' empresas.",
-            "in": "path",
+            "in": "query",
             "name": "tipo",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/TipoPessoa"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/TipoPessoa"
             }
           },
           {
             "description": "So' deste responsavel.",
-            "in": "path",
+            "in": "query",
             "name": "responsavel_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -16721,118 +16651,102 @@
           },
           {
             "description": "Filtrar por um campo customizado da ficha: a chave (vazio = sem filtro). Vai com `campo_valor`, com\n`campo_de`/`campo_ate` ou com `campo_vazio`.",
-            "in": "path",
+            "in": "query",
             "name": "campo",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "O valor do campo: a opcao (chave ou rotulo) ou sim/nao. Campo de texto nao filtra pelo valor.",
-            "in": "path",
+            "in": "query",
             "name": "campo_valor",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "A partir de (numero, moeda ou data, como se digita); vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "campo_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Ate' (numero, moeda ou data, como se digita); vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "campo_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "`true` = so' as fichas sem valor no campo (as pendentes, se for obrigatorio); `false` = so' as com valor.",
-            "in": "path",
+            "in": "query",
             "name": "campo_vazio",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "boolean",
-                "null"
-              ]
+              "type": "boolean"
             }
           },
           {
             "description": "Ate' 3 chaves de campo da ficha, separadas por virgula, que vem em `PessoaResumo.campos`.",
-            "in": "path",
+            "in": "query",
             "name": "colunas",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' quem atende este segmento (junta com os outros filtros).",
-            "in": "path",
+            "in": "query",
             "name": "segmento_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Cadastradas a partir deste dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criada_de",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "Cadastradas ate' este dia da organizacao, `AAAA-MM-DD`; vazio = sem limite.",
-            "in": "path",
+            "in": "query",
             "name": "criada_ate",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
           },
           {
             "description": "So' desta origem (o texto exato); vazio = so' as sem origem; ausente = todas.",
-            "in": "path",
+            "in": "query",
             "name": "origem",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "So' desta faixa de dias sem contato real (a conta do painel: so' interessado, em negociacao e cliente).",
-            "in": "path",
+            "in": "query",
             "name": "contato",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/FaixaContato"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/FaixaContato"
             }
           }
         ],
@@ -17198,7 +17112,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -17927,38 +17841,37 @@
           },
           {
             "description": "So' este grupo; vazio = tudo.",
-            "in": "path",
+            "in": "query",
             "name": "grupo",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/GrupoEvento"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/GrupoEvento"
+            }
+          },
+          {
+            "description": "So' os registros deste meio (`nota` = os sem meio); vazio = todos.",
+            "in": "query",
+            "name": "registro",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TipoRegistro"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -18014,18 +17927,11 @@
         "parameters": [
           {
             "description": "`json` (vazio) ou `csv`.",
-            "in": "path",
+            "in": "query",
             "name": "formato",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/FormatoExportacao"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/FormatoExportacao"
             }
           },
           {
@@ -18290,7 +18196,7 @@
             "token": []
           }
         ],
-        "summary": "Anota na linha do tempo. A nota conta como contato com a pessoa.",
+        "summary": "Anota na linha do tempo, com o meio (`tipo`: ligacao, whatsapp, email, reuniao, visita; sem ele, nota). Todo\nregistro conta como contato com a pessoa.",
         "tags": [
           "pessoas"
         ]
@@ -18536,15 +18442,12 @@
           },
           {
             "description": "O modelo escolhido (sem ele, a previa vem sem texto).",
-            "in": "path",
+            "in": "query",
             "name": "modelo",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           }
         ],
@@ -19256,7 +19159,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -19919,7 +19822,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -20367,7 +20270,7 @@
           },
           {
             "description": "A revisao.",
-            "in": "path",
+            "in": "query",
             "name": "rev",
             "required": true,
             "schema": {
@@ -20774,18 +20677,11 @@
         "parameters": [
           {
             "description": "Estado; vazio = abertos.",
-            "in": "path",
+            "in": "query",
             "name": "estado",
-            "required": true,
+            "required": false,
             "schema": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/EstadoPedido"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "$ref": "#/components/schemas/EstadoPedido"
             }
           }
         ],
@@ -21034,47 +20930,38 @@
         "parameters": [
           {
             "description": "`usuario` (acessos e mudancas de usuario), `pessoa` (fichas) ou `sensivel` (o que tira dado pessoal do sistema\nou o troca inteiro: exportar, anonimizar, fazer e restaurar backup); vazio = tudo.",
-            "in": "path",
+            "in": "query",
             "name": "alvo",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "So' o que este usuario fez.",
-            "in": "path",
+            "in": "query",
             "name": "usuario_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "O cursor devolvido pela pagina anterior.",
-            "in": "path",
+            "in": "query",
             "name": "antes_de",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Quantos por pagina (1 a 200; 0 = 50).",
-            "in": "path",
+            "in": "query",
             "name": "limite",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
               "type": "integer"
@@ -21139,52 +21026,40 @@
         "parameters": [
           {
             "description": "So' o que este usuario viu.",
-            "in": "path",
+            "in": "query",
             "name": "usuario_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "So' quem viu esta ficha.",
-            "in": "path",
+            "in": "query",
             "name": "pessoa_id",
-            "required": true,
+            "required": false,
             "schema": {
               "format": "int64",
-              "type": [
-                "integer",
-                "null"
-              ]
+              "type": "integer"
             }
           },
           {
             "description": "Desde este dia, `AAAA-MM-DD` (no fuso da organizacao).",
-            "in": "path",
+            "in": "query",
             "name": "desde",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           },
           {
             "description": "Ate' este dia, `AAAA-MM-DD`.",
-            "in": "path",
+            "in": "query",
             "name": "ate",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": "string"
             }
           }
         ],

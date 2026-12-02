@@ -20,9 +20,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use crm360_tipos::pessoa::{
-    BuscaPessoas, Contato, ContatoGravado, Endereco, Estagio, Etiqueta, Evento, Ficha, Gravado,
-    GrupoEvento, Pagina, Parecida, Pessoa, PessoaEntrada, PessoaResumo, Resumo360, TipoContato,
-    TipoPessoa, Vinculo,
+    BuscaPessoas, ContagemRegistro, Contato, ContatoGravado, Endereco, Estagio, Etiqueta, Evento,
+    Ficha, Gravado, GrupoEvento, Pagina, Parecida, Pessoa, PessoaEntrada, PessoaResumo, Resumo360,
+    TipoContato, TipoPessoa, TipoRegistro, Vinculo,
 };
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
@@ -920,6 +920,19 @@ pub async fn excluir(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<(
 
 /// Nota na linha do tempo. Devolve o id do evento.
 pub async fn nota(b: &Banco, pessoa_id: i64, texto_nota: &str, autor: &Autor) -> Resultado<i64> {
+    registro(b, pessoa_id, texto_nota, TipoRegistro::Nota, autor).await
+}
+
+/// Registro na linha do tempo com o meio (ligacao, visita...). E' um evento `pessoa.nota`, e tudo que vale para a
+/// nota vale para ele: conta como contato, sai na exportacao do titular, a anonimizacao o apaga. O meio vai em
+/// `dados.tipo` so' quando nao e' nota: a nota fica como sempre foi. Devolve o id do evento.
+pub async fn registro(
+    b: &Banco,
+    pessoa_id: i64,
+    texto_nota: &str,
+    meio: TipoRegistro,
+    autor: &Autor,
+) -> Resultado<i64> {
     let t = texto_nota.trim();
     if t.is_empty() {
         return Err(Erro::campo("texto", "pessoa.nota_vazia"));
@@ -936,12 +949,22 @@ pub async fn nota(b: &Banco, pessoa_id: i64, texto_nota: &str, autor: &Autor) ->
         &mut tx,
         autor,
         &em,
-        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, json!({ "texto": t })),
+        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, dados_do_registro(t, meio)),
     )
     .await?;
     tx.commit().await?;
     Ok(id)
 }
+
+fn dados_do_registro(texto: &str, meio: TipoRegistro) -> serde_json::Value {
+    match meio {
+        TipoRegistro::Nota => json!({ "texto": texto }),
+        m => json!({ "texto": texto, "tipo": m.codigo() }),
+    }
+}
+
+/// O meio de um evento `pessoa.nota` em SQL: sem `dados.tipo` (a nota, a antiga, a anonimizada) e' `nota`.
+const MEIO_SQL: &str = "COALESCE(json_extract(dados, '$.tipo'), 'nota')";
 
 // ------------------------------------------------------------------ duplicidade
 
@@ -1045,7 +1068,7 @@ pub async fn ficha(b: &Banco, id: i64, visao: Visao, agora: OffsetDateTime) -> R
             .unwrap_or_default(),
         None => String::new(),
     };
-    let eventos = pagina_de_eventos(&mut c, id, None, None, 20).await?;
+    let eventos = pagina_de_eventos(&mut c, id, None, None, None, 20).await?;
     let mut f = Ficha {
         contatos,
         enderecos: enderecos_de(&mut c, id).await?,
@@ -1128,21 +1151,58 @@ async fn resumo(
         negocios: r.get(4),
         tarefas: r.get(5),
         proxima_tarefa: crate::tarefa::proxima_da_pessoa(c, id, agora, fuso).await?,
+        registros: contagem_de_registros(c, id).await?,
     })
+}
+
+async fn contagem_de_registros(
+    c: &mut SqliteConnection,
+    id: i64,
+) -> Resultado<Vec<ContagemRegistro>> {
+    let sql = format!(
+        "SELECT {MEIO_SQL}, COUNT(*) FROM evento WHERE pessoa_id IN {IDS_DA_FICHA} AND tipo = '{}' GROUP BY 1",
+        tipo::PESSOA_NOTA
+    );
+    let linhas: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_all(c)
+        .await?;
+    // na ordem da tela; meio que o codigo nao conhece (gravado por versao futura) nao entra
+    Ok(TipoRegistro::TODOS
+        .into_iter()
+        .filter_map(|m| {
+            linhas
+                .iter()
+                .find(|(codigo, _)| codigo == m.codigo())
+                .map(|(_, quantos)| ContagemRegistro {
+                    tipo: m,
+                    quantos: *quantos,
+                })
+        })
+        .collect())
 }
 
 async fn pagina_de_eventos(
     c: &mut SqliteConnection,
     pessoa_id: i64,
     grupo: Option<GrupoEvento>,
+    registro: Option<TipoRegistro>,
     antes_de: Option<i64>,
     limite: i64,
 ) -> Resultado<Pagina<Evento>> {
     let limite = limite.clamp(1, 200);
-    let do_grupo = match grupo {
+    let mut do_grupo = match grupo {
         Some(g) => format!("AND tipo IN ({})", tipo::literais(tipo::do_grupo(g))),
         None => String::new(),
     };
+    // o meio e' constante do codigo (enum): entra como literal, como os tipos
+    if let Some(m) = registro {
+        do_grupo.push_str(&format!(
+            " AND tipo = '{}' AND {MEIO_SQL} = '{}'",
+            tipo::PESSOA_NOTA,
+            m.codigo()
+        ));
+    }
     // marcadores todos numerados: misturar `?1` com `?` faz o filtro nao casar, sem erro
     let sql = format!(
         "SELECT {} FROM evento WHERE pessoa_id IN {IDS_DA_FICHA} AND (?2 IS NULL OR id < ?2) {do_grupo}
@@ -1195,8 +1255,22 @@ pub async fn eventos_do_grupo(
     limite: i64,
     visao: Visao,
 ) -> Resultado<Pagina<Evento>> {
+    eventos_filtrados(b, pessoa_id, grupo, None, antes_de, limite, visao).await
+}
+
+/// Como [`eventos_do_grupo`], e tambem so' os registros de um meio (`nota` = os sem meio). Meio com grupo sem notas
+/// nao traz nada.
+pub async fn eventos_filtrados(
+    b: &Banco,
+    pessoa_id: i64,
+    grupo: Option<GrupoEvento>,
+    registro: Option<TipoRegistro>,
+    antes_de: Option<i64>,
+    limite: i64,
+    visao: Visao,
+) -> Resultado<Pagina<Evento>> {
     let mut c = b.pool().acquire().await?;
-    let mut p = pagina_de_eventos(&mut c, pessoa_id, grupo, antes_de, limite).await?;
+    let mut p = pagina_de_eventos(&mut c, pessoa_id, grupo, registro, antes_de, limite).await?;
     if !visao.ver_pii {
         p.itens.iter_mut().for_each(mascara::evento);
     }

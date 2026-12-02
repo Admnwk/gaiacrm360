@@ -303,6 +303,7 @@ pub struct Hoje {
 /// O filtro da tela "Hoje".
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaHoje {
     /// So' deste responsavel; vazio = de todos.

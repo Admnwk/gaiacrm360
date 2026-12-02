@@ -33,6 +33,7 @@ pub fn termo(texto: &str) -> Option<String> {
 /// O pedido: `GET /busca?q=`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 pub struct BuscaGlobal {
     /// O que a pessoa digitou (2 a 80 caracteres; o resto e' cortado).
     #[serde(default)]

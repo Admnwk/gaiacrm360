@@ -187,11 +187,21 @@ async fn eventos(
     s.exigir(Permissao::PessoaLer)?;
     let limite = if b.limite <= 0 { 50 } else { b.limite };
     Ok(Json(
-        pessoa::eventos_do_grupo(&e.banco, id, b.grupo, b.antes_de, limite, s.visao()).await?,
+        pessoa::eventos_filtrados(
+            &e.banco,
+            id,
+            b.grupo,
+            b.registro,
+            b.antes_de,
+            limite,
+            s.visao(),
+        )
+        .await?,
     ))
 }
 
-/// Anota na linha do tempo. A nota conta como contato com a pessoa.
+/// Anota na linha do tempo, com o meio (`tipo`: ligacao, whatsapp, email, reuniao, visita; sem ele, nota). Todo
+/// registro conta como contato com a pessoa.
 #[utoipa::path(post, path = "/pessoas/{id}/notas", tag = "pessoas", request_body = NovaNota,
     params(("id" = i64, Path, description = "Id da pessoa")),
     security(("cookie" = []), ("token" = [])),
@@ -204,7 +214,7 @@ async fn nota(
     Corpo(n): Corpo<NovaNota>,
 ) -> Res<(StatusCode, Json<Criado>)> {
     s.exigir(Permissao::PessoaEscrever)?;
-    let id = pessoa::nota(&e.banco, id, &n.texto, &s.autor()).await?;
+    let id = pessoa::registro(&e.banco, id, &n.texto, n.tipo, &s.autor()).await?;
     Ok((StatusCode::CREATED, Json(Criado { id })))
 }
 

@@ -295,6 +295,7 @@ pub struct Quadro {
 /// O filtro do quadro.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaQuadro {
     /// So' deste responsavel.
@@ -358,6 +359,7 @@ pub struct OrdemEtapas {
 /// Arquivar uma etapa.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct ArquivarEtapa {
     /// Para onde vao os negocios abertos dela (obrigatorio se houver algum).
@@ -387,6 +389,7 @@ fn verdadeiro() -> bool {
 /// O filtro da lista de negocios. Os filtros se juntam; as datas sao dias da organizacao (o fuso da instalacao).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaNegocios {
     /// So' neste estado; vazio = todos.

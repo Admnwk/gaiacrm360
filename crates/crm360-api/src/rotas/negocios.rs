@@ -47,6 +47,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
 
 /// Quais funis.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(default)]
 struct BuscaFunis {
     /// `true` = tambem os funis e as etapas arquivados.
@@ -55,6 +56,7 @@ struct BuscaFunis {
 
 /// O cursor da historia de um negocio.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
 #[serde(default)]
 struct Cursor {
     /// O cursor devolvido pela pagina anterior.

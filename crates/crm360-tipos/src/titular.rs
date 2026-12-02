@@ -190,6 +190,7 @@ pub struct RespostaPedido {
 /// O filtro dos pedidos.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaPedidos {
     /// Estado; vazio = abertos.
@@ -199,6 +200,7 @@ pub struct BuscaPedidos {
 /// O formato pedido na exportacao.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaExportacao {
     /// `json` (vazio) ou `csv`.
