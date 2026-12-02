@@ -195,7 +195,10 @@ fn nenhuma_cor_tem_o_nome_de_uma_medida_do_css() {
             }
         }
     }
-    assert!(colidem.is_empty(), "cor com o nome de uma variavel do app.css: {colidem:?}");
+    assert!(
+        colidem.is_empty(),
+        "cor com o nome de uma variavel do app.css: {colidem:?}"
+    );
 }
 
 #[test]
