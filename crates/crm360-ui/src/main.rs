@@ -18,6 +18,8 @@ mod configuracoes;
 mod configurar;
 mod consentimento;
 mod consulta;
+#[cfg(test)]
+mod contraste;
 mod edicao;
 mod email;
 mod entradas;

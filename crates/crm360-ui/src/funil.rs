@@ -19,7 +19,7 @@ use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
-use crate::formato::{dias_na_etapa, iniciais, reais};
+use crate::formato::{classe_da_categoria, dias_na_etapa, iniciais, reais};
 use crate::negocio::{FolhaNegocio, FolhaPerda, RecargaNegocios};
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -494,10 +494,11 @@ fn Vista(
                 }
             },
             onpointercancel: move |_| arraste.set(None),
-            for c in v.colunas.iter().cloned() {
+            for (i, c) in v.colunas.iter().cloned().enumerate() {
                 div {
                     key: "{c.etapa.id}",
-                    class: if arrastando.is_some_and(|a| a.sobre == Some(Alvo::Etapa(c.etapa.id))) { "coluna sobre" } else { "coluna" },
+                    // a cor da etapa vem da posicao dela no funil
+                    class: if arrastando.is_some_and(|a| a.sobre == Some(Alvo::Etapa(c.etapa.id))) { "coluna sobre {classe_da_categoria(i as i64)}" } else { "coluna {classe_da_categoria(i as i64)}" },
                     "data-etapa": "{c.etapa.id}",
                     "aria-label": "{c.etapa.nome}",
                     div { class: "cabeca-coluna",

@@ -116,6 +116,20 @@ pub(crate) fn iniciais(nome: &str) -> String {
     letras.to_uppercase()
 }
 
+/// Quantas cores de categoria existem (`categoria_1` a `categoria_8` em `docs/desenho/tokens.json`).
+pub(crate) const CATEGORIAS: u8 = 8;
+
+/// A cor de categoria (1 a 8) de um numero: o id da pessoa no avatar, a posicao da etapa no funil. Numeros vizinhos
+/// caem em cores diferentes, e o mesmo numero cai sempre na mesma.
+pub(crate) fn categoria(n: i64) -> u8 {
+    n.rem_euclid(i64::from(CATEGORIAS)) as u8 + 1
+}
+
+/// A classe CSS da cor de categoria (`c1` a `c8`).
+pub(crate) fn classe_da_categoria(n: i64) -> String {
+    format!("c{}", categoria(n))
+}
+
 /// A classe da pilula do estagio (a cor de cada estagio e' sempre a mesma).
 pub(crate) fn classe_do_estagio(e: Estagio) -> &'static str {
     match e {
@@ -123,6 +137,16 @@ pub(crate) fn classe_do_estagio(e: Estagio) -> &'static str {
         Estagio::EmNegociacao => "p-neg",
         Estagio::Cliente => "p-cli",
         Estagio::Inativo => "p-ina",
+    }
+}
+
+/// A classe da cor do estagio (`e-int`...): o filete na lista, o ponto da pilula e a faixa no topo da ficha.
+pub(crate) fn cor_do_estagio(e: Estagio) -> &'static str {
+    match e {
+        Estagio::Interessado => "e-int",
+        Estagio::EmNegociacao => "e-neg",
+        Estagio::Cliente => "e-cli",
+        Estagio::Inativo => "e-ina",
     }
 }
 
@@ -456,6 +480,57 @@ mod testes {
         assert_eq!(tom_dos_dias(Some(30)), "t-atencao");
         assert_eq!(tom_dos_dias(Some(89)), "t-atencao");
         assert_eq!(tom_dos_dias(Some(90)), "t-perigo");
+    }
+
+    #[test]
+    fn cada_estagio_tem_a_sua_cor_e_o_css_a_define() {
+        let css = include_str!("../assets/app.css");
+        let todos = [
+            Estagio::Interessado,
+            Estagio::EmNegociacao,
+            Estagio::Cliente,
+            Estagio::Inativo,
+        ];
+        let cores: std::collections::BTreeSet<&str> =
+            todos.iter().map(|e| cor_do_estagio(*e)).collect();
+        assert_eq!(cores.len(), todos.len());
+        for c in cores {
+            let regra = css
+                .split(&format!(
+                    "
+.{c}{{"
+                ))
+                .nth(1)
+                .and_then(|r| r.split('}').next())
+                .unwrap_or_else(|| panic!("app.css sem a regra .{c}"));
+            for papel in ["--est:", "--faixa:", "--faixa-fim:"] {
+                assert!(regra.contains(papel), ".{c} sem {papel}");
+            }
+        }
+        for n in 1..=CATEGORIAS {
+            assert!(
+                css.contains(&format!(
+                    ".c{n}{{--cat:var(--categoria-{n});--cat-suave:var(--categoria-{n}-suave)}}"
+                )),
+                "c{n}"
+            );
+        }
+    }
+
+    #[test]
+    fn categoria_fica_entre_1_e_8_e_vizinhos_tem_cores_diferentes() {
+        for n in [-9_i64, -1, 0, 1, 7, 8, 9, 1_000_003, i64::MAX, i64::MIN] {
+            let c = categoria(n);
+            assert!((1..=CATEGORIAS).contains(&c), "{n} -> {c}");
+            assert_eq!(categoria(n), c, "a mesma pessoa, a mesma cor");
+        }
+        for n in 0..64_i64 {
+            assert_ne!(categoria(n), categoria(n + 1), "{n} e {}", n + 1);
+        }
+        let todas: std::collections::BTreeSet<u8> = (0..8).map(categoria).collect();
+        assert_eq!(todas.len(), usize::from(CATEGORIAS), "as 8 cores aparecem");
+        assert_eq!(classe_da_categoria(1), "c2");
+        assert_eq!(classe_da_categoria(8), "c1");
     }
 
     #[test]
