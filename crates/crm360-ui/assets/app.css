@@ -598,3 +598,12 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .tipo-ladrilho{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
   background:var(--cat-suave,var(--superficie-variante));color:var(--cat,var(--texto-suave))}
 .tipo-ladrilho .icone{width:16px;height:16px}
+/* registro por meio: o seletor acima do campo, os chips do filtro e o ladrilho na linha do tempo */
+.chip.meio{display:inline-flex;align-items:center;gap:6px;color:var(--cat,var(--texto-suave))}
+.chip.meio .icone{width:16px;height:16px}
+.chip.meio.ativo{background:var(--cat-suave,var(--superficie-variante));border-color:var(--cat,var(--contorno));
+  color:var(--cat,var(--texto))}
+.seletor-meio{flex-wrap:wrap;overflow-x:visible;padding:0 0 10px}
+.meios{padding-top:0}
+.evento.com-ladrilho::before{display:none}
+.evento .tipo-ladrilho{position:absolute;left:-33px;top:-4px}

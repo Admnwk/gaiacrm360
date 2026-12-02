@@ -298,6 +298,7 @@ pub struct SessaoAberta {
 /// O filtro da trilha de auditoria.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaTrilha {
     /// `usuario` (acessos e mudancas de usuario), `pessoa` (fichas) ou `sensivel` (o que tira dado pessoal do sistema
@@ -314,6 +315,7 @@ pub struct BuscaTrilha {
 /// O filtro de quem viu dado pessoal sem mascara.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaVistos {
     /// So' o que este usuario viu.

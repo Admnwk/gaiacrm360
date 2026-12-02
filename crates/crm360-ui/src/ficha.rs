@@ -10,7 +10,7 @@
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::pessoa::{
     Estagio, Evento, Ficha as DadosFicha, GrupoEvento, NovaNota, Pagina, Resumo360, TipoContato,
-    TipoPessoa,
+    TipoPessoa, TipoRegistro,
 };
 use dioxus::prelude::*;
 use serde_json::Value;
@@ -48,9 +48,55 @@ struct Antigos {
     proxima: Option<Option<i64>>,
 }
 
+/// O recorte da linha do tempo: um grupo (notas, mudancas...) e, dentro das notas, um meio.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Corte {
+    grupo: Option<GrupoEvento>,
+    registro: Option<TipoRegistro>,
+}
+
+/// O nome do meio do registro.
+pub(crate) fn nome_do_registro(r: TipoRegistro) -> &'static str {
+    match r {
+        TipoRegistro::Nota => t("ficha.nota"),
+        TipoRegistro::Ligacao => t("tarefa.tipo.ligacao"),
+        TipoRegistro::Whatsapp => t("tarefa.tipo.whatsapp"),
+        TipoRegistro::Email => t("tarefa.tipo.email"),
+        TipoRegistro::Reuniao => t("tarefa.tipo.reuniao"),
+        TipoRegistro::Visita => t("tarefa.tipo.visita"),
+    }
+}
+
+/// O icone e a cor de categoria do meio: os mesmos do tipo de tarefa (a ligacao agendada e a feita se parecem).
+pub(crate) fn aparencia_do_registro(r: TipoRegistro) -> (NomeIcone, &'static str) {
+    use crm360_tipos::tarefa::TipoTarefa;
+    let tarefa = match r {
+        TipoRegistro::Nota => TipoTarefa::Outra,
+        TipoRegistro::Ligacao => TipoTarefa::Ligacao,
+        TipoRegistro::Whatsapp => TipoTarefa::Whatsapp,
+        TipoRegistro::Email => TipoTarefa::Email,
+        TipoRegistro::Reuniao => TipoTarefa::Reuniao,
+        TipoRegistro::Visita => TipoTarefa::Visita,
+    };
+    crate::tarefa::aparencia_do_tipo(tarefa)
+}
+
+/// O meio de um evento `pessoa.nota` (sem `dados.tipo`, ou anonimizado: nota).
+pub(crate) fn registro_do_evento(ev: &Evento) -> Option<TipoRegistro> {
+    (ev.tipo == "pessoa.nota").then(|| {
+        ev.dados["tipo"]
+            .as_str()
+            .and_then(TipoRegistro::do_codigo)
+            .unwrap_or_default()
+    })
+}
+
 /// O titulo e o detalhe de um evento para a linha do tempo.
 pub(crate) fn descrever(ev: &Evento, catalogo: &Catalogo) -> (String, Option<String>) {
-    let titulo = catalogo.texto(&format!("evento.{}", ev.tipo));
+    let titulo = match registro_do_evento(ev) {
+        Some(r) if r != TipoRegistro::Nota => nome_do_registro(r).to_string(),
+        _ => catalogo.texto(&format!("evento.{}", ev.tipo)),
+    };
     if ev.anonimizado {
         return (titulo, Some(t("ficha.anonimizado").into()));
     }
@@ -289,7 +335,7 @@ fn FichaDe(id: i64) -> Element {
     });
     let mut antigos = use_signal(Antigos::default);
     // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
-    let grupo = use_signal(|| None::<GrupoEvento>);
+    let corte = use_signal(Corte::default);
 
     let recarregar = move |_: ()| {
         let geracao = antigos.peek().geracao.wrapping_add(1);
@@ -318,7 +364,7 @@ fn FichaDe(id: i64) -> Element {
             }
         },
         Some(Ok(f)) => rsx! {
-            Conteudo { f, antigos, grupo, recarregar }
+            Conteudo { f, antigos, corte, recarregar }
         },
     }
 }
@@ -327,7 +373,7 @@ fn FichaDe(id: i64) -> Element {
 fn Conteudo(
     f: DadosFicha,
     antigos: Signal<Antigos>,
-    grupo: Signal<Option<GrupoEvento>>,
+    corte: Signal<Corte>,
     recarregar: Callback<()>,
 ) -> Element {
     let eu = use_eu();
@@ -496,15 +542,15 @@ fn Conteudo(
                 if pode_anotar {
                     Nota { id, recarregar }
                 }
-                Abas { resumo: f.resumo.clone(), grupo }
-                match grupo() {
-                    None => rsx! {
+                Abas { resumo: f.resumo.clone(), corte }
+                match corte() {
+                    Corte { grupo: None, registro: None } => rsx! {
                         LinhaDoTempo { id, primeiros: f.eventos.clone(), proxima: f.eventos_proxima, antigos }
                     },
                     // o total na chave: a nota nova remonta o recorte e ele pede a primeira pagina de novo
-                    Some(g) => rsx! {
-                        for g in [g] {
-                            Recorte { key: "{g:?}-{f.resumo.eventos}", id, grupo: g }
+                    c => rsx! {
+                        for c in [c] {
+                            Recorte { key: "{c:?}-{f.resumo.eventos}", id, corte: c }
                         }
                     },
                 }
@@ -622,6 +668,8 @@ pub(crate) fn linha_do_endereco(e: &crm360_tipos::pessoa::Endereco) -> String {
 fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let api = use_api();
     let mut texto = use_signal(String::new);
+    // o meio fica escolhido depois de gravar: quem registra uma ligacao costuma registrar outra
+    let mut meio = use_signal(TipoRegistro::default);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
@@ -631,7 +679,10 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
         }
         enviando.set(true);
         erro.set(None);
-        let nota = NovaNota { texto: texto() };
+        let nota = NovaNota {
+            texto: texto(),
+            tipo: meio(),
+        };
         match api
             .enviar::<Value, _>(Metodo::Post, &format!("/pessoas/{id}/notas"), &nota)
             .await
@@ -660,6 +711,26 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
                 ev.prevent_default();
                 anotar().await;
             },
+            div { class: "chips seletor-meio", role: "radiogroup", id: "meio", "aria-label": t("ficha.meio"),
+                for m in TipoRegistro::TODOS {
+                    {
+                        let (icone, cor) = aparencia_do_registro(m);
+                        let marcado = meio() == m;
+                        rsx! {
+                            button {
+                                r#type: "button",
+                                class: if marcado { "chip meio ativo {cor}" } else { "chip meio {cor}" },
+                                role: "radio",
+                                "data-meio": m.codigo(),
+                                "aria-checked": if marcado { "true" } else { "false" },
+                                onclick: move |_| meio.set(m),
+                                Icone { nome: icone }
+                                {nome_do_registro(m)}
+                            }
+                        }
+                    }
+                }
+            }
             label { class: "campo",
                 span { class: "so-leitor", {t("ficha.nota")} }
                 textarea {
@@ -687,7 +758,7 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
                     id: "anotar",
                     r#type: "submit",
                     disabled: enviando(),
-                    {t("ficha.anotar")}
+                    if meio() == TipoRegistro::Nota { {t("ficha.anotar")} } else { {t("ficha.registrar")} }
                 }
             }
         }
@@ -759,7 +830,7 @@ fn LinhaDoTempo(
 
 /// As abas da linha do tempo, com quantos eventos cada uma tem.
 #[component]
-fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
+fn Abas(resumo: Resumo360, corte: Signal<Corte>) -> Element {
     let abas = [
         (None, t("ficha.aba_tudo"), resumo.eventos),
         (Some(GrupoEvento::Notas), t("ficha.aba_notas"), resumo.notas),
@@ -779,16 +850,44 @@ fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
             resumo.tarefas,
         ),
     ];
-    let atual = grupo();
+    let atual = corte();
+    // o filtro por meio so' aparece quando ha' mais de um meio para separar
+    let meios = if resumo.registros.len() > 1 {
+        resumo.registros.clone()
+    } else {
+        Vec::new()
+    };
     rsx! {
         div { class: "chips abas", role: "tablist", id: "abas",
             for (g, nome, n) in abas {
                 button {
-                    class: if atual == g { "chip ativo" } else { "chip" },
+                    class: if atual == (Corte { grupo: g, registro: None }) { "chip ativo" } else { "chip" },
                     role: "tab",
-                    "aria-selected": if atual == g { "true" } else { "false" },
-                    onclick: move |_| grupo.set(g),
+                    "aria-selected": if atual == (Corte { grupo: g, registro: None }) { "true" } else { "false" },
+                    onclick: move |_| corte.set(Corte { grupo: g, registro: None }),
                     "{nome} ({n})"
+                }
+            }
+        }
+        if !meios.is_empty() {
+            div { class: "chips meios", role: "tablist", id: "meios", "aria-label": t("ficha.por_meio"),
+                for m in meios {
+                    {
+                        let (icone, cor) = aparencia_do_registro(m.tipo);
+                        let este = Corte { grupo: Some(GrupoEvento::Notas), registro: Some(m.tipo) };
+                        let nome = nome_do_registro(m.tipo);
+                        rsx! {
+                            button {
+                                class: if atual == este { "chip meio ativo {cor}" } else { "chip meio {cor}" },
+                                role: "tab",
+                                "data-meio": m.tipo.codigo(),
+                                "aria-selected": if atual == este { "true" } else { "false" },
+                                onclick: move |_| corte.set(este),
+                                Icone { nome: icone }
+                                "{nome} ({m.quantos})"
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -798,18 +897,14 @@ fn Abas(resumo: Resumo360, grupo: Signal<Option<GrupoEvento>>) -> Element {
 /// Um recorte da linha do tempo (so' notas, so' mudancas), com a sua propria paginacao. Trocar de aba monta um
 /// recorte novo: pagina pedida numa aba nunca entra em outra.
 #[component]
-fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
+fn Recorte(id: i64, corte: Corte) -> Element {
     let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
-    let codigo = match grupo {
-        GrupoEvento::Notas => "notas",
-        GrupoEvento::Mudancas => "mudancas",
-        GrupoEvento::Negocios => "negocios",
-        GrupoEvento::Tarefas => "tarefas",
-    };
+    // o corte e' Copy: cada closure monta o filtro (a String nao deixaria o `mais` ser Copy)
     let primeira = use_resource(move || async move {
-        api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?grupo={codigo}&limite=20"))
+        let f = filtro_do_corte(corte);
+        api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?{f}limite=20"))
             .await
     });
     let mut seguintes = use_signal(|| (Vec::<Evento>::new(), None::<Option<i64>>));
@@ -822,9 +917,10 @@ fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
         }
         carregando.set(true);
         erro.set(None);
+        let filtro = filtro_do_corte(corte);
         match api
             .ler::<Pagina<Evento>>(&format!(
-                "/pessoas/{id}/eventos?grupo={codigo}&antes_de={c}&limite=30"
+                "/pessoas/{id}/eventos?{filtro}antes_de={c}&limite=30"
             ))
             .await
         {
@@ -865,6 +961,24 @@ fn Recorte(id: i64, grupo: GrupoEvento) -> Element {
     }
 }
 
+/// O pedaco da URL do recorte (`grupo=notas&registro=ligacao&`); vazio = tudo.
+fn filtro_do_corte(c: Corte) -> String {
+    let mut s = String::new();
+    if let Some(g) = c.grupo {
+        let codigo = match g {
+            GrupoEvento::Notas => "notas",
+            GrupoEvento::Mudancas => "mudancas",
+            GrupoEvento::Negocios => "negocios",
+            GrupoEvento::Tarefas => "tarefas",
+        };
+        s.push_str(&format!("grupo={codigo}&"));
+    }
+    if let Some(r) = c.registro {
+        s.push_str(&format!("registro={}&", r.codigo()));
+    }
+    s
+}
+
 /// Os eventos em dias: `Hoje`, `Ontem`, `24 de novembro`; em cada evento, so' a hora.
 #[component]
 pub(crate) fn PorDia(eventos: Vec<Evento>, fuso: i32, catalogo: Catalogo) -> Element {
@@ -889,8 +1003,9 @@ pub(crate) fn PorDia(eventos: Vec<Evento>, fuso: i32, catalogo: Catalogo) -> Ele
 #[component]
 fn Acontecimento(ev: Evento, fuso: i32, catalogo: Catalogo) -> Element {
     let (titulo, detalhe) = descrever(&ev, &catalogo);
-    let classe = if ev.tipo == "pessoa.nota" {
-        "evento nota"
+    let meio = registro_do_evento(&ev).map(aparencia_do_registro);
+    let classe = if meio.is_some() {
+        "evento nota com-ladrilho"
     } else {
         "evento"
     };
@@ -900,6 +1015,9 @@ fn Acontecimento(ev: Evento, fuso: i32, catalogo: Catalogo) -> Element {
     }
     rsx! {
         div { class: "{classe}",
+            if let Some((icone, cor)) = meio {
+                span { class: "tipo-ladrilho {cor}", "aria-hidden": "true", Icone { nome: icone } }
+            }
             div { b { "{titulo}" } }
             if let Some(d) = detalhe {
                 div { class: "suave texto-livre", "{d}" }
@@ -994,6 +1112,78 @@ mod testes {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect(),
         )
+    }
+
+    #[test]
+    fn o_registro_mostra_o_meio_no_titulo_e_a_nota_segue_nota() {
+        let (t1, d) = descrever(
+            &evento(
+                "pessoa.nota",
+                json!({"texto": "Confirmou", "tipo": "ligacao"}),
+            ),
+            &catalogo(),
+        );
+        assert_eq!(t1, "Ligação");
+        assert_eq!(d.as_deref(), Some("Confirmou"));
+        // meio desconhecido (versao futura) e anonimizado: nota
+        let (t2, _) = descrever(
+            &evento("pessoa.nota", json!({"tipo": "telegrama"})),
+            &catalogo(),
+        );
+        assert_eq!(t2, "Nota");
+        let mut anon = evento("pessoa.nota", json!({}));
+        anon.anonimizado = true;
+        assert_eq!(registro_do_evento(&anon), Some(TipoRegistro::Nota));
+        assert_eq!(
+            registro_do_evento(&evento("pessoa.cadastrada", json!({"tipo": "ligacao"}))),
+            None
+        );
+        assert_eq!(
+            registro_do_evento(&evento("pessoa.nota", json!({"tipo": "visita"}))),
+            Some(TipoRegistro::Visita)
+        );
+    }
+
+    #[test]
+    fn cada_meio_tem_nome_icone_e_cor_proprios() {
+        let nomes: std::collections::BTreeSet<&str> = TipoRegistro::TODOS
+            .into_iter()
+            .map(nome_do_registro)
+            .collect();
+        let icones: std::collections::BTreeSet<String> = TipoRegistro::TODOS
+            .into_iter()
+            .map(|r| format!("{:?}", aparencia_do_registro(r).0))
+            .collect();
+        let cores: std::collections::BTreeSet<&str> = TipoRegistro::TODOS
+            .into_iter()
+            .map(|r| aparencia_do_registro(r).1)
+            .collect();
+        assert_eq!(nomes.len(), TipoRegistro::TODOS.len());
+        assert_eq!(icones.len(), TipoRegistro::TODOS.len());
+        assert_eq!(
+            cores.len(),
+            TipoRegistro::TODOS.len(),
+            "a nota e' a neutra, cada meio a sua cor"
+        );
+    }
+
+    #[test]
+    fn o_recorte_vira_a_consulta_da_url() {
+        assert_eq!(filtro_do_corte(Corte::default()), "");
+        assert_eq!(
+            filtro_do_corte(Corte {
+                grupo: Some(GrupoEvento::Mudancas),
+                registro: None
+            }),
+            "grupo=mudancas&"
+        );
+        assert_eq!(
+            filtro_do_corte(Corte {
+                grupo: Some(GrupoEvento::Notas),
+                registro: Some(TipoRegistro::Whatsapp)
+            }),
+            "grupo=notas&registro=whatsapp&"
+        );
     }
 
     #[test]

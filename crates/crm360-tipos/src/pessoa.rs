@@ -380,6 +380,9 @@ pub struct Resumo360 {
     /// A proxima tarefa aberta (a mais atrasada, ou a de dia e hora mais perto).
     #[serde(default)]
     pub proxima_tarefa: Option<crate::tarefa::Tarefa>,
+    /// Quantos registros de cada meio (so' os que tem algum), na ordem de [`TipoRegistro::TODOS`].
+    #[serde(default)]
+    pub registros: Vec<ContagemRegistro>,
 }
 
 /// Um recorte da linha do tempo. Sem grupo, vem tudo.
@@ -496,6 +499,7 @@ pub struct Pagina<T> {
 /// O filtro da lista de pessoas.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaPessoas {
     /// Nome (sem diferenciar acento nem maiuscula), documento, telefone em qualquer grafia ou e-mail.
@@ -613,21 +617,86 @@ pub struct PedidoParecidas {
     pub excluir: Option<i64>,
 }
 
-/// Uma nota na linha do tempo.
+/// O meio de um registro na linha do tempo: como foi a conversa com a pessoa. Sem meio, e' uma nota.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TipoRegistro {
+    /// Anotacao (o padrao, e o que toda nota antiga e').
+    #[default]
+    Nota,
+    /// Ligacao.
+    Ligacao,
+    /// Conversa pelo WhatsApp.
+    Whatsapp,
+    /// E-mail.
+    Email,
+    /// Reuniao (presencial ou por video).
+    Reuniao,
+    /// Visita.
+    Visita,
+}
+
+impl TipoRegistro {
+    /// Todos, na ordem da tela.
+    pub const TODOS: [TipoRegistro; 6] = [
+        TipoRegistro::Nota,
+        TipoRegistro::Ligacao,
+        TipoRegistro::Whatsapp,
+        TipoRegistro::Email,
+        TipoRegistro::Reuniao,
+        TipoRegistro::Visita,
+    ];
+
+    /// O codigo gravado em `dados.tipo` do evento e usado na API.
+    pub fn codigo(self) -> &'static str {
+        match self {
+            TipoRegistro::Nota => "nota",
+            TipoRegistro::Ligacao => "ligacao",
+            TipoRegistro::Whatsapp => "whatsapp",
+            TipoRegistro::Email => "email",
+            TipoRegistro::Reuniao => "reuniao",
+            TipoRegistro::Visita => "visita",
+        }
+    }
+
+    /// O inverso de [`TipoRegistro::codigo`].
+    pub fn do_codigo(codigo: &str) -> Option<Self> {
+        Self::TODOS.into_iter().find(|t| t.codigo() == codigo)
+    }
+}
+
+/// Quantos registros de um meio a pessoa tem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ContagemRegistro {
+    /// O meio.
+    pub tipo: TipoRegistro,
+    /// Quantos.
+    pub quantos: i64,
+}
+
+/// Um registro na linha do tempo: a nota, ou a ligacao, a visita, a conversa.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NovaNota {
     /// O texto.
     pub texto: String,
+    /// O meio; sem ele, nota.
+    #[serde(default)]
+    pub tipo: TipoRegistro,
 }
 
 /// O cursor de uma pagina da linha do tempo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 #[serde(default)]
 pub struct BuscaEventos {
     /// So' este grupo; vazio = tudo.
     pub grupo: Option<GrupoEvento>,
+    /// So' os registros deste meio (`nota` = os sem meio); vazio = todos.
+    pub registro: Option<TipoRegistro>,
     /// O cursor devolvido pela pagina anterior.
     pub antes_de: Option<i64>,
     /// Quantos por pagina (1 a 200; 0 = 50).
@@ -637,6 +706,7 @@ pub struct BuscaEventos {
 /// A revisao que a tela carregou, para excluir.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema, utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 pub struct Revisao {
     /// A revisao.
     pub rev: i64,

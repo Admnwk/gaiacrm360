@@ -19,6 +19,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   liga e desliga os seus em Minhas preferências. O e-mail diz só quantas, com o link; nunca o nome nem o contato de
   cliente. Falha tenta de novo em 1, 5, 30 e 120 minutos.
 
+### Novo
+
+* Registro por meio na linha do tempo: acima do campo da ficha escolhe-se Nota, Ligação, WhatsApp, E-mail, Reunião ou
+  Visita; o registro aparece com o nome e o ícone do meio, e, com mais de um meio na ficha, dá para filtrar por ele.
+  As notas que já existiam continuam notas. Quem só consulta vê o meio, não o texto. Na API, `tipo` no
+  `POST /pessoas/{id}/notas`, `registro=` em `/pessoas/{id}/eventos` e a contagem por meio no resumo da ficha.
+
 ### Mudado
 
 * Visual novo: barra de navegação escura com a marca, cada pessoa com o avatar na sua cor, a ficha com uma faixa no
@@ -34,6 +41,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Corrigido
 
+* O contrato da API (`openapi.json`) descrevia os filtros de consulta (`?grupo=`, `?limite=`, `?rev=`...) de 25
+  rotas como parâmetros de caminho obrigatórios: um cliente gerado a partir dele montava a URL errada. Agora saem como
+  parâmetros de consulta, e um teste recusa parâmetro de caminho que não está no caminho.
 * Um endereço dentro de `/assets/` que não é arquivo da interface responde 404, e não a tela inicial.
 
 ## 0.3.0 - 2026-12-01

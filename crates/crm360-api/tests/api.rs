@@ -582,6 +582,118 @@ async fn cada_perfil_ve_e_faz_so_o_que_pode() {
 }
 
 #[tokio::test]
+async fn parametro_de_caminho_so_existe_se_esta_no_caminho() {
+    // filtro de consulta (`?grupo=`, `?rev=`) publicado como parametro de caminho obrigatorio faz o cliente gerado
+    // pelo contrato montar a URL errada
+    let api = Api::nova().await;
+    let r = api.get("/api/v1/openapi.json", None).await;
+    let mut errados = Vec::new();
+    for (caminho, metodos) in r.corpo["paths"].as_object().unwrap() {
+        for (metodo, op) in metodos.as_object().unwrap() {
+            for p in op["parameters"].as_array().into_iter().flatten() {
+                let nome = p["name"].as_str().unwrap();
+                if p["in"] == "path" && !caminho.contains(&format!("{{{nome}}}")) {
+                    errados.push(format!("{metodo} {caminho}: {nome}"));
+                }
+            }
+        }
+    }
+    assert!(errados.is_empty(), "{}", errados.join("\n"));
+}
+
+#[tokio::test]
+async fn registro_por_meio_grava_filtra_conta_e_o_leitor_ve_o_meio_sem_o_texto() {
+    let api = Api::nova().await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&vendedor),
+            json!({"nome": "Helena Prado"}),
+        )
+        .await;
+    let helena = r.corpo["id"].as_i64().unwrap();
+    let notas = format!("/api/v1/pessoas/{helena}/notas");
+    for corpo in [
+        json!({"texto": "confirmou a entrega", "tipo": "ligacao"}),
+        json!({"texto": "mandou a foto", "tipo": "whatsapp"}),
+        json!({"texto": "prefere de manha"}),
+        json!({"texto": "ligou de volta", "tipo": "ligacao"}),
+    ] {
+        let r = api.enviar("POST", &notas, Some(&vendedor), corpo).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.corpo);
+    }
+    // meio que nao existe: recusado, nada gravado
+    let r = api
+        .enviar(
+            "POST",
+            &notas,
+            Some(&vendedor),
+            json!({"texto": "x", "tipo": "telegrama"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?registro=ligacao"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let textos: Vec<&str> = r.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["dados"]["texto"].as_str().unwrap())
+        .collect();
+    assert_eq!(textos, ["ligou de volta", "confirmou a entrega"]);
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?registro=nota"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.corpo["itens"].as_array().unwrap().len(), 1);
+    assert!(r.corpo["itens"][0]["dados"].get("tipo").is_none());
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?registro=telegrama"),
+            Some(&vendedor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let r = api
+        .get(&format!("/api/v1/pessoas/{helena}"), Some(&vendedor))
+        .await;
+    assert_eq!(r.corpo["resumo"]["notas"], 4);
+    assert_eq!(
+        r.corpo["resumo"]["registros"],
+        json!([
+            {"tipo": "nota", "quantos": 1},
+            {"tipo": "ligacao", "quantos": 2},
+            {"tipo": "whatsapp", "quantos": 1}
+        ])
+    );
+
+    // o perfil consulta ve o meio e nao o texto
+    let r = api
+        .get(
+            &format!("/api/v1/pessoas/{helena}/eventos?registro=whatsapp"),
+            Some(&leitor),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let e = &r.corpo["itens"][0];
+    assert_eq!(e["dados"]["tipo"], "whatsapp");
+    assert!(e["dados"].get("texto").is_none(), "{e}");
+    assert_eq!(e["oculto"], true);
+}
+
+#[tokio::test]
 async fn edicao_pede_etiquetas_responsaveis_empresas_e_o_recorte_da_linha_do_tempo() {
     let api = Api::nova().await;
     let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
