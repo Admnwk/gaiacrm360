@@ -140,9 +140,16 @@ async fn so_quem_pode_triar_ativo_com_email_e_sem_desligar_recebe_o_de_entradas(
         .await
         .unwrap();
     let quieta = pessoa_da_equipe(&b, "quieta", Perfil::Vendedor, "quieta@exemplo.com.br").await;
-    aviso::salvar_preferencia(&b, quieta, &SalvaPreferenciaAvisos { lead: false, resumo: false })
-        .await
-        .unwrap();
+    aviso::salvar_preferencia(
+        &b,
+        quieta,
+        &SalvaPreferenciaAvisos {
+            lead: false,
+            resumo: false,
+        },
+    )
+    .await
+    .unwrap();
     // antes das 7h no fuso: so' o de entradas
     let antes = SETE - Duration::hours(2);
     entrada(&b, "Cliente Um", antes - Duration::minutes(2)).await;
@@ -160,24 +167,53 @@ async fn preferencia_tem_padrao_pelo_perfil_e_cada_um_muda_a_sua() {
     let ana = pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
     let leitor = pessoa_da_equipe(&b, "leitor", Perfil::Consulta, "").await;
     let p = aviso::preferencia(&b, ana).await.unwrap();
-    assert!(p.lead && p.resumo && p.pode_lead && p.servidor_ligado, "{p:?}");
+    assert!(
+        p.lead && p.resumo && p.pode_lead && p.servidor_ligado,
+        "{p:?}"
+    );
     assert_eq!(p.email.as_deref(), Some("ana@exemplo.com.br"));
     assert_eq!(p.hora_resumo, 7);
     let p = aviso::preferencia(&b, leitor).await.unwrap();
     assert!(!p.lead && !p.resumo && !p.pode_lead, "{p:?}");
     assert_eq!(p.email, None);
     // quem nao tria nao liga o de entradas; o resumo pode
-    match aviso::salvar_preferencia(&b, leitor, &SalvaPreferenciaAvisos { lead: true, resumo: true }).await {
-        Err(Erro::Campos(v)) => assert_eq!((v[0].campo.as_str(), v[0].codigo), ("lead", codigo::LEAD_SEM_TRIAGEM)),
+    match aviso::salvar_preferencia(
+        &b,
+        leitor,
+        &SalvaPreferenciaAvisos {
+            lead: true,
+            resumo: true,
+        },
+    )
+    .await
+    {
+        Err(Erro::Campos(v)) => assert_eq!(
+            (v[0].campo.as_str(), v[0].codigo),
+            ("lead", codigo::LEAD_SEM_TRIAGEM)
+        ),
         outro => panic!("{outro:?}"),
     }
-    let p = aviso::salvar_preferencia(&b, leitor, &SalvaPreferenciaAvisos { lead: false, resumo: true })
-        .await
-        .unwrap();
+    let p = aviso::salvar_preferencia(
+        &b,
+        leitor,
+        &SalvaPreferenciaAvisos {
+            lead: false,
+            resumo: true,
+        },
+    )
+    .await
+    .unwrap();
     assert!(!p.lead && p.resumo);
-    let p = aviso::salvar_preferencia(&b, ana, &SalvaPreferenciaAvisos { lead: false, resumo: true })
-        .await
-        .unwrap();
+    let p = aviso::salvar_preferencia(
+        &b,
+        ana,
+        &SalvaPreferenciaAvisos {
+            lead: false,
+            resumo: true,
+        },
+    )
+    .await
+    .unwrap();
     assert!(!p.lead && p.resumo);
     assert_eq!(aviso::preferencia(&b, ana).await.unwrap(), p);
 }
@@ -197,17 +233,32 @@ async fn o_de_entradas_agrupa_em_rajada_e_conta_so_as_novas_desde_o_anterior() {
     assert_eq!(aviso::enfileirar(&b, t0).await.unwrap(), 1);
     // pendente absorve o que chega ate' o envio
     entrada(&b, "Cliente Tres", t0 + Duration::seconds(20)).await;
-    assert_eq!(aviso::enfileirar(&b, t0 + Duration::seconds(30)).await.unwrap(), 0);
-    let r = aviso::reservar(&b, t0 + Duration::seconds(30), 10).await.unwrap();
+    assert_eq!(
+        aviso::enfileirar(&b, t0 + Duration::seconds(30))
+            .await
+            .unwrap(),
+        0
+    );
+    let r = aviso::reservar(&b, t0 + Duration::seconds(30), 10)
+        .await
+        .unwrap();
     assert_eq!(r.len(), 1);
     let enviar_em = t0 + Duration::seconds(40);
     match aviso::montar(&b, &r[0], enviar_em).await.unwrap() {
         Montagem::Enviar { para, mensagem, .. } => {
             assert_eq!(para.email, "ana@exemplo.com.br");
             assert!(mensagem.assunto.contains('3'), "{}", mensagem.assunto);
-            assert!(mensagem.texto.contains("http://192.168.0.10:8530/entradas"), "{}", mensagem.texto);
+            assert!(
+                mensagem.texto.contains("http://192.168.0.10:8530/entradas"),
+                "{}",
+                mensagem.texto
+            );
             for nome in ["Cliente", "lead@cliente"] {
-                assert!(!mensagem.texto.contains(nome) && !mensagem.assunto.contains(nome), "{}", mensagem.texto);
+                assert!(
+                    !mensagem.texto.contains(nome) && !mensagem.assunto.contains(nome),
+                    "{}",
+                    mensagem.texto
+                );
             }
         }
         outro => panic!("{outro:?}"),
@@ -217,12 +268,19 @@ async fn o_de_entradas_agrupa_em_rajada_e_conta_so_as_novas_desde_o_anterior() {
         .unwrap();
     // nova entrada 5 min depois: espera a rajada (10 min do anterior)
     entrada(&b, "Cliente Quatro", enviar_em + Duration::minutes(5)).await;
-    assert_eq!(aviso::enfileirar(&b, enviar_em + Duration::minutes(6)).await.unwrap(), 0);
+    assert_eq!(
+        aviso::enfileirar(&b, enviar_em + Duration::minutes(6))
+            .await
+            .unwrap(),
+        0
+    );
     let depois = enviar_em + Duration::minutes(11);
     assert_eq!(aviso::enfileirar(&b, depois).await.unwrap(), 1);
     let r = aviso::reservar(&b, depois, 10).await.unwrap();
     match aviso::montar(&b, &r[0], depois).await.unwrap() {
-        Montagem::Enviar { mensagem, .. } => assert!(mensagem.assunto.contains('1'), "{}", mensagem.assunto),
+        Montagem::Enviar { mensagem, .. } => {
+            assert!(mensagem.assunto.contains('1'), "{}", mensagem.assunto)
+        }
         outro => panic!("{outro:?}"),
     }
 }
@@ -244,7 +302,9 @@ async fn entrada_triada_antes_do_envio_cancela_o_aviso_vazio() {
         aviso::montar(&b, &r[0], t0).await.unwrap(),
         Montagem::Cancelar(codigo::VAZIO)
     );
-    aviso::cancelar(&b, r[0].id, codigo::VAZIO, t0).await.unwrap();
+    aviso::cancelar(&b, r[0].id, codigo::VAZIO, t0)
+        .await
+        .unwrap();
     assert_eq!(avisos(&b).await, de(&[("lead", "ana", "cancelado")]));
 }
 
@@ -263,11 +323,15 @@ async fn resumo_so_na_janela_da_manha_uma_vez_por_dia_e_nao_sai_vazio() {
             .count()
     };
     // 06h59 no fuso: ainda nao
-    aviso::enfileirar(&b, SETE - Duration::minutes(1)).await.unwrap();
+    aviso::enfileirar(&b, SETE - Duration::minutes(1))
+        .await
+        .unwrap();
     assert_eq!(resumos(b.clone()).await, 0);
     // 07h: um; de novo no mesmo dia, nada
     aviso::enfileirar(&b, SETE).await.unwrap();
-    aviso::enfileirar(&b, SETE + Duration::hours(1)).await.unwrap();
+    aviso::enfileirar(&b, SETE + Duration::hours(1))
+        .await
+        .unwrap();
     assert_eq!(resumos(b.clone()).await, 1);
     // sem nada a dizer: cancelado
     let r = aviso::reservar(&b, SETE, 10).await.unwrap();
@@ -276,11 +340,14 @@ async fn resumo_so_na_janela_da_manha_uma_vez_por_dia_e_nao_sai_vazio() {
         aviso::montar(&b, &r[0], SETE).await.unwrap(),
         Montagem::Cancelar(codigo::VAZIO)
     );
-    aviso::cancelar(&b, r[0].id, codigo::VAZIO, SETE).await.unwrap();
+    aviso::cancelar(&b, r[0].id, codigo::VAZIO, SETE)
+        .await
+        .unwrap();
     // outro dia, com tarefa de hoje e atrasada (datas a partir do dia real: a tarefa nao nasce no passado)
     let hoje_real = tempo::data_local(tempo::agora(), b.fuso());
-    let amanha = time::PrimitiveDateTime::new(hoje_real + Duration::days(1), time::macros::time!(7:00))
-        .assume_offset(b.fuso());
+    let amanha =
+        time::PrimitiveDateTime::new(hoje_real + Duration::days(1), time::macros::time!(7:00))
+            .assume_offset(b.fuso());
     for dia in [hoje_real, hoje_real + Duration::days(1)].map(tempo::data_texto) {
         tarefa::criar(
             &b,
@@ -299,9 +366,17 @@ async fn resumo_so_na_janela_da_manha_uma_vez_por_dia_e_nao_sai_vazio() {
     let r = aviso::reservar(&b, amanha, 10).await.unwrap();
     match aviso::montar(&b, &r[0], amanha).await.unwrap() {
         Montagem::Enviar { mensagem, .. } => {
-            assert!(mensagem.texto.contains("atrasadas: 1"), "{}", mensagem.texto);
+            assert!(
+                mensagem.texto.contains("atrasadas: 1"),
+                "{}",
+                mensagem.texto
+            );
             assert!(mensagem.texto.contains("de hoje: 1"), "{}", mensagem.texto);
-            assert!(!mensagem.texto.contains("Ligar para a cliente"), "{}", mensagem.texto);
+            assert!(
+                !mensagem.texto.contains("Ligar para a cliente"),
+                "{}",
+                mensagem.texto
+            );
         }
         outro => panic!("{outro:?}"),
     }
@@ -314,11 +389,15 @@ async fn servidor_ligado_as_21h_nao_manda_o_resumo_da_manha() {
     pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
     // 11h em diante (fim da janela de 4 h) e 21h: nada
     for h in [4, 14] {
-        aviso::enfileirar(&b, SETE + Duration::hours(h)).await.unwrap();
+        aviso::enfileirar(&b, SETE + Duration::hours(h))
+            .await
+            .unwrap();
     }
     assert!(avisos(&b).await.is_empty());
     // o que ficou pendente e so' sai depois da janela e' cancelado
-    aviso::enfileirar(&b, SETE + Duration::hours(3)).await.unwrap();
+    aviso::enfileirar(&b, SETE + Duration::hours(3))
+        .await
+        .unwrap();
     let tarde = SETE + Duration::hours(4) + Duration::minutes(1);
     let r = aviso::reservar(&b, tarde, 10).await.unwrap();
     assert_eq!(
@@ -338,7 +417,10 @@ async fn a_reserva_nao_entrega_o_mesmo_aviso_duas_vezes_e_volta_se_a_rodada_morr
     entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
     aviso::enfileirar(&b, t0).await.unwrap();
     assert_eq!(aviso::reservar(&b, t0, 10).await.unwrap().len(), 1);
-    assert!(aviso::reservar(&b, t0, 10).await.unwrap().is_empty(), "ja' reservado");
+    assert!(
+        aviso::reservar(&b, t0, 10).await.unwrap().is_empty(),
+        "ja' reservado"
+    );
     // a rodada caiu sem registrar: depois do prazo da reserva, volta
     let depois = t0 + aviso::RESERVA + Duration::seconds(1);
     assert_eq!(aviso::reservar(&b, depois, 10).await.unwrap().len(), 1);
@@ -375,10 +457,12 @@ async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_
         assert_eq!(l[0].tentativas, n as i64 + 1);
         assert_eq!(l[0].proxima_em, tempo::texto(t + Duration::minutes(espera)));
         // antes da hora, nao reserva
-        assert!(aviso::reservar(&b, t + Duration::minutes(espera) - Duration::seconds(1), 10)
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            aviso::reservar(&b, t + Duration::minutes(espera) - Duration::seconds(1), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         t += Duration::minutes(espera);
     }
     let r = aviso::reservar(&b, t, 10).await.unwrap();
@@ -399,7 +483,9 @@ async fn enviado_guarda_o_message_id_e_o_registro_atrasado_nao_mexe() {
     aviso::enfileirar(&b, t).await.unwrap();
     let r = aviso::reservar(&b, t, 10).await.unwrap();
     assert_eq!(
-        aviso::registrar(&b, r[0].id, &ok("<x@exemplo.com.br>"), t).await.unwrap(),
+        aviso::registrar(&b, r[0].id, &ok("<x@exemplo.com.br>"), t)
+            .await
+            .unwrap(),
         EstadoAviso::Enviado
     );
     let id: Option<String> = sqlx::query_scalar("SELECT message_id FROM aviso_email")
@@ -408,9 +494,11 @@ async fn enviado_guarda_o_message_id_e_o_registro_atrasado_nao_mexe() {
         .unwrap();
     assert_eq!(id.as_deref(), Some("<x@exemplo.com.br>"));
     // um segundo registro (rodada que achou que era dela) nao muda o enviado
-    assert!(aviso::registrar(&b, r[0].id, &falha(cod_email::CONEXAO, None), t)
-        .await
-        .is_err());
+    assert!(
+        aviso::registrar(&b, r[0].id, &falha(cod_email::CONEXAO, None), t)
+            .await
+            .is_err()
+    );
     assert_eq!(avisos(&b).await, de(&[("lead", "ana", "enviado")]));
 }
 
@@ -452,7 +540,10 @@ async fn expurgo_apaga_o_encerrado_com_mais_de_90_dias_e_deixa_o_pendente() {
     aviso::registrar(&b, r[0].id, &ok("<x@exemplo.com.br>"), t)
         .await
         .unwrap();
-    assert_eq!(aviso::expurgar(&b, t + Duration::days(90)).await.unwrap(), 0);
+    assert_eq!(
+        aviso::expurgar(&b, t + Duration::days(90)).await.unwrap(),
+        0
+    );
     assert_eq!(
         aviso::expurgar(&b, t + Duration::days(90) + Duration::minutes(1))
             .await
@@ -466,7 +557,12 @@ async fn expurgo_apaga_o_encerrado_com_mais_de_90_dias_e_deixa_o_pendente() {
 #[test]
 fn todo_codigo_de_cancelamento_tem_texto() {
     use crm360_core::mensagens::{texto, Idioma};
-    for c in [codigo::VAZIO, codigo::FORA_DA_JANELA, codigo::SEM_DESTINO, codigo::DESLIGADO] {
+    for c in [
+        codigo::VAZIO,
+        codigo::FORA_DA_JANELA,
+        codigo::SEM_DESTINO,
+        codigo::DESLIGADO,
+    ] {
         assert_ne!(texto(c, Idioma::PtBr), c, "{c}");
     }
     assert!(aviso::de_configuracao(cod_email::AUTH));

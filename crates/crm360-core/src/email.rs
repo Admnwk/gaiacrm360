@@ -181,7 +181,9 @@ fn endereco_normalizado(texto: &str) -> Option<String> {
         .or_else(|| t.strip_prefix("http://"))?;
     let ok = !resto.is_empty()
         && t.len() <= 200
-        && !t.chars().any(|c| c.is_whitespace() || c.is_control() || c == '@');
+        && !t
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '@');
     ok.then(|| t.to_string())
 }
 

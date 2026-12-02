@@ -1,0 +1,81 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! A rotina dos avisos por e-mail para a equipe. A regra e' do nucleo (`crm360_core::aviso_email`): aqui so' se anda
+//! a fila (enfileirar, reservar, montar, enviar, registrar) e se apaga o que venceu.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crm360_core::aviso_email::{self as aviso, Montagem, Resultado as Envio};
+use crm360_core::banco::Banco;
+use crm360_core::email;
+use crm360_core::erro::Resultado;
+use time::OffsetDateTime;
+
+use crate::email::Email;
+
+/// De quanto em quanto tempo a rotina olha a fila.
+pub const INTERVALO: Duration = Duration::from_secs(30);
+/// Quantos avisos uma rodada leva (um de cada vez: a equipe e' pequena e o servidor agradece).
+pub const POR_RODADA: i64 = 10;
+
+/// Uma volta: cria o que chegou a vez, envia o reservado e registra cada resultado. Devolve quantos tentou enviar.
+pub async fn rodada(b: &Banco, e: &Email, agora: OffsetDateTime) -> Resultado<usize> {
+    aviso::expurgar(b, agora).await?;
+    aviso::enfileirar(b, agora).await?;
+    let reservados = aviso::reservar(b, agora, POR_RODADA).await?;
+    let mut enviados = 0;
+    for r in reservados {
+        match aviso::montar(b, &r, agora).await? {
+            Montagem::Cancelar(motivo) => aviso::cancelar(b, r.id, motivo, agora).await?,
+            Montagem::Enviar {
+                para,
+                mensagem,
+                message_id,
+            } => {
+                let servidor = email::servidor(b).await?;
+                let t = e
+                    .enviar_com_id(&servidor, &para, &mensagem, message_id.clone())
+                    .await;
+                enviados += 1;
+                let codigo = email::codigo::RESULTADOS
+                    .iter()
+                    .copied()
+                    .find(|c| *c == t.codigo)
+                    .unwrap_or(email::codigo::PROTOCOLO);
+                let envio = Envio {
+                    ok: t.ok,
+                    codigo,
+                    resposta: t.resposta,
+                    message_id,
+                };
+                if let Err(err) = aviso::registrar(b, r.id, &envio, agora).await {
+                    tracing::error!(
+                        aviso = r.id,
+                        codigo = err.codigo(),
+                        "resultado do aviso por e-mail nao gravado"
+                    );
+                } else if !t.ok {
+                    tracing::warn!(aviso = r.id, codigo = t.codigo, "aviso por e-mail nao saiu");
+                }
+            }
+        }
+    }
+    Ok(enviados)
+}
+
+/// A rotina: uma [`rodada`] a cada [`INTERVALO`], ate' o programa sair.
+pub fn iniciar(b: Banco, e: Arc<Email>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut relogio = tokio::time::interval(INTERVALO);
+        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            relogio.tick().await;
+            if let Err(err) = rodada(&b, &e, crm360_core::tempo::agora()).await {
+                tracing::error!(codigo = err.codigo(), "fila de avisos por e-mail falhou");
+            }
+        }
+    })
+}

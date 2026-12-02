@@ -291,7 +291,13 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
         campo(email::salvar_config(&b, &s, &eu()).await),
         ("hora_resumo".into(), codigo::HORA_INVALIDA)
     );
-    for ruim in ["192.168.0.10:8530", "ftp://servidor", "http://", "http://ana:senha@servidor", "http://ser vidor"] {
+    for ruim in [
+        "192.168.0.10:8530",
+        "ftp://servidor",
+        "http://",
+        "http://ana:senha@servidor",
+        "http://ser vidor",
+    ] {
         let s = SalvaEmail {
             endereco: ruim.into(),
             ..bom()
@@ -308,7 +314,10 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
         ..bom()
     };
     let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
-    assert_eq!((c.hora_resumo, c.endereco.as_str()), (0, "https://crm.exemplo.com.br"));
+    assert_eq!(
+        (c.hora_resumo, c.endereco.as_str()),
+        (0, "https://crm.exemplo.com.br")
+    );
 }
 
 // ------------------------------------------------------------------ cabecalho

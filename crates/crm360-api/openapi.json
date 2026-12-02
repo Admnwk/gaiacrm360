@@ -869,6 +869,65 @@
         },
         "type": "object"
       },
+      "AvisoEmail": {
+        "description": "Um aviso por e-mail, na lista do administrador (sem o texto: ele e' montado no envio e nao se guarda).",
+        "properties": {
+          "codigo": {
+            "description": "O codigo do ultimo resultado (`email.enviado`, `email.auth`...), vazio antes da primeira tentativa.",
+            "type": "string"
+          },
+          "criado_em": {
+            "description": "Criado (UTC).",
+            "type": "string"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/EstadoAviso",
+            "description": "O estado."
+          },
+          "id": {
+            "description": "Id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "proxima_em": {
+            "description": "A proxima tentativa (UTC), quando pendente.",
+            "type": "string"
+          },
+          "resposta": {
+            "description": "O numero da ultima resposta de recusa do servidor.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tentativas": {
+            "description": "Tentativas feitas.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoAviso",
+            "description": "O tipo."
+          },
+          "usuario": {
+            "description": "Para quem (nome do usuario).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "usuario",
+          "estado",
+          "tentativas",
+          "criado_em",
+          "proxima_em",
+          "codigo"
+        ],
+        "type": "object"
+      },
       "AvisoEntrada": {
         "description": "O aviso da tela de entrar, lido antes do login.",
         "properties": {
@@ -1863,6 +1922,18 @@
       "ConfigEmail": {
         "description": "O servidor de e-mail como a tela mostra. A senha nunca volta: so' se ha' uma gravada.",
         "properties": {
+          "endereco": {
+            "default": "",
+            "description": "O endereco do sistema como a equipe abre no navegador (`http://192.168.0.10:8530`), para o link dos avisos.\nVazio = o aviso sai sem link.",
+            "type": "string"
+          },
+          "hora_resumo": {
+            "default": 7,
+            "description": "A hora (0 a 23, no fuso da instalacao) em que o resumo da manha comeca a sair; ele so' sai nas 4 horas\nseguintes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "ligado": {
             "default": false,
             "description": "Ligado: os avisos por e-mail saem. Nasce desligado.",
@@ -3066,6 +3137,17 @@
           "lado"
         ],
         "type": "object"
+      },
+      "EstadoAviso": {
+        "description": "Onde um aviso esta.",
+        "enum": [
+          "pendente",
+          "enviando",
+          "enviado",
+          "falhou",
+          "cancelado"
+        ],
+        "type": "string"
       },
       "EstadoConsentimento": {
         "description": "Em que pe' esta o consentimento de uma pessoa numa finalidade.",
@@ -7480,6 +7562,47 @@
         ],
         "type": "object"
       },
+      "PreferenciaAvisos": {
+        "description": "Os avisos por e-mail de quem esta logado.",
+        "properties": {
+          "email": {
+            "default": null,
+            "description": "O e-mail do cadastro (vazio = nenhum aviso sai).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hora_resumo": {
+            "default": 0,
+            "description": "A hora do resumo da manha.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lead": {
+            "default": false,
+            "description": "Recebe o aviso de entradas novas na fila.",
+            "type": "boolean"
+          },
+          "pode_lead": {
+            "default": false,
+            "description": "O perfil pode triar a fila (sem isso, o aviso de entradas nao se aplica).",
+            "type": "boolean"
+          },
+          "resumo": {
+            "default": false,
+            "description": "Recebe o resumo da manha.",
+            "type": "boolean"
+          },
+          "servidor_ligado": {
+            "default": false,
+            "description": "O servidor de e-mail esta ligado.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "Previa": {
         "description": "O que a tela de WhatsApp da ficha mostra antes de abrir a conversa.",
         "properties": {
@@ -8166,6 +8289,18 @@
       "SalvaEmail": {
         "description": "O que a tela grava. `senha` ausente mantem a gravada; `\"\"` apaga; outro texto troca.",
         "properties": {
+          "endereco": {
+            "default": "",
+            "description": "O endereco do sistema para o link dos avisos (vazio = sem link).",
+            "type": "string"
+          },
+          "hora_resumo": {
+            "default": 7,
+            "description": "A hora do resumo da manha (0 a 23).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "ligado": {
             "default": false,
             "description": "Ligado.",
@@ -8210,6 +8345,22 @@
             "default": "",
             "description": "O usuario do servidor.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SalvaPreferenciaAvisos": {
+        "description": "O que cada um grava nos proprios avisos.",
+        "properties": {
+          "lead": {
+            "default": false,
+            "description": "Aviso de entradas novas.",
+            "type": "boolean"
+          },
+          "resumo": {
+            "default": false,
+            "description": "Resumo da manha.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -8937,6 +9088,14 @@
           "png",
           "jpeg",
           "webp"
+        ],
+        "type": "string"
+      },
+      "TipoAviso": {
+        "description": "O tipo de aviso por e-mail.",
+        "enum": [
+          "lead",
+          "resumo"
         ],
         "type": "string"
       },
@@ -11069,6 +11228,55 @@
         ]
       }
     },
+    "/email/avisos": {
+      "get": {
+        "operationId": "avisos_recentes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AvisoEmail"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os ultimos avisos por e-mail (tipo, para quem, estado, tentativas, codigo), do mais novo para o mais antigo. Sem\no texto: ele e' montado no envio e nao se guarda.",
+        "tags": [
+          "email"
+        ]
+      }
+    },
     "/email/config": {
       "get": {
         "operationId": "config_do_email",
@@ -12337,6 +12545,97 @@
         "summary": "Quem esta logado. Responde tambem com senha provisoria (a interface leva para a troca).",
         "tags": [
           "sessao"
+        ]
+      }
+    },
+    "/eu/avisos": {
+      "get": {
+        "operationId": "meus_avisos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenciaAvisos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os avisos por e-mail de quem esta logado (o de entradas so' para quem tria a fila).",
+        "tags": [
+          "email"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_meus_avisos",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalvaPreferenciaAvisos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferenciaAvisos"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Liga ou desliga os proprios avisos por e-mail.",
+        "tags": [
+          "email"
         ]
       }
     },

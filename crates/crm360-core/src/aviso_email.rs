@@ -21,7 +21,9 @@
 //! * o que encerrou ha' mais de [`GUARDA_DIAS`] dias e' apagado.
 
 use crm360_tipos::acesso::{Perfil, Permissao};
-use crm360_tipos::email::{AvisoEmail, EstadoAviso, PreferenciaAvisos, SalvaPreferenciaAvisos, TipoAviso};
+use crm360_tipos::email::{
+    AvisoEmail, EstadoAviso, PreferenciaAvisos, SalvaPreferenciaAvisos, TipoAviso,
+};
 use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 use crate::banco::Banco;
@@ -193,10 +195,12 @@ fn dia_da_janela(agora: OffsetDateTime, hora: u8, b: &Banco) -> Option<time::Dat
 /// Quantas entradas novas chegaram depois de `desde`.
 async fn novas_desde(b: &Banco, desde: &str) -> R<i64> {
     Ok(
-        sqlx::query_scalar("SELECT count(*) FROM entrada WHERE estado = 'nova' AND recebida_em > ?")
-            .bind(desde)
-            .fetch_one(b.pool())
-            .await?,
+        sqlx::query_scalar(
+            "SELECT count(*) FROM entrada WHERE estado = 'nova' AND recebida_em > ?",
+        )
+        .bind(desde)
+        .fetch_one(b.pool())
+        .await?,
     )
 }
 
@@ -256,7 +260,8 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> R<u64> {
     }
     let cfg = email::config(b).await?;
     let em = tempo::texto(agora);
-    let sql = format!("SELECT {COLUNAS} FROM usuario WHERE ativo = 1 AND email IS NOT NULL ORDER BY id");
+    let sql =
+        format!("SELECT {COLUNAS} FROM usuario WHERE ativo = 1 AND email IS NOT NULL ORDER BY id");
     let equipe: Vec<Membro> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .fetch_all(b.pool())
         .await?;
@@ -273,7 +278,16 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> R<u64> {
             }
         }
         if let Some(dia) = janela.filter(|_| m.quer(TipoAviso::Resumo)) {
-            if inserir(b, TipoAviso::Resumo, m.id, &tempo::data_texto(dia), None, &em).await? {
+            if inserir(
+                b,
+                TipoAviso::Resumo,
+                m.id,
+                &tempo::data_texto(dia),
+                None,
+                &em,
+            )
+            .await?
+            {
                 n += 1;
             }
         }
@@ -456,11 +470,12 @@ pub struct Resultado {
 /// (outra rodada ja' registrou) e' conflito e nada muda.
 pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime) -> R<EstadoAviso> {
     let em = tempo::texto(agora);
-    let tentativas: Option<i64> =
-        sqlx::query_scalar("SELECT tentativas FROM aviso_email WHERE id = ? AND estado = 'enviando'")
-            .bind(id)
-            .fetch_optional(b.pool())
-            .await?;
+    let tentativas: Option<i64> = sqlx::query_scalar(
+        "SELECT tentativas FROM aviso_email WHERE id = ? AND estado = 'enviando'",
+    )
+    .bind(id)
+    .fetch_optional(b.pool())
+    .await?;
     let tentativas = tentativas.ok_or(Erro::Conflito("geral.conflito"))?;
     let (estado, tentativas, proxima) = if r.ok {
         (EstadoAviso::Enviado, tentativas + 1, em.clone())
@@ -473,7 +488,9 @@ pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime)
     } else {
         let t = tentativas + 1;
         match usize::try_from(t - 1).ok().and_then(|i| ESPERAS.get(i)) {
-            Some(espera) if t < TENTATIVAS => (EstadoAviso::Pendente, t, tempo::texto(agora + *espera)),
+            Some(espera) if t < TENTATIVAS => {
+                (EstadoAviso::Pendente, t, tempo::texto(agora + *espera))
+            }
             _ => (EstadoAviso::Falhou, t, em.clone()),
         }
     };
@@ -525,28 +542,41 @@ pub async fn expurgar(b: &Banco, agora: OffsetDateTime) -> R<u64> {
     .rows_affected())
 }
 
+/// Uma linha da lista do administrador.
+#[derive(sqlx::FromRow)]
+struct Linha {
+    id: i64,
+    tipo: String,
+    usuario: String,
+    estado: String,
+    tentativas: i64,
+    criado_em: String,
+    proxima_em: String,
+    codigo: String,
+    resposta: Option<i64>,
+}
+
 /// Os ultimos avisos, do mais novo para o mais antigo.
 pub async fn listar(b: &Banco, limite: i64) -> R<Vec<AvisoEmail>> {
-    let l: Vec<(i64, String, String, String, i64, String, String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT a.id, a.tipo, u.nome, a.estado, a.tentativas, a.criado_em, a.proxima_em, a.codigo, a.resposta
+    let l: Vec<Linha> = sqlx::query_as(
+        "SELECT a.id, a.tipo, u.nome AS usuario, a.estado, a.tentativas, a.criado_em, a.proxima_em, a.codigo,
+             a.resposta
          FROM aviso_email a JOIN usuario u ON u.id = a.usuario_id ORDER BY a.id DESC LIMIT ?",
     )
     .bind(limite)
     .fetch_all(b.pool())
     .await?;
     Ok(l.into_iter()
-        .map(
-            |(id, tipo, usuario, estado, tentativas, criado_em, proxima_em, codigo, resposta)| AvisoEmail {
-                id,
-                tipo: TipoAviso::do_codigo(&tipo).unwrap_or(TipoAviso::Lead),
-                usuario,
-                estado: EstadoAviso::do_codigo(&estado).unwrap_or(EstadoAviso::Pendente),
-                tentativas,
-                criado_em,
-                proxima_em,
-                codigo,
-                resposta: resposta.and_then(|r| u16::try_from(r).ok()),
-            },
-        )
+        .map(|x| AvisoEmail {
+            id: x.id,
+            tipo: TipoAviso::do_codigo(&x.tipo).unwrap_or(TipoAviso::Lead),
+            usuario: x.usuario,
+            estado: EstadoAviso::do_codigo(&x.estado).unwrap_or(EstadoAviso::Pendente),
+            tentativas: x.tentativas,
+            criado_em: x.criado_em,
+            proxima_em: x.proxima_em,
+            codigo: x.codigo,
+            resposta: x.resposta.and_then(|r| u16::try_from(r).ok()),
+        })
         .collect())
 }

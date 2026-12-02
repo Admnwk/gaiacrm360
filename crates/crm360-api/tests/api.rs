@@ -4045,6 +4045,63 @@ async fn servidor_sem_o_envio_de_email_grava_a_configuracao_e_nao_testa() {
 }
 
 #[tokio::test]
+async fn cada_um_muda_os_proprios_avisos_e_so_o_administrador_ve_a_fila() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let vendedor = api.logado("vendedor", Perfil::Vendedor).await;
+    let leitor = api.logado("leitor", Perfil::Consulta).await;
+    let r = api.get("/api/v1/eu/avisos", Some(&vendedor)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        (
+            &r.corpo["lead"],
+            &r.corpo["resumo"],
+            &r.corpo["pode_lead"],
+            &r.corpo["servidor_ligado"]
+        ),
+        (&json!(true), &json!(true), &json!(true), &json!(false))
+    );
+    assert_eq!(r.corpo["hora_resumo"], 7);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/eu/avisos",
+            Some(&vendedor),
+            json!({"lead": false, "resumo": true}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        (&r.corpo["lead"], &r.corpo["resumo"]),
+        (&json!(false), &json!(true))
+    );
+    // o do administrador nao mudou
+    let r = api.get("/api/v1/eu/avisos", Some(&admin)).await;
+    assert_eq!(r.corpo["lead"], true);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/eu/avisos",
+            Some(&leitor),
+            json!({"lead": true, "resumo": false}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "email.lead_sem_triagem"
+    );
+    assert_eq!(
+        api.get("/api/v1/email/avisos", Some(&vendedor))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let r = api.get("/api/v1/email/avisos", Some(&admin)).await;
+    assert_eq!((r.status, &r.corpo), (StatusCode::OK, &json!([])));
+}
+
+#[tokio::test]
 async fn usuario_ganha_email_que_a_lista_mostra_e_ausente_mantem() {
     let api = Api::nova().await;
     let admin = api.logado("admin", Perfil::Administrador).await;
