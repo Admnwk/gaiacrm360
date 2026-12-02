@@ -43,12 +43,30 @@ pub(crate) enum NomeIcone {
     Auditoria,
     /// Minhas preferencias: `sliders-horizontal`.
     Preferencias,
+    /// Atrasada (numero do Hoje): `circle-alert`.
+    Atrasada,
+    /// Negocio parado (numero do Hoje): `clock`.
+    Parado,
+    /// Interessado novo (numero do Hoje): `flame`.
+    Novo,
+    /// Ligar: `phone`.
+    Ligacao,
+    /// Conversa pelo WhatsApp: `message-circle`.
+    Whatsapp,
+    /// E-mail: `mail`.
+    Email,
+    /// Visita: `map-pin`.
+    Visita,
+    /// Reuniao: `calendar-days`.
+    Reuniao,
+    /// Anotar: `sticky-note`.
+    Nota,
 }
 
 impl NomeIcone {
     /// Todos, para o teste conferir cada desenho.
     #[cfg(test)]
-    pub(crate) const TODOS: [NomeIcone; 16] = [
+    pub(crate) const TODOS: [NomeIcone; 25] = [
         NomeIcone::Hoje,
         NomeIcone::Pessoas,
         NomeIcone::Entradas,
@@ -65,6 +83,15 @@ impl NomeIcone {
         NomeIcone::Privacidade,
         NomeIcone::Auditoria,
         NomeIcone::Preferencias,
+        NomeIcone::Atrasada,
+        NomeIcone::Parado,
+        NomeIcone::Novo,
+        NomeIcone::Ligacao,
+        NomeIcone::Whatsapp,
+        NomeIcone::Email,
+        NomeIcone::Visita,
+        NomeIcone::Reuniao,
+        NomeIcone::Nota,
     ];
 
     /// O miolo do svg (24x24, traco de 2, sem preenchimento).
@@ -113,6 +140,31 @@ impl NomeIcone {
             }
             NomeIcone::Preferencias => {
                 r#"<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>"#
+            }
+            NomeIcone::Atrasada => {
+                r#"<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>"#
+            }
+            NomeIcone::Parado => r#"<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>"#,
+            NomeIcone::Novo => {
+                r#"<path d="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4"/>"#
+            }
+            NomeIcone::Ligacao => {
+                r#"<path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/>"#
+            }
+            NomeIcone::Whatsapp => {
+                r#"<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/>"#
+            }
+            NomeIcone::Email => {
+                r#"<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>"#
+            }
+            NomeIcone::Visita => {
+                r#"<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>"#
+            }
+            NomeIcone::Reuniao => {
+                r#"<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M8 13h.01"/><path d="M12 13h.01"/><path d="M16 13h.01"/><path d="M8 17h.01"/><path d="M12 17h.01"/><path d="M16 17h.01"/>"#
+            }
+            NomeIcone::Nota => {
+                r#"<path d="M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z"/><path d="M15 3v5a1 1 0 0 0 1 1h5"/>"#
             }
         }
     }

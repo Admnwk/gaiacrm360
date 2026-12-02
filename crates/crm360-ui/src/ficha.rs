@@ -18,9 +18,11 @@ use serde_json::Value;
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{
-    classe_do_estagio, data, data_do_dia, dias_sem_contato, hora, iniciais, nome_da_origem,
-    nome_do_contato, nome_do_dia, nome_do_estagio, por_dia, reais, tom_dos_dias,
+    classe_da_categoria, classe_do_estagio, cor_do_estagio, data, data_do_dia, dias_sem_contato,
+    hora, iniciais, nome_da_origem, nome_do_contato, nome_do_dia, nome_do_estagio, por_dia, reais,
+    tom_dos_dias,
 };
+use crate::icones::{Icone, NomeIcone};
 use crate::pessoas::Filtro;
 use crate::textos::t;
 use crate::{hoje_no_fuso, use_eu, Catalogo, Rota};
@@ -374,9 +376,11 @@ fn Conteudo(
         .map(|c| c.valor.clone());
 
     rsx! {
-        div { class: "cartao", style: "margin-top:8px", id: "cabecalho",
+        div { class: "cartao com-faixa {cor_do_estagio(p.estagio)}", style: "margin-top:8px", id: "cabecalho",
+            div { class: "faixa", "aria-hidden": "true" }
+            div { class: "miolo-ficha",
             div { class: "cabecalho-ficha",
-                div { class: "avatar g", {iniciais(&p.nome)} }
+                div { class: "avatar g {classe_da_categoria(id)}", "aria-hidden": "true", {iniciais(&p.nome)} }
                 div { class: "meio",
                     h1 { class: "nome-ficha", id: "nome", "{p.nome}" }
                     if !subtitulo.is_empty() {
@@ -384,7 +388,7 @@ fn Conteudo(
                     }
                     div { class: "pilulas",
                         if p.exemplo { crate::exemplos::SeloExemplo {} }
-                        span { class: "pilula {classe_do_estagio(p.estagio)}", id: "estagio", {nome_do_estagio(p.estagio)} }
+                        span { class: "pilula estagio {classe_do_estagio(p.estagio)} {cor_do_estagio(p.estagio)}", id: "estagio", {nome_do_estagio(p.estagio)} }
                         if !p.origem.is_empty() {
                             span { class: "pilula p-ina", {nome_da_origem(&p.origem)} }
                         }
@@ -409,6 +413,7 @@ fn Conteudo(
                         class: "botao cheio",
                         id: "ir-para-nota",
                         onclick: move |_| crate::focar("texto-nota"),
+                        Icone { nome: NomeIcone::Nota }
                         {t("ficha.anotar")}
                     }
                     Link { class: "botao", id: "editar", to: Rota::Editar { id }, {t("ficha.editar")} }
@@ -422,6 +427,7 @@ fn Conteudo(
                             rascunho_tarefa,
                             crate::tarefa::RascunhoTarefa::para(Some((id, nome_para_tarefa.clone())), None, crate::hoje_no_fuso(eu.fuso_minutos)),
                         ),
+                        Icone { nome: NomeIcone::Hoje }
                         {t("ficha.tarefa")}
                     }
                 }
@@ -431,14 +437,15 @@ fn Conteudo(
                         id: "whatsapp",
                         "aria-expanded": if conversa() { "true" } else { "false" },
                         onclick: move |_| conversa.toggle(),
+                        Icone { nome: NomeIcone::Whatsapp }
                         {t("ficha.whatsapp")}
                     }
                 }
                 if let Some(fone) = telefone {
-                    a { class: "botao", href: "tel:{fone}", {t("ficha.ligar")} }
+                    a { class: "botao", href: "tel:{fone}", Icone { nome: NomeIcone::Ligacao } {t("ficha.ligar")} }
                 }
                 if let Some(m) = email {
-                    a { class: "botao", href: "mailto:{m}", {t("ficha.escrever")} }
+                    a { class: "botao", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }
                 }
                 if eu.perfil.pode(Permissao::PessoaMesclar) {
                     Link { class: "botao", id: "mesclar", to: Rota::Mesclar { id }, {t("ficha.mesclar")} }
@@ -446,6 +453,7 @@ fn Conteudo(
                 if eu.perfil.pode(Permissao::TrilhaLer) {
                     Link { class: "botao", id: "quem-viu", to: Rota::TrilhaDaFicha { id }, {t("ficha.quem_viu")} }
                 }
+            }
             }
         }
 

@@ -19,6 +19,7 @@ use time::{Date, Duration, Weekday};
 use crate::api::{esperar, use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{codificar, hora as hora_do_instante, ler_dia};
+use crate::icones::{Icone, NomeIcone};
 use crate::textos::t;
 use crate::use_eu;
 
@@ -175,6 +176,18 @@ pub(crate) fn nome_do_tipo(tipo: TipoTarefa) -> &'static str {
         TipoTarefa::Reuniao => t("tarefa.tipo.reuniao"),
         TipoTarefa::Visita => t("tarefa.tipo.visita"),
         TipoTarefa::Outra => t("tarefa.tipo.outra"),
+    }
+}
+
+/// O icone e a cor de categoria do tipo (o ladrilho na lista). "Outra" fica neutra: nao e' conversa.
+pub(crate) fn aparencia_do_tipo(tipo: TipoTarefa) -> (NomeIcone, &'static str) {
+    match tipo {
+        TipoTarefa::Ligacao => (NomeIcone::Ligacao, "c1"),
+        TipoTarefa::Email => (NomeIcone::Email, "c2"),
+        TipoTarefa::Visita => (NomeIcone::Visita, "c4"),
+        TipoTarefa::Whatsapp => (NomeIcone::Whatsapp, "c6"),
+        TipoTarefa::Reuniao => (NomeIcone::Reuniao, "c7"),
+        TipoTarefa::Outra => (NomeIcone::Nota, ""),
     }
 }
 
@@ -680,6 +693,11 @@ pub(crate) fn LinhaTarefa(
             } else if feita {
                 span { class: "concluir feito", "aria-hidden": "true" }
             }
+            // o tipo tambem vai escrito na linha: o ladrilho so' ajuda o olho
+            {
+                let (icone, cor) = aparencia_do_tipo(tarefa.tipo);
+                rsx! { span { class: "tipo-ladrilho {cor}", "aria-hidden": "true", Icone { nome: icone } } }
+            }
             button {
                 class: "meio texto-tarefa",
                 disabled: !pode || feita,
@@ -923,6 +941,27 @@ pub(crate) fn ProximaTarefa(proxima: Option<Tarefa>, pessoa: (i64, String)) -> E
 mod testes {
     use super::*;
     use time::macros::date;
+
+    #[test]
+    fn cada_conversa_tem_icone_e_cor_proprios_e_outra_fica_neutra() {
+        let conversas: Vec<_> = TipoTarefa::TODOS
+            .into_iter()
+            .filter(|t| t.e_conversa())
+            .collect();
+        let icones: std::collections::BTreeSet<String> = conversas
+            .iter()
+            .map(|t| format!("{:?}", aparencia_do_tipo(*t).0))
+            .collect();
+        let cores: std::collections::BTreeSet<&str> =
+            conversas.iter().map(|t| aparencia_do_tipo(*t).1).collect();
+        assert_eq!(icones.len(), conversas.len(), "icone repetido");
+        assert_eq!(cores.len(), conversas.len(), "cor repetida");
+        assert!(
+            cores.iter().all(|c| c.starts_with('c') && c.len() == 2),
+            "{cores:?}"
+        );
+        assert_eq!(aparencia_do_tipo(TipoTarefa::Outra).1, "");
+    }
 
     fn tarefa(dia: &str, hora: &str, atrasada: bool) -> Tarefa {
         Tarefa {

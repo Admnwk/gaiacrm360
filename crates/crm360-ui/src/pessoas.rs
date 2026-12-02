@@ -20,8 +20,8 @@ use crate::api::{esperar, use_api, ErroApi};
 use crate::entrar::Falha;
 use crate::extras::exibir;
 use crate::formato::{
-    classe_do_estagio, codificar, data_do_dia, dias_sem_contato, iniciais, nome_da_origem,
-    nome_do_estagio, tom_dos_dias,
+    classe_da_categoria, classe_do_estagio, codificar, cor_do_estagio, data_do_dia,
+    dias_sem_contato, iniciais, nome_da_origem, nome_do_estagio, tom_dos_dias,
 };
 use crate::lote::FolhaLote;
 use crate::segmentos::{Edicao, Editor, Seletor};
@@ -875,8 +875,8 @@ fn Linha(p: PessoaResumo) -> Element {
         partes.join(" · ")
     };
     rsx! {
-        Link { class: "linha", to: Rota::Ficha { id: p.id },
-            div { class: "avatar", {iniciais(&p.nome)} }
+        Link { class: "linha {cor_do_estagio(p.estagio)}", to: Rota::Ficha { id: p.id },
+            div { class: "avatar {classe_da_categoria(p.id)}", "aria-hidden": "true", {iniciais(&p.nome)} }
             div { class: "meio",
                 div { b { "{p.nome}" } }
                 div { class: "legenda",
@@ -888,7 +888,7 @@ fn Linha(p: PessoaResumo) -> Element {
                 }
             }
             div { class: "lado",
-                span { class: "pilula {classe_do_estagio(p.estagio)}", {nome_do_estagio(p.estagio)} }
+                span { class: "pilula estagio {classe_do_estagio(p.estagio)} {cor_do_estagio(p.estagio)}", {nome_do_estagio(p.estagio)} }
                 div { class: "legenda {tom_dos_dias(p.dias_sem_contato)}", {dias_sem_contato(p.dias_sem_contato)} }
             }
         }

@@ -94,7 +94,7 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
   .voltar-config{display:none}
   .so-largo{display:block}
 }
-.p-perigo{background:var(--perigo-suave);color:var(--perigo)}
+.p-perigo{background:var(--perigo-suave);color:var(--sobre-perigo-suave)}
 /* primeiros passos */
 .passos{margin-bottom:12px;border-color:var(--primaria)}
 .aviso.confirma-exemplo{display:block;margin-top:12px}
@@ -160,9 +160,9 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .pilula{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:12px;
   font-weight:600;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .pilulas{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
-.p-int{background:var(--informacao-suave);color:var(--informacao)}
-.p-neg{background:var(--atencao-suave);color:var(--atencao)}
-.p-cli{background:var(--sucesso-suave);color:var(--sucesso)}
+.p-int{background:var(--informacao-suave);color:var(--sobre-informacao-suave)}
+.p-neg{background:var(--atencao-suave);color:var(--sobre-atencao-suave)}
+.p-cli{background:var(--sucesso-suave);color:var(--sobre-sucesso-suave)}
 .p-ina{background:var(--superficie-variante);color:var(--texto-suave)}
 .p-tag{background:var(--primaria-suave);color:var(--sobre-primaria-suave)}
 .p-exemplo{background:transparent;color:var(--informacao);border:1px dashed currentColor;height:20px;padding:0 8px;
@@ -182,10 +182,10 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
   background:var(--superficie);font-weight:600;font-size:13px;white-space:nowrap}
 .chip.ativo{background:var(--primaria-suave);color:var(--sobre-primaria-suave);border-color:transparent}
 .aviso{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;border-radius:var(--r-m);
-  background:var(--atencao-suave);color:var(--atencao);font-size:13px;font-weight:600}
+  background:var(--atencao-suave);color:var(--sobre-atencao-suave);font-size:13px;font-weight:600}
 .aviso .link{color:inherit}
 .falha{display:flex;flex-direction:column;gap:6px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;
-  border-radius:var(--r-m);background:var(--perigo-suave);color:var(--perigo);font-size:14px;font-weight:600}
+  border-radius:var(--r-m);background:var(--perigo-suave);color:var(--sobre-perigo-suave);font-size:14px;font-weight:600}
 .falha .legenda{color:inherit;opacity:.85;font-weight:400}
 .erro-campo{display:block;margin-top:6px;color:var(--perigo);font-size:13px;font-weight:600}
 .vazio{text-align:center;padding:32px 16px}
@@ -203,7 +203,7 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .linha .meio div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .linha .lado{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:45%}
 .avatar{width:40px;height:40px;border-radius:999px;display:grid;place-items:center;font-weight:700;font-size:14px;
-  background:var(--primaria-suave);color:var(--sobre-primaria-suave);flex:none}
+  background:var(--cat-suave,var(--primaria-suave));color:var(--cat,var(--sobre-primaria-suave));flex:none}
 .avatar.g{width:64px;height:64px;font-size:22px}
 .busca-lista{margin-bottom:4px}
 
@@ -289,8 +289,8 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
 .botao.pequeno{min-height:36px;padding:0 12px;font-size:13px}
 .negocio .mover{align-self:flex-start;margin-top:4px}
 .avatar.p{width:24px;height:24px;font-size:10px}
-.p-parado{background:var(--atencao-suave);color:var(--atencao)}
-.p-perdido{background:var(--perigo-suave);color:var(--perigo)}
+.p-parado{background:var(--atencao-suave);color:var(--sobre-atencao-suave)}
+.p-perdido{background:var(--perigo-suave);color:var(--sobre-perigo-suave)}
 .fantasma{position:fixed;z-index:20;width:240px;padding:10px 12px;border-radius:var(--r-m);pointer-events:none;
   background:var(--superficie-elevada);border:1px solid var(--primaria);box-shadow:var(--sombra-media);
   transform:translate(-50%,-120%) rotate(2deg)}
@@ -299,11 +299,11 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
   border-top:1px solid var(--contorno);box-shadow:var(--sombra-media)}
 @media (min-width:1040px){.zona-fechar{left:var(--barra)}}
 .alvo{min-height:64px;display:grid;place-items:center;border-radius:var(--r-g);border:2px dashed;font-weight:700}
-.alvo.ganho{color:var(--sucesso);background:var(--sucesso-suave)}
-.alvo.perdido{color:var(--perigo);background:var(--perigo-suave)}
+.alvo.ganho{color:var(--sobre-sucesso-suave);background:var(--sucesso-suave)}
+.alvo.perdido{color:var(--sobre-perigo-suave);background:var(--perigo-suave)}
 .alvo.sobre{border-style:solid}
 .botao.ganhar{background:var(--sucesso);color:var(--superficie)}
-.botao.perder{background:var(--perigo-suave);color:var(--perigo)}
+.botao.perder{background:var(--perigo-suave);color:var(--sobre-perigo-suave)}
 .motivos{border:0;padding:0;margin:0 0 14px;display:grid;gap:8px}
 .motivo{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-radius:var(--r-m);
   border:1px solid var(--contorno);background:var(--superficie);font-weight:600;cursor:pointer}
@@ -387,17 +387,17 @@ nav a .contador{position:absolute;top:4px;left:calc(50% + 6px)}
 .mensagem-entrada{margin:0;padding:10px 12px;border-radius:var(--r-m);background:var(--superficie-variante);
   white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .aviso.pequeno{margin:0;padding:6px 10px;font-size:12px}
-.aviso.ok{background:var(--sucesso-suave);color:var(--sucesso);align-items:center;flex-wrap:wrap}
+.aviso.ok{background:var(--sucesso-suave);color:var(--sobre-sucesso-suave);align-items:center;flex-wrap:wrap}
 /* direitos do titular: o aviso do Hoje e' um link; a previa da eliminacao lista o que acontece */
 a.aviso{text-decoration:none;font-weight:600}
-.aviso.perigo{background:var(--perigo-suave);color:var(--perigo)}
+.aviso.perigo{background:var(--perigo-suave);color:var(--sobre-perigo-suave)}
 .lista-previa{margin:4px 0 10px;padding-left:20px;font-size:14px}
 .lista-previa li{margin:2px 0}
 .quebra{overflow-wrap:anywhere}
 .parecidas{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:var(--r-m);
-  background:var(--informacao-suave);color:var(--informacao);font-size:13px}
+  background:var(--informacao-suave);color:var(--sobre-informacao-suave);font-size:13px}
 .parecidas .link{color:inherit}
-.parecidas.destaque{background:var(--atencao-suave);color:var(--atencao)}
+.parecidas.destaque{background:var(--atencao-suave);color:var(--sobre-atencao-suave)}
 .cartao.entrada .chips{flex-wrap:wrap;overflow-x:visible;padding-bottom:0}
 .barra-lote .chips{flex-wrap:wrap;overflow-x:visible;padding:4px 0}
 .barra-lote input{width:100%;margin-bottom:8px}
@@ -409,7 +409,7 @@ a.aviso{text-decoration:none;font-weight:600}
 .nome-canal{font-size:16px;overflow-wrap:anywhere}
 .copiar{display:block;padding:8px 10px;border-radius:var(--r-m);background:var(--superficie-variante);font-size:13px;overflow-wrap:anywhere;user-select:all}
 textarea.codigo{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12px}
-.aviso.segredo{background:var(--informacao-suave);color:var(--informacao)}
+.aviso.segredo{background:var(--informacao-suave);color:var(--sobre-informacao-suave)}
 .aviso.segredo .copiar{margin:6px 0;color:var(--texto)}
 @media (min-width:900px){#canais{grid-template-columns:repeat(auto-fill,minmax(420px,1fr));align-items:start}}
 /* importar */
@@ -523,3 +523,78 @@ details summary{cursor:pointer;padding:6px 0}
 .acao-busca .icone{width:18px;height:18px;color:var(--texto-suave)}
 .resultados-busca .nome-busca .suave{font-size:13px}
 .resultados-busca .pilula{flex:none}
+
+/* identidade (parte B): barra escura com a marca, cor por categoria e por estagio, numeros com ladrilho, faixa no
+   topo da ficha, sombra nos cartoes */
+.c1{--cat:var(--categoria-1);--cat-suave:var(--categoria-1-suave)}
+.c2{--cat:var(--categoria-2);--cat-suave:var(--categoria-2-suave)}
+.c3{--cat:var(--categoria-3);--cat-suave:var(--categoria-3-suave)}
+.c4{--cat:var(--categoria-4);--cat-suave:var(--categoria-4-suave)}
+.c5{--cat:var(--categoria-5);--cat-suave:var(--categoria-5-suave)}
+.c6{--cat:var(--categoria-6);--cat-suave:var(--categoria-6-suave)}
+.c7{--cat:var(--categoria-7);--cat-suave:var(--categoria-7-suave)}
+.c8{--cat:var(--categoria-8);--cat-suave:var(--categoria-8-suave)}
+.e-int{--est:var(--informacao);--faixa:var(--faixa-interessado);--faixa-fim:var(--faixa-interessado-fim)}
+.e-neg{--est:var(--atencao);--faixa:var(--faixa-em-negociacao);--faixa-fim:var(--faixa-em-negociacao-fim)}
+.e-cli{--est:var(--sucesso);--faixa:var(--faixa-cliente);--faixa-fim:var(--faixa-cliente-fim)}
+.e-ina{--est:var(--texto-suave);--faixa:var(--faixa-inativo);--faixa-fim:var(--faixa-inativo-fim)}
+/* a pilula do estagio leva um ponto na cor dele */
+.pilula.estagio{gap:5px}
+.pilula.estagio::before{content:"";flex:none;width:7px;height:7px;border-radius:999px;background:var(--est)}
+/* cartao: no claro sem contorno e com sombra; no escuro a sombra some no fundo, o contorno fica */
+.app[data-tema="claro"] .cartao{border-color:transparent;box-shadow:var(--sombra-media)}
+.app[data-tema="claro"] .negocio{border-color:transparent;box-shadow:var(--sombra-media)}
+/* barra de navegacao escura com a marca (embaixo no celular, ao lado na mesa) */
+nav{background:var(--navegacao);border-color:transparent}
+nav a,.recolher{color:var(--sobre-navegacao)}
+nav a.ativa{background:var(--navegacao-ativa);color:var(--sobre-navegacao-ativa)}
+nav :focus-visible{outline-color:var(--navegacao-marca)}
+nav .contador{background:var(--navegacao-marca);color:var(--sobre-navegacao-marca)}
+nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
+.marca-barra{display:none}
+@media (min-width:1040px){
+  nav{padding-top:16px}
+  nav a.ativa{box-shadow:inset 3px 0 0 var(--navegacao-marca)}
+  .recolher:hover{background:var(--navegacao-ativa)}
+  .marca-barra{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 10px;margin-bottom:20px;
+    text-decoration:none;color:var(--sobre-navegacao-ativa);font-weight:700;font-size:16px}
+  .marca-barra b{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;
+    background:var(--navegacao-marca);color:var(--sobre-navegacao-marca);font-size:13px}
+  .recolhida .marca-barra{justify-content:center;padding:0}
+  .topo .marca{display:none}
+}
+/* numeros do Hoje: ladrilho cheio com o icone e filete na cor do papel */
+.numero-do-dia{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px}
+.numero-do-dia::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--papel)}
+.ladrilho{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;
+  background:var(--papel);color:var(--superficie)}
+.ladrilho .icone{width:20px;height:20px}
+@media (max-width:479px){.ladrilho{width:34px;height:34px;border-radius:10px}.numero-do-dia{gap:10px}}
+.papel-perigo{--papel:var(--perigo)}
+.papel-primaria{--papel:var(--primaria)}
+.papel-atencao{--papel:var(--atencao)}
+.papel-informacao{--papel:var(--informacao)}
+.t-primaria{color:var(--primaria)}
+/* ficha: faixa no topo na cor do estagio, avatar sobre ela */
+.cartao.com-faixa{padding:0;overflow:hidden}
+.faixa{height:84px;background:linear-gradient(120deg,var(--faixa),var(--faixa-fim))}
+.com-faixa .miolo-ficha{padding:0 16px 16px}
+.com-faixa .cabecalho-ficha{align-items:flex-start;margin-top:-40px}
+/* o nome comeca abaixo da faixa (a faixa termina 40px abaixo do topo do cabecalho) */
+.com-faixa .cabecalho-ficha .meio{padding-top:52px}
+.com-faixa .avatar.g{width:88px;height:88px;font-size:28px;border:4px solid var(--superficie);box-shadow:var(--sombra-media)}
+@media (max-width:479px){.com-faixa .avatar.g{width:72px;height:72px;font-size:24px}.faixa{height:68px}}
+.botao .icone{width:18px;height:18px;margin-right:6px}
+/* lista de pessoas: filete do estagio */
+.linha[class*=" e-"]{box-shadow:inset 4px 0 0 var(--est);padding-left:12px}
+.linha[class*=" e-"]:hover{border-radius:0 var(--r-m) var(--r-m) 0}
+/* funil: cabecalho da coluna na cor da etapa, filete no cartao */
+.coluna .cabeca-coluna{background:var(--cat-suave);border-top:4px solid var(--cat);border-radius:var(--r-m);
+  padding:8px 10px}
+.coluna .nome-coluna{color:var(--cat)}
+.coluna .cabeca-coluna .legenda{color:var(--cat);font-weight:700}
+.app .coluna .negocio{border-left:4px solid var(--cat)}
+/* ladrilho do tipo de tarefa (e, na parte B-2, do tipo de registro) */
+.tipo-ladrilho{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  background:var(--cat-suave,var(--superficie-variante));color:var(--cat,var(--texto-suave))}
+.tipo-ladrilho .icone{width:16px;height:16px}

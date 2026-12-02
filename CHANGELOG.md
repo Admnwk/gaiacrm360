@@ -21,6 +21,11 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Mudado
 
+* Visual novo: barra de navegação escura com a marca, cada pessoa com o avatar na sua cor, a ficha com uma faixa no
+  topo na cor do estágio, a lista de pessoas com um filete na cor do estágio, cada etapa do funil com a sua cor, os
+  números do Hoje com ícone e a tarefa com o ícone do seu tipo (ligação, WhatsApp, e-mail, reunião, visita). Os selos
+  de "Cliente" e "Em negociação" e os avisos sobre fundo claro ficaram mais escuros: estavam abaixo do contraste
+  mínimo de leitura (4,5:1) no tema claro. Um teste confere o contraste de cada par de cores nos dois temas.
 * A interface chega menor ao navegador: o executável leva cada arquivo também comprimido em gzip e brotli, feitos uma
   vez na compilação, e entrega o que o navegador aceita (o maior arquivo passa de 4,2 MB para 0,95 MB em brotli ou
   1,35 MB em gzip). O Chrome e o Edge só pedem brotli em HTTPS ou no próprio computador; pela rede em `http://` sai o

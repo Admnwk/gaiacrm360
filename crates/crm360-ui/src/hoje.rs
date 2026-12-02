@@ -16,6 +16,7 @@ use time::Date;
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{dias_na_etapa, ler_dia, reais};
+use crate::icones::{Icone, NomeIcone};
 use crate::tarefa::{
     abrir_folha, atalhos_de_adiar, FolhaTarefa, LinhaTarefa, RascunhoTarefa, RecargaTarefas,
     Selecao,
@@ -300,10 +301,10 @@ fn Conteudo(
     let nada = h.atrasadas.total + h.para_hoje.total + h.proximas.total + h.feitas_hoje.total == 0;
     rsx! {
         div { class: "grade g4",
-            Numero { id: "num-atrasadas", alvo: "bloco-atrasadas", rotulo: t("hoje.atrasadas"), valor: h.atrasadas.total, tom: "t-perigo" }
-            Numero { id: "num-hoje", alvo: "bloco-hoje", rotulo: t("hoje.para_hoje"), valor: h.para_hoje.total, tom: "" }
-            Numero { id: "num-parados", alvo: "bloco-parados", rotulo: t("hoje.parados"), valor: h.negocios_parados.total, tom: "t-atencao" }
-            Numero { id: "num-novos", alvo: "bloco-novos", rotulo: t("hoje.novos"), valor: h.interessados_novos.total, tom: "t-informacao" }
+            Numero { id: "num-atrasadas", alvo: "bloco-atrasadas", rotulo: t("hoje.atrasadas"), valor: h.atrasadas.total, papel: "perigo", icone: NomeIcone::Atrasada }
+            Numero { id: "num-hoje", alvo: "bloco-hoje", rotulo: t("hoje.para_hoje"), valor: h.para_hoje.total, papel: "primaria", icone: NomeIcone::Hoje }
+            Numero { id: "num-parados", alvo: "bloco-parados", rotulo: t("hoje.parados"), valor: h.negocios_parados.total, papel: "atencao", icone: NomeIcone::Parado }
+            Numero { id: "num-novos", alvo: "bloco-novos", rotulo: t("hoje.novos"), valor: h.interessados_novos.total, papel: "informacao", icone: NomeIcone::Novo }
         }
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "cartao", id: "o-que-fazer",
@@ -350,12 +351,27 @@ fn Conteudo(
 }
 
 #[component]
-fn Numero(id: String, alvo: String, rotulo: String, valor: i64, tom: String) -> Element {
-    let tom = if valor > 0 { tom } else { String::new() };
+fn Numero(
+    id: String,
+    alvo: String,
+    rotulo: String,
+    valor: i64,
+    papel: &'static str,
+    icone: NomeIcone,
+) -> Element {
+    // o numero so' ganha a cor do papel quando ha' o que olhar; o ladrilho tem a cor sempre
+    let tom = if valor > 0 {
+        format!("t-{papel}")
+    } else {
+        String::new()
+    };
     rsx! {
-        button { class: "cartao numero-do-dia", id: "{id}", onclick: move |_| crate::focar(&alvo),
-            div { class: "legenda", "{rotulo}" }
-            div { class: "numero {tom}", "{valor}" }
+        button { class: "cartao numero-do-dia papel-{papel}", id: "{id}", onclick: move |_| crate::focar(&alvo),
+            span { class: "ladrilho", Icone { nome: icone } }
+            div {
+                div { class: "legenda", "{rotulo}" }
+                div { class: "numero {tom}", "{valor}" }
+            }
         }
     }
 }

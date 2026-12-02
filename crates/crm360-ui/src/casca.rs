@@ -361,6 +361,11 @@ pub(crate) fn Casca() -> Element {
             }
             main { Outlet::<Rota> {} }
             nav {
+                // na mesa a marca mora na barra; no celular fica no topo
+                Link { class: "marca-barra", to: Rota::Hoje {}, title: "gaiacrm360", "aria-label": "gaiacrm360",
+                    b { "aria-hidden": "true", "360" }
+                    span { class: "texto-nav", "gaiacrm360" }
+                }
                 Link {
                     class: if em_hoje { "ativa" } else { "" },
                     id: "ir-hoje",
