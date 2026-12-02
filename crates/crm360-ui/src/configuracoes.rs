@@ -25,7 +25,7 @@ pub(crate) enum Grupo {
     Dados,
     /// Etapas e motivos de perda e os modelos de mensagem do WhatsApp.
     Funil,
-    /// Canais de entrada, avisos para outro sistema e consulta de CNPJ/CEP.
+    /// Canais de entrada, avisos para outro sistema, consulta de CNPJ/CEP e o servidor de e-mail.
     Captura,
     /// Finalidades, pedidos do titular e incidentes.
     Privacidade,
@@ -79,7 +79,12 @@ impl Grupo {
                 Rota::Exemplos {},
             ],
             Grupo::Funil => vec![Rota::Configurar {}, Rota::ConfigurarModelos {}],
-            Grupo::Captura => vec![Rota::Canais {}, Rota::Avisos {}, Rota::ConsultaExterna {}],
+            Grupo::Captura => vec![
+                Rota::Canais {},
+                Rota::Avisos {},
+                Rota::ConsultaExterna {},
+                Rota::ServidorDeEmail {},
+            ],
             Grupo::Privacidade => vec![Rota::Finalidades {}, Rota::Titular {}, Rota::Livro {}],
             Grupo::Auditoria => vec![Rota::Trilha {}],
         }
@@ -97,7 +102,9 @@ fn porta(item: &Rota) -> Option<Permissao> {
         Rota::Configurar {} => Permissao::FunilConfigurar,
         Rota::ConfigurarModelos {} => Permissao::ModeloGerir,
         Rota::Canais {} => Permissao::EntradaConfigurar,
-        Rota::Avisos {} | Rota::ConsultaExterna {} => Permissao::IntegracaoGerir,
+        Rota::Avisos {} | Rota::ConsultaExterna {} | Rota::ServidorDeEmail {} => {
+            Permissao::IntegracaoGerir
+        }
         Rota::Finalidades {} => Permissao::FinalidadeGerir,
         Rota::Titular {} => Permissao::TitularAtender,
         Rota::Livro {} => Permissao::IncidenteGerir,
@@ -148,6 +155,7 @@ pub(crate) fn em_configuracoes(rota: &Rota) -> bool {
             | Rota::Canais {}
             | Rota::Avisos {}
             | Rota::ConsultaExterna {}
+            | Rota::ServidorDeEmail {}
             | Rota::Backup {}
             | Rota::Exemplos {}
             | Rota::Finalidades {}
@@ -172,6 +180,7 @@ fn id_do_item(item: &Rota) -> &'static str {
         Rota::Canais {} => "cfg-canais",
         Rota::Avisos {} => "cfg-avisos",
         Rota::ConsultaExterna {} => "cfg-consultaexterna",
+        Rota::ServidorDeEmail {} => "cfg-email",
         Rota::Finalidades {} => "ir-finalidades",
         Rota::Titular {} => "cfg-titular",
         Rota::Livro {} => "cfg-livro",
@@ -193,6 +202,7 @@ fn texto_do_item(item: &Rota) -> &'static str {
         Rota::Canais {} => t("cfg.item.canais"),
         Rota::Avisos {} => t("cfg.item.avisos"),
         Rota::ConsultaExterna {} => t("cfg.item.consulta"),
+        Rota::ServidorDeEmail {} => t("cfg.item.email"),
         Rota::Finalidades {} => t("cfg.item.finalidades"),
         Rota::Titular {} => t("cfg.item.titular"),
         Rota::Livro {} => t("cfg.item.incidentes"),
@@ -319,7 +329,12 @@ mod testes {
         );
         assert_eq!(
             itens_do_grupo(Captura, Perfil::Administrador),
-            [Rota::Canais {}, Rota::Avisos {}, Rota::ConsultaExterna {}]
+            [
+                Rota::Canais {},
+                Rota::Avisos {},
+                Rota::ConsultaExterna {},
+                Rota::ServidorDeEmail {}
+            ]
         );
     }
 
@@ -336,6 +351,7 @@ mod testes {
             (Rota::Canais {}, Permissao::EntradaConfigurar),
             (Rota::Avisos {}, Permissao::IntegracaoGerir),
             (Rota::ConsultaExterna {}, Permissao::IntegracaoGerir),
+            (Rota::ServidorDeEmail {}, Permissao::IntegracaoGerir),
             (Rota::Finalidades {}, Permissao::FinalidadeGerir),
             (Rota::Titular {}, Permissao::TitularAtender),
             (Rota::Livro {}, Permissao::IncidenteGerir),

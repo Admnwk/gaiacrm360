@@ -93,6 +93,7 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
             | Rota::Canais {}
             | Rota::Avisos {}
             | Rota::ConsultaExterna {}
+            | Rota::ServidorDeEmail {}
             | Rota::Importar {}
             | Rota::ConfigurarCampos {}
             | Rota::Configurar {}

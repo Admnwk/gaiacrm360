@@ -48,9 +48,15 @@ async fn criar_usuario(
 ) -> Res<(StatusCode, Json<UsuarioCriado>)> {
     s.exigir(Permissao::UsuarioGerir)?;
     let criado = if novo.senha.is_empty() {
-        let (id, senha) =
-            usuario::criar_sorteando(&e.banco, &novo.login, &novo.nome, novo.perfil, &s.autor())
-                .await?;
+        let (id, senha) = usuario::criar_sorteando(
+            &e.banco,
+            &novo.login,
+            &novo.nome,
+            novo.perfil,
+            &novo.email,
+            &s.autor(),
+        )
+        .await?;
         UsuarioCriado {
             id,
             senha: Some(senha),

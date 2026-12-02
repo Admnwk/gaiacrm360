@@ -4,11 +4,13 @@
 
 //! A borda da rede de saida. Avisos para outro sistema (webhook de saida): a regra da fila e o corpo sao do nucleo
 //! (`crm360_core::saida`); aqui ficam a rede segura ([`rede`]), o envio assinado ([`Saida::enviar`]) e a rotina que
-//! anda a fila ([`rodada`], [`iniciar`]). Consulta de CNPJ e CEP num servico publico: [`consulta`].
+//! anda a fila ([`rodada`], [`iniciar`]). Consulta de CNPJ e CEP num servico publico: [`consulta`]. O servidor de
+//! e-mail (SMTP): [`email`].
 //!
 //! Este e' o unico crate do workspace que abre conexao para fora.
 
 pub mod consulta;
+pub mod email;
 pub mod rede;
 
 use std::sync::Arc;

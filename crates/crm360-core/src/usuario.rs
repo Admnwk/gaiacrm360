@@ -163,7 +163,16 @@ pub async fn criar(b: &Banco, novo: NovoUsuario, autor: &Autor) -> Resultado<i64
     }
     let login = login.unwrap_or_default();
     let hash = senha::hash(&novo.senha)?;
-    inserir(b, &login, &nome, novo.perfil, email.as_deref(), &hash, autor).await
+    inserir(
+        b,
+        &login,
+        &nome,
+        novo.perfil,
+        email.as_deref(),
+        &hash,
+        autor,
+    )
+    .await
 }
 
 /// Cria o usuario com senha provisoria sorteada pelo sistema (a mesma regra da redefinicao). Devolve o id e a senha,

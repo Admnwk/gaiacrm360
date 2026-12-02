@@ -632,6 +632,13 @@
             "description": "Ativo.",
             "type": "boolean"
           },
+          "email": {
+            "description": "O e-mail: ausente mantem o gravado; vazio apaga.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "nome": {
             "description": "Nome.",
             "type": "string"
@@ -1849,6 +1856,54 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "ConfigEmail": {
+        "description": "O servidor de e-mail como a tela mostra. A senha nunca volta: so' se ha' uma gravada.",
+        "properties": {
+          "ligado": {
+            "default": false,
+            "description": "Ligado: os avisos por e-mail saem. Nasce desligado.",
+            "type": "boolean"
+          },
+          "nome_remetente": {
+            "default": "",
+            "description": "O nome que aparece ao lado do remetente.",
+            "type": "string"
+          },
+          "porta": {
+            "default": 465,
+            "description": "A porta.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remetente": {
+            "default": "",
+            "description": "O endereco que aparece como remetente.",
+            "type": "string"
+          },
+          "seguranca": {
+            "$ref": "#/components/schemas/Seguranca",
+            "default": "tls",
+            "description": "A cifra da conexao."
+          },
+          "senha_definida": {
+            "default": false,
+            "description": "Ha' senha gravada.",
+            "type": "boolean"
+          },
+          "servidor": {
+            "default": "",
+            "description": "O nome do servidor (`smtp.exemplo.com.br`) ou o numero dele.",
+            "type": "string"
+          },
+          "usuario": {
+            "default": "",
+            "description": "O usuario do servidor (vazio = o servidor nao pede).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -5605,6 +5660,10 @@
       "NovoUsuario": {
         "description": "Usuario novo (a senha nasce provisoria: o usuario troca no primeiro acesso).",
         "properties": {
+          "email": {
+            "description": "O e-mail que recebe os avisos. Vazio ou ausente = nenhum.",
+            "type": "string"
+          },
           "login": {
             "description": "Login: letras minusculas, digitos, ponto, traco, sublinhado e arroba.",
             "type": "string"
@@ -8104,6 +8163,57 @@
         ],
         "type": "object"
       },
+      "SalvaEmail": {
+        "description": "O que a tela grava. `senha` ausente mantem a gravada; `\"\"` apaga; outro texto troca.",
+        "properties": {
+          "ligado": {
+            "default": false,
+            "description": "Ligado.",
+            "type": "boolean"
+          },
+          "nome_remetente": {
+            "default": "",
+            "description": "O nome do remetente.",
+            "type": "string"
+          },
+          "porta": {
+            "default": 465,
+            "description": "A porta.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remetente": {
+            "default": "",
+            "description": "O remetente.",
+            "type": "string"
+          },
+          "seguranca": {
+            "$ref": "#/components/schemas/Seguranca",
+            "default": "tls",
+            "description": "A cifra."
+          },
+          "senha": {
+            "default": null,
+            "description": "A senha: ausente mantem, vazia apaga.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "servidor": {
+            "default": "",
+            "description": "O servidor.",
+            "type": "string"
+          },
+          "usuario": {
+            "default": "",
+            "description": "O usuario do servidor.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Saude": {
         "description": "O servidor esta no ar.",
         "properties": {
@@ -8246,6 +8356,14 @@
           "rev"
         ],
         "type": "object"
+      },
+      "Seguranca": {
+        "description": "Como a conexao com o servidor e' cifrada. Nao existe conexao em claro: a senha e o e-mail sempre vao cifrados.",
+        "enum": [
+          "tls",
+          "starttls"
+        ],
+        "type": "string"
       },
       "SemComunicacao": {
         "description": "A decisao de nao comunicar.",
@@ -8739,6 +8857,37 @@
         },
         "type": "object"
       },
+      "TesteEmail": {
+        "description": "O resultado do Testar e do e-mail de teste.",
+        "properties": {
+          "codigo": {
+            "default": "",
+            "description": "O codigo do catalogo que diz o que aconteceu (`email.ok`, `email.auth`, `email.tls`...).",
+            "type": "string"
+          },
+          "ok": {
+            "default": false,
+            "description": "Deu certo.",
+            "type": "boolean"
+          },
+          "para": {
+            "default": "",
+            "description": "No e-mail de teste: para onde foi (o e-mail de quem pediu).",
+            "type": "string"
+          },
+          "resposta": {
+            "default": null,
+            "description": "O numero da resposta do servidor, quando ele respondeu com recusa (535, 550...).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "TesteSaida": {
         "description": "O resultado do botao Testar: um aviso `teste` de verdade, assinado, uma tentativa so'.",
         "properties": {
@@ -8899,6 +9048,13 @@
           },
           "bloqueado_ate": {
             "description": "Bloqueado por senha errada ate' (UTC); vazio = livre.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "description": "O e-mail que recebe os avisos (vazio = nao recebe).",
             "type": [
               "string",
               "null"
@@ -10910,6 +11066,225 @@
         "summary": "Grava os dados do controlador e os feriados locais. O pequeno porte vale para os incidentes registrados depois.",
         "tags": [
           "incidente"
+        ]
+      }
+    },
+    "/email/config": {
+      "get": {
+        "operationId": "config_do_email",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigEmail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "A configuracao do servidor de e-mail (sem a senha).",
+        "tags": [
+          "email"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_config_do_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalvaEmail"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigEmail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Grava a configuracao. `senha` ausente mantem a gravada; vazia apaga.",
+        "tags": [
+          "email"
+        ]
+      }
+    },
+    "/email/testar": {
+      "post": {
+        "operationId": "testar_email",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TesteEmail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O botao Testar conexao: conecta, cifra e entra no servidor gravado (ligado ou nao), sem enviar nada. Falha do\nservidor vem com 200 e `ok: false`, com o codigo do que deu errado.",
+        "tags": [
+          "email"
+        ]
+      }
+    },
+    "/email/teste": {
+      "post": {
+        "operationId": "enviar_email_de_teste",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TesteEmail"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Manda um e-mail de teste para quem clicou (o e-mail do cadastro dele), pelo servidor gravado (ligado ou nao).",
+        "tags": [
+          "email"
         ]
       }
     },
@@ -20836,6 +21211,10 @@
     {
       "description": "Consulta de CNPJ e CEP num servico publico: consultar, ligar, escolher os servicos e Testar",
       "name": "consulta"
+    },
+    {
+      "description": "Servidor de e-mail (SMTP) dos avisos: configurar, Testar conexao e e-mail de teste",
+      "name": "email"
     },
     {
       "description": "Saude e catalogo de mensagens",

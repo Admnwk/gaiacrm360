@@ -19,6 +19,7 @@ mod configurar;
 mod consentimento;
 mod consulta;
 mod edicao;
+mod email;
 mod entradas;
 mod entrar;
 mod exemplos;
@@ -61,6 +62,7 @@ use configurar::Configurar;
 use consentimento::Finalidades;
 use consulta::ConsultaExterna;
 use edicao::Editar;
+use email::ServidorDeEmail;
 use entradas::Entradas;
 use exemplos::Exemplos;
 use extras::ConfigurarCampos;
@@ -95,7 +97,8 @@ mod rota {
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Exemplos, Ficha,
         Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
-        Negocio, Negocios, Painel, Pessoas, Preferencias, Titular, Trilha, TrilhaDaFicha, Usuarios,
+        Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular, Trilha,
+        TrilhaDaFicha, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -147,6 +150,8 @@ mod rota {
         Avisos {},
         #[route("/entradas/consulta")]
         ConsultaExterna {},
+        #[route("/entradas/email")]
+        ServidorDeEmail {},
         #[route("/backup")]
         Backup {},
         #[route("/exemplos")]

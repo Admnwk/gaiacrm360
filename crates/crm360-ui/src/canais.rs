@@ -127,6 +127,7 @@ pub(crate) fn Canais() -> Element {
                 if eu.perfil.pode(Permissao::IntegracaoGerir) {
                     Link { class: "botao contorno pequeno", id: "ir-avisos", to: Rota::Avisos {}, {t("canais.avisos")} }
                 Link { class: "botao contorno pequeno", id: "ir-consulta", to: Rota::ConsultaExterna {}, {t("canais.consulta")} }
+                Link { class: "botao contorno pequeno", id: "ir-email", to: Rota::ServidorDeEmail {}, {t("canais.email")} }
                 }
                 Link { class: "botao contorno pequeno", id: "voltar-entradas", to: Rota::Entradas {}, {t("canais.voltar")} }
             }

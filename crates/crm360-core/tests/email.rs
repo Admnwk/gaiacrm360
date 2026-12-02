@@ -43,12 +43,11 @@ fn campo(r: Result<impl std::fmt::Debug, Erro>) -> (String, &'static str) {
 }
 
 async fn trilha(b: &Banco) -> Vec<Value> {
-    let v: Vec<String> = sqlx::query_scalar(
-        "SELECT dados FROM evento WHERE tipo = 'email.configurado' ORDER BY id",
-    )
-    .fetch_all(b.pool())
-    .await
-    .unwrap();
+    let v: Vec<String> =
+        sqlx::query_scalar("SELECT dados FROM evento WHERE tipo = 'email.configurado' ORDER BY id")
+            .fetch_all(b.pool())
+            .await
+            .unwrap();
     v.iter().map(|d| serde_json::from_str(d).unwrap()).collect()
 }
 
@@ -181,7 +180,10 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
     assert_eq!(email::config(&b).await.unwrap(), c);
     let json = serde_json::to_string(&c).unwrap();
     assert!(!json.contains("senha do servidor"), "{json}");
-    assert_eq!(email::servidor(&b).await.unwrap().senha, "senha do servidor");
+    assert_eq!(
+        email::servidor(&b).await.unwrap().senha,
+        "senha do servidor"
+    );
 
     // ausente: mantem
     let s = SalvaEmail {
@@ -191,7 +193,10 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
     };
     let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
     assert!(c.senha_definida);
-    assert_eq!(email::servidor(&b).await.unwrap().senha, "senha do servidor");
+    assert_eq!(
+        email::servidor(&b).await.unwrap().senha,
+        "senha do servidor"
+    );
 
     // troca
     let s = SalvaEmail {

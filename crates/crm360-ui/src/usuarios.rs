@@ -281,6 +281,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let mut aberta = aberta;
     let mut nome = use_signal(String::new);
     let mut login = use_signal(String::new);
+    let mut email = use_signal(String::new);
     let perfil = use_signal(|| Perfil::Vendedor);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -296,7 +297,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
             nome: nome(),
             perfil: perfil(),
             senha: String::new(),
-            email: String::new(),
+            email: email().trim().to_string(),
         };
         match api
             .enviar::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo)
@@ -319,6 +320,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let do_campo = |c: &str| e.as_ref().and_then(|e| e.do_campo(c)).map(str::to_string);
     let erro_nome = do_campo("nome");
     let erro_login = do_campo("login");
+    let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
     let geral = e.clone().filter(|e| e.campos.is_empty());
     rsx! {
@@ -348,6 +350,12 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
                     small { class: "legenda", {t("usuarios.login_regra")} }
                     if let Some(m) = erro_login { small { class: "erro-campo", "{m}" } }
                 }
+                label { class: "campo",
+                    span { {t("usuarios.email")} }
+                    input { id: "usuario-email", r#type: "email", autocomplete: "off", value: "{email}", oninput: move |e| email.set(e.value()) }
+                    small { class: "legenda", {t("usuarios.email_explica")} }
+                    if let Some(m) = erro_email { small { class: "erro-campo", "{m}" } }
+                }
                 EscolhaDoPerfil { id: "usuario-perfil", perfil, erro: erro_perfil }
                 if let Some(e) = geral {
                     Falha { erro: e }
@@ -368,6 +376,7 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let id = u.id;
     let rev = u.rev;
     let mut nome = use_signal(|| u.nome.clone());
+    let mut email = use_signal(|| u.email.clone().unwrap_or_default());
     let perfil = use_signal(|| u.perfil);
     let mut ativo = use_signal(|| u.ativo);
     let mut enviando = use_signal(|| false);
@@ -383,7 +392,8 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
             nome: nome(),
             perfil: perfil(),
             ativo: ativo(),
-            email: None,
+            // o campo vai sempre: vazio apaga
+            email: Some(email().trim().to_string()),
             rev,
         };
         match api
@@ -401,6 +411,7 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let e = erro();
     let do_campo = |c: &str| e.as_ref().and_then(|e| e.do_campo(c)).map(str::to_string);
     let erro_nome = do_campo("nome");
+    let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
     let geral = e.clone().filter(|e| e.campos.is_empty());
     rsx! {
@@ -414,6 +425,12 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
                     span { {t("usuarios.nome")} }
                     input { id: "editar-nome", required: true, value: "{nome}", oninput: move |e| nome.set(e.value()) }
                     if let Some(m) = erro_nome { small { class: "erro-campo", "{m}" } }
+                }
+                label { class: "campo",
+                    span { {t("usuarios.email")} }
+                    input { id: "editar-email", r#type: "email", autocomplete: "off", value: "{email}", oninput: move |e| email.set(e.value()) }
+                    small { class: "legenda", {t("usuarios.email_explica")} }
+                    if let Some(m) = erro_email { small { class: "erro-campo", "{m}" } }
                 }
                 EscolhaDoPerfil { id: "editar-perfil", perfil, erro: erro_perfil }
                 label { class: "marcar",
@@ -549,6 +566,7 @@ mod testes {
             ativo: true,
             trocar_senha: false,
             bloqueado_ate: None,
+            email: None,
             rev: 1,
         }
     }

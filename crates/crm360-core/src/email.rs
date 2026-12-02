@@ -211,9 +211,7 @@ async fn gravada(c: &mut SqliteConnection) -> Resultado<Gravada> {
 
 /// A configuracao como a tela mostra (a padrao, desligada, se ninguem mudou).
 pub async fn config(b: &Banco) -> Resultado<ConfigEmail> {
-    Ok(gravada(&mut *b.pool().acquire().await?)
-        .await?
-        .para_tela())
+    Ok(gravada(&mut *b.pool().acquire().await?).await?.para_tela())
 }
 
 /// O servidor com a senha, para a borda.
@@ -318,7 +316,10 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
     if usuario.chars().count() > USUARIO_MAX {
         problemas.push(Problema::novo("usuario", "geral.muito_longo"));
     }
-    if s.senha.as_deref().is_some_and(|x| x.chars().count() > SENHA_MAX) {
+    if s.senha
+        .as_deref()
+        .is_some_and(|x| x.chars().count() > SENHA_MAX)
+    {
         problemas.push(Problema::novo("senha", "geral.muito_longo"));
     }
     let remetente = if s.remetente.trim().is_empty() {

@@ -163,10 +163,16 @@ async fn login_invalido_ou_repetido_sem_diferenciar_maiuscula_reprova() {
 #[tokio::test]
 async fn criar_sorteando_devolve_senha_que_entra_e_pede_troca() {
     let b = banco().await;
-    let (id, provisoria) =
-        usuario::criar_sorteando(&b, "bia", "Bia Lima", Perfil::Vendedor, "", &Autor::sistema())
-            .await
-            .unwrap();
+    let (id, provisoria) = usuario::criar_sorteando(
+        &b,
+        "bia",
+        "Bia Lima",
+        Perfil::Vendedor,
+        "",
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     senha::politica("bia", &provisoria).expect("a sorteada passa na politica");
     let e = sessao::entrar(&b, &entrar("bia", &provisoria), agora())
         .await
@@ -355,23 +361,36 @@ fn com_email(login: &str, email: &str) -> NovoUsuario {
 #[tokio::test]
 async fn email_do_usuario_normaliza_e_recusa_invalido_e_repetido_sem_caixa() {
     let b = banco().await;
-    let ana = usuario::criar(&b, com_email("ana", " Ana@Exemplo.com.BR "), &Autor::sistema())
-        .await
-        .unwrap();
+    let ana = usuario::criar(
+        &b,
+        com_email("ana", " Ana@Exemplo.com.BR "),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         usuario::por_id(&b, ana).await.unwrap().email.as_deref(),
         Some("ana@exemplo.com.br")
     );
     assert_eq!(
         codigo_campo(
-            usuario::criar(&b, com_email("bia", "ANA@exemplo.com.br"), &Autor::sistema()).await
+            usuario::criar(
+                &b,
+                com_email("bia", "ANA@exemplo.com.br"),
+                &Autor::sistema()
+            )
+            .await
         ),
         "usuario.email_repetido"
     );
     for ruim in ["ana@", "ana", "ana@exemplo..com.br", "a b@exemplo.com.br"] {
         match usuario::criar(&b, com_email("bia", ruim), &Autor::sistema()).await {
             Err(Erro::Campos(v)) => {
-                assert_eq!((v[0].campo.as_str(), v[0].codigo), ("email", "usuario.email_invalido"), "{ruim:?}")
+                assert_eq!(
+                    (v[0].campo.as_str(), v[0].codigo),
+                    ("email", "usuario.email_invalido"),
+                    "{ruim:?}"
+                )
             }
             outro => panic!("{ruim:?}: {outro:?}"),
         }
@@ -402,8 +421,15 @@ async fn email_do_usuario_normaliza_e_recusa_invalido_e_repetido_sem_caixa() {
     );
     assert_eq!(
         codigo_campo(
-            usuario::criar_sorteando(&b, "edu", "Edu", Perfil::Vendedor, "DANI@exemplo.com.br", &Autor::sistema())
-                .await
+            usuario::criar_sorteando(
+                &b,
+                "edu",
+                "Edu",
+                Perfil::Vendedor,
+                "DANI@exemplo.com.br",
+                &Autor::sistema()
+            )
+            .await
         ),
         "usuario.email_repetido"
     );
@@ -414,12 +440,20 @@ async fn email_do_usuario_normaliza_e_recusa_invalido_e_repetido_sem_caixa() {
 #[tokio::test]
 async fn alterar_o_email_ausente_mantem_vazio_apaga_e_a_trilha_nao_leva_o_valor() {
     let b = banco().await;
-    let ana = usuario::criar(&b, com_email("ana", "ana@exemplo.com.br"), &Autor::sistema())
-        .await
-        .unwrap();
-    usuario::criar(&b, com_email("bia", "bia@exemplo.com.br"), &Autor::sistema())
-        .await
-        .unwrap();
+    let ana = usuario::criar(
+        &b,
+        com_email("ana", "ana@exemplo.com.br"),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    usuario::criar(
+        &b,
+        com_email("bia", "bia@exemplo.com.br"),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     let alt = |u: &crm360_tipos::acesso::Usuario, email: Option<&str>| AlteraUsuario {
         nome: "Ana Lima".into(),
         perfil: u.perfil,
@@ -437,7 +471,13 @@ async fn alterar_o_email_ausente_mantem_vazio_apaga_e_a_trilha_nao_leva_o_valor(
     // o de outro usuario, com outra caixa: recusado
     assert_eq!(
         codigo_campo(
-            usuario::alterar(&b, ana, alt(&u, Some("BIA@exemplo.com.br")), &Autor::sistema()).await
+            usuario::alterar(
+                &b,
+                ana,
+                alt(&u, Some("BIA@exemplo.com.br")),
+                &Autor::sistema()
+            )
+            .await
         ),
         "usuario.email_repetido"
     );
@@ -446,32 +486,44 @@ async fn alterar_o_email_ausente_mantem_vazio_apaga_e_a_trilha_nao_leva_o_valor(
         "usuario.email_invalido"
     );
     // troca
-    usuario::alterar(&b, ana, alt(&u, Some(" Nova@Exemplo.com.br ")), &Autor::sistema())
-        .await
-        .unwrap();
+    usuario::alterar(
+        &b,
+        ana,
+        alt(&u, Some(" Nova@Exemplo.com.br ")),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     let u = usuario::por_id(&b, ana).await.unwrap();
     assert_eq!(u.email.as_deref(), Some("nova@exemplo.com.br"));
     // o mesmo de novo (outra caixa) nao e' mudanca
     let rev = u.rev;
-    usuario::alterar(&b, ana, alt(&u, Some("NOVA@exemplo.com.br")), &Autor::sistema())
-        .await
-        .unwrap();
+    usuario::alterar(
+        &b,
+        ana,
+        alt(&u, Some("NOVA@exemplo.com.br")),
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
     assert_eq!(usuario::por_id(&b, ana).await.unwrap().rev, rev);
     // vazio: apaga
     usuario::alterar(&b, ana, alt(&u, Some("")), &Autor::sistema())
         .await
         .unwrap();
     assert_eq!(usuario::por_id(&b, ana).await.unwrap().email, None);
-    let dados: Vec<String> = sqlx::query_scalar(
-        "SELECT dados FROM evento WHERE tipo = 'usuario.alterado' ORDER BY id",
-    )
-    .fetch_all(b.pool())
-    .await
-    .unwrap();
+    let dados: Vec<String> =
+        sqlx::query_scalar("SELECT dados FROM evento WHERE tipo = 'usuario.alterado' ORDER BY id")
+            .fetch_all(b.pool())
+            .await
+            .unwrap();
     let com_email: Vec<&String> = dados.iter().filter(|d| d.contains("\"email\"")).collect();
     assert_eq!(com_email.len(), 2, "{dados:?}");
     for d in &dados {
-        assert!(!d.contains("exemplo.com.br"), "a trilha nao leva o e-mail: {d}");
+        assert!(
+            !d.contains("exemplo.com.br"),
+            "a trilha nao leva o e-mail: {d}"
+        );
     }
 }
 
