@@ -4,6 +4,18 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Mudado
+
+* A interface chega menor ao navegador: o executável leva cada arquivo também comprimido em gzip e brotli, feitos uma
+  vez na compilação, e entrega o que o navegador aceita (o maior arquivo passa de 4,2 MB para 0,95 MB em brotli ou
+  1,35 MB em gzip). O Chrome e o Edge só pedem brotli em HTTPS ou no próprio computador; pela rede em `http://` sai o
+  gzip. Cada arquivo leva a sua marca (`ETag`): ao abrir de novo, o navegador confere e o servidor responde 304, sem
+  baixar outra vez.
+
+### Corrigido
+
+* Um endereço dentro de `/assets/` que não é arquivo da interface responde 404, e não a tela inicial.
+
 ## 0.3.0 - 2026-12-01
 
 Busca global e paleta de comandos, dados de exemplo para ver o sistema funcionando antes do primeiro cadastro, e a

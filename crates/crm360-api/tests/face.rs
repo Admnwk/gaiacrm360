@@ -14,17 +14,35 @@ use tower::ServiceExt;
 
 const INDICE: &[u8] = b"<!doctype html><div id=main></div>";
 const SCRIPT: &[u8] = b"console.log(1)";
+// As variantes comprimidas sao so' marcas: o servidor escolhe e devolve os bytes, nao comprime nada.
+const SCRIPT_GZ: &[u8] = b"<gzip do script>";
+const SCRIPT_BR: &[u8] = b"<br do script>";
 
 static FACE: &[Arquivo] = &[
     Arquivo {
         caminho: "/index.html",
         bytes: INDICE,
+        gzip: None,
+        br: None,
+        etag: "i1",
     },
     Arquivo {
         caminho: "/assets/app-dxh12.js",
         bytes: SCRIPT,
+        gzip: Some(SCRIPT_GZ),
+        br: Some(SCRIPT_BR),
+        etag: "s1",
     },
 ];
+
+/// So' o gzip (o brotli nao ganhou do original).
+static SO_GZIP: &[Arquivo] = &[Arquivo {
+    caminho: "/assets/app-dxh12.js",
+    bytes: SCRIPT,
+    gzip: Some(SCRIPT_GZ),
+    br: None,
+    etag: "s1",
+}];
 
 async fn app(face: &'static [Arquivo]) -> Router {
     let banco = Banco::em_memoria().await.unwrap();
@@ -36,11 +54,20 @@ async fn pedir(
     metodo: &str,
     uri: &str,
 ) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
-    let req = Request::builder()
-        .method(metodo)
-        .uri(uri)
-        .body(Body::empty())
-        .unwrap();
+    pedir_com(app, metodo, uri, &[]).await
+}
+
+async fn pedir_com(
+    app: &Router,
+    metodo: &str,
+    uri: &str,
+    cabecalhos: &[(&str, &str)],
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().method(metodo).uri(uri);
+    for (n, v) in cabecalhos {
+        req = req.header(*n, *v);
+    }
+    let req = req.body(Body::empty()).unwrap();
     let r = app.clone().oneshot(req).await.unwrap();
     let st = r.status();
     let h = r.headers().clone();
@@ -109,6 +136,11 @@ async fn arquivo_que_nao_esta_na_tabela_e_404_e_nao_vira_indice() {
         "/favicon.ico",
         "/../Cargo.toml",
         "/assets/../index.html.bak",
+        // dentro de `assets` so' ha' arquivo: o que nao esta na tabela nunca vira tela, com ou sem extensao
+        "/assets/sem-extensao",
+        "/assets/",
+        "/assets",
+        "/assets/sub/pasta",
     ] {
         let (st, _, b) = pedir(&app, "GET", uri).await;
         assert_eq!(st, StatusCode::NOT_FOUND, "{uri}");
@@ -151,6 +183,184 @@ async fn sem_interface_o_que_nao_e_api_e_404() {
     assert_eq!(st, StatusCode::NOT_FOUND);
     let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
     assert_eq!(v["erro"]["codigo"], "geral.nao_encontrado");
+}
+
+/// A variante que sai para cada `Accept-Encoding`: (pedido, bytes, `Content-Encoding`, `ETag`).
+#[tokio::test]
+async fn a_variante_sai_pelo_accept_encoding() {
+    let app = app(FACE).await;
+    let casos: &[(&str, &[u8], &str, &str)] = &[
+        ("", SCRIPT, "", "\"s1\""),
+        ("gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("GZip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("gzip, deflate, br", SCRIPT_BR, "br", "\"s1-br\""),
+        ("gzip, deflate, br, zstd", SCRIPT_BR, "br", "\"s1-br\""),
+        ("br;q=0, gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("br;q=0.4, gzip;q=0.5", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("gzip;q=0.5, br;q=0.5", SCRIPT_BR, "br", "\"s1-br\""),
+        ("gzip ; q=1.0 , br ; q=0.9", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("*", SCRIPT_BR, "br", "\"s1-br\""),
+        ("*;q=0, gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("br;q=0, *", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("identity", SCRIPT, "", "\"s1\""),
+        ("gzip;q=0", SCRIPT, "", "\"s1\""),
+        ("gzip;q=0.000, br;q=0", SCRIPT, "", "\"s1\""),
+        ("deflate, zstd", SCRIPT, "", "\"s1\""),
+        // q ilegivel nao vale como aceite
+        ("br;q=abc, gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("br;q=2, gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        ("br;q=-1, gzip", SCRIPT_GZ, "gzip", "\"s1-gz\""),
+        // identidade preferida acima das outras
+        ("identity;q=1, gzip;q=0.5", SCRIPT, "", "\"s1\""),
+    ];
+    for (pedido, bytes, codif, etag) in casos {
+        let cabs: Vec<(&str, &str)> = if pedido.is_empty() {
+            vec![]
+        } else {
+            vec![("accept-encoding", pedido)]
+        };
+        let (st, h, b) = pedir_com(&app, "GET", "/assets/app-dxh12.js", &cabs).await;
+        assert_eq!(st, StatusCode::OK, "{pedido}");
+        assert_eq!(b, *bytes, "{pedido}");
+        assert_eq!(cab(&h, header::CONTENT_ENCODING), *codif, "{pedido}");
+        assert_eq!(cab(&h, header::ETAG), *etag, "{pedido}");
+        assert_eq!(cab(&h, header::VARY), "accept-encoding", "{pedido}");
+        assert_eq!(
+            cab(&h, header::CONTENT_TYPE),
+            "text/javascript; charset=utf-8",
+            "{pedido}"
+        );
+        assert_eq!(
+            cab(&h, header::CONTENT_LENGTH),
+            bytes.len().to_string(),
+            "{pedido}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn sem_a_variante_pedida_sai_a_que_existe() {
+    let app = app(SO_GZIP).await;
+    let (_, h, b) = pedir_com(
+        &app,
+        "GET",
+        "/assets/app-dxh12.js",
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    assert_eq!(b, SCRIPT);
+    assert_eq!(cab(&h, header::CONTENT_ENCODING), "");
+    let (_, h, b) = pedir_com(
+        &app,
+        "GET",
+        "/assets/app-dxh12.js",
+        &[("accept-encoding", "br, gzip;q=0.1")],
+    )
+    .await;
+    assert_eq!(b, SCRIPT_GZ);
+    assert_eq!(cab(&h, header::CONTENT_ENCODING), "gzip");
+    // o indice nao tem variante: sai inteiro, mas o cache intermediario ainda tem de saber que podia variar
+    let app = app_face().await;
+    let (_, h, b) = pedir_com(&app, "GET", "/", &[("accept-encoding", "gzip, br")]).await;
+    assert_eq!(b, INDICE);
+    assert_eq!(cab(&h, header::CONTENT_ENCODING), "");
+    assert_eq!(cab(&h, header::VARY), "accept-encoding");
+    assert_eq!(cab(&h, header::ETAG), "\"i1\"");
+}
+
+async fn app_face() -> Router {
+    app(FACE).await
+}
+
+/// `If-None-Match` igual ao `ETag` da variante que sairia: 304 sem corpo, com os mesmos cabecalhos de cache.
+#[tokio::test]
+async fn o_mesmo_etag_da_304_sem_corpo() {
+    let app = app(FACE).await;
+    let casos: &[(&str, &str, &str, StatusCode)] = &[
+        (
+            "/assets/app-dxh12.js",
+            "",
+            "\"s1\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            "/assets/app-dxh12.js",
+            "gzip",
+            "\"s1-gz\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            "/assets/app-dxh12.js",
+            "br",
+            "\"s1-br\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        // a comparacao do If-None-Match e' a fraca
+        (
+            "/assets/app-dxh12.js",
+            "gzip",
+            "W/\"s1-gz\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            "/assets/app-dxh12.js",
+            "gzip",
+            "\"x\", \"s1-gz\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            "/assets/app-dxh12.js",
+            "gzip",
+            "\"x\",\"s1-gz\"",
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            "/assets/app-dxh12.js",
+            "gzip",
+            "*",
+            StatusCode::NOT_MODIFIED,
+        ),
+        // o ETag de outra codificacao nao vale: o navegador tem outra representacao
+        ("/assets/app-dxh12.js", "gzip", "\"s1\"", StatusCode::OK),
+        ("/assets/app-dxh12.js", "br", "\"s1-gz\"", StatusCode::OK),
+        ("/assets/app-dxh12.js", "", "\"s1-br\"", StatusCode::OK),
+        ("/assets/app-dxh12.js", "", "\"s2\"", StatusCode::OK),
+        // sem aspas nao e' ETag
+        ("/assets/app-dxh12.js", "", "s1", StatusCode::OK),
+        ("/assets/app-dxh12.js", "", "", StatusCode::OK),
+        // a tela (volta ao indice) tambem: e' o pedido que o navegador repete a cada carga
+        ("/pessoas/12", "", "\"i1\"", StatusCode::NOT_MODIFIED),
+        ("/", "gzip", "\"i1\"", StatusCode::NOT_MODIFIED),
+    ];
+    for (uri, codif, inm, esperado) in casos {
+        let mut cabs = vec![];
+        if !codif.is_empty() {
+            cabs.push(("accept-encoding", *codif));
+        }
+        if !inm.is_empty() {
+            cabs.push(("if-none-match", *inm));
+        }
+        let (st, h, b) = pedir_com(&app, "GET", uri, &cabs).await;
+        assert_eq!(st, *esperado, "{uri} {codif} {inm}");
+        if st == StatusCode::NOT_MODIFIED {
+            assert!(b.is_empty(), "{uri} {inm}");
+            assert!(!cab(&h, header::ETAG).is_empty(), "{uri} {inm}");
+            assert_eq!(cab(&h, header::VARY), "accept-encoding", "{uri}");
+            assert!(!cab(&h, header::CACHE_CONTROL).is_empty(), "{uri}");
+            assert_eq!(cab(&h, header::CONTENT_ENCODING), "", "{uri}");
+        } else {
+            assert!(!b.is_empty(), "{uri} {inm}");
+        }
+    }
+    let (st, _, b) = pedir_com(
+        &app,
+        "HEAD",
+        "/assets/app-dxh12.js",
+        &[("accept-encoding", "gzip"), ("if-none-match", "\"s1-gz\"")],
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_MODIFIED);
+    assert!(b.is_empty());
 }
 
 #[test]

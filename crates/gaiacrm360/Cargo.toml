@@ -25,3 +25,13 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 # so' o exemplo `sql` (ferramenta de desenvolvimento)
 sqlx.workspace = true
+# os testes conferem a compressao do build (`src/compactar.rs`) descomprimindo
+brotli.workspace = true
+flate2.workspace = true
+sha2.workspace = true
+
+# A interface entra comprimida no executavel (gzip e brotli feitos uma vez, no build).
+[build-dependencies]
+brotli.workspace = true
+flate2.workspace = true
+sha2.workspace = true
