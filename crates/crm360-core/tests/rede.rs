@@ -36,7 +36,9 @@ fn confere(raiz: &[u8], folha: &[u8], nome: &str, em: OffsetDateTime) -> Result<
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut raizes = RootCertStore::empty();
     raizes.add(CertificateDer::from(raiz.to_vec())).unwrap();
-    let v = WebPkiServerVerifier::builder(Arc::new(raizes)).build().unwrap();
+    let v = WebPkiServerVerifier::builder(Arc::new(raizes))
+        .build()
+        .unwrap();
     let quando = UnixTime::since_unix_epoch(std::time::Duration::from_secs(
         u64::try_from(em.unix_timestamp()).unwrap(),
     ));
@@ -56,13 +58,33 @@ async fn nasce_desligada_na_8361_e_a_porta_e_conferida() {
     assert_eq!(rede::config(&b).await.unwrap(), ConfigRede::default());
     assert_eq!(ConfigRede::default().porta, 8361);
     for ruim in [0u16, 80, 1023] {
-        match rede::salvar_config(&b, &ConfigRede { ligado: true, porta: ruim }, &Autor::sistema()).await {
-            Err(Erro::Campos(v)) => assert_eq!((v[0].campo.as_str(), v[0].codigo), ("porta", codigo::PORTA_INVALIDA)),
+        match rede::salvar_config(
+            &b,
+            &ConfigRede {
+                ligado: true,
+                porta: ruim,
+            },
+            &Autor::sistema(),
+        )
+        .await
+        {
+            Err(Erro::Campos(v)) => assert_eq!(
+                (v[0].campo.as_str(), v[0].codigo),
+                ("porta", codigo::PORTA_INVALIDA)
+            ),
             outro => panic!("{ruim}: {outro:?}"),
         }
     }
-    let c = ConfigRede { ligado: true, porta: 8443 };
-    assert_eq!(rede::salvar_config(&b, &c, &Autor::sistema()).await.unwrap(), c);
+    let c = ConfigRede {
+        ligado: true,
+        porta: 8443,
+    };
+    assert_eq!(
+        rede::salvar_config(&b, &c, &Autor::sistema())
+            .await
+            .unwrap(),
+        c
+    );
     assert_eq!(rede::config(&b).await.unwrap(), c);
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM evento WHERE tipo = 'rede.configurada'")
         .fetch_one(b.pool())
@@ -72,11 +94,17 @@ async fn nasce_desligada_na_8361_e_a_porta_e_conferida() {
 }
 
 #[tokio::test]
-async fn a_autoridade_nasce_uma_vez_e_o_certificado_vale_para_o_ip_da_rede_e_o_proprio_computador() {
+async fn a_autoridade_nasce_uma_vez_e_o_certificado_vale_para_o_ip_da_rede_e_o_proprio_computador()
+{
     let b = banco().await;
     assert_eq!(rede::autoridade(&b).await.unwrap(), None);
-    let c = rede::certificados(&b, Some(ip("192.168.0.10")), AGORA).await.unwrap();
-    assert_eq!(rede::autoridade(&b).await.unwrap().as_deref(), Some(c.autoridade.as_slice()));
+    let c = rede::certificados(&b, Some(ip("192.168.0.10")), AGORA)
+        .await
+        .unwrap();
+    assert_eq!(
+        rede::autoridade(&b).await.unwrap().as_deref(),
+        Some(c.autoridade.as_slice())
+    );
     for nome in ["192.168.0.10", "127.0.0.1", "localhost"] {
         confere(&c.autoridade, &c.folha, nome, AGORA).unwrap_or_else(|e| panic!("{nome}: {e:?}"));
     }
@@ -86,21 +114,44 @@ async fn a_autoridade_nasce_uma_vez_e_o_certificado_vale_para_o_ip_da_rede_e_o_p
     let d = rede::certificados(&b, Some(ip("192.168.0.10")), AGORA + Duration::days(1))
         .await
         .unwrap();
-    assert_eq!((d.autoridade.clone(), d.folha.clone()), (c.autoridade.clone(), c.folha.clone()));
+    assert_eq!(
+        (d.autoridade.clone(), d.folha.clone()),
+        (c.autoridade.clone(), c.folha.clone())
+    );
     // o IP mudou: certificado novo, mesma autoridade
     let e = rede::certificados(&b, Some(ip("10.0.0.7")), AGORA + Duration::days(2))
         .await
         .unwrap();
     assert_eq!(e.autoridade, c.autoridade);
     assert_ne!(e.folha, c.folha);
-    confere(&e.autoridade, &e.folha, "10.0.0.7", AGORA + Duration::days(2)).unwrap();
+    confere(
+        &e.autoridade,
+        &e.folha,
+        "10.0.0.7",
+        AGORA + Duration::days(2),
+    )
+    .unwrap();
     // perto de vencer (menos de 30 dias): refeito
     let tarde = AGORA + Duration::days(340);
-    let f = rede::certificados(&b, Some(ip("10.0.0.7")), tarde).await.unwrap();
+    let f = rede::certificados(&b, Some(ip("10.0.0.7")), tarde)
+        .await
+        .unwrap();
     assert_ne!(f.folha, e.folha);
-    confere(&f.autoridade, &f.folha, "10.0.0.7", tarde + Duration::days(300)).unwrap();
+    confere(
+        &f.autoridade,
+        &f.folha,
+        "10.0.0.7",
+        tarde + Duration::days(300),
+    )
+    .unwrap();
     // o certificado vale um ano, nao mais
-    assert!(confere(&f.autoridade, &f.folha, "10.0.0.7", tarde + Duration::days(370)).is_err());
+    assert!(confere(
+        &f.autoridade,
+        &f.folha,
+        "10.0.0.7",
+        tarde + Duration::days(370)
+    )
+    .is_err());
 }
 
 #[tokio::test]
@@ -109,7 +160,9 @@ async fn sem_rede_ou_com_ip_publico_o_certificado_e_so_do_proprio_computador() {
     let c = rede::certificados(&b, None, AGORA).await.unwrap();
     confere(&c.autoridade, &c.folha, "127.0.0.1", AGORA).unwrap();
     // IP publico fica fora: a autoridade nao vale para ele
-    let d = rede::certificados(&b, Some(ip("200.10.20.30")), AGORA).await.unwrap();
+    let d = rede::certificados(&b, Some(ip("200.10.20.30")), AGORA)
+        .await
+        .unwrap();
     confere(&d.autoridade, &d.folha, "localhost", AGORA).unwrap();
     assert!(confere(&d.autoridade, &d.folha, "200.10.20.30", AGORA).is_err());
 }
@@ -117,7 +170,9 @@ async fn sem_rede_ou_com_ip_publico_o_certificado_e_so_do_proprio_computador() {
 #[tokio::test]
 async fn a_autoridade_nao_serve_para_se_passar_por_site_da_internet() {
     let b = banco().await;
-    let c = rede::certificados(&b, Some(ip("192.168.0.10")), AGORA).await.unwrap();
+    let c = rede::certificados(&b, Some(ip("192.168.0.10")), AGORA)
+        .await
+        .unwrap();
     // quem roubasse a chave da autoridade e emitisse um certificado para um banco ou um IP publico
     for nome in ["www.banco.com.br", "8.8.8.8"] {
         let falsa = rede::emitir_para_teste(&b, nome, AGORA).await.unwrap();
@@ -125,7 +180,9 @@ async fn a_autoridade_nao_serve_para_se_passar_por_site_da_internet() {
         assert!(r.is_err(), "{nome}: a restricao de nomes deixou passar");
     }
     // a mesma emissao para um IP privado passa (o teste morde pelo motivo certo)
-    let boa = rede::emitir_para_teste(&b, "192.168.0.99", AGORA).await.unwrap();
+    let boa = rede::emitir_para_teste(&b, "192.168.0.99", AGORA)
+        .await
+        .unwrap();
     confere(&c.autoridade, &boa, "192.168.0.99", AGORA).unwrap();
 }
 

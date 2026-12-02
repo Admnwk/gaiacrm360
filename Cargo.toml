@@ -39,6 +39,8 @@ libsqlite3-sys = { version = "0.40.0", features = ["bundled-sqlcipher-vendored-o
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.4", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 thiserror = "2.0.21"
+# A ponta servidora do TLS do uso pela rede (e do servidor de e-mail falso dos testes).
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tracing = "0.1"

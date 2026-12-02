@@ -20,8 +20,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use crm360_tipos::rede::ConfigRede;
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, GeneralSubtree, IsCa,
-    KeyPair, KeyUsagePurpose, NameConstraints,
+    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, GeneralSubtree,
+    IsCa, KeyPair, KeyUsagePurpose, NameConstraints,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -156,9 +156,7 @@ fn ip_permitido(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let [a, b, ..] = v.octets();
-            v.is_loopback()
-                || v.is_private()
-                || (a == 100 && (64..=127).contains(&b))
+            v.is_loopback() || v.is_private() || (a == 100 && (64..=127).contains(&b))
         }
         IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
     }
@@ -220,7 +218,11 @@ fn nova_autoridade(agora: OffsetDateTime) -> Resultado<Guardados> {
 }
 
 /// Assina um certificado de servidor para `nomes` com a autoridade guardada. Devolve (certificado, chave).
-fn assinar(g: &Guardados, nomes: &[String], agora: OffsetDateTime) -> Resultado<(Vec<u8>, Vec<u8>)> {
+fn assinar(
+    g: &Guardados,
+    nomes: &[String],
+    agora: OffsetDateTime,
+) -> Resultado<(Vec<u8>, Vec<u8>)> {
     let chave_ca = KeyPair::try_from(de64(&g.autoridade_chave)?.as_slice()).map_err(interno)?;
     let emissor = rcgen::Issuer::new(params_da_autoridade(&g.nome), chave_ca);
     let chave = KeyPair::generate().map_err(interno)?;
@@ -262,7 +264,11 @@ async fn guardar(b: &Banco, g: &Guardados) -> Resultado<()> {
 /// Os certificados para cifrar a conexao: cria a autoridade na 1a vez e refaz o do servidor quando os nomes mudaram
 /// (o IP da maquina na rede) ou ele esta perto de vencer. `ip` = o IP da maquina na rede (fica de fora se nao for
 /// privado).
-pub async fn certificados(b: &Banco, ip: Option<IpAddr>, agora: OffsetDateTime) -> Resultado<Certificados> {
+pub async fn certificados(
+    b: &Banco,
+    ip: Option<IpAddr>,
+    agora: OffsetDateTime,
+) -> Resultado<Certificados> {
     let mut g = match guardados(b).await? {
         Some(g) if !g.autoridade.is_empty() => g,
         _ => nova_autoridade(agora)?,

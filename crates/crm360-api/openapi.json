@@ -2018,6 +2018,24 @@
         },
         "type": "object"
       },
+      "ConfigRede": {
+        "description": "O que o administrador grava.",
+        "properties": {
+          "ligado": {
+            "default": false,
+            "description": "Ligado: ao abrir, o programa atende tambem os outros computadores da rede, por conexao cifrada.",
+            "type": "boolean"
+          },
+          "porta": {
+            "default": 8361,
+            "description": "A porta para os outros computadores.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "ConsentimentosDaPessoa": {
         "description": "Os consentimentos de uma pessoa.",
         "properties": {
@@ -3207,6 +3225,43 @@
           "recusado"
         ],
         "type": "string"
+      },
+      "EstadoRede": {
+        "description": "O uso pela rede como a tela mostra: o gravado e o que esta valendo agora.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ConfigRede",
+            "default": {
+              "ligado": false,
+              "porta": 8361
+            },
+            "description": "O gravado."
+          },
+          "em_uso": {
+            "default": false,
+            "description": "Esta atendendo a rede agora (o programa foi aberto com o uso ligado e a porta abriu).",
+            "type": "boolean"
+          },
+          "enderecos": {
+            "default": [],
+            "description": "Os enderecos para a equipe abrir (`https://192.168.0.10:8361`), quando em uso.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "impressao": {
+            "default": "",
+            "description": "A impressao digital SHA-256 da autoridade desta instalacao (para conferir no outro computador); vazia antes\nde a autoridade existir.",
+            "type": "string"
+          },
+          "reiniciar": {
+            "default": false,
+            "description": "O gravado difere do que esta valendo: feche e abra o programa.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
       },
       "EstadoTarefa": {
         "description": "Em que pe' esta a tarefa.",
@@ -18772,6 +18827,141 @@
         ]
       }
     },
+    "/rede": {
+      "get": {
+        "operationId": "estado_da_rede",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoRede"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O uso pela rede: o gravado, o que esta valendo, os enderecos e a impressao digital da autoridade.",
+        "tags": [
+          "rede"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_rede",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigRede"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoRede"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Liga ou desliga o uso pela rede e escolhe a porta. Vale ao fechar e abrir o programa.",
+        "tags": [
+          "rede"
+        ]
+      }
+    },
+    "/rede/autoridade.crt": {
+      "get": {
+        "operationId": "autoridade",
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-x509-ca-cert": {}
+            },
+            "description": "O certificado, em PEM"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "summary": "O certificado da autoridade desta instalacao (`gaiacrm360-autoridade.crt`), para instalar nos computadores da\nequipe. Aberto: o certificado nao e' segredo (a chave fica no banco). 404 antes de o uso pela rede ser ligado a\nprimeira vez.",
+        "tags": [
+          "rede"
+        ]
+      }
+    },
     "/responsaveis": {
       "get": {
         "operationId": "responsaveis",
@@ -21514,6 +21704,10 @@
     {
       "description": "Servidor de e-mail (SMTP) dos avisos: configurar, Testar conexao e e-mail de teste",
       "name": "email"
+    },
+    {
+      "description": "Uso pela equipe a partir de outros computadores da rede: ligar, porta, enderecos e a autoridade desta instalacao",
+      "name": "rede"
     },
     {
       "description": "Saude e catalogo de mensagens",

@@ -31,4 +31,4 @@ base64.workspace = true
 rcgen.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
+tokio-rustls.workspace = true

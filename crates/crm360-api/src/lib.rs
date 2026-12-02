@@ -53,6 +53,8 @@ pub struct Estado {
     /// O envio de e-mail; sem ele, Testar e o e-mail de teste respondem `email.sem_rede` (a configuracao grava
     /// igual).
     pub(crate) email: Option<Arc<crm360_saida::email::Email>>,
+    /// O uso pela rede que esta valendo (o executavel abriu o ouvinte HTTPS); sem ele, a rede nao esta em uso.
+    pub(crate) rede: Option<Arc<RedeEmUso>>,
     pub(crate) limite_de_consulta: Arc<limite::Janela<i64>>,
 }
 
@@ -66,6 +68,15 @@ pub const FORMULARIOS_POR_HORA: usize = 20;
 /// Envios de fora (webhook) por endereco IP por minuto. Folgado para a integracao que manda em rajada; segura quem
 /// testa chaves ou enche a fila.
 pub const ENVIOS_POR_MINUTO: usize = 120;
+
+/// O uso pela rede que esta valendo agora.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedeEmUso {
+    /// A porta do ouvinte HTTPS.
+    pub porta: u16,
+    /// Os enderecos para a equipe abrir.
+    pub enderecos: Vec<String>,
+}
 
 /// Configuracao da borda.
 #[derive(Debug, Clone)]
@@ -110,6 +121,7 @@ impl Estado {
             saida: None,
             consulta: None,
             email: None,
+            rede: None,
             limite_de_consulta: Arc::new(limite::Janela::nova(
                 CONSULTAS_POR_MINUTO,
                 std::time::Duration::from_secs(60),
@@ -139,6 +151,21 @@ impl Estado {
     /// Liga a consulta de CNPJ e CEP.
     pub fn com_consulta(mut self, consulta: Arc<crm360_saida::consulta::Consulta>) -> Self {
         self.consulta = Some(consulta);
+        self
+    }
+
+    /// O uso pela rede esta valendo (o executavel abriu o ouvinte HTTPS na porta).
+    pub fn com_rede(mut self, rede: RedeEmUso) -> Self {
+        self.rede = Some(Arc::new(rede));
+        self
+    }
+
+    /// O mesmo estado com outro cookie: o ouvinte HTTPS da rede manda o cookie com `Secure`; o do proprio computador
+    /// (http em 127.0.0.1), sem.
+    pub fn com_cookie_seguro(mut self, seguro: bool) -> Self {
+        let mut c = (*self.config).clone();
+        c.cookie_seguro = seguro;
+        self.config = Arc::new(c);
         self
     }
 
@@ -177,6 +204,7 @@ impl Estado {
         (name = "saida", description = "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio"),
         (name = "consulta", description = "Consulta de CNPJ e CEP num servico publico: consultar, ligar, escolher os servicos e Testar"),
         (name = "email", description = "Servidor de e-mail (SMTP) dos avisos: configurar, Testar conexao e e-mail de teste"),
+        (name = "rede", description = "Uso pela equipe a partir de outros computadores da rede: ligar, porta, enderecos e a autoridade desta instalacao"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -225,6 +253,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::saidas::rotas())
         .merge(rotas::consulta::rotas())
         .merge(rotas::email::rotas())
+        .merge(rotas::rede::rotas())
         .split_for_parts()
 }
 
