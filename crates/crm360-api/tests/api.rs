@@ -93,6 +93,7 @@ impl Api {
                 nome: login.into(),
                 perfil,
                 senha: "senha provisoria longa".into(),
+                email: String::new(),
             },
             &Autor::sistema(),
         )

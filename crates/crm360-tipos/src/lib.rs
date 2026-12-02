@@ -37,6 +37,7 @@ pub mod busca;
 pub mod campo;
 pub mod consentimento;
 pub mod consulta;
+pub mod email;
 pub mod entrada;
 pub mod erro;
 pub mod exemplo;

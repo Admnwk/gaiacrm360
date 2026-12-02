@@ -296,6 +296,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
             nome: nome(),
             perfil: perfil(),
             senha: String::new(),
+            email: String::new(),
         };
         match api
             .enviar::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo)
@@ -382,6 +383,7 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
             nome: nome(),
             perfil: perfil(),
             ativo: ativo(),
+            email: None,
             rev,
         };
         match api
