@@ -35,13 +35,13 @@ O que vem depois da primeira versão, em linhas gerais:
 - [ ] **Vários idiomas**, começando pelo inglês, com o que é próprio de cada país (documento, telefone, endereço,
       moeda, lei de proteção de dados).
 - [ ] **Aplicativo nativo para Android**.
-- [ ] Uso pela equipe a partir de outros computadores da rede.
+- [x] Uso pela equipe a partir de outros computadores da rede.
 - [x] Conversa no WhatsApp com mensagem pronta.
-- [ ] Campos customizados no negócio, nos filtros e na importação.
-- [ ] Segmentos e ação em lote; painel com números.
-- [ ] Busca global e paleta de comandos.
-- [ ] Dados de exemplo para conhecer o programa.
-- [ ] Aviso por e-mail.
+- [x] Campos customizados no negócio, nos filtros e na importação.
+- [x] Segmentos e ação em lote; painel com números.
+- [x] Busca global e paleta de comandos.
+- [x] Dados de exemplo para conhecer o programa.
+- [x] Aviso por e-mail.
 
 
 ## O que o projeto pretende ser

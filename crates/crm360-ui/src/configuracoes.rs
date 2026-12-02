@@ -19,7 +19,7 @@ use crate::{use_eu, Rota};
 pub(crate) enum Grupo {
     /// Tema e a propria senha: todo perfil.
     Preferencias,
-    /// Usuarios.
+    /// Usuarios e o uso pela rede.
     Equipe,
     /// Importar, campos customizados e backup.
     Dados,
@@ -71,7 +71,7 @@ impl Grupo {
     fn todos_os_itens(self) -> Vec<Rota> {
         match self {
             Grupo::Preferencias => vec![Rota::Preferencias {}],
-            Grupo::Equipe => vec![Rota::Usuarios {}],
+            Grupo::Equipe => vec![Rota::Usuarios {}, Rota::UsoPelaRede {}],
             Grupo::Dados => vec![
                 Rota::Importar {},
                 Rota::ConfigurarCampos {},
@@ -94,7 +94,7 @@ impl Grupo {
 /// A permissao-porta do item; `None` = todo perfil.
 fn porta(item: &Rota) -> Option<Permissao> {
     Some(match item {
-        Rota::Usuarios {} => Permissao::UsuarioGerir,
+        Rota::Usuarios {} | Rota::UsoPelaRede {} => Permissao::UsuarioGerir,
         Rota::Importar {} => Permissao::PessoaImportar,
         Rota::ConfigurarCampos {} => Permissao::CampoConfigurar,
         Rota::Backup {} => Permissao::BackupGerir,
@@ -148,6 +148,7 @@ pub(crate) fn em_configuracoes(rota: &Rota) -> bool {
         Rota::ConfiguracoesInicio {}
             | Rota::Preferencias {}
             | Rota::Usuarios {}
+            | Rota::UsoPelaRede {}
             | Rota::Importar {}
             | Rota::ConfigurarCampos {}
             | Rota::Configurar {}
@@ -171,6 +172,7 @@ fn id_do_item(item: &Rota) -> &'static str {
     match item {
         Rota::Preferencias {} => "cfg-preferencias",
         Rota::Usuarios {} => "cfg-usuarios",
+        Rota::UsoPelaRede {} => "cfg-rede",
         Rota::Importar {} => "cfg-importar",
         Rota::ConfigurarCampos {} => "cfg-configurarcampos",
         Rota::Backup {} => "ir-backup",
@@ -193,6 +195,7 @@ fn texto_do_item(item: &Rota) -> &'static str {
     match item {
         Rota::Preferencias {} => t("cfg.item.preferencias"),
         Rota::Usuarios {} => t("cfg.item.usuarios"),
+        Rota::UsoPelaRede {} => t("cfg.item.rede"),
         Rota::Importar {} => t("cfg.item.importar"),
         Rota::ConfigurarCampos {} => t("cfg.item.campos"),
         Rota::Backup {} => t("cfg.item.backup"),
@@ -342,6 +345,7 @@ mod testes {
     fn cada_item_tem_a_porta_da_tabela() {
         let tabela = [
             (Rota::Usuarios {}, Permissao::UsuarioGerir),
+            (Rota::UsoPelaRede {}, Permissao::UsuarioGerir),
             (Rota::Importar {}, Permissao::PessoaImportar),
             (Rota::ConfigurarCampos {}, Permissao::CampoConfigurar),
             (Rota::Backup {}, Permissao::BackupGerir),
