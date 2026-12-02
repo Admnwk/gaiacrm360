@@ -4,6 +4,21 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Novo
+
+* Uso pela equipe a partir de outros computadores e celulares da rede (Configurações, Uso pela rede): ligado, o
+  programa atende também a rede, por conexão cifrada, numa segunda porta (padrão 8361); este computador continua
+  abrindo como antes. O certificado é desta instalação: a autoridade é gerada na primeira vez, guardada no banco e só
+  vale para endereços da rede interna, então, instalada nos computadores da equipe, não serve para se passar por site
+  nenhum da internet. A tela mostra os endereços, a impressão digital e o passo a passo de instalar o certificado.
+* Servidor de e-mail (Configurações, Servidor de e-mail): a conexão é sempre cifrada (desde o início ou STARTTLS
+  obrigatório; servidor sem a cifra é recusado antes da senha sair), a senha só entra (a tela nunca a mostra), Testar
+  conexão e e-mail de teste para quem clicou. Usuários ganham o campo e-mail.
+* Avisos por e-mail para a equipe: entradas novas na fila (no máximo um e-mail a cada 10 minutos, para quem atende a
+  fila) e o resumo da manhã (tarefas atrasadas, de hoje e a fila, uma vez por dia, na hora escolhida). Cada pessoa
+  liga e desliga os seus em Minhas preferências. O e-mail diz só quantas, com o link; nunca o nome nem o contato de
+  cliente. Falha tenta de novo em 1, 5, 30 e 120 minutos.
+
 ### Mudado
 
 * A interface chega menor ao navegador: o executável leva cada arquivo também comprimido em gzip e brotli, feitos uma

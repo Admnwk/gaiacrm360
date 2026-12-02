@@ -44,6 +44,7 @@ pub mod painel;
 pub mod pais;
 pub mod passos;
 pub mod pessoa;
+pub mod rede;
 pub mod saida;
 pub mod segmento;
 pub mod senha;

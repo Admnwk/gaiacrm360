@@ -39,6 +39,7 @@ mod novo;
 mod painel;
 mod pessoas;
 mod preferencias;
+mod rede;
 mod saidas;
 mod segmentos;
 mod tarefa;
@@ -77,6 +78,7 @@ use negocio::Negocio;
 use painel::Painel;
 use pessoas::Pessoas;
 use preferencias::Preferencias;
+use rede::UsoPelaRede;
 use saidas::Avisos;
 use textos::t;
 use titular::Titular;
@@ -98,7 +100,7 @@ mod rota {
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Exemplos, Ficha,
         Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
         Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular, Trilha,
-        TrilhaDaFicha, Usuarios,
+        TrilhaDaFicha, UsoPelaRede, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -136,6 +138,8 @@ mod rota {
         Preferencias {},
         #[route("/configuracoes/usuarios")]
         Usuarios {},
+        #[route("/configuracoes/rede")]
+        UsoPelaRede {},
         #[route("/importar")]
         Importar {},
         #[route("/campos")]

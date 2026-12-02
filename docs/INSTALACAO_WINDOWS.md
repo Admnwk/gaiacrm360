@@ -83,11 +83,28 @@ PASTA\gaiacrm360.exe servir --segredo PENDRIVE\gaiacrm360.segredo --backup-espel
 
 Todas as opções: `gaiacrm360.exe --help` num PowerShell.
 
-## 7. Um computador só
+## 7. Uso pela rede
 
-Esta versão é para usar no próprio computador onde o programa roda: ele só atende `127.0.0.1`. O uso pela equipe a
-partir de outros computadores da rede ainda não foi testado.
+O computador onde o programa roda abre sempre em `http://127.0.0.1:8360`. Para a equipe usar de outros computadores e
+celulares da mesma rede:
 
+1. Neste computador, em **Configurações > Uso pela rede**, marque "Atender os outros computadores da rede", deixe a
+   porta 8361 (ou outra) e salve. Feche a janela do gaiacrm360 e abra de novo. Se o Windows perguntar se libera o
+   programa na rede, escolha só as redes privadas.
+2. A tela passa a mostrar o endereço para a equipe (`https://<número deste computador>:8361`) e o botão para baixar o
+   certificado desta instalação (`gaiacrm360-autoridade.crt`), com a impressão digital.
+3. Em cada computador ou celular da equipe, instale o certificado uma vez, conferindo a impressão digital:
+   - **Windows:** dois cliques no arquivo, Instalar Certificado, Máquina Local, "Colocar todos os certificados no
+     repositório a seguir", **Autoridades de Certificação Raiz Confiáveis**, Concluir.
+   - **Android:** Configurações, Segurança, Criptografia e credenciais, Instalar um certificado, Certificado de CA.
+   - **iPhone:** abra o arquivo, instale o perfil em Ajustes e ligue a confiança em Ajustes, Geral, Sobre, Ajustes de
+     Confiança de Certificados.
+4. Abra o endereço no navegador e entre com o seu usuário.
+
+O certificado só vale para endereços da rede interna e para o próprio computador: mesmo instalado, não serve para se
+passar por nenhum site da internet. Se o roteador der outro número a este computador, o endereço muda (o certificado
+é refeito sozinho ao abrir o programa); para não mudar, fixe o número no roteador ("reserva de IP"). O uso pela
+internet, fora da loja, não está nesta versão.
 ## 8. Senha esquecida
 
 Com o programa fechado, num PowerShell na pasta dele:

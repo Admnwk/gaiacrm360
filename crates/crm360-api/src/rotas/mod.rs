@@ -31,6 +31,7 @@ pub(crate) mod negocios;
 pub(crate) mod painel;
 pub(crate) mod passos;
 pub(crate) mod pessoas;
+pub(crate) mod rede;
 pub(crate) mod saidas;
 pub(crate) mod segmentos;
 pub(crate) mod sessao;

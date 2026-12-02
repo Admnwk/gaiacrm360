@@ -47,6 +47,7 @@ include!(concat!(env!("OUT_DIR"), "/face.rs"));
 // A regra de compressao do build.rs, aqui so' para os testes conferirem a interface embutida.
 #[cfg(test)]
 mod compactar;
+mod rede;
 
 const AJUDA: &str = "uso:
   gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
@@ -521,6 +522,7 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     .com_saida(envio)
     .com_consulta(Arc::new(consulta))
     .com_email(email);
+    let (estado, da_rede) = uso_pela_rede(&banco, estado).await?;
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await
@@ -545,9 +547,74 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     })
     .await
     .map_err(|e| e.to_string())?;
+    if let Some(t) = da_rede {
+        t.abort();
+    }
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
     banco.fechar().await;
     Ok(())
+}
+
+/// O uso pela rede, quando o administrador ligou: o certificado para o IP de agora, o ouvinte HTTPS e o roteador dele
+/// (com o cookie `Secure`) numa tarefa a parte. Porta ocupada ou certificado que nao sai nao derrubam o programa: ele
+/// segue no proprio computador e a tela de rede diz que nao esta em uso.
+async fn uso_pela_rede(
+    banco: &Banco,
+    estado: Estado,
+) -> Result<(Estado, Option<tokio::task::JoinHandle<()>>), String> {
+    let cfg = crm360_core::rede::config(banco)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !cfg.ligado {
+        return Ok((estado, None));
+    }
+    let ip = rede::ip_da_rede();
+    let certificados =
+        match crm360_core::rede::certificados(banco, ip, crm360_core::tempo::agora()).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!(codigo = e.codigo(), "uso pela rede: certificado nao saiu");
+                return Ok((estado, None));
+            }
+        };
+    let endereco = SocketAddr::from(([0, 0, 0, 0], cfg.porta));
+    let ouvinte = match rede::ouvinte(endereco, &certificados).await {
+        Ok(o) => o,
+        Err(e) => {
+            tracing::error!(erro = e.as_str(), "uso pela rede: a porta nao abriu");
+            eprintln!("Uso pela rede: {e}. O programa segue so' neste computador.");
+            return Ok((estado, None));
+        }
+    };
+    let enderecos = rede::enderecos(ip, cfg.porta);
+    let estado = estado.com_rede(crm360_api::RedeEmUso {
+        porta: cfg.porta,
+        enderecos: enderecos.clone(),
+    });
+    let app = roteador(estado.clone().com_cookie_seguro(true));
+    let tarefa = tokio::spawn(async move {
+        use axum::serve::ListenerExt as _;
+        if let Err(e) = axum::serve(
+            ouvinte.tap_io(|_| {}),
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        {
+            tracing::error!(erro = %e, "uso pela rede parou");
+        }
+    });
+    if enderecos.is_empty() {
+        eprintln!(
+            "Uso pela rede ligado na porta {}, mas este computador esta sem rede.",
+            cfg.porta
+        );
+    } else {
+        eprintln!(
+            "Uso pela rede: a equipe abre {} (instale antes a autoridade desta instalacao em cada computador).",
+            enderecos.join(" ou ")
+        );
+    }
+    Ok((estado, Some(tarefa)))
 }
 
 async fn redefinir(o: Opcoes) -> Result<(), String> {

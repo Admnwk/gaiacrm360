@@ -28,7 +28,7 @@ url = { workspace = true }
 axum.workspace = true
 base64.workspace = true
 # O servidor de e-mail falso do teste: certificado gerado na hora e a ponta servidora do TLS.
-rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
+rcgen.workspace = true
 sqlx.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
+tokio-rustls.workspace = true

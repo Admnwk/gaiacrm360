@@ -1236,6 +1236,8 @@ fn toda_operacao_com_sessao_declara_a_seguranca_e_o_erro() {
         "get /sessao/aviso",
         // o envio de outro sistema se prova pela assinatura, nao por sessao
         "post /entrada/webhook/{chave}",
+        // o certificado da autoridade do uso pela rede nao e' segredo: o computador da equipe baixa antes de entrar
+        "get /rede/autoridade.crt",
     ];
     let mut operacoes = 0;
     let mut ids = std::collections::BTreeSet::new();
@@ -4168,6 +4170,170 @@ async fn usuario_ganha_email_que_a_lista_mostra_e_ausente_mantem() {
         .unwrap()
         .clone();
     assert!(bia["email"].is_null(), "{bia:?}");
+}
+
+// ------------------------------------------------------------------ uso pela rede
+
+#[tokio::test]
+async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    assert_eq!(
+        api.get("/api/v1/rede", Some(&gestor)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/rede",
+            Some(&gestor),
+            json!({"ligado": true, "porta": 8361}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api.get("/api/v1/rede", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        r.corpo,
+        json!({"config": {"ligado": false, "porta": 8361}, "em_uso": false, "enderecos": [],
+               "impressao": "", "reiniciar": false})
+    );
+    // sem autoridade ainda: 404, sem login
+    assert_eq!(
+        api.get("/api/v1/rede/autoridade.crt", None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/rede",
+            Some(&admin),
+            json!({"ligado": true, "porta": 80}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "rede.porta_invalida"
+    );
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/rede",
+            Some(&admin),
+            json!({"ligado": true, "porta": 8443}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    // gravado mas nao valendo: feche e abra o programa
+    assert_eq!(
+        (&r.corpo["em_uso"], &r.corpo["reiniciar"]),
+        (&json!(false), &json!(true))
+    );
+    // o executavel gera a autoridade ao abrir; aqui, direto pelo nucleo
+    let c = crm360_core::rede::certificados(&api.banco, None, crm360_core::tempo::agora())
+        .await
+        .unwrap();
+    let req = Request::get("/api/v1/rede/autoridade.crt")
+        .body(Body::empty())
+        .unwrap();
+    let resp = api.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers()[header::CONTENT_TYPE],
+        "application/x-x509-ca-cert"
+    );
+    assert!(resp.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .unwrap()
+        .contains("gaiacrm360-autoridade.crt"));
+    let corpo = String::from_utf8(
+        resp.into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(corpo, crm360_core::rede::pem(&c.autoridade));
+    let r = api.get("/api/v1/rede", Some(&admin)).await;
+    assert_eq!(
+        r.corpo["impressao"],
+        crm360_core::rede::impressao(&c.autoridade)
+    );
+}
+
+#[tokio::test]
+async fn com_a_rede_em_uso_a_tela_mostra_os_enderecos_e_o_cookie_e_seguro() {
+    let banco = Banco::em_memoria().await.unwrap();
+    let base = Estado::novo(
+        banco.clone(),
+        Config {
+            cookie_seguro: false,
+            ..Config::default()
+        },
+    )
+    .com_rede(crm360_api::RedeEmUso {
+        porta: 8361,
+        enderecos: vec!["https://192.168.0.10:8361".into()],
+    });
+    let api = Api {
+        app: roteador(base.clone()),
+        banco: banco.clone(),
+    };
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api.get("/api/v1/rede", Some(&admin)).await;
+    // em uso, mas o gravado e' desligado: reiniciar
+    assert_eq!(
+        (&r.corpo["em_uso"], &r.corpo["reiniciar"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(r.corpo["enderecos"], json!(["https://192.168.0.10:8361"]));
+    api.enviar(
+        "PUT",
+        "/api/v1/rede",
+        Some(&admin),
+        json!({"ligado": true, "porta": 8361}),
+    )
+    .await;
+    let r = api.get("/api/v1/rede", Some(&admin)).await;
+    assert_eq!(r.corpo["reiniciar"], false);
+    // outra porta: so' vale ao abrir de novo
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/rede",
+            Some(&admin),
+            json!({"ligado": true, "porta": 8443}),
+        )
+        .await;
+    assert_eq!(r.corpo["reiniciar"], true);
+    // o mesmo estado no ouvinte da rede: cookie com Secure; no do proprio computador, sem
+    let rede = Api {
+        app: roteador(base.com_cookie_seguro(true)),
+        banco: banco.clone(),
+    };
+    let entrar = |app: &Api| {
+        let req = Request::post("/api/v1/sessao")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"login": "admin", "senha": NOVA}).to_string(),
+            ))
+            .unwrap();
+        app.app.clone().oneshot(req)
+    };
+    let c = entrar(&rede).await.unwrap();
+    assert!(c.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .contains("Secure"));
+    let c = entrar(&api).await.unwrap();
+    assert!(!c.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .contains("Secure"));
 }
 
 // ------------------------------------------------------------------ anexos
