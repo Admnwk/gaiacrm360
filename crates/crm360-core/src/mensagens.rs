@@ -461,6 +461,9 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("email.teste_assunto", "Teste do servidor de e-mail do gaiacrm360"),
     ("email.teste_texto", "Olá, {nome}.\n\nEste é o e-mail de teste do gaiacrm360. Se chegou, o servidor de e-mail está configurado e os avisos podem sair por ele.\n\nNenhuma resposta é necessária."),
     ("evento.email.configurado", "Servidor de e-mail configurado"),
+    // uso pela rede
+    ("rede.porta_invalida", "Porta inválida. Use de 1024 a 65535 (a padrão é 8361)."),
+    ("evento.rede.configurada", "Uso pela rede configurado"),
     ("email.hora_invalida", "Hora inválida. Use de 0 a 23."),
     ("email.endereco_invalido", "Endereço inválido. Use o endereço que a equipe abre no navegador, começando por http:// ou https://."),
     // avisos por e-mail

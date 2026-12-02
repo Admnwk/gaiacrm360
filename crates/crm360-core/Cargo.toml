@@ -18,6 +18,7 @@ argon2.workspace = true
 base64.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+rcgen.workspace = true
 libsqlite3-sys.workspace = true
 sha2.workspace = true
 crm360-tipos.workspace = true
@@ -31,5 +32,7 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 tokio.workspace = true
 regex = "1"
+# a cadeia do certificado do uso pela rede e' conferida pelo verificador do rustls
+rustls.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

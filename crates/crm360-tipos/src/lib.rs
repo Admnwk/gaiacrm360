@@ -49,6 +49,7 @@ pub mod mescla;
 pub mod negocio;
 pub mod painel;
 pub mod pessoa;
+pub mod rede;
 pub mod saida;
 pub mod segmento;
 pub mod tarefa;
