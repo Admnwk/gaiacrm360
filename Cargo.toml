@@ -16,6 +16,9 @@ aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "al
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
+# Compressao da interface no build (gzip e brotli); o brotli sem as features de FFI.
+brotli = { version = "9.1.3", default-features = false, features = ["std"] }
+flate2 = "1.1.11"
 hmac = "0.13.0"
 getrandom = "0.4.3"
 sha2 = "0.11"
@@ -48,6 +51,17 @@ crm360-saida = { path = "crates/crm360-saida" }
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# A compressao da interface roda no build.rs, que sem otimizacao levaria minutos no wasm de megabytes. O nome do
+# pacote vale tambem quando ele e' dependencia de build.
+[profile.dev.package.brotli]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.brotli]
+opt-level = 3
+[profile.release.package.miniz_oxide]
 opt-level = 3
 
 # Perfil da interface web: o que pesa e' o tamanho do arquivo que o navegador baixa, nao a velocidade de pico.

@@ -81,11 +81,12 @@ pub(crate) async fn nao_encontrado(
     axum::extract::State(e): axum::extract::State<crate::Estado>,
     metodo: Method,
     uri: Uri,
+    pedido: axum::http::HeaderMap,
 ) -> Response {
     let caminho = uri.path();
     let da_api = caminho == "/api" || caminho.starts_with("/api/");
     if !da_api && matches!(metodo, Method::GET | Method::HEAD) {
-        if let Some(r) = crate::face::servir(e.face, caminho) {
+        if let Some(r) = crate::face::servir(e.face, caminho, &pedido) {
             return r;
         }
     }

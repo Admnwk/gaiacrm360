@@ -44,6 +44,10 @@ use crm360_core::usuario;
 
 include!(concat!(env!("OUT_DIR"), "/face.rs"));
 
+// A regra de compressao do build.rs, aqui so' para os testes conferirem a interface embutida.
+#[cfg(test)]
+mod compactar;
+
 const AJUDA: &str = "uso:
   gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
   gaiacrm360 servir [--banco ARQUIVO] [--segredo ARQUIVO] [--endereco IP:PORTA] [--cookie-seguro | --sem-cookie-seguro]
@@ -756,6 +760,85 @@ Tecle Enter para fechar."
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    fn de_gzip(b: &[u8]) -> Vec<u8> {
+        use std::io::Read as _;
+        let mut s = Vec::new();
+        flate2::read::GzDecoder::new(b).read_to_end(&mut s).unwrap();
+        s
+    }
+
+    fn de_brotli(b: &[u8]) -> Vec<u8> {
+        use std::io::Read as _;
+        let mut s = Vec::new();
+        brotli::Decompressor::new(b, 4096)
+            .read_to_end(&mut s)
+            .unwrap();
+        s
+    }
+
+    #[test]
+    fn a_compressao_volta_ao_original_e_repete_os_mesmos_bytes() {
+        let texto: Vec<u8> = (0..20_000u32)
+            .flat_map(|i| format!("linha {} da interface;", i % 97).into_bytes())
+            .collect();
+        let gz = compactar::gzip(&texto).unwrap();
+        let br = compactar::brotli(&texto).unwrap();
+        assert_eq!(de_gzip(&gz), texto);
+        assert_eq!(de_brotli(&br), texto);
+        assert!(compactar::vale(texto.len(), gz.len()), "gzip {}", gz.len());
+        assert!(compactar::vale(texto.len(), br.len()), "br {}", br.len());
+        // build reproduzivel: o cabecalho do gzip nao leva data
+        assert_eq!(compactar::gzip(&texto).unwrap(), gz);
+        assert_eq!(compactar::brotli(&texto).unwrap(), br);
+        assert_eq!(&gz[4..8], &[0, 0, 0, 0], "mtime do gzip");
+        // vazio tambem volta
+        assert_eq!(de_gzip(&compactar::gzip(b"").unwrap()), b"");
+        assert_eq!(de_brotli(&compactar::brotli(b"").unwrap()), b"");
+    }
+
+    #[test]
+    fn so_vale_a_variante_menor_que_o_original() {
+        assert!(!compactar::vale(10, 10));
+        assert!(!compactar::vale(10, 11));
+        assert!(compactar::vale(10, 9));
+        // um byte comprimido fica maior: nao vale
+        let um = compactar::gzip(b"a").unwrap();
+        assert!(!compactar::vale(1, um.len()));
+    }
+
+    #[test]
+    fn a_marca_muda_com_um_byte_e_cabe_num_etag() {
+        let a = compactar::marca(b"conteudo");
+        assert_eq!(a, compactar::marca(b"conteudo"));
+        assert_ne!(a, compactar::marca(b"conteudO"));
+        assert_eq!(a.len(), 32);
+        assert!(a
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        // SHA-256 de "abc", 16 primeiros bytes
+        assert_eq!(compactar::marca(b"abc"), "ba7816bf8f01cfea414140de5dae2223");
+    }
+
+    /// A interface que este executavel embutiu (quando o build achou uma): cada variante volta ao original e a marca
+    /// e' a do conteudo.
+    #[test]
+    fn a_interface_embutida_tem_variantes_que_voltam_ao_original() {
+        for a in FACE {
+            assert_eq!(a.etag, compactar::marca(a.bytes), "{}", a.caminho);
+            if let Some(gz) = a.gzip {
+                assert!(gz.len() < a.bytes.len(), "{}", a.caminho);
+                assert_eq!(de_gzip(gz), a.bytes, "{}", a.caminho);
+            }
+            if let Some(br) = a.br {
+                assert!(br.len() < a.bytes.len(), "{}", a.caminho);
+                assert_eq!(de_brotli(br), a.bytes, "{}", a.caminho);
+            }
+            if a.caminho.ends_with(".wasm") {
+                assert!(a.gzip.is_some() && a.br.is_some(), "{}", a.caminho);
+            }
+        }
+    }
 
     #[test]
     fn sem_argumento_e_o_duplo_clique_que_sobe_o_servidor() {
