@@ -515,3 +515,122 @@ fn a_raiz_de_teste_so_vale_com_a_opcao_local() {
         .tem_raiz_de_teste());
     let _ = CertificateDer::from(c.raiz);
 }
+
+// ------------------------------------------------------------------ a rotina dos avisos
+
+mod rotina {
+    use super::*;
+    use crm360_core::banco::Banco;
+    use crm360_core::evento::Autor;
+    use crm360_core::{email as regra, tempo, usuario};
+    use crm360_saida::avisos;
+    use crm360_tipos::acesso::{NovoUsuario, Perfil};
+    use crm360_tipos::email::SalvaEmail;
+
+    async fn banco_com(porta: u16, senha: &str) -> Banco {
+        let b = Banco::em_memoria().await.unwrap();
+        let s = SalvaEmail {
+            ligado: true,
+            servidor: "localhost".into(),
+            porta,
+            seguranca: Seguranca::Starttls,
+            usuario: USUARIO.into(),
+            senha: Some(senha.into()),
+            remetente: "avisos@exemplo.com.br".into(),
+            nome_remetente: "Loja".into(),
+            endereco: "http://192.168.0.10:8530".into(),
+            ..Default::default()
+        };
+        regra::salvar_config(&b, &s, &Autor::sistema())
+            .await
+            .unwrap();
+        usuario::criar(
+            &b,
+            NovoUsuario {
+                login: "ana".into(),
+                nome: "Ana Lima".into(),
+                perfil: Perfil::Vendedor,
+                senha: "cafe com leite toda manha".into(),
+                email: "ana@exemplo.com.br".into(),
+            },
+            &Autor::sistema(),
+        )
+        .await
+        .unwrap();
+        // fora da janela do resumo (3h em Brasilia): so' o aviso de entradas
+        let agora = tempo::agora();
+        sqlx::query(
+            "INSERT INTO origem_entrada (id, tipo, nome, chave, ativo, criado_em, atualizado_em)
+             VALUES (1, 'formulario', 'Site', 'k', 1, ?1, ?1)",
+        )
+        .bind(tempo::texto(agora))
+        .execute(b.pool())
+        .await
+        .unwrap();
+        b
+    }
+
+    async fn entrada_em(b: &Banco, em: time::OffsetDateTime) {
+        sqlx::query(
+            "INSERT INTO entrada (origem_id, recebida_em, nome) VALUES (1, ?, 'Cliente Secreto')",
+        )
+        .bind(tempo::texto(em))
+        .execute(b.pool())
+        .await
+        .unwrap();
+    }
+
+    /// 03h em Brasilia de um dia qualquer: fora da janela do resumo.
+    const MADRUGADA: time::OffsetDateTime = time::macros::datetime!(2026-12-02 06:00:00 UTC);
+
+    #[tokio::test]
+    async fn a_rodada_manda_o_aviso_de_entradas_e_guarda_o_message_id() {
+        let c = certificados();
+        let (end, rec) = subir(Modo::Starttls, false, &c).await;
+        let b = banco_com(end.port(), SENHA).await;
+        entrada_em(&b, MADRUGADA - time::Duration::minutes(1)).await;
+        let n = avisos::rodada(&b, &email(&c), MADRUGADA).await.unwrap();
+        assert_eq!(n, 1);
+        let r = rec.lock().unwrap().clone();
+        assert_eq!(r.rcpt, ["<ana@exemplo.com.br>"]);
+        assert!(!r.dados.contains("Cliente Secreto"), "{}", r.dados);
+        assert!(
+            r.dados.contains("192.168.0.10:8530/entradas"),
+            "{}",
+            r.dados
+        );
+        let (estado, id): (String, Option<String>) =
+            sqlx::query_as("SELECT estado, message_id FROM aviso_email")
+                .fetch_one(b.pool())
+                .await
+                .unwrap();
+        assert_eq!(estado, "enviado");
+        let id = id.unwrap();
+        assert!(
+            r.dados.contains(&format!("Message-ID: {id}")),
+            "{id} {}",
+            r.dados
+        );
+        // a proxima rodada nao manda de novo
+        assert_eq!(avisos::rodada(&b, &email(&c), MADRUGADA).await.unwrap(), 0);
+        assert_eq!(rec.lock().unwrap().rcpt.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn login_recusado_fica_pendente_sem_gastar_tentativa() {
+        let c = certificados();
+        let (end, _) = subir(Modo::Starttls, false, &c).await;
+        let b = banco_com(end.port(), "senha errada").await;
+        entrada_em(&b, MADRUGADA - time::Duration::minutes(1)).await;
+        avisos::rodada(&b, &email(&c), MADRUGADA).await.unwrap();
+        let (estado, tentativas, codigo, resposta): (String, i64, String, Option<i64>) =
+            sqlx::query_as("SELECT estado, tentativas, codigo, resposta FROM aviso_email")
+                .fetch_one(b.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            (estado.as_str(), tentativas, codigo.as_str(), resposta),
+            ("pendente", 0, codigo::AUTH, Some(535))
+        );
+    }
+}

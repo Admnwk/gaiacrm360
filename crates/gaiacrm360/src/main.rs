@@ -499,6 +499,8 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         (Some(_), false) => return Err("--email-raiz so' vale junto de --saida-local".into()),
         (None, _) => {}
     }
+    let email = Arc::new(email);
+    let _fila_de_emails = crm360_saida::avisos::iniciar(banco.clone(), email.clone());
     if let Some(senha) = usuario::semear_administrador(&banco)
         .await
         .map_err(|e| e.to_string())?
@@ -518,7 +520,7 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     .com_backup(agenda, o.backup_horas)
     .com_saida(envio)
     .com_consulta(Arc::new(consulta))
-    .com_email(Arc::new(email));
+    .com_email(email);
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await

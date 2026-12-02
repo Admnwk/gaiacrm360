@@ -128,7 +128,21 @@ impl Email {
 
     /// Envia um e-mail de texto simples.
     pub async fn enviar(&self, s: &ServidorEmail, para: &Destino, m: &Mensagem) -> TesteEmail {
-        let msg = match montar(s, para, m) {
+        match regra::message_id(&s.remetente) {
+            Ok(id) => self.enviar_com_id(s, para, m, id).await,
+            Err(_) => resultado(Err(Falha::de(codigo::PROTOCOLO))),
+        }
+    }
+
+    /// Envia com o Message-ID dado (o aviso guarda o id quando o servidor aceita).
+    pub async fn enviar_com_id(
+        &self,
+        s: &ServidorEmail,
+        para: &Destino,
+        m: &Mensagem,
+        id: String,
+    ) -> TesteEmail {
+        let msg = match montar(s, para, m, id) {
             Ok(x) => x,
             Err(f) => return resultado(Err(f)),
         };
@@ -247,7 +261,7 @@ fn nome_tls(s: &ServidorEmail) -> String {
 
 /// Monta o e-mail: cabecalhos pela [`regra::linha`] (nada de quebra de linha), remetente e destinatario pelo
 /// endereco conferido, `Message-ID` proprio; o `Date` o construtor poe.
-fn montar(s: &ServidorEmail, para: &Destino, m: &Mensagem) -> Result<Message, Falha> {
+fn montar(s: &ServidorEmail, para: &Destino, m: &Mensagem, id: String) -> Result<Message, Falha> {
     let endereco = |e: &str| {
         e.parse::<Address>()
             .map_err(|_| Falha::de(codigo::RECUSADO))
@@ -256,7 +270,6 @@ fn montar(s: &ServidorEmail, para: &Destino, m: &Mensagem) -> Result<Message, Fa
         let l = regra::linha(n, regra::NOME_MAX);
         (!l.is_empty()).then_some(l)
     };
-    let id = regra::message_id(&s.remetente).map_err(|_| Falha::de(codigo::PROTOCOLO))?;
     Message::builder()
         .from(Mailbox::new(
             nome(&s.nome_remetente),

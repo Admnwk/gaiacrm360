@@ -6,7 +6,10 @@
 //! teste para si mesmo e liga. A senha so' entra: a tela sabe se ha' uma gravada, nunca qual.
 
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::email::{ConfigEmail, SalvaEmail, Seguranca, TesteEmail};
+use crm360_tipos::email::{
+    AvisoEmail, ConfigEmail, EstadoAviso, PreferenciaAvisos, SalvaEmail, SalvaPreferenciaAvisos,
+    Seguranca, TesteEmail, TipoAviso,
+};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
@@ -46,6 +49,8 @@ pub(crate) fn mudou(p: &SalvaEmail, g: &ConfigEmail) -> bool {
         || p.usuario.trim() != g.usuario
         || p.remetente.trim() != g.remetente
         || p.nome_remetente.trim() != g.nome_remetente
+        || p.hora_resumo != g.hora_resumo
+        || p.endereco.trim().trim_end_matches('/') != g.endereco
 }
 
 /// A frase do resultado do Testar ou do e-mail de teste: o texto do codigo, o numero da resposta quando o servidor
@@ -60,6 +65,150 @@ pub(crate) fn frase_do_resultado(r: &TesteEmail, catalogo: &Catalogo) -> String 
         f.push_str(&t("email_cfg.para").replace("{para}", &r.para));
     }
     f
+}
+
+/// Por que nenhum aviso vai chegar (servidor desligado, cadastro sem e-mail), ou nada.
+pub(crate) fn por_que_nao_chega(p: &PreferenciaAvisos) -> Option<&'static str> {
+    if !p.servidor_ligado {
+        Some(t("email_pref.servidor_desligado"))
+    } else if p.email.is_none() {
+        Some(t("email_pref.sem_email"))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn nome_do_tipo(tipo: TipoAviso) -> &'static str {
+    match tipo {
+        TipoAviso::Lead => t("email_pref.lead"),
+        TipoAviso::Resumo => t("email_pref.resumo"),
+    }
+}
+
+pub(crate) fn nome_do_estado(e: EstadoAviso) -> &'static str {
+    match e {
+        EstadoAviso::Pendente => t("email_avisos.pendente"),
+        EstadoAviso::Enviando => t("email_avisos.enviando"),
+        EstadoAviso::Enviado => t("email_avisos.enviado"),
+        EstadoAviso::Falhou => t("email_avisos.falhou"),
+        EstadoAviso::Cancelado => t("email_avisos.cancelado"),
+    }
+}
+
+/// Os ultimos avisos por e-mail (para o administrador ver se estao saindo e por que nao).
+#[component]
+fn UltimosAvisos() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let catalogo = use_context::<Signal<Catalogo>>();
+    let mut recarga = use_signal(|| 0u32);
+    let lista = use_resource(move || async move {
+        let _ = recarga();
+        api.ler::<Vec<AvisoEmail>>("/email/avisos").await
+    });
+    let estado = lista.read().clone();
+    rsx! {
+        section { class: "cartao", id: "email-avisos",
+            div { class: "cabeca quebra",
+                h2 { {t("email_avisos.titulo")} }
+                button { r#type: "button", class: "botao contorno pequeno", id: "email-avisos-recarregar",
+                    onclick: move |_| recarga += 1, {t("email_avisos.recarregar")} }
+            }
+            match estado {
+                None => rsx! { p { class: "suave", {t("geral.carregando")} } },
+                Some(Err(e)) => rsx! { Falha { erro: e } },
+                Some(Ok(v)) if v.is_empty() => rsx! { p { class: "suave", id: "email-avisos-vazio", {t("email_avisos.vazio")} } },
+                Some(Ok(v)) => rsx! {
+                    ul { class: "lista-simples",
+                        for a in v {
+                            li { key: "{a.id}", "data-estado": a.estado.codigo(), "data-tipo": a.tipo.codigo(),
+                                b { {nome_do_tipo(a.tipo)} }
+                                " · {a.usuario} · "
+                                span { {nome_do_estado(a.estado)} }
+                                if a.tentativas > 0 { " · {a.tentativas}x" }
+                                if !a.codigo.is_empty() {
+                                    small { class: "legenda", " {catalogo.read().texto(&a.codigo)}" }
+                                }
+                                small { class: "legenda", " {crate::formato::data(&a.criado_em, eu.fuso_minutos)} {crate::formato::hora(&a.criado_em, eu.fuso_minutos)}" }
+                            }
+                        }
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Os avisos por e-mail de quem esta logado (Minhas preferencias): cada um liga e desliga os seus.
+#[component]
+pub(crate) fn MeusAvisos() -> Element {
+    let api = use_api();
+    let estado =
+        use_resource(move || async move { api.ler::<PreferenciaAvisos>("/eu/avisos").await });
+    let atual = estado.read().clone();
+    rsx! {
+        section { class: "cartao", id: "pref-avisos",
+            h2 { {t("email_pref.titulo")} }
+            match atual {
+                None => rsx! { p { class: "suave", {t("geral.carregando")} } },
+                Some(Err(e)) => rsx! { Falha { erro: e } },
+                Some(Ok(p)) => rsx! { EditorMeusAvisos { p } },
+            }
+        }
+    }
+}
+
+#[component]
+fn EditorMeusAvisos(p: PreferenciaAvisos) -> Element {
+    let api = use_api();
+    let mut lead = use_signal(|| p.lead);
+    let mut resumo = use_signal(|| p.resumo);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut gravado = use_signal(|| false);
+    let gravar = move |novo_lead: bool, novo_resumo: bool| async move {
+        erro.set(None);
+        gravado.set(false);
+        let pedido = SalvaPreferenciaAvisos {
+            lead: novo_lead,
+            resumo: novo_resumo,
+        };
+        match api
+            .enviar::<PreferenciaAvisos, _>(Metodo::Put, "/eu/avisos", &pedido)
+            .await
+        {
+            Ok(g) => {
+                lead.set(g.lead);
+                resumo.set(g.resumo);
+                gravado.set(true);
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+    };
+    let hora = format!("{:02}:00", p.hora_resumo);
+    rsx! {
+        p { class: "suave", {t("email_pref.explica")} }
+        if let Some(m) = por_que_nao_chega(&p) {
+            p { class: "aviso", id: "pref-avisos-nao-chega", role: "status", {m} }
+        } else if let Some(e) = &p.email {
+            p { class: "legenda", id: "pref-avisos-para", {t("email_pref.para").replace("{email}", e)} }
+        }
+        if p.pode_lead {
+            label { class: "marcar",
+                input { r#type: "checkbox", id: "pref-aviso-lead", checked: lead(),
+                    onchange: move |ev| gravar(ev.checked(), resumo()) }
+                span { {t("email_pref.lead_explica")} }
+            }
+        }
+        label { class: "marcar",
+            input { r#type: "checkbox", id: "pref-aviso-resumo", checked: resumo(),
+                onchange: move |ev| gravar(lead(), ev.checked()) }
+            span { {t("email_pref.resumo_explica").replace("{hora}", &hora)} }
+        }
+        if let Some(e) = erro() { Falha { erro: e } }
+        if gravado() {
+            p { class: "t-informacao", id: "pref-avisos-gravado", role: "status", {t("email_pref.gravado")} }
+        }
+    }
 }
 
 fn nome_da_seguranca(s: Seguranca) -> &'static str {
@@ -95,6 +244,7 @@ pub(crate) fn ServidorDeEmail() -> Element {
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(c)) => rsx! { EditorEmail { c } },
         }
+        UltimosAvisos {}
     }
 }
 
@@ -111,6 +261,8 @@ fn EditorEmail(c: ConfigEmail) -> Element {
     let mut apagar = use_signal(|| false);
     let mut remetente = use_signal(|| c.remetente.clone());
     let mut nome_remetente = use_signal(|| c.nome_remetente.clone());
+    let mut hora_resumo = use_signal(|| c.hora_resumo);
+    let mut endereco = use_signal(|| c.endereco.clone());
     let mut gravada = use_signal(|| c.clone());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut ok = use_signal(|| false);
@@ -125,6 +277,8 @@ fn EditorEmail(c: ConfigEmail) -> Element {
         senha: senha_do_pedido(apagar(), &senha()),
         remetente: remetente(),
         nome_remetente: nome_remetente(),
+        hora_resumo: hora_resumo(),
+        endereco: endereco(),
     };
     let mudou_agora = mudou(&pedido(), &gravada());
     let salvar = move |_| async move {
@@ -144,6 +298,7 @@ fn EditorEmail(c: ConfigEmail) -> Element {
                 usuario.set(g.usuario.clone());
                 remetente.set(g.remetente.clone());
                 nome_remetente.set(g.nome_remetente.clone());
+                endereco.set(g.endereco.clone());
                 senha.set(String::new());
                 apagar.set(false);
                 gravada.set(g);
@@ -242,6 +397,26 @@ fn EditorEmail(c: ConfigEmail) -> Element {
                     oninput: move |ev| nome_remetente.set(ev.value()) }
                 if let Some(m) = erro_de("nome_remetente") { small { class: "erro-campo", "{m}" } }
             }
+            div { class: "lado-a-lado",
+                label { class: "campo",
+                    span { {t("email_cfg.hora_resumo")} }
+                    select { id: "email-hora-resumo",
+                        onchange: move |ev| { if let Ok(h) = ev.value().parse() { hora_resumo.set(h); } },
+                        for h in 0u8..24 {
+                            option { value: "{h}", selected: hora_resumo() == h, "{h:02}:00" }
+                        }
+                    }
+                    if let Some(m) = erro_de("hora_resumo") { small { class: "erro-campo", "{m}" } }
+                }
+                label { class: "campo",
+                    span { {t("email_cfg.endereco")} }
+                    input { id: "email-endereco", autocomplete: "off", autocapitalize: "none", spellcheck: "false",
+                        placeholder: "http://192.168.0.10:8530", value: "{endereco}",
+                        oninput: move |ev| endereco.set(ev.value()) }
+                    if let Some(m) = erro_de("endereco") { small { class: "erro-campo", id: "erro-endereco", "{m}" } }
+                }
+            }
+            p { class: "legenda", {t("email_cfg.avisos_explica")} }
             if let Some(e) = geral { Falha { erro: e } }
             if ok() && !mudou_agora {
                 p { class: "legenda", id: "email-gravada", {t("email_cfg.gravada")} }
@@ -361,6 +536,66 @@ mod testes {
             frase_do_resultado(&r, &cat),
             "Aceito. Para: ana@exemplo.com.br."
         );
+    }
+
+    #[test]
+    fn hora_e_endereco_contam_como_mudanca_e_a_barra_final_nao() {
+        let g = ConfigEmail {
+            endereco: "http://crm".into(),
+            ..ConfigEmail::default()
+        };
+        let p = SalvaEmail {
+            endereco: "http://crm/".into(),
+            ..SalvaEmail::default()
+        };
+        assert!(!mudou(&p, &g));
+        assert!(mudou(
+            &SalvaEmail {
+                hora_resumo: 8,
+                ..p.clone()
+            },
+            &g
+        ));
+        assert!(mudou(
+            &SalvaEmail {
+                endereco: "http://outro".into(),
+                ..p
+            },
+            &g
+        ));
+    }
+
+    #[test]
+    fn diz_por_que_nenhum_aviso_chega() {
+        let p = PreferenciaAvisos {
+            servidor_ligado: true,
+            email: Some("a@exemplo.com.br".into()),
+            ..PreferenciaAvisos::default()
+        };
+        assert_eq!(por_que_nao_chega(&p), None);
+        let sem = PreferenciaAvisos {
+            email: None,
+            ..p.clone()
+        };
+        assert_eq!(por_que_nao_chega(&sem), Some(t("email_pref.sem_email")));
+        let desligado = PreferenciaAvisos {
+            servidor_ligado: false,
+            ..p
+        };
+        assert_eq!(
+            por_que_nao_chega(&desligado),
+            Some(t("email_pref.servidor_desligado"))
+        );
+    }
+
+    #[test]
+    fn todo_tipo_e_estado_de_aviso_tem_nome() {
+        for e in EstadoAviso::TODOS {
+            assert!(!nome_do_estado(*e).starts_with("email_"), "{e:?}");
+        }
+        for x in TipoAviso::TODOS {
+            assert!(!nome_do_tipo(*x).starts_with("email_"), "{x:?}");
+        }
     }
 
     #[test]

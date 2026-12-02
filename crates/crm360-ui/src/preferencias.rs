@@ -2,12 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Minhas preferencias: o tema e a troca da propria senha. Vale para todo perfil.
+//! Minhas preferencias: o tema, os avisos por e-mail e a troca da propria senha. Vale para todo perfil.
 
 use crm360_tipos::acesso::TrocaSenha;
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::email::MeusAvisos;
 use crate::entrar::{repeticao_confere, CamposDaSenha, Falha};
 use crate::tema;
 use crate::textos::t;
@@ -78,6 +79,7 @@ pub(crate) fn Preferencias() -> Element {
                 }
             }
         }
+        MeusAvisos {}
         form { class: "cartao", id: "pref-senha", onsubmit: trocar,
             h2 { {t("pref.senha")} }
             p { class: "suave", {t("pref.senha_explica")} }

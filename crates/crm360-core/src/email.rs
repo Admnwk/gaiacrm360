@@ -43,6 +43,10 @@ pub mod codigo {
 
     /// Servidor que nao e' um nome nem um numero.
     pub const SERVIDOR_INVALIDO: Codigo = "email.servidor_invalido";
+    /// Hora do resumo fora de 0 a 23.
+    pub const HORA_INVALIDA: Codigo = "email.hora_invalida";
+    /// Endereco do sistema que nao e' http/https.
+    pub const ENDERECO_INVALIDO: Codigo = "email.endereco_invalido";
     /// Porta fora de 1 a 65535.
     pub const PORTA_INVALIDA: Codigo = "email.porta_invalida";
     /// Remetente que nao e' um e-mail.
@@ -113,8 +117,8 @@ pub const ASSUNTO_MAX: usize = 200;
 /// O dominio do Message-ID quando o remetente nao tem um (nao deveria acontecer: o remetente e' conferido).
 const DOMINIO_RESERVA: &str = "gaiacrm360.invalid";
 
-/// O que fica gravado (com a senha).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// O que fica gravado (com a senha). Campo que falta no gravado (configuracao de antes dele) vale o padrao.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct Gravada {
     ligado: bool,
@@ -125,10 +129,12 @@ struct Gravada {
     senha: String,
     remetente: String,
     nome_remetente: String,
+    hora_resumo: u8,
+    endereco: String,
 }
 
-impl Gravada {
-    fn padrao() -> Self {
+impl Default for Gravada {
+    fn default() -> Self {
         let c = ConfigEmail::default();
         Self {
             ligado: c.ligado,
@@ -139,7 +145,15 @@ impl Gravada {
             senha: String::new(),
             remetente: c.remetente,
             nome_remetente: c.nome_remetente,
+            hora_resumo: c.hora_resumo,
+            endereco: c.endereco,
         }
+    }
+}
+
+impl Gravada {
+    fn padrao() -> Self {
+        Self::default()
     }
 
     fn para_tela(&self) -> ConfigEmail {
@@ -152,8 +166,25 @@ impl Gravada {
             senha_definida: !self.senha.is_empty(),
             remetente: self.remetente.clone(),
             nome_remetente: self.nome_remetente.clone(),
+            hora_resumo: self.hora_resumo,
+            endereco: self.endereco.clone(),
         }
     }
+}
+
+/// O endereco do sistema como fica gravado: `http://` ou `https://`, sem espaco, sem usuario/senha (`@`), sem a
+/// barra final; `None` se nao for isso.
+fn endereco_normalizado(texto: &str) -> Option<String> {
+    let t = texto.trim().trim_end_matches('/');
+    let resto = t
+        .strip_prefix("https://")
+        .or_else(|| t.strip_prefix("http://"))?;
+    let ok = !resto.is_empty()
+        && t.len() <= 200
+        && !t
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '@');
+    ok.then(|| t.to_string())
 }
 
 /// O servidor inteiro, com a senha, para a borda conversar com ele. O `Debug` nao mostra a senha.
@@ -332,6 +363,17 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
     if nome_remetente.chars().count() > NOME_MAX {
         problemas.push(Problema::novo("nome_remetente", "geral.muito_longo"));
     }
+    if s.hora_resumo > 23 {
+        problemas.push(Problema::novo("hora_resumo", codigo::HORA_INVALIDA));
+    }
+    let endereco = if s.endereco.trim().is_empty() {
+        String::new()
+    } else {
+        endereco_normalizado(&s.endereco).unwrap_or_else(|| {
+            problemas.push(Problema::novo("endereco", codigo::ENDERECO_INVALIDO));
+            String::new()
+        })
+    };
 
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -358,6 +400,8 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
         senha,
         remetente,
         nome_remetente,
+        hora_resumo: s.hora_resumo,
+        endereco,
     };
     sqlx::query(
         "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
@@ -385,6 +429,8 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
                 "porta": nova.porta,
                 "seguranca": nova.seguranca.codigo(),
                 "remetente": nova.remetente,
+                "hora_resumo": nova.hora_resumo,
+                "endereco": nova.endereco,
                 "autenticacao": !nova.usuario.is_empty(),
                 "senha": destino_da_senha(s.senha.as_deref(), !antes.senha.is_empty()),
             }),

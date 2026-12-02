@@ -7,10 +7,13 @@
 
 use axum::extract::State;
 use axum::Json;
+use crm360_core::aviso_email;
 use crm360_core::email::{self, codigo};
 use crm360_core::erro::Erro;
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::email::{ConfigEmail, SalvaEmail, TesteEmail};
+use crm360_tipos::email::{
+    AvisoEmail, ConfigEmail, PreferenciaAvisos, SalvaEmail, SalvaPreferenciaAvisos, TesteEmail,
+};
 use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -24,6 +27,8 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(config_do_email, salvar_config_do_email))
         .routes(routes!(testar_email))
         .routes(routes!(enviar_email_de_teste))
+        .routes(routes!(avisos_recentes))
+        .routes(routes!(meus_avisos, salvar_meus_avisos))
 }
 
 fn envio(e: &Estado) -> Result<&crm360_saida::email::Email, Erro> {
@@ -93,4 +98,43 @@ async fn enviar_email_de_teste(
     let mut r = env.enviar(&servidor, &destino, &m).await;
     r.para = destino.email;
     Ok(Json(r))
+}
+
+/// Quantos avisos a lista do administrador mostra.
+const AVISOS_NA_LISTA: i64 = 50;
+
+/// Os ultimos avisos por e-mail (tipo, para quem, estado, tentativas, codigo), do mais novo para o mais antigo. Sem
+/// o texto: ele e' montado no envio e nao se guarda.
+#[utoipa::path(get, path = "/email/avisos", tag = "email",
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Vec<AvisoEmail>), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn avisos_recentes(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Vec<AvisoEmail>>> {
+    s.exigir(Permissao::IntegracaoGerir)?;
+    Ok(Json(aviso_email::listar(&e.banco, AVISOS_NA_LISTA).await?))
+}
+
+fn eu_id(s: &crm360_core::sessao::Sessao) -> Result<i64, Erro> {
+    s.autor().usuario_id.ok_or(Erro::SemPermissao)
+}
+
+/// Os avisos por e-mail de quem esta logado (o de entradas so' para quem tria a fila).
+#[utoipa::path(get, path = "/eu/avisos", tag = "email",
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = PreferenciaAvisos), (status = 401, body = Envelope)))]
+async fn meus_avisos(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<PreferenciaAvisos>> {
+    Ok(Json(aviso_email::preferencia(&e.banco, eu_id(&s)?).await?))
+}
+
+/// Liga ou desliga os proprios avisos por e-mail.
+#[utoipa::path(put, path = "/eu/avisos", tag = "email", request_body = SalvaPreferenciaAvisos,
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = PreferenciaAvisos), (status = 422, body = Envelope), (status = 401, body = Envelope)))]
+async fn salvar_meus_avisos(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Corpo(p): Corpo<SalvaPreferenciaAvisos>,
+) -> Res<Json<PreferenciaAvisos>> {
+    Ok(Json(
+        aviso_email::salvar_preferencia(&e.banco, eu_id(&s)?, &p).await?,
+    ))
 }
