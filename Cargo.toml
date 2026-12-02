@@ -20,6 +20,9 @@ base64 = "0.22.1"
 brotli = { version = "9.1.3", default-features = false, features = ["std"] }
 flate2 = "1.1.11"
 hmac = "0.13.0"
+# O e-mail (SMTP) dos avisos: so' o cliente assincrono com rustls (provedor ring) e o verificador de certificado do
+# sistema, o mesmo do cliente de avisos. Sem a conexao em pool e sem o nome da maquina no EHLO.
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "builder", "rustls-platform-verifier"] }
 getrandom = "0.4.3"
 sha2 = "0.11"
 serde = { version = "1.0.229", features = ["derive"] }

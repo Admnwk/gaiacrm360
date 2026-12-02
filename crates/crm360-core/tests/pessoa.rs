@@ -620,6 +620,7 @@ async fn responsavel_que_saiu_nao_trava_a_edicao_do_resto_da_ficha() {
             nome: "Marina Souza".into(),
             perfil: crm360_tipos::acesso::Perfil::Vendedor,
             ativo: false,
+            email: None,
             rev: 1,
         },
         &eu(),
@@ -886,6 +887,7 @@ async fn usuario(b: &Banco, login: &str, nome: &str) -> i64 {
             nome: nome.into(),
             perfil: crm360_tipos::acesso::Perfil::Vendedor,
             senha: "senha provisoria longa".into(),
+            email: String::new(),
         },
         &eu(),
     )
@@ -1323,6 +1325,7 @@ async fn responsaveis_sao_os_usuarios_ativos_em_ordem_de_nome() {
             nome: "Ana Saiu".into(),
             perfil: crm360_tipos::acesso::Perfil::Vendedor,
             ativo: false,
+            email: None,
             rev: 1,
         },
         &eu(),

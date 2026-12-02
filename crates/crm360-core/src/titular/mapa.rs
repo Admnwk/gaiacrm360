@@ -377,6 +377,8 @@ pub const MAPA: &[Tabela] = &[
             ("rev", Fora),
             ("criado_em", Fora),
             ("atualizado_em", Fora),
+            // o e-mail de trabalho de quem usa o sistema (equipe), nao de cliente
+            ("email", Fora),
         ],
     },
     Tabela {

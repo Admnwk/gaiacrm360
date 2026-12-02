@@ -47,6 +47,7 @@ async fn usuario(b: &Banco, login: &str) -> i64 {
             nome: format!("Usuario {login}"),
             perfil: Perfil::Vendedor,
             senha: "senha provisoria longa".into(),
+            email: String::new(),
         },
         &Autor::sistema(),
     )

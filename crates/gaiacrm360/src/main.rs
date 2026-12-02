@@ -19,8 +19,8 @@
 //! O `servir` faz backup sozinho (`--backup-horas`, padrao 24; 0 desliga) em `<pasta do banco>/backup`
 //! (`--backup-pasta`), com copia opcional para outra pasta (`--backup-espelho`). Ele segura a trava do banco: com ele
 //! no ar, `restaurar` (e um segundo `servir` no mesmo banco) e' recusado. Ele tambem anda a fila dos avisos para
-//! outro sistema (a cada 5 segundos) e responde a consulta de CNPJ e CEP; `--saida-local` e `--consulta-base` sao so'
-//! para teste.
+//! outro sistema (a cada 5 segundos), responde a consulta de CNPJ e CEP e manda e-mail pelo servidor configurado na tela;
+//! `--saida-local`, `--consulta-base` e `--email-raiz` sao so' para teste.
 //!
 //! Sem `--banco`, o banco fica em `dados/gaiacrm360.db`, ao lado do executavel. O banco e' cifrado; a chave fica no
 //! cofre `<banco>.cofre`, aberto pelo SEGREDO (`--segredo`, ou a variavel `GAIACRM360_SEGREDO`, ou
@@ -67,6 +67,8 @@ servir, backup automatico: [--backup-pasta PASTA] [--backup-espelho PASTA] [--ba
                         (sem a opcao, o endereco local e' sempre recusado).
   --consulta-base URL   SO' PARA TESTE, junto de --saida-local: a consulta de CNPJ e CEP pergunta a URL (um
                         servidor neste computador) no lugar dos servicos publicos.
+  --email-raiz ARQUIVO  SO' PARA TESTE, junto de --saida-local: o e-mail confia so' nesta autoridade (certificado
+                        DER) para o servidor de e-mail de teste neste computador.
   restaurar             com o servidor PARADO: confere o backup (--de) e a versao dele, guarda o banco atual em
                         antes_da_restauracao_<data> e troca. O --segredo e' o que abria o banco quando o backup
                         foi feito.
@@ -98,6 +100,7 @@ struct Opcoes {
     backup_horas: u32,
     saida_local: bool,
     consulta_base: Option<String>,
+    email_raiz: Option<PathBuf>,
     /// Aberto sem argumento (duplo clique): abre o navegador e, se der erro, espera antes de a janela fechar.
     duplo_clique: bool,
 }
@@ -223,6 +226,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         backup_horas: 24,
         saida_local: false,
         consulta_base: None,
+        email_raiz: None,
         duplo_clique: args.is_empty(),
     };
     let mut i = 1;
@@ -274,6 +278,10 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
             "--cookie-seguro" => o.cookie_seguro = Some(true),
             "--sem-cookie-seguro" => o.cookie_seguro = Some(false),
             "--saida-local" => o.saida_local = true,
+            "--email-raiz" => {
+                o.email_raiz = Some(PathBuf::from(valor(i)?));
+                i += 1;
+            }
             "--consulta-base" => {
                 o.consulta_base = Some(valor(i)?);
                 i += 1;
@@ -481,6 +489,16 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         (Some(_), false) => return Err("--consulta-base so' vale junto de --saida-local".into()),
         (None, _) => {}
     }
+    let mut email = crm360_saida::email::Email::nova(o.saida_local);
+    match (&o.email_raiz, o.saida_local) {
+        (Some(arquivo), true) => {
+            let der = std::fs::read(arquivo).map_err(|e| format!("--email-raiz: {e}"))?;
+            tracing::warn!("--email-raiz: o e-mail confia so' na autoridade de teste");
+            email = email.com_raiz_de_teste(&der);
+        }
+        (Some(_), false) => return Err("--email-raiz so' vale junto de --saida-local".into()),
+        (None, _) => {}
+    }
     if let Some(senha) = usuario::semear_administrador(&banco)
         .await
         .map_err(|e| e.to_string())?
@@ -499,7 +517,8 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     .com_face(FACE)
     .com_backup(agenda, o.backup_horas)
     .com_saida(envio)
-    .com_consulta(Arc::new(consulta));
+    .com_consulta(Arc::new(consulta))
+    .com_email(Arc::new(email));
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await

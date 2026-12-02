@@ -54,6 +54,7 @@ struct Linha {
     ativo: i64,
     trocar_senha: i64,
     bloqueado_ate: Option<String>,
+    email: Option<String>,
     rev: i64,
 }
 
@@ -67,12 +68,13 @@ impl Linha {
             ativo: self.ativo == 1,
             trocar_senha: self.trocar_senha == 1,
             bloqueado_ate: self.bloqueado_ate.filter(|a| a.as_str() > agora),
+            email: self.email,
             rev: self.rev,
         }
     }
 }
 
-const COLUNAS: &str = "id, login, nome, perfil, ativo, trocar_senha, bloqueado_ate, rev";
+const COLUNAS: &str = "id, login, nome, perfil, ativo, trocar_senha, bloqueado_ate, email, rev";
 
 /// Um usuario.
 pub async fn por_id(b: &Banco, id: i64) -> Resultado<Usuario> {
@@ -116,6 +118,34 @@ fn nome_valido(nome: &str, problemas: &mut Vec<Problema>) -> String {
     n
 }
 
+/// O e-mail como fica gravado: vazio = nenhum; senao, o e-mail normalizado (minuscula) ou um problema no campo.
+fn email_valido(b: &Banco, texto: &str, problemas: &mut Vec<Problema>) -> Option<String> {
+    if texto.trim().is_empty() {
+        return None;
+    }
+    let e = b.pais().email_chave(texto);
+    if e.is_none() {
+        problemas.push(Problema::novo("email", "usuario.email_invalido"));
+    }
+    e
+}
+
+/// Outro usuario (que nao `fora_id`) ja' tem o e-mail.
+async fn email_de_outro(
+    c: &mut sqlx::SqliteConnection,
+    email: &str,
+    fora_id: i64,
+) -> Resultado<bool> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM usuario WHERE email = ? COLLATE NOCASE AND id <> ?",
+    )
+    .bind(email)
+    .bind(fora_id)
+    .fetch_one(c)
+    .await?;
+    Ok(n > 0)
+}
+
 /// Cria o usuario com senha provisoria (troca no primeiro acesso). Devolve o id.
 pub async fn criar(b: &Banco, novo: NovoUsuario, autor: &Autor) -> Resultado<i64> {
     let mut problemas = Vec::new();
@@ -127,21 +157,32 @@ pub async fn criar(b: &Banco, novo: NovoUsuario, autor: &Autor) -> Resultado<i64
     if let Err(c) = senha::politica(login.as_deref().unwrap_or(""), &novo.senha) {
         problemas.push(Problema::novo("senha", c));
     }
+    let email = email_valido(b, &novo.email, &mut problemas);
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
     let login = login.unwrap_or_default();
     let hash = senha::hash(&novo.senha)?;
-    inserir(b, &login, &nome, novo.perfil, &hash, autor).await
+    inserir(
+        b,
+        &login,
+        &nome,
+        novo.perfil,
+        email.as_deref(),
+        &hash,
+        autor,
+    )
+    .await
 }
 
 /// Cria o usuario com senha provisoria sorteada pelo sistema (a mesma regra da redefinicao). Devolve o id e a senha,
-/// que volta UMA vez, para quem criou entregar ao usuario.
+/// que volta UMA vez, para quem criou entregar ao usuario. `email` vazio = nenhum.
 pub async fn criar_sorteando(
     b: &Banco,
     login: &str,
     nome: &str,
     perfil: Perfil,
+    email: &str,
     autor: &Autor,
 ) -> Resultado<(i64, String)> {
     let mut problemas = Vec::new();
@@ -150,13 +191,14 @@ pub async fn criar_sorteando(
         problemas.push(Problema::novo("login", "usuario.login_invalido"));
     }
     let nome = nome_valido(nome, &mut problemas);
+    let email = email_valido(b, email, &mut problemas);
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
     let login = login.unwrap_or_default();
     let nova = senha::sortear()?;
     let hash = senha::hash(&nova)?;
-    let id = inserir(b, &login, &nome, perfil, &hash, autor).await?;
+    let id = inserir(b, &login, &nome, perfil, email.as_deref(), &hash, autor).await?;
     Ok((id, nova))
 }
 
@@ -165,6 +207,7 @@ async fn inserir(
     login: &str,
     nome: &str,
     perfil: Perfil,
+    email: Option<&str>,
     hash: &str,
     autor: &Autor,
 ) -> Resultado<i64> {
@@ -177,14 +220,20 @@ async fn inserir(
     if existe.is_some() {
         return Err(Erro::campo("login", "usuario.login_repetido"));
     }
+    if let Some(e) = email {
+        if email_de_outro(&mut tx, e, 0).await? {
+            return Err(Erro::campo("email", "usuario.email_repetido"));
+        }
+    }
     let id = sqlx::query(
-        "INSERT INTO usuario (login, nome, perfil, senha_hash, trocar_senha, criado_em, atualizado_em)
-         VALUES (?, ?, ?, ?, 1, ?, ?)",
+        "INSERT INTO usuario (login, nome, perfil, senha_hash, trocar_senha, email, criado_em, atualizado_em)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
     )
     .bind(login)
     .bind(nome)
     .bind(perfil.codigo())
     .bind(hash)
+    .bind(email)
     .bind(&em)
     .bind(&em)
     .execute(&mut *tx)
@@ -206,19 +255,31 @@ async fn inserir(
 pub async fn alterar(b: &Banco, id: i64, alt: AlteraUsuario, autor: &Autor) -> Resultado<()> {
     let mut problemas = Vec::new();
     let nome = nome_valido(&alt.nome, &mut problemas);
+    // ausente = mantem; vazio = apaga
+    let email_pedido = alt
+        .email
+        .as_deref()
+        .map(|e| email_valido(b, e, &mut problemas));
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let atual: Option<(String, String, i64, i64)> =
-        sqlx::query_as("SELECT nome, perfil, ativo, rev FROM usuario WHERE id = ?")
+    let atual: Option<(String, String, i64, Option<String>, i64)> =
+        sqlx::query_as("SELECT nome, perfil, ativo, email, rev FROM usuario WHERE id = ?")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    let (nome_antes, perfil_antes, ativo_antes, rev) = atual.ok_or(Erro::NaoEncontrado)?;
+    let (nome_antes, perfil_antes, ativo_antes, email_antes, rev) =
+        atual.ok_or(Erro::NaoEncontrado)?;
     if rev != alt.rev {
         return Err(Erro::Conflito("geral.conflito"));
+    }
+    let email = email_pedido.unwrap_or_else(|| email_antes.clone());
+    if let Some(e) = &email {
+        if email_de_outro(&mut tx, e, id).await? {
+            return Err(Erro::campo("email", "usuario.email_repetido"));
+        }
     }
     let era_admin = perfil_antes == Perfil::Administrador.codigo() && ativo_antes == 1;
     let segue_admin = alt.perfil == Perfil::Administrador && alt.ativo;
@@ -243,13 +304,20 @@ pub async fn alterar(b: &Banco, id: i64, alt: AlteraUsuario, autor: &Autor) -> R
     if i64::from(alt.ativo) != ativo_antes {
         campos.push("ativo");
     }
+    // o e-mail entra na lista sem o valor: a trilha diz que mudou, nao para onde
+    if email != email_antes {
+        campos.push("email");
+    }
     if campos.is_empty() {
         return Ok(());
     }
-    sqlx::query("UPDATE usuario SET nome = ?, perfil = ?, ativo = ?, rev = rev + 1, atualizado_em = ? WHERE id = ?")
+    sqlx::query(
+        "UPDATE usuario SET nome = ?, perfil = ?, ativo = ?, email = ?, rev = rev + 1, atualizado_em = ? WHERE id = ?",
+    )
         .bind(&nome)
         .bind(alt.perfil.codigo())
         .bind(i64::from(alt.ativo))
+        .bind(&email)
         .bind(&em)
         .bind(id)
         .execute(&mut *tx)

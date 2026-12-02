@@ -93,6 +93,7 @@ impl Api {
                 nome: login.into(),
                 perfil,
                 senha: "senha provisoria longa".into(),
+                email: String::new(),
             },
             &Autor::sistema(),
         )
@@ -3905,6 +3906,213 @@ async fn servidor_sem_a_consulta_nao_oferece_o_botao_nem_consulta() {
     }
 }
 
+// ------------------------------------------------------------------ servidor de e-mail
+
+async fn api_com_email() -> Api {
+    let banco = Banco::em_memoria().await.unwrap();
+    let estado = Estado::novo(banco.clone(), Config::default())
+        .com_email(std::sync::Arc::new(crm360_saida::email::Email::nova(true)));
+    Api {
+        app: roteador(estado),
+        banco,
+    }
+}
+
+/// Uma porta deste computador sem ninguem ouvindo.
+async fn porta_fechada() -> u16 {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = l.local_addr().unwrap().port();
+    drop(l);
+    p
+}
+
+#[tokio::test]
+async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
+    let api = api_com_email().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    for (metodo, uri) in [
+        ("GET", "/api/v1/email/config"),
+        ("PUT", "/api/v1/email/config"),
+        ("POST", "/api/v1/email/testar"),
+        ("POST", "/api/v1/email/teste"),
+    ] {
+        let r = api.enviar(metodo, uri, Some(&gestor), json!({})).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{metodo} {uri}");
+    }
+    let r = api.get("/api/v1/email/config", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.corpo["ligado"], false);
+    assert_eq!(r.corpo["seguranca"], "tls");
+    assert_eq!(r.corpo["porta"], 465);
+    // sem servidor: Testar nao tem o que testar
+    let r = api
+        .enviar("POST", "/api/v1/email/testar", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "email.sem_servidor");
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/email/config",
+            Some(&admin),
+            json!({"ligado": true, "servidor": "https://smtp.exemplo.com.br", "porta": 465,
+                   "seguranca": "tls", "usuario": "", "remetente": "avisos@exemplo.com.br"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "email.servidor_invalido"
+    );
+    // cifra em claro nao existe
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/email/config",
+            Some(&admin),
+            json!({"ligado": false, "seguranca": "nenhuma"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    let porta = porta_fechada().await;
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/email/config",
+            Some(&admin),
+            json!({"ligado": false, "servidor": "127.0.0.1", "porta": porta, "seguranca": "starttls",
+                   "usuario": "avisos", "senha": "senha do servidor",
+                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["senha_definida"], true);
+    assert!(r.corpo.get("senha").is_none(), "{:?}", r.corpo);
+    let r = api.get("/api/v1/email/config", Some(&admin)).await;
+    assert!(!r.corpo.to_string().contains("senha do servidor"));
+    assert_eq!(r.corpo["senha_definida"], true);
+    // Testar: a falha do servidor vem com 200 e o codigo da etapa
+    let r = api
+        .enviar("POST", "/api/v1/email/testar", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(
+        (r.corpo["ok"].clone(), r.corpo["codigo"].clone()),
+        (json!(false), json!("email.conexao"))
+    );
+    // e-mail de teste: vai para quem pediu; sem e-mail no cadastro, recusa
+    let r = api
+        .enviar("POST", "/api/v1/email/teste", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "email.usuario_sem_email");
+    sqlx::query("UPDATE usuario SET email = 'admin@exemplo.com.br' WHERE login = 'admin'")
+        .execute(api.banco.pool())
+        .await
+        .unwrap();
+    let r = api
+        .enviar("POST", "/api/v1/email/teste", Some(&admin), json!({}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["para"], "admin@exemplo.com.br");
+    assert_eq!(r.corpo["codigo"], "email.conexao");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM evento WHERE tipo = 'email.configurado'")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "so' a configuracao gravada vai para a trilha");
+}
+
+#[tokio::test]
+async fn servidor_sem_o_envio_de_email_grava_a_configuracao_e_nao_testa() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/email/config",
+            Some(&admin),
+            json!({"servidor": "smtp.exemplo.com.br", "porta": 465, "remetente": "avisos@exemplo.com.br"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    for uri in ["/api/v1/email/testar", "/api/v1/email/teste"] {
+        let r = api.enviar("POST", uri, Some(&admin), json!({})).await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(r.corpo["erro"]["codigo"], "email.sem_rede");
+    }
+}
+
+#[tokio::test]
+async fn usuario_ganha_email_que_a_lista_mostra_e_ausente_mantem() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/usuarios",
+            Some(&admin),
+            json!({"login": "bia", "nome": "Bia Souza", "perfil": "vendedor", "email": "Bia@Exemplo.com.br"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let id = r.corpo["id"].as_i64().unwrap();
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/usuarios",
+            Some(&admin),
+            json!({"login": "cid", "nome": "Cid", "perfil": "vendedor", "email": "BIA@exemplo.com.br"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        r.corpo["erro"]["campos"][0]["codigo"],
+        "usuario.email_repetido"
+    );
+    let r = api
+        .get(&format!("/api/v1/usuarios/{id}"), Some(&admin))
+        .await;
+    assert_eq!(r.corpo["email"], "bia@exemplo.com.br");
+    let rev = r.corpo["rev"].as_i64().unwrap();
+    // sem o campo: mantem
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/usuarios/{id}"),
+            Some(&admin),
+            json!({"nome": "Bia S.", "perfil": "vendedor", "ativo": true, "rev": rev}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.corpo);
+    let r = api
+        .get(&format!("/api/v1/usuarios/{id}"), Some(&admin))
+        .await;
+    assert_eq!(r.corpo["email"], "bia@exemplo.com.br");
+    let rev = r.corpo["rev"].as_i64().unwrap();
+    // vazio: apaga
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/usuarios/{id}"),
+            Some(&admin),
+            json!({"nome": "Bia S.", "perfil": "vendedor", "ativo": true, "email": "", "rev": rev}),
+        )
+        .await;
+    assert!(r.status.is_success(), "{:?}", r.corpo);
+    let r = api.get("/api/v1/usuarios", Some(&admin)).await;
+    let bia = r
+        .corpo
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == id)
+        .unwrap()
+        .clone();
+    assert!(bia["email"].is_null(), "{bia:?}");
+}
+
 // ------------------------------------------------------------------ anexos
 
 /// Um PDF de `tamanho` bytes (o cabecalho e espacos); `n` muda o conteudo.
@@ -5310,12 +5518,16 @@ async fn busca_global_agrupa_respeita_o_perfil_e_nao_repete_o_documento() {
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    // a data e' relativa a hoje: uma data fixa vira passado e a tarefa e' recusada (tarefa.dia_passado)
+    let amanha = (crm360_core::tempo::data_local(crm360_core::tempo::agora(), api.banco.fuso())
+        + time::Duration::days(1))
+    .to_string();
     let r = api
         .enviar(
             "POST",
             "/api/v1/tarefas",
             Some(&vendedor),
-            json!({"titulo": "Ligar para a Helena", "dia": "2026-12-01", "pessoa_id": p}),
+            json!({"titulo": "Ligar para a Helena", "dia": amanha, "pessoa_id": p}),
         )
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);

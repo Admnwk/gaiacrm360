@@ -20,6 +20,7 @@ pub(crate) mod busca;
 pub(crate) mod campos;
 pub(crate) mod consentimento;
 pub(crate) mod consulta;
+pub(crate) mod email;
 pub(crate) mod entradas;
 pub(crate) mod importacao;
 pub(crate) mod incidente;

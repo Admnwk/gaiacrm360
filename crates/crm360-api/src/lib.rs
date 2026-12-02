@@ -50,6 +50,9 @@ pub struct Estado {
     /// A consulta de CNPJ e CEP; sem ela, consultar e Testar respondem `consulta.sem_rede` e a tela de cadastro nao
     /// mostra o botao.
     pub(crate) consulta: Option<Arc<crm360_saida::consulta::Consulta>>,
+    /// O envio de e-mail; sem ele, Testar e o e-mail de teste respondem `email.sem_rede` (a configuracao grava
+    /// igual).
+    pub(crate) email: Option<Arc<crm360_saida::email::Email>>,
     pub(crate) limite_de_consulta: Arc<limite::Janela<i64>>,
 }
 
@@ -106,6 +109,7 @@ impl Estado {
             intervalo_backup_horas: 0,
             saida: None,
             consulta: None,
+            email: None,
             limite_de_consulta: Arc::new(limite::Janela::nova(
                 CONSULTAS_POR_MINUTO,
                 std::time::Duration::from_secs(60),
@@ -137,6 +141,12 @@ impl Estado {
         self.consulta = Some(consulta);
         self
     }
+
+    /// Liga o envio de e-mail.
+    pub fn com_email(mut self, email: Arc<crm360_saida::email::Email>) -> Self {
+        self.email = Some(email);
+        self
+    }
 }
 
 #[derive(OpenApi)]
@@ -166,6 +176,7 @@ impl Estado {
         (name = "incidente", description = "Livro de incidentes de seguranca, prazos, comunicado a ANPD e dados do controlador"),
         (name = "saida", description = "Avisos para outro sistema (webhook de saida): destinos, Testar, tentativas e reenvio"),
         (name = "consulta", description = "Consulta de CNPJ e CEP num servico publico: consultar, ligar, escolher os servicos e Testar"),
+        (name = "email", description = "Servidor de e-mail (SMTP) dos avisos: configurar, Testar conexao e e-mail de teste"),
         (name = "sistema", description = "Saude e catalogo de mensagens")
     )
 )]
@@ -213,6 +224,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::incidente::rotas())
         .merge(rotas::saidas::rotas())
         .merge(rotas::consulta::rotas())
+        .merge(rotas::email::rotas())
         .split_for_parts()
 }
 
