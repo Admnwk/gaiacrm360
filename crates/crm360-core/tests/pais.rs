@@ -38,6 +38,30 @@ fn o_prefixo_do_pais_e_o_zero_de_longa_distancia_saem() {
 }
 
 #[test]
+fn o_prefixo_internacional_00_vale_como_o_mais() {
+    assert_eq!(
+        chave("0055 11 98888-7777").as_deref(),
+        Some("11988887777"),
+        "00 + 55 e' o Brasil discado de fora"
+    );
+    assert_eq!(chave("0055 34 3333-0000").as_deref(), Some("3433330000"));
+    assert_eq!(
+        chave("0055 11 98888-7777"),
+        chave("+55 11 98888-7777"),
+        "mesma chave com 00 ou com +"
+    );
+    assert_eq!(
+        chave("0044 20 7946 0958"),
+        chave("+44 20 7946 0958"),
+        "00 + outro pais = numero internacional"
+    );
+    assert_eq!(chave("0044 20 7946 0958").as_deref(), Some("+442079460958"));
+    assert_eq!(chave("0055"), None, "so' o prefixo nao e' telefone");
+    assert_eq!(chave("0055 3333-0000"), None, "depois do 55 falta o DDD");
+    assert_eq!(chave("00"), None);
+}
+
+#[test]
 fn fixo_nao_ganha_o_nono_digito() {
     assert_eq!(chave("(34) 3333-0000").as_deref(), Some("3433330000"));
     assert_eq!(chave("34 2222-0000").as_deref(), Some("3422220000"));

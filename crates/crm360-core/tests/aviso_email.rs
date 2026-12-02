@@ -500,6 +500,34 @@ async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_
 }
 
 #[tokio::test]
+async fn recusa_permanente_do_servidor_desiste_na_hora_sem_retentar() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t - Duration::minutes(1)).await;
+    aviso::enfileirar(&b, t).await.unwrap();
+    let r = aviso::reservar(&b, t, 10).await.unwrap();
+    // 550: a caixa nao existe; tentar de novo daqui a 1 minuto da' a mesma resposta
+    let e = aviso::registrar(&b, r[0].id, &falha(cod_email::RECUSADO, Some(550)), t)
+        .await
+        .unwrap();
+    assert_eq!(e, EstadoAviso::Falhou);
+    let l = aviso::listar(&b, 10).await.unwrap();
+    assert_eq!(l[0].tentativas, 1);
+    assert_eq!(l[0].codigo, cod_email::RECUSADO);
+    assert_eq!(l[0].resposta, Some(550));
+    assert!(aviso::reservar(&b, t + Duration::days(1), 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(aviso::definitivo(cod_email::RECUSADO));
+    assert!(!aviso::definitivo(cod_email::TEMPORARIO));
+    assert!(!aviso::definitivo(cod_email::CONEXAO));
+    assert!(!aviso::definitivo(cod_email::AUTH));
+}
+
+#[tokio::test]
 async fn enviado_guarda_o_message_id_e_o_registro_atrasado_nao_mexe() {
     let b = banco().await;
     ligar(&b, true).await;

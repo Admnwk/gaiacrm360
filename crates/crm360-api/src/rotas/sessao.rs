@@ -16,7 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Ip, IpCliente};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, Recusa, Res, ResLimitada};
 use crate::logado::{cookie, token, Logado};
 use crate::Estado;
 
@@ -40,10 +40,13 @@ async fn entrar(
     State(e): State<Estado>,
     Ip(ip): Ip,
     Corpo(pedido): Corpo<Entrar>,
-) -> Res<impl IntoResponse> {
+) -> ResLimitada<impl IntoResponse> {
     if let Some(ip) = ip {
-        if !e.limite_de_entrada.tentar(ip, std::time::Instant::now()) {
-            return Err(Erro::NaoAutenticado("sessao.muitas_tentativas").into());
+        if let Err(falta) = e.limite_de_entrada.tentar(ip, std::time::Instant::now()) {
+            return Err(Recusa::Limite(
+                Erro::NaoAutenticado("sessao.muitas_tentativas"),
+                falta,
+            ));
         }
     }
     let aberta = sessao::entrar(&e.banco, &pedido, tempo::agora()).await?;

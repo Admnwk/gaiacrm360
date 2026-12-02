@@ -162,6 +162,14 @@ impl RegrasDoPais for Brasil {
                 .contains(&digitos.len())
                 .then(|| format!("+{digitos}"));
         }
+        // "00" e' o prefixo de chamada internacional (o codigo de operadora nunca comeca por 0): 00 + 55 e' o
+        // Brasil discado de fora, 00 + outro pais vale como o "+"
+        if let Some(fora) = digitos.strip_prefix("00") {
+            if fora.starts_with("55") {
+                return (fora.len() >= 12).then(|| nacional(fora)).flatten();
+            }
+            return (8..=15).contains(&fora.len()).then(|| format!("+{fora}"));
+        }
         nacional(&digitos)
     }
 

@@ -17,7 +17,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Avisos por e-mail para a equipe: entradas novas na fila (no máximo um e-mail a cada 10 minutos, para quem atende a
   fila) e o resumo da manhã (tarefas atrasadas, de hoje e a fila, uma vez por dia, na hora escolhida). Cada pessoa
   liga e desliga os seus em Minhas preferências. O e-mail diz só quantas, com o link; nunca o nome nem o contato de
-  cliente. Falha tenta de novo em 1, 5, 30 e 120 minutos.
+  cliente. Falha passageira tenta de novo em 1, 5, 30 e 120 minutos; recusa definitiva do servidor (resposta 5xx,
+  como caixa inexistente) desiste na hora.
 
 ### Novo
 
@@ -45,6 +46,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   rotas como parâmetros de caminho obrigatórios: um cliente gerado a partir dele montava a URL errada. Agora saem como
   parâmetros de consulta, e um teste recusa parâmetro de caminho que não está no caminho.
 * Um endereço dentro de `/assets/` que não é arquivo da interface responde 404, e não a tela inicial.
+* Telefone discado com o prefixo internacional `00` (`0055 11 98888-7777`) era recusado como inválido e, na
+  importação, virava erro de linha. Agora vale como o `+`: `0055` é o Brasil e dá a mesma ficha que `+55` ou só o
+  DDD; `00` com outro país vira o número internacional.
+* Um erro inesperado dentro de uma rota fechava a conexão sem resposta. Agora volta como erro 500 no formato de sempre,
+  com o número do pedido para achar o registro no servidor.
+* A recusa por excesso de tentativas (login, envios de outro sistema, formulário do site e consulta de CNPJ/CEP) diz
+  em quantos segundos tentar de novo (cabeçalho `Retry-After`).
 
 ## 0.3.0 - 2026-12-01
 

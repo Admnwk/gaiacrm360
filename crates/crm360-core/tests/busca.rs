@@ -20,6 +20,18 @@ use crm360_tipos::pessoa::{Contato, PessoaEntrada, TipoContato};
 use crm360_tipos::tarefa::{AlteraTarefa, Concluir, EstadoTarefa, NovaTarefa};
 use crm360_tipos::titular::{CanalPedido, NovoPedido, PedidoAnonimizacao, TipoPedido};
 
+#[test]
+fn acento_decomposto_e_caixa_dao_a_mesma_forma_comparavel() {
+    use crm360_core::texto::comparavel;
+    // "e" + acento agudo combinante (U+0301), como sai de um texto em NFD (copiado do macOS, por exemplo)
+    assert_eq!(comparavel("Jose\u{301}"), comparavel("José"));
+    assert_eq!(comparavel("JOSE\u{301}  ANTO\u{302}NIO"), "jose antonio");
+    assert_eq!(
+        comparavel("Conceic\u{327}a\u{303}o"),
+        comparavel("CONCEIÇÃO")
+    );
+}
+
 const TUDO: Fontes = Fontes {
     pessoas: true,
     negocios: true,

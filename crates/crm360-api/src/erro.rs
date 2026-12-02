@@ -29,6 +29,37 @@ impl From<Erro> for ErroHttp {
 /// O resultado de uma rota.
 pub(crate) type Res<T> = Result<T, ErroHttp>;
 
+/// O erro de uma rota com limite de taxa: o erro comum, ou a recusa do limite (429 com `Retry-After`).
+#[derive(Debug)]
+pub(crate) enum Recusa {
+    Erro(Erro),
+    Limite(Erro, std::time::Duration),
+}
+
+impl From<Erro> for Recusa {
+    fn from(e: Erro) -> Self {
+        Self::Erro(e)
+    }
+}
+
+impl From<ErroHttp> for Recusa {
+    fn from(e: ErroHttp) -> Self {
+        Self::Erro(e.0)
+    }
+}
+
+impl IntoResponse for Recusa {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Erro(e) => ErroHttp(e).into_response(),
+            Self::Limite(e, falta) => crate::limite::com_espera(ErroHttp(e).into_response(), falta),
+        }
+    }
+}
+
+/// O resultado de uma rota com limite de taxa.
+pub(crate) type ResLimitada<T> = Result<T, Recusa>;
+
 fn status(e: &Erro) -> StatusCode {
     match e {
         Erro::Campos(_) => StatusCode::UNPROCESSABLE_ENTITY,
