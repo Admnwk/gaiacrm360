@@ -286,6 +286,32 @@ async fn o_de_entradas_agrupa_em_rajada_e_conta_so_as_novas_desde_o_anterior() {
 }
 
 #[tokio::test]
+async fn aviso_preso_por_erro_de_configuracao_nao_ganha_um_segundo_na_fila() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t0 = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
+    aviso::enfileirar(&b, t0).await.unwrap();
+    let r = aviso::reservar(&b, t0, 10).await.unwrap();
+    aviso::registrar(&b, r[0].id, &falha(cod_email::AUTH, Some(535)), t0)
+        .await
+        .unwrap();
+    // passou da rajada, chegou outra entrada, e o primeiro segue pendente: ele mesmo vai contar as duas
+    let depois = t0 + Duration::minutes(15);
+    entrada(&b, "Cliente Dois", depois - Duration::minutes(1)).await;
+    assert_eq!(aviso::enfileirar(&b, depois).await.unwrap(), 0);
+    assert_eq!(avisos(&b).await.len(), 1);
+    let r = aviso::reservar(&b, depois, 10).await.unwrap();
+    match aviso::montar(&b, &r[0], depois).await.unwrap() {
+        Montagem::Enviar { mensagem, .. } => {
+            assert!(mensagem.assunto.starts_with('2'), "{}", mensagem.assunto)
+        }
+        outro => panic!("{outro:?}"),
+    }
+}
+
+#[tokio::test]
 async fn entrada_triada_antes_do_envio_cancela_o_aviso_vazio() {
     let b = banco().await;
     ligar(&b, true).await;
