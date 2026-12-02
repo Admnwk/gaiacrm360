@@ -80,10 +80,10 @@ fn pares() -> Vec<(String, String, f64)> {
     p("superficie", "perigo", TEXTO);
     p("superficie", "sucesso", TEXTO);
     // a barra de navegacao
-    p("sobre_barra", "barra", TEXTO);
-    p("sobre_barra_ativa", "barra_ativa", TEXTO);
-    p("sobre_barra_marca", "barra_marca", TEXTO);
-    p("barra_marca", "barra", GRAFICO);
+    p("sobre_navegacao", "navegacao", TEXTO);
+    p("sobre_navegacao_ativa", "navegacao_ativa", TEXTO);
+    p("sobre_navegacao_marca", "navegacao_marca", TEXTO);
+    p("navegacao_marca", "navegacao", GRAFICO);
     for n in 1..=CATEGORIAS {
         // iniciais do avatar, contagem da coluna, rotulo do tipo
         p(
@@ -169,6 +169,33 @@ fn toda_cor_do_css_existe_nos_dois_temas() {
         faltam.is_empty(),
         "cor usada no app.css sem token: {faltam:?}"
     );
+}
+
+#[test]
+fn nenhuma_cor_tem_o_nome_de_uma_medida_do_css() {
+    // `--barra` ja' era a largura da barra lateral (`.casca`): uma cor com esse nome perdia para a medida e o fundo
+    // da navegacao sumia, sem erro nenhum
+    let definidas_no_css: BTreeSet<String> = CSS
+        .split("--")
+        .skip(1)
+        .filter_map(|r| {
+            let nome: String = r
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            r[nome.len()..].starts_with(':').then_some(nome)
+        })
+        .collect();
+    let mut colidem = Vec::new();
+    for tema in ["claro", "escuro"] {
+        for chave in cores(tema).keys() {
+            let nome = chave.replace('_', "-");
+            if definidas_no_css.contains(&nome) {
+                colidem.push(format!("{tema}: --{nome}"));
+            }
+        }
+    }
+    assert!(colidem.is_empty(), "cor com o nome de uma variavel do app.css: {colidem:?}");
 }
 
 #[test]

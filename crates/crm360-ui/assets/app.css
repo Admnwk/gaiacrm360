@@ -545,21 +545,21 @@ details summary{cursor:pointer;padding:6px 0}
 .app[data-tema="claro"] .cartao{border-color:transparent;box-shadow:var(--sombra-media)}
 .app[data-tema="claro"] .negocio{border-color:transparent;box-shadow:var(--sombra-media)}
 /* barra de navegacao escura com a marca (embaixo no celular, ao lado na mesa) */
-nav{background:var(--barra);border-color:transparent}
-nav a,.recolher{color:var(--sobre-barra)}
-nav a.ativa{background:var(--barra-ativa);color:var(--sobre-barra-ativa)}
-nav :focus-visible{outline-color:var(--barra-marca)}
-nav .contador{background:var(--barra-marca);color:var(--sobre-barra-marca)}
+nav{background:var(--navegacao);border-color:transparent}
+nav a,.recolher{color:var(--sobre-navegacao)}
+nav a.ativa{background:var(--navegacao-ativa);color:var(--sobre-navegacao-ativa)}
+nav :focus-visible{outline-color:var(--navegacao-marca)}
+nav .contador{background:var(--navegacao-marca);color:var(--sobre-navegacao-marca)}
 nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .marca-barra{display:none}
 @media (min-width:1040px){
   nav{padding-top:16px}
-  nav a.ativa{box-shadow:inset 3px 0 0 var(--barra-marca)}
-  .recolher:hover{background:var(--barra-ativa)}
+  nav a.ativa{box-shadow:inset 3px 0 0 var(--navegacao-marca)}
+  .recolher:hover{background:var(--navegacao-ativa)}
   .marca-barra{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 10px;margin-bottom:20px;
-    text-decoration:none;color:var(--sobre-barra-ativa);font-weight:700;font-size:16px}
+    text-decoration:none;color:var(--sobre-navegacao-ativa);font-weight:700;font-size:16px}
   .marca-barra b{display:grid;place-items:center;flex:none;width:34px;height:34px;border-radius:10px;
-    background:var(--barra-marca);color:var(--sobre-barra-marca);font-size:13px}
+    background:var(--navegacao-marca);color:var(--sobre-navegacao-marca);font-size:13px}
   .recolhida .marca-barra{justify-content:center;padding:0}
   .topo .marca{display:none}
 }
@@ -579,7 +579,9 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .cartao.com-faixa{padding:0;overflow:hidden}
 .faixa{height:84px;background:linear-gradient(120deg,var(--faixa),var(--faixa-fim))}
 .com-faixa .miolo-ficha{padding:0 16px 16px}
-.com-faixa .cabecalho-ficha{align-items:flex-end;margin-top:-40px}
+.com-faixa .cabecalho-ficha{align-items:flex-start;margin-top:-40px}
+/* o nome comeca abaixo da faixa (a faixa termina 40px abaixo do topo do cabecalho) */
+.com-faixa .cabecalho-ficha .meio{padding-top:52px}
 .com-faixa .avatar.g{width:88px;height:88px;font-size:28px;border:4px solid var(--superficie);box-shadow:var(--sombra-media)}
 @media (max-width:479px){.com-faixa .avatar.g{width:72px;height:72px;font-size:24px}.faixa{height:68px}}
 .botao .icone{width:18px;height:18px;margin-right:6px}
