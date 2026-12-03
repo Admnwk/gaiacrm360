@@ -4,6 +4,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.4.0 - 2026-12-03
+
+Uso pela equipe a partir de outros computadores e celulares da rede, por conexão cifrada; avisos por e-mail; registro
+por meio na linha do tempo; visual novo; e a interface chega comprimida ao navegador. O banco da 0.3.0 abre nesta
+versão e as colunas novas entram sozinhas na primeira partida; antes de trocar o executável, faça um backup (o passo a
+passo está em "Atualizar para uma versão nova" no guia de instalação).
+
 ### Novo
 
 * Uso pela equipe a partir de outros computadores e celulares da rede (Configurações, Uso pela rede): ligado, o
@@ -19,9 +26,6 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   liga e desliga os seus em Minhas preferências. O e-mail diz só quantas, com o link; nunca o nome nem o contato de
   cliente. Falha passageira tenta de novo em 1, 5, 30 e 120 minutos; recusa definitiva do servidor (resposta 5xx,
   como caixa inexistente) desiste na hora.
-
-### Novo
-
 * Registro por meio na linha do tempo: acima do campo da ficha escolhe-se Nota, Ligação, WhatsApp, E-mail, Reunião ou
   Visita; o registro aparece com o nome e o ícone do meio, e, com mais de um meio na ficha, dá para filtrar por ele.
   As notas que já existiam continuam notas. Quem só consulta vê o meio, não o texto. Na API, `tipo` no

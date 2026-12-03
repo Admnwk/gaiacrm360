@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "crm360-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "crm360-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "crm360-saida"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -753,7 +753,7 @@ dependencies = [
 
 [[package]]
 name = "crm360-tipos"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "crm360-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "crm360-tipos",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "gaiacrm360"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "brotli",
