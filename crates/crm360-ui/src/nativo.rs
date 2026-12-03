@@ -304,7 +304,7 @@ mod testes {
             "http://192.168.0.10:8361",
             "http://10.0.2.2:8360",
             "http://exemplo.com.br",
-            "http://127.0.0.1.exemplo.com:80",
+            "http://127.0.0.1.exemplo.com.br:80",
         ] {
             let e = Cliente::novo(base, None).unwrap_err();
             assert_eq!(e.codigo, "app.endereco", "{base}");
