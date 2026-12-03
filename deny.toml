@@ -27,6 +27,9 @@ exceptions = [
     # A codificacao quoted-printable do texto do e-mail (dependencia do cliente SMTP): BSD Zero Clause, sem nem a
     # exigencia de manter o aviso. So' este crate a leva.
     { name = "quoted_printable", allow = ["0BSD"] },
+    # A janela do aplicativo do celular traz o leitor de imagens com o codificador AVIF, que depende deste crate:
+    # licenca da Universidade de Illinois/NCSA, permissiva (aprovada pela OSI), junto de MIT ou Apache-2.0.
+    { name = "libfuzzer-sys", allow = ["NCSA"] },
 ]
 
 [bans]
