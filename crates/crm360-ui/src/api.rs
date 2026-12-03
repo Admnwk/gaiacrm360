@@ -220,7 +220,11 @@ mod transporte {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
+#[path = "nativo.rs"]
+pub(crate) mod transporte;
+
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "nativo")))]
 mod transporte {
     use super::{ErroApi, Metodo};
 
@@ -234,11 +238,13 @@ mod transporte {
     }
 }
 
-/// Espera `ms` milissegundos (no navegador); fora dele, nao espera.
+/// Espera `ms` milissegundos (no navegador e no aplicativo); no teste das regras de tela, nao espera.
 pub(crate) async fn esperar(ms: u32) {
     #[cfg(target_arch = "wasm32")]
     gloo_timers::future::TimeoutFuture::new(ms).await;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "mobile"))]
+    tokio::time::sleep(std::time::Duration::from_millis(u64::from(ms))).await;
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "mobile")))]
     let _ = ms;
 }
 
