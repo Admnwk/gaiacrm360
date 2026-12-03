@@ -4,12 +4,14 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
 
 ## Estado
 
-**Versão 0.3.0 para Windows**, para uso num computador só (o uso pela rede vem depois).
+**Versão 0.4.0 para Windows**, num computador ou pela rede: os outros computadores e celulares da equipe abrem pelo
+navegador, por conexão cifrada.
 Já tem: pessoas e empresas com contatos, endereços e etiquetas; aviso de duplicidade por documento, telefone e e-mail,
 e mescla com desfazer; linha do tempo; negócios em funil; tarefas e a tela Hoje; captura de interessados com triagem
 e importação de planilha; consentimento por finalidade e os direitos do titular; anexos e campos customizados;
 segmentos e ação em lote; painel com os números do período; conversa no WhatsApp com mensagem pronta; busca global
-e paleta de comandos (Ctrl+K); dados de exemplo para conhecer o sistema; banco
+e paleta de comandos (Ctrl+K); dados de exemplo para conhecer o sistema; registro por meio (ligação, WhatsApp,
+e-mail, reunião, visita) na linha do tempo; avisos por e-mail para a equipe; banco
 cifrado com backup automático; usuários e perfis com trilha de auditoria; e a API `/api/v1` com descrição OpenAPI.
 
 Para instalar: [docs/INSTALACAO_WINDOWS.md](docs/INSTALACAO_WINDOWS.md). Para o primeiro dia de uso:
