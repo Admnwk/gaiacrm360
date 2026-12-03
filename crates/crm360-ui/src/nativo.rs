@@ -323,7 +323,15 @@ mod testes {
 
     #[test]
     fn endereco_que_nao_e_endereco_e_recusado() {
-        for base in ["", "192.168.0.10:8361", "ftp://192.168.0.10", "https://"] {
+        for base in [
+            "",
+            "192.168.0.10:8361",
+            "ftp://192.168.0.10",
+            "https://",
+            "https://192.168.0.10:8361/outro",
+            "https://192.168.0.10:8361/?x=1",
+            "https://192.168.0.10:8361/#a",
+        ] {
             assert_eq!(
                 Cliente::novo(base, Some(b"x")).unwrap_err().codigo,
                 "app.endereco",

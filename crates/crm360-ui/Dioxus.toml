@@ -5,3 +5,14 @@ name = "crm360-ui"
 
 [web.app]
 title = "gaiacrm360"
+
+# O aplicativo do celular (`dx build --android --features mobile`). O identificador nao muda depois de publicado.
+[bundle]
+identifier = "io.github.admnwk.gaiacrm360"
+publisher = "gaiacrm360"
+
+[android]
+# Android 8 em diante; a versao-alvo e' a que a loja exige desde 31/08/2026.
+min_sdk = 26
+target_sdk = 36
+compile_sdk = 36
