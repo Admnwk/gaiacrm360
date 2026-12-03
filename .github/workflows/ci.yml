@@ -6,6 +6,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Todas as features menos `crm360-ui/mobile` (a janela do celular pede, no Linux, as bibliotecas da WebView).
+  FEATURES: crm360-tipos/openapi,crm360-ui/web,crm360-ui/nativo
 
 jobs:
   verificar:
@@ -21,15 +23,15 @@ jobs:
       - name: Formatacao
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --workspace --all-targets --features "$FEATURES" -- -D warnings
       - name: Testes
-        run: cargo test --workspace --all-features
+        run: cargo test --workspace --features "$FEATURES"
       - name: Higiene (arquivos e historico)
         run: cargo test -p crm360-core --test higiene
       - name: Documentacao (aviso vira erro)
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps --all-features
+        run: cargo doc --workspace --no-deps --features "$FEATURES"
 
   versao-minima:
     # O `rust-version` declarado no Cargo.toml: o workspace tem de compilar nele, nao so' no Rust estavel.
@@ -39,7 +41,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94
       - uses: Swatinem/rust-cache@v2
       - name: Compilar na versao minima
-        run: cargo check --workspace --all-targets --all-features
+        run: cargo check --workspace --all-targets --features "$FEATURES"
 
   segredos:
     # Varre o historico inteiro procurando chave, senha ou token. O binario oficial e' conferido pelo SHA-256 da

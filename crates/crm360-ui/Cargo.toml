@@ -14,9 +14,13 @@ workspace = true
 
 [features]
 default = []
-# `dx bundle --web --profile web` liga esta feature. A do aplicativo Android (`mobile = ["dioxus/mobile"]`) entra
-# junto com o aplicativo: ela traz a janela nativa, que nao compila no CI sem as bibliotecas de sistema.
+# `dx bundle --web --profile web` liga esta feature.
 web = ["dioxus/web"]
+# A conversa com o servidor fora do navegador (`src/nativo.rs`): compila e testa em qualquer maquina.
+nativo = ["dep:reqwest", "dep:rustls", "dep:tokio", "dep:url"]
+# O aplicativo do celular (`dx build --android` liga esta feature). Traz a janela nativa, que no Linux pede as
+# bibliotecas de sistema da WebView: por isso o CI lista as features em vez de `--all-features`.
+mobile = ["nativo", "dioxus/mobile"]
 
 [dependencies]
 crm360-tipos.workspace = true
@@ -26,8 +30,13 @@ serde.workspace = true
 serde_json.workspace = true
 time = { workspace = true }
 
-# A conversa com o servidor so' existe no navegador; fora dele (teste das regras de tela) as chamadas devolvem
-# "sem conexao".
+# Fora do navegador o cliente do servidor so' vem com a feature `nativo`; sem ela (teste das regras de tela) as
+# chamadas devolvem "sem conexao".
+reqwest = { workspace = true, optional = true, features = ["cookies"] }
+rustls = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-net = { version = "0.6.0", default-features = false, features = ["http", "json"] }
 gloo-timers = { version = "0.3.0", features = ["futures"] }
@@ -37,3 +46,9 @@ web-sys = { version = "0.3", features = ["Window", "Document", "DomRect", "Eleme
 
 [build-dependencies]
 serde_json = "1"
+
+[dev-dependencies]
+# O servidor falso do teste do cliente nativo: certificado gerado na hora e a ponta servidora do TLS.
+rcgen.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true

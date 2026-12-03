@@ -44,6 +44,18 @@ const PT_BR: &[(&str, &str)] = &[
         "Sem conexão com o servidor. Confira a rede e tente de novo.",
     ),
     (
+        "app.endereco_sem_cifra",
+        "Pela rede, o endereço do servidor começa com https:// e precisa do certificado desta instalação.",
+    ),
+    (
+        "app.endereco_invalido",
+        "Endereço do servidor inválido. Use o que aparece em Configurações, Uso pela rede.",
+    ),
+    (
+        "app.autoridade_invalida",
+        "O certificado desta instalação não pôde ser lido. Baixe de novo em Configurações, Uso pela rede.",
+    ),
+    (
         "erro.resposta_estranha",
         "O servidor respondeu de um jeito inesperado (código {n}). Tente de novo.",
     ),

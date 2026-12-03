@@ -194,6 +194,14 @@ impl Catalogo {
 pub(crate) struct FolhaAberta(pub(crate) bool);
 
 fn main() {
+    // Fora do navegador a interface nao nasceu do servidor: diz com quem conversar. Ate' o pareamento pela tela,
+    // e' o proprio aparelho (o encaminhamento de porta do desenvolvimento) ou o endereco dado na compilacao.
+    // Endereco fora da regra: o aplicativo abre e mostra "sem conexao" em vez de falar com quem nao devia.
+    #[cfg(feature = "nativo")]
+    let _ = api::transporte::configurar(
+        option_env!("CRM360_SERVIDOR").unwrap_or("http://127.0.0.1:8360"),
+        None,
+    );
     dioxus::launch(App);
 }
 
