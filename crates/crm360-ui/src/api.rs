@@ -24,6 +24,8 @@ use crate::textos::t;
 /// Em que pe' esta a sessao.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Situacao {
+    /// O aplicativo do celular ainda nao sabe com qual servidor conversar: mostra o pareamento.
+    Parear,
     /// Conferindo se ha' sessao aberta (a primeira carga).
     Conferindo,
     /// O servidor nao respondeu na primeira carga.
@@ -236,6 +238,42 @@ mod transporte {
     ) -> Result<(u16, String), ErroApi> {
         Err(ErroApi::rede())
     }
+}
+
+/// Roda no aplicativo do celular: a pagina nao nasceu do servidor (e da' para trocar de servidor).
+pub(crate) const NO_APP: bool = cfg!(all(not(target_arch = "wasm32"), feature = "nativo"));
+
+/// O aplicativo ainda nao tem servidor (nem pareado, nem dado na compilacao). No navegador, nunca.
+pub(crate) fn precisa_parear() -> bool {
+    #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
+    {
+        !transporte::configurado()
+    }
+    #[cfg(not(all(not(target_arch = "wasm32"), feature = "nativo")))]
+    {
+        false
+    }
+}
+
+/// Pareia com o servidor do `endereco` conferindo o `codigo` e passa a conversar com ele. Fora do aplicativo nao ha'
+/// o que parear.
+pub(crate) async fn parear(endereco: &str, codigo: &str) -> Result<(), ErroApi> {
+    #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
+    {
+        let s = transporte::parear(endereco, codigo).await?;
+        transporte::lembrar(&s)
+    }
+    #[cfg(not(all(not(target_arch = "wasm32"), feature = "nativo")))]
+    {
+        let _ = (endereco, codigo);
+        Err(ErroApi::rede())
+    }
+}
+
+/// "Trocar de servidor": o aplicativo esquece o servidor e a sessao.
+pub(crate) fn esquecer_servidor() {
+    #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
+    transporte::esquecer();
 }
 
 /// Espera `ms` milissegundos (no navegador e no aplicativo); no teste das regras de tela, nao espera.

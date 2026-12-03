@@ -7,7 +7,7 @@
 //! instalar em cada computador e celular).
 
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::rede::{ConfigRede, EstadoRede};
+use crm360_tipos::rede::{codigo_de_pareamento, ConfigRede, EstadoRede};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
@@ -55,6 +55,7 @@ pub(crate) fn UsoPelaRede() -> Element {
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(e)) => rsx! {
                 EditorRede { e: e.clone(), recarga }
+                Aplicativo { e: e.clone() }
                 Autoridade { e }
             },
         }
@@ -124,6 +125,32 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
                     }
                 }
                 p { class: "legenda", {t("rede.ip_fixo")} }
+            }
+        }
+    }
+}
+
+/// O que o aplicativo do celular pede para parear: um endereco da lista e o codigo (o comeco da impressao digital).
+#[component]
+fn Aplicativo(e: EstadoRede) -> Element {
+    if e.impressao.is_empty() {
+        return rsx! {};
+    }
+    let codigo = codigo_de_pareamento(&e.impressao);
+    rsx! {
+        section { class: "cartao", id: "rede-app",
+            h2 { {t("rede.app_titulo")} }
+            if e.em_uso && !e.enderecos.is_empty() {
+                p { class: "suave", {t("rede.app_explica")} }
+                ul { class: "lista-simples", id: "rede-app-enderecos",
+                    for end in e.enderecos.iter() {
+                        li { key: "{end}", code { {end.trim_start_matches("https://")} } }
+                    }
+                }
+                p { class: "legenda", {t("rede.app_codigo")} }
+                code { class: "codigo-grande", id: "rede-codigo", "{codigo}" }
+            } else {
+                p { class: "legenda", id: "rede-app-ligar", {t("rede.app_ligar")} }
             }
         }
     }

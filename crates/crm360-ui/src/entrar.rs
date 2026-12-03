@@ -100,6 +100,7 @@ pub(crate) fn Entrar(aviso: Option<String>) -> Element {
                     if enviando() { {t("entrar.entrando")} } else { {t("entrar.entrar")} }
                 }
                 p { class: "legenda", {t("entrar.esqueci")} }
+                crate::parear::TrocarServidor {}
             }
         }
     }

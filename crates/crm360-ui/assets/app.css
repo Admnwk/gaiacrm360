@@ -118,6 +118,8 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 @media (min-width:1040px){.so-mesa{display:inline}.so-celular{display:none}}
 .senha-sorteada{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:8px 0 12px;padding:12px 16px;
   border-radius:var(--r-m);background:var(--superficie-variante)}
+.codigo-grande{display:block;user-select:all;font:700 24px/32px ui-monospace,Consolas,monospace;letter-spacing:2px;overflow-wrap:anywhere}
+input.codigo-digitado{font-family:ui-monospace,Consolas,monospace;letter-spacing:1px;text-transform:uppercase}
 .senha-sorteada code{user-select:all;font:600 20px/28px ui-monospace,Consolas,monospace;letter-spacing:1px;overflow-wrap:anywhere}
 .mais{position:fixed;right:16px;bottom:84px;z-index:7;height:56px;padding:0 20px;border-radius:18px;
   display:inline-flex;align-items:center;gap:8px;
