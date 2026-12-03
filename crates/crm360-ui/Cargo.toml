@@ -17,7 +17,7 @@ default = []
 # `dx bundle --web --profile web` liga esta feature.
 web = ["dioxus/web"]
 # A conversa com o servidor fora do navegador (`src/nativo.rs`): compila e testa em qualquer maquina.
-nativo = ["dep:reqwest", "dep:rustls", "dep:tokio", "dep:url"]
+nativo = ["dep:reqwest", "dep:rustls", "dep:sha2", "dep:tokio", "dep:url"]
 # O aplicativo do celular (`dx build --android` liga esta feature). Traz a janela nativa, que no Linux pede as
 # bibliotecas de sistema da WebView: por isso o CI lista as features em vez de `--all-features`.
 mobile = ["nativo", "dioxus/mobile"]
@@ -34,6 +34,7 @@ time = { workspace = true }
 # chamadas devolvem "sem conexao".
 reqwest = { workspace = true, optional = true, features = ["cookies"] }
 rustls = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 

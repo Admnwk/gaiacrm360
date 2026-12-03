@@ -56,6 +56,15 @@ const PT_BR: &[(&str, &str)] = &[
         "O certificado desta instalação não pôde ser lido. Baixe de novo em Configurações, Uso pela rede.",
     ),
     (
+        "app.sem_autoridade",
+        "Esse endereço não é de um gaiacrm360 com o uso pela rede ligado. Confira em Configurações, Uso pela rede.",
+    ),
+    (
+        "app.codigo_nao_confere",
+        "O código não confere com o deste servidor. Confira os 16 caracteres em Configurações, Uso pela rede; se estiverem certos, não continue: a rede pode não ser a da loja.",
+    ),
+    ("app.nao_gravou", "O aplicativo não conseguiu guardar o servidor. Libere espaço no celular e tente de novo."),
+    (
         "erro.resposta_estranha",
         "O servidor respondeu de um jeito inesperado (código {n}). Tente de novo.",
     ),
@@ -116,6 +125,28 @@ const PT_BR: &[(&str, &str)] = &[
     ("cfg.item.email", "Servidor de e-mail"),
     ("cfg.item.rede", "Uso pela rede"),
     // uso pela rede
+    // pareamento do aplicativo do celular
+    ("parear.titulo", "Ligar ao servidor da loja"),
+    (
+        "parear.explica",
+        "No computador do gaiacrm360, abra Configurações, Uso pela rede: o endereço e o código estão em \"Aplicativo do celular\".",
+    ),
+    ("parear.endereco", "Endereço"),
+    ("parear.codigo", "Código"),
+    (
+        "parear.codigo_explica",
+        "Os 16 caracteres, com ou sem espaço. Eles garantem que o aplicativo fala com o servidor da loja e não com outro.",
+    ),
+    ("parear.parear", "Ligar"),
+    ("parear.pareando", "Ligando..."),
+    ("parear.trocar", "Trocar de servidor"),
+    ("rede.app_titulo", "Aplicativo do celular"),
+    (
+        "rede.app_explica",
+        "No aplicativo do gaiacrm360, digite um destes endereços e o código. O aplicativo confere o certificado sozinho: no celular não é preciso instalar nada.",
+    ),
+    ("rede.app_codigo", "Código"),
+    ("rede.app_ligar", "Ligue o uso pela rede (acima) para o aplicativo do celular se conectar."),
     ("rede.titulo", "Uso pela rede"),
     (
         "rede.explica",

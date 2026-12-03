@@ -29,6 +29,8 @@ mod extras;
 mod ficha;
 mod formato;
 mod funil;
+#[cfg(feature = "nativo")]
+mod guarda;
 mod hoje;
 mod icones;
 mod importar;
@@ -39,6 +41,7 @@ mod mesclar;
 mod negocio;
 mod novo;
 mod painel;
+mod parear;
 mod pessoas;
 mod preferencias;
 mod rede;
@@ -189,25 +192,35 @@ impl Catalogo {
     }
 }
 
+/// Muda para refazer a primeira carga (o botao "tentar de novo", o pareamento que acabou de dar certo).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Tentativa(pub(crate) u32);
+
 /// A folha de cadastro rapido esta aberta.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct FolhaAberta(pub(crate) bool);
 
 fn main() {
-    // Fora do navegador a interface nao nasceu do servidor: diz com quem conversar. Ate' o pareamento pela tela,
-    // e' o proprio aparelho (o encaminhamento de porta do desenvolvimento) ou o endereco dado na compilacao.
-    // Endereco fora da regra: o aplicativo abre e mostra "sem conexao" em vez de falar com quem nao devia.
+    // Fora do navegador a interface nao nasceu do servidor: diz com quem conversar. E' o servidor pareado (lembrado
+    // na pasta privada do aplicativo); sem ele, o endereco dado na compilacao (so' no desenvolvimento); sem os dois,
+    // a tela de pareamento. Endereco guardado fora da regra: tambem o pareamento, nunca outro servidor.
     #[cfg(feature = "nativo")]
-    let _ = api::transporte::configurar(
-        option_env!("CRM360_SERVIDOR").unwrap_or("http://127.0.0.1:8360"),
-        None,
+    let _ = api::transporte::iniciar(
+        guarda::Guarda::do_aparelho(),
+        option_env!("CRM360_SERVIDOR"),
     );
     dioxus::launch(App);
 }
 
 #[component]
 fn App() -> Element {
-    let situacao = use_context_provider(|| Signal::new(Situacao::Conferindo));
+    let situacao = use_context_provider(|| {
+        Signal::new(if api::precisa_parear() {
+            Situacao::Parear
+        } else {
+            Situacao::Conferindo
+        })
+    });
     let mut catalogo = use_context_provider(|| Signal::new(Catalogo::default()));
     let api = use_context_provider(|| Api::nova(situacao));
     use_context_provider(|| Signal::new(novo::Rascunho::default()));
@@ -230,10 +243,14 @@ fn App() -> Element {
     let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
-    let mut tentativa = use_signal(|| 0_u32);
+    let mut tentativa = use_context_provider(|| Signal::new(Tentativa(0)));
     use_effect(move || {
         let _ = tentativa();
         let mut situacao = situacao;
+        if api::precisa_parear() {
+            situacao.set(Situacao::Parear);
+            return;
+        }
         spawn(async move {
             if let Ok(m) = api.ler::<BTreeMap<String, String>>("/mensagens").await {
                 catalogo.set(Catalogo(m));
@@ -252,6 +269,7 @@ fn App() -> Element {
         style { {ESTILO} }
         div { class: "app", "data-tema": "{tema}",
             match situacao() {
+                Situacao::Parear => rsx! { parear::Parear {} },
                 Situacao::Conferindo => rsx! {
                     div { class: "centro", span { class: "suave", {t("geral.carregando")} } }
                 },
@@ -262,9 +280,10 @@ fn App() -> Element {
                             p { class: "suave", "{e.mensagem}" }
                             button {
                                 class: "botao cheio",
-                                onclick: move |_| tentativa += 1,
+                                onclick: move |_| tentativa.write().0 += 1,
                                 {t("geral.tentar_de_novo")}
                             }
+                            parear::TrocarServidor {}
                         }
                     }
                 },
