@@ -15,7 +15,7 @@ repository = "https://github.com/Admnwk/gaiacrm360"
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
 argon2 = "0.6.0"
 axum = "0.8.9"
-base64 = "0.22.1"
+base64 = "0.23.1"
 # Compressao da interface no build (gzip e brotli); o brotli sem as features de FFI.
 brotli = { version = "9.1.3", default-features = false, features = ["std"] }
 flate2 = "1.1.11"
