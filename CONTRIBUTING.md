@@ -49,6 +49,10 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo deny check licenses advisories
 ```
 
+O executável de cada versão sai do fluxo `release` (`.github/workflows/release.yml`), num executor Windows do GitHub:
+ele roda ao criar a tag `v*`, ou a pedido para uma tag que já existe, e deixa o `gaiacrm360.exe` e o `SHA256SUMS`
+como artefato da execução.
+
 Rode `cargo` com poucos núcleos se a máquina for compartilhada (`CARGO_BUILD_JOBS=2` e `RUST_TEST_THREADS=2`).
 
 ## Estilo do código
