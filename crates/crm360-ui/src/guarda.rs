@@ -224,7 +224,10 @@ mod testes {
             assert_eq!(g.preferencia(ruim), None, "{ruim}");
         }
         // a preferencia nao pisa no servidor nem na sessao
+        g.gravar_sessao(Some("crm360=abc")).unwrap();
         assert_eq!(g.preferencia("sessao"), None);
+        g.gravar_preferencia("sessao", "x").unwrap();
+        assert_eq!(g.sessao().as_deref(), Some("crm360=abc"));
         let _ = fs::remove_dir_all(&p);
     }
 

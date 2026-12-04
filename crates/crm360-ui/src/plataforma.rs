@@ -531,6 +531,37 @@ mod testes {
     }
 
     #[test]
+    fn hoje_e_a_hora_sao_os_de_agora_no_fuso_da_organizacao() {
+        // +14h e -12h: a cada instante pelo menos um dos dois esta num dia diferente do de Greenwich
+        for minutos in [840, -720] {
+            let antes = OffsetDateTime::now_utc().to_offset(crate::formato::fuso(minutos));
+            let (dia, hora) = (crate::hoje_no_fuso(minutos), crate::hora_no_fuso(minutos));
+            let depois = OffsetDateTime::now_utc().to_offset(crate::formato::fuso(minutos));
+            assert!([antes.date(), depois.date()].contains(&dia), "{minutos}: {dia}");
+            assert!([antes.hour(), depois.hour()].contains(&hora), "{minutos}: {hora}");
+        }
+    }
+
+    /// O aplicativo guarda a preferencia na pasta privada e monta o link com o servidor com quem conversa (o
+    /// mesmo codigo do celular, no computador: so' muda a pasta).
+    #[cfg(feature = "nativo")]
+    #[test]
+    fn no_aplicativo_a_preferencia_fica_na_pasta_e_o_endereco_e_o_do_servidor() {
+        let pasta = std::env::temp_dir().join(format!("crm360_plataforma_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        assert!(crate::api::transporte::iniciar(
+            Some(crate::guarda::Guarda::em(&pasta)),
+            Some("http://127.0.0.1:8360/")
+        ));
+        assert_eq!(endereco_do_servidor().as_deref(), Some("http://127.0.0.1:8360"));
+        assert_eq!(guardado("crm360_tema"), None);
+        guardar("crm360_tema", "escuro");
+        assert_eq!(guardado("crm360_tema").as_deref(), Some("escuro"));
+        assert!(pasta.join("pref_crm360_tema").exists());
+        let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
     fn so_a_plataforma_toca_a_pagina() {
         let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut fora = Vec::new();
