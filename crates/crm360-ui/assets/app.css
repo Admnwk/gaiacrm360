@@ -448,7 +448,7 @@ details summary{cursor:pointer;padding:6px 0}
   details{display:block}
 }
 /* topo do administrador no celular: cinco botoes cabem em 390 px */
-@media (max-width:479px){.topo{gap:6px;padding:12px}.redondo{padding:0 10px}.quem .legenda{display:none}}
+@media (max-width:479px){.topo{gap:6px;padding:calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 12px calc(12px + env(safe-area-inset-left))}.redondo{padding:0 10px}.quem .legenda{display:none}}
 /* avisos para outro sistema: a lista das tentativas */
 .entregas{margin-top:12px;border-top:1px solid var(--contorno);padding-top:10px}
 .lista-simples{list-style:none;padding:0;margin:0;display:grid;gap:6px;font-size:13px}
