@@ -4,6 +4,11 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Mudou
+
+* O executável da release sai de um executor do GitHub (`.github/workflows/release.yml`), com o SHA-256 ao lado:
+  o binário não leva mais caminho de pasta da máquina em que foi compilado.
+
 ## 0.4.0 - 2026-12-03
 
 Uso pela equipe a partir de outros computadores e celulares da rede, por conexão cifrada; avisos por e-mail; registro

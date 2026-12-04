@@ -1,0 +1,66 @@
+name: release
+
+# O executavel para Windows sai de um executor do GitHub, nao da maquina de quem mantem o projeto: os caminhos que o
+# compilador grava no binario (os das bibliotecas e o da pasta de compilacao, que o OpenSSL compilado em C guarda)
+# sao os do executor. Roda ao criar uma tag `v*` ou a pedido, para uma tag ou commit que ja' existe. O executavel e
+# o SHA256SUMS ficam como artefato da execucao; quem publica a release confere e anexa.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: tag ou commit a compilar
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # a mesma versao da ferramenta da interface usada nos testes locais
+  DX_VERSAO: 0.7.11
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Ferramenta da interface
+        shell: pwsh
+        run: |
+          $tem = (Get-Command dx -ErrorAction SilentlyContinue) -and ((dx --version) -match [regex]::Escape($env:DX_VERSAO))
+          if (-not $tem) { cargo install dioxus-cli --version $env:DX_VERSAO --locked }
+          dx --version
+      - name: Caminhos neutros no binario
+        shell: pwsh
+        run: |
+          $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          "RUSTFLAGS=--remap-path-prefix=$env:GITHUB_WORKSPACE=/gaiacrm360 --remap-path-prefix=$cargo=/cargo" >> $env:GITHUB_ENV
+      - name: Interface
+        working-directory: crates/crm360-ui
+        run: dx bundle --web --profile web
+      - name: Executavel
+        run: cargo build --release -p gaiacrm360
+      - name: Soma de verificacao
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pacote | Out-Null
+          Copy-Item target/release/gaiacrm360.exe pacote/
+          $h = (Get-FileHash pacote/gaiacrm360.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  gaiacrm360.exe`n" | Out-File -Encoding ascii -NoNewline pacote/SHA256SUMS
+          Get-Content pacote/SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gaiacrm360-windows
+          path: pacote/
+          if-no-files-found: error
