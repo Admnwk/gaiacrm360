@@ -21,21 +21,6 @@ use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Rota};
 
-/// Abre o link numa janela nova. `false` = o navegador bloqueou (a tela mostra o link para clicar).
-fn abrir_janela(url: &str) -> bool {
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_sys::window()
-            .and_then(|j| j.open_with_url_and_target(url, "_blank").ok().flatten())
-            .is_some()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = url;
-        false
-    }
-}
-
 /// O caminho da previa, com o modelo escolhido.
 pub(crate) fn caminho_da_previa(pessoa_id: i64, modelo: Option<i64>) -> String {
     match modelo {
@@ -105,7 +90,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             .await
         {
             Ok(r) => {
-                bloqueada.set(!abrir_janela(&r.url));
+                bloqueada.set(!crate::plataforma::abrir_fora(&r.url));
                 aberta.set(Some(r));
             }
             Err(e) => erro.set(Some(e)),

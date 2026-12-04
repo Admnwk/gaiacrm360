@@ -113,12 +113,34 @@ impl Guarda {
         apagar(&self.pasta.join(SERVIDOR))
     }
 
+    /// Uma preferencia de quem usa (tema, colunas, barra recolhida), se guardada. Chave fora de `[a-z0-9_]` nao
+    /// existe (o nome vira arquivo na pasta).
+    pub(crate) fn preferencia(&self, chave: &str) -> Option<String> {
+        fs::read_to_string(self.pasta.join(nome_da_preferencia(chave)?)).ok()
+    }
+
+    /// Guarda uma preferencia; chave fora de `[a-z0-9_]` e' recusada.
+    pub(crate) fn gravar_preferencia(&self, chave: &str, valor: &str) -> io::Result<()> {
+        let nome = nome_da_preferencia(chave)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "chave"))?;
+        self.gravar(&nome, valor)
+    }
+
     fn gravar(&self, nome: &str, texto: &str) -> io::Result<()> {
         fs::create_dir_all(&self.pasta)?;
         let temporario = self.pasta.join(format!("{nome}.novo"));
         fs::write(&temporario, texto)?;
         fs::rename(&temporario, self.pasta.join(nome))
     }
+}
+
+fn nome_da_preferencia(chave: &str) -> Option<String> {
+    let valida = !chave.is_empty()
+        && chave.len() <= 64
+        && chave
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    valida.then(|| format!("pref_{chave}"))
 }
 
 fn apagar(p: &Path) -> io::Result<()> {
@@ -183,6 +205,26 @@ mod testes {
         assert_eq!(g.sessao(), None);
         // esquecer de novo nao e' erro
         g.esquecer().unwrap();
+        let _ = fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn lembra_a_preferencia_e_recusa_chave_que_sairia_da_pasta() {
+        let p = pasta("preferencia");
+        let g = Guarda::em(&p);
+        assert_eq!(g.preferencia("crm360_tema"), None);
+        g.gravar_preferencia("crm360_tema", "escuro").unwrap();
+        g.gravar_preferencia("crm360_tema", "claro").unwrap();
+        assert_eq!(Guarda::em(&p).preferencia("crm360_tema").as_deref(), Some("claro"));
+        // trocar de servidor nao esquece a preferencia do aparelho
+        g.esquecer().unwrap();
+        assert_eq!(g.preferencia("crm360_tema").as_deref(), Some("claro"));
+        for ruim in ["", "../servidor.json", "servidor.json", "Tema", "a/b", &"x".repeat(65)] {
+            assert!(g.gravar_preferencia(ruim, "1").is_err(), "{ruim}");
+            assert_eq!(g.preferencia(ruim), None, "{ruim}");
+        }
+        // a preferencia nao pisa no servidor nem na sessao
+        assert_eq!(g.preferencia("sessao"), None);
         let _ = fs::remove_dir_all(&p);
     }
 

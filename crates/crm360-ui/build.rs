@@ -13,6 +13,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let origem = raiz.join("../../docs/desenho/tokens.json");
     println!("cargo:rerun-if-changed={}", origem.display());
 
+    // `cfg(app)`: o aplicativo do celular (feature `mobile` fora do wasm), onde a tela mora numa WebView e o Rust
+    // fala com ela por script (`src/plataforma.rs`).
+    println!("cargo::rustc-check-cfg=cfg(app)");
+    let mobile = std::env::var_os("CARGO_FEATURE_MOBILE").is_some();
+    if mobile && std::env::var("CARGO_CFG_TARGET_ARCH")? != "wasm32" {
+        println!("cargo::rustc-cfg=app");
+    }
+
     let tokens: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&origem)?)?;
     let mut css = String::new();
     for modo in ["claro", "escuro"] {

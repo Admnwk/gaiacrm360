@@ -346,14 +346,6 @@ fn Revogar(
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Recarga(u32);
 
-fn imprimir() {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(j) = web_sys::window() {
-        // sem impressora ou com a janela bloqueada, nada acontece: a pagina continua igual
-        let _ = j.print();
-    }
-}
-
 #[component]
 pub(crate) fn Finalidades() -> Element {
     let api = use_api();
@@ -381,7 +373,9 @@ pub(crate) fn Finalidades() -> Element {
                 if eu.perfil.pode(Permissao::TrilhaLer) {
                     Link { class: "botao contorno pequeno", id: "ir-trilha", to: crate::Rota::Trilha {}, {t("trilha.titulo")} }
                 }
-                button { class: "botao contorno pequeno", id: "imprimir", onclick: move |_| imprimir(), {t("finalidades.imprimir")} }
+                if crate::plataforma::IMPRIME {
+                    button { class: "botao contorno pequeno", id: "imprimir", onclick: move |_| crate::plataforma::imprimir(), {t("finalidades.imprimir")} }
+                }
             }
         }
         if gerir {

@@ -9,7 +9,6 @@
 
 mod anexos;
 mod api;
-mod armazem;
 mod backup;
 mod busca;
 mod canais;
@@ -43,6 +42,7 @@ mod novo;
 mod painel;
 mod parear;
 mod pessoas;
+mod plataforma;
 mod preferencias;
 mod rede;
 mod saidas;
@@ -209,8 +209,29 @@ fn main() {
         guarda::Guarda::do_aparelho(),
         option_env!("CRM360_SERVIDOR"),
     );
+    #[cfg(app)]
+    dioxus::LaunchBuilder::new()
+        .with_cfg(dioxus::mobile::Config::new().with_custom_index(PAGINA_DO_APP.into()))
+        .launch(App);
+    #[cfg(not(app))]
     dioxus::launch(App);
 }
+
+/// A pagina do aplicativo: a tela vai ate' a borda (o Android 15 em diante desenha por baixo da barra de status) e o
+/// CSS devolve o espaco dela com `env(safe-area-inset-*)`; a pessoa pode ampliar (a pagina padrao proibe).
+#[cfg(app)]
+const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
+<html lang="pt-BR">
+    <head>
+        <title>gaiacrm360</title>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+        <meta name="color-scheme" content="light dark">
+    </head>
+    <body>
+        <div id="main"></div>
+    </body>
+</html>"#;
 
 #[component]
 fn App() -> Element {
@@ -240,7 +261,13 @@ fn App() -> Element {
     use_context_provider(|| Signal::new(hoje::SoMinhas::default()));
     use_context_provider(|| Signal::new(entradas::RecargaEntradas::default()));
     use_context_provider(|| Signal::new(titular::Eliminada::default()));
-    let escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
+    let mut escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
+    // sem escolha da pessoa, o tema do sistema (no aplicativo ele so' se sabe depois da primeira tela)
+    use_hook(move || {
+        if tema::escolhido().is_none() {
+            plataforma::escuro_do_sistema_depois(move |e| escuro.set(e));
+        }
+    });
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
     let mut tentativa = use_context_provider(|| Signal::new(Tentativa(0)));
@@ -322,95 +349,40 @@ fn NaoEncontrado(resto: Vec<String>) -> Element {
     }
 }
 
-/// O tema claro ou escuro: a escolha da pessoa fica neste navegador; sem escolha, segue o sistema.
+/// O tema claro ou escuro: a escolha da pessoa fica neste navegador (no aplicativo, no aparelho); sem escolha,
+/// segue o sistema.
 mod tema {
+    use crate::plataforma;
+
     const CHAVE: &str = "crm360_tema";
 
-    #[cfg(target_arch = "wasm32")]
+    /// O tema da primeira tela: o escolhido; sem escolha, o do sistema se der para saber ja'.
     pub(crate) fn inicial_escuro() -> bool {
-        let Some(janela) = web_sys::window() else {
-            return false;
-        };
-        if let Ok(Some(guardado)) = janela
-            .local_storage()
-            .map(|s| s.and_then(|s| s.get_item(CHAVE).ok().flatten()))
-        {
-            return guardado == "escuro";
-        }
-        janela
-            .match_media("(prefers-color-scheme: dark)")
-            .ok()
-            .flatten()
-            .is_some_and(|m| m.matches())
+        escolhido().unwrap_or_else(|| plataforma::escuro_do_sistema_ja().unwrap_or(false))
     }
 
-    #[cfg(target_arch = "wasm32")]
+    /// O tema que a pessoa escolheu, se escolheu.
+    pub(crate) fn escolhido() -> Option<bool> {
+        plataforma::guardado(CHAVE).map(|v| v == "escuro")
+    }
+
     pub(crate) fn guardar(escuro: bool) {
-        if let Some(Ok(Some(s))) = web_sys::window().map(|j| j.local_storage()) {
-            // navegador sem armazenamento (janela privada): a escolha vale so' ate' recarregar
-            let _ = s.set_item(CHAVE, if escuro { "escuro" } else { "claro" });
-        }
+        plataforma::guardar(CHAVE, if escuro { "escuro" } else { "claro" });
     }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn inicial_escuro() -> bool {
-        let _ = CHAVE;
-        false
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn guardar(_: bool) {}
 }
 
-/// Leva o foco (e a rolagem) para o elemento `id`.
-pub(crate) fn focar(id: &str) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::JsCast;
-        let el = web_sys::window()
-            .and_then(|j| j.document())
-            .and_then(|d| d.get_element_by_id(id));
-        if let Some(el) = el {
-            el.scroll_into_view();
-            if let Ok(h) = el.dyn_into::<web_sys::HtmlElement>() {
-                let _ = h.focus();
-            }
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = id;
-}
+pub(crate) use plataforma::focar;
 
 /// A hora (0 a 23) agora, no fuso da organizacao (para a saudacao).
 pub(crate) fn hora_no_fuso(fuso_minutos: i32) -> u8 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let segundos = (js_sys::Date::now() / 1000.0) as i64;
-        time::OffsetDateTime::from_unix_timestamp(segundos)
-            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
-            .to_offset(formato::fuso(fuso_minutos))
-            .hour()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = fuso_minutos;
-        9
-    }
+    plataforma::agora()
+        .to_offset(formato::fuso(fuso_minutos))
+        .hour()
 }
 
-/// A data de hoje no fuso da organizacao (para "Hoje" e "Ontem" na linha do tempo).
+/// O dia de hoje no fuso da organizacao.
 pub(crate) fn hoje_no_fuso(fuso_minutos: i32) -> time::Date {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let segundos = (js_sys::Date::now() / 1000.0) as i64;
-        time::OffsetDateTime::from_unix_timestamp(segundos)
-            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
-            .to_offset(formato::fuso(fuso_minutos))
-            .date()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = fuso_minutos;
-        time::macros::date!(2026 - 11 - 26)
-    }
+    plataforma::agora()
+        .to_offset(formato::fuso(fuso_minutos))
+        .date()
 }

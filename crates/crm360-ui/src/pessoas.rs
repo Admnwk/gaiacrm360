@@ -468,7 +468,7 @@ pub(crate) fn Pessoas() -> Element {
             .ok()
     });
     let mut guardadas = use_signal(|| {
-        crate::armazem::ler(CHAVE_COLUNAS)
+        crate::plataforma::guardado(CHAVE_COLUNAS)
             .map(|v| {
                 v.split(',')
                     .filter(|k| !k.is_empty())
@@ -667,7 +667,7 @@ pub(crate) fn Pessoas() -> Element {
                     },
                     alternar: move |chave: String| {
                         let nova = alternar_coluna(&colunas.peek(), &chave);
-                        crate::armazem::gravar(CHAVE_COLUNAS, &nova.join(","));
+                        crate::plataforma::guardar(CHAVE_COLUNAS, &nova.join(","));
                         guardadas.set(nova);
                         seguintes.write().recomecar();
                     },
