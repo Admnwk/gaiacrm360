@@ -302,9 +302,10 @@ pub(crate) fn sob_o_ponto(x: f64, y: f64, quando: impl FnOnce(Option<(String, St
         quando(achado);
     }
     #[cfg(app)]
-    app::perguntar(script_sob_o_ponto(x, y), move |r: Option<Option<(String, String)>>| {
-        quando(r.flatten())
-    });
+    app::perguntar(
+        script_sob_o_ponto(x, y),
+        move |r: Option<Option<(String, String)>>| quando(r.flatten()),
+    );
     #[cfg(not(any(target_arch = "wasm32", app)))]
     {
         let _ = (x, y);
@@ -465,7 +466,10 @@ mod app {
     }
 
     /// Roda o script que fica ouvindo e entrega cada `dioxus.send` dele, enquanto o aplicativo viver.
-    pub(super) fn ouvir<T: DeserializeOwned + 'static>(script: &'static str, cada: impl Fn(T) + 'static) {
+    pub(super) fn ouvir<T: DeserializeOwned + 'static>(
+        script: &'static str,
+        cada: impl Fn(T) + 'static,
+    ) {
         dioxus::core::spawn_forever(async move {
             let mut e = document::eval(script);
             while let Ok(v) = e.recv::<T>().await {
@@ -537,8 +541,14 @@ mod testes {
             let antes = OffsetDateTime::now_utc().to_offset(crate::formato::fuso(minutos));
             let (dia, hora) = (crate::hoje_no_fuso(minutos), crate::hora_no_fuso(minutos));
             let depois = OffsetDateTime::now_utc().to_offset(crate::formato::fuso(minutos));
-            assert!([antes.date(), depois.date()].contains(&dia), "{minutos}: {dia}");
-            assert!([antes.hour(), depois.hour()].contains(&hora), "{minutos}: {hora}");
+            assert!(
+                [antes.date(), depois.date()].contains(&dia),
+                "{minutos}: {dia}"
+            );
+            assert!(
+                [antes.hour(), depois.hour()].contains(&hora),
+                "{minutos}: {hora}"
+            );
         }
     }
 
@@ -553,7 +563,10 @@ mod testes {
             Some(crate::guarda::Guarda::em(&pasta)),
             Some("http://127.0.0.1:8360/")
         ));
-        assert_eq!(endereco_do_servidor().as_deref(), Some("http://127.0.0.1:8360"));
+        assert_eq!(
+            endereco_do_servidor().as_deref(),
+            Some("http://127.0.0.1:8360")
+        );
         assert_eq!(guardado("crm360_tema"), None);
         guardar("crm360_tema", "escuro");
         assert_eq!(guardado("crm360_tema").as_deref(), Some("escuro"));
@@ -578,6 +591,9 @@ mod testes {
                 }
             }
         }
-        assert!(fora.is_empty(), "pagina tocada fora da plataforma: {fora:?}");
+        assert!(
+            fora.is_empty(),
+            "pagina tocada fora da plataforma: {fora:?}"
+        );
     }
 }

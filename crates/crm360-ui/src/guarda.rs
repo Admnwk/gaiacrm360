@@ -215,11 +215,21 @@ mod testes {
         assert_eq!(g.preferencia("crm360_tema"), None);
         g.gravar_preferencia("crm360_tema", "escuro").unwrap();
         g.gravar_preferencia("crm360_tema", "claro").unwrap();
-        assert_eq!(Guarda::em(&p).preferencia("crm360_tema").as_deref(), Some("claro"));
+        assert_eq!(
+            Guarda::em(&p).preferencia("crm360_tema").as_deref(),
+            Some("claro")
+        );
         // trocar de servidor nao esquece a preferencia do aparelho
         g.esquecer().unwrap();
         assert_eq!(g.preferencia("crm360_tema").as_deref(), Some("claro"));
-        for ruim in ["", "../servidor.json", "servidor.json", "Tema", "a/b", &"x".repeat(65)] {
+        for ruim in [
+            "",
+            "../servidor.json",
+            "servidor.json",
+            "Tema",
+            "a/b",
+            &"x".repeat(65),
+        ] {
             assert!(g.gravar_preferencia(ruim, "1").is_err(), "{ruim}");
             assert_eq!(g.preferencia(ruim), None, "{ruim}");
         }

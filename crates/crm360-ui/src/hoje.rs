@@ -161,7 +161,8 @@ fn PrimeirosPassos() -> Element {
     let api = use_api();
     let eu = use_eu();
     let pode = eu.perfil.pode(Permissao::UsuarioGerir);
-    let mut dispensado = use_signal(|| crate::plataforma::guardado(CHAVE_PASSOS).is_some_and(|v| v == "1"));
+    let mut dispensado =
+        use_signal(|| crate::plataforma::guardado(CHAVE_PASSOS).is_some_and(|v| v == "1"));
     let mut carregando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let navegador = use_navigator();
