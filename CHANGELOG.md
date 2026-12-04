@@ -4,7 +4,19 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Corrigido
+
+* Aplicativo do celular: a tela Hoje usava sempre o mesmo dia (e a saudação, a mesma hora); agora são o dia e a hora
+  reais no fuso da organização.
+* Aplicativo do celular: o topo da tela ficava por baixo da barra de status no Android 15 em diante; a tela agora
+  respeita a área segura do aparelho.
+
 ### Mudou
+
+* Aplicativo do celular: arrastar no funil com o dedo, copiar a senha sorteada, o foco dos botões (como "Anotar"), os
+  atalhos de teclado e o tema escolhido (que fica no aparelho) passam a funcionar como no navegador; o link do
+  formulário usa o servidor pareado. O botão de imprimir não aparece no aplicativo (a impressão pelo aparelho vem
+  depois).
 
 * O executável da release sai de um executor do GitHub (`.github/workflows/release.yml`), com o SHA-256 ao lado:
   o binário não leva mais caminho de pasta da máquina em que foi compilado.

@@ -161,7 +161,8 @@ fn PrimeirosPassos() -> Element {
     let api = use_api();
     let eu = use_eu();
     let pode = eu.perfil.pode(Permissao::UsuarioGerir);
-    let mut dispensado = use_signal(|| crate::armazem::ler(CHAVE_PASSOS).is_some_and(|v| v == "1"));
+    let mut dispensado =
+        use_signal(|| crate::plataforma::guardado(CHAVE_PASSOS).is_some_and(|v| v == "1"));
     let mut carregando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let navegador = use_navigator();
@@ -259,7 +260,7 @@ fn PrimeirosPassos() -> Element {
                     class: "botao pequeno",
                     id: "dispensar-passos",
                     onclick: move |_| {
-                        crate::armazem::gravar(CHAVE_PASSOS, "1");
+                        crate::plataforma::guardar(CHAVE_PASSOS, "1");
                         dispensado.set(true);
                     },
                     {t("passos.dispensar")}

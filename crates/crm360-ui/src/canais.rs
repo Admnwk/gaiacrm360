@@ -22,18 +22,11 @@ use crate::formato::{data, hora};
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
 
-/// O endereco deste servidor, como o navegador o ve (`https://crm.exemplo.com.br`).
+/// O endereco deste servidor, como quem esta fora o ve (`https://crm.exemplo.com.br`): a origem da pagina no
+/// navegador, o servidor pareado no aplicativo.
 pub(crate) fn base() -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        web_sys::window()
-            .and_then(|j| j.location().origin().ok())
-            .unwrap_or_default()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        "http://127.0.0.1:8360".into()
-    }
+    // no teste nao ha' servidor: o endereco de quando ele roda na propria maquina
+    crate::plataforma::endereco_do_servidor().unwrap_or_else(|| "http://127.0.0.1:8360".into())
 }
 
 /// O link do formulario.

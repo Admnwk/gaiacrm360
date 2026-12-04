@@ -351,6 +351,25 @@ pub(crate) fn iniciar(guarda: Option<Guarda>, reserva: Option<&str>) -> bool {
     }
 }
 
+/// O endereco do servidor com quem o aplicativo conversa agora.
+pub(crate) fn base_atual() -> Option<String> {
+    ATUAL
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .cliente
+        .as_ref()
+        .map(|c| c.base.clone())
+}
+
+/// A pasta privada do aplicativo, se houver (no Android).
+pub(crate) fn guarda_atual() -> Option<Guarda> {
+    ATUAL
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .guarda
+        .clone()
+}
+
 /// Ha' com quem conversar.
 pub(crate) fn configurado() -> bool {
     ATUAL

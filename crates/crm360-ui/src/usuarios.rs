@@ -79,59 +79,6 @@ impl SituacaoUsuario {
     }
 }
 
-fn agora() -> OffsetDateTime {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let segundos = (js_sys::Date::now() / 1000.0) as i64;
-        OffsetDateTime::from_unix_timestamp(segundos).unwrap_or(OffsetDateTime::UNIX_EPOCH)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        OffsetDateTime::now_utc()
-    }
-}
-
-/// Copia o texto para a area de transferencia, dentro do clique: um campo escondido, selecionado e copiado. Funciona
-/// tambem em http pela rede, onde a API assincrona do navegador nao existe; a politica de seguranca da pagina proibe
-/// `eval`, entao nada de JavaScript montado. `false` = o navegador nao deixou.
-#[cfg(target_arch = "wasm32")]
-fn copiar(texto: &str) -> bool {
-    use wasm_bindgen::JsCast;
-    let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
-        return false;
-    };
-    let (Some(corpo), Ok(campo)) = (documento.body(), documento.create_element("textarea")) else {
-        return false;
-    };
-    let Ok(campo) = campo.dyn_into::<web_sys::HtmlTextAreaElement>() else {
-        return false;
-    };
-    campo.set_value(texto);
-    let _ = campo.set_attribute("readonly", "");
-    let _ = campo.set_attribute("aria-hidden", "true");
-    let _ = campo.set_attribute(
-        "style",
-        "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0",
-    );
-    if corpo.append_child(&campo).is_err() {
-        return false;
-    }
-    campo.select();
-    let copiou = documento
-        .dyn_into::<web_sys::HtmlDocument>()
-        .ok()
-        .and_then(|d| d.exec_command("copy").ok())
-        .unwrap_or(false);
-    let _ = corpo.remove_child(&campo);
-    copiou
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn copiar(texto: &str) -> bool {
-    let _ = texto;
-    false
-}
-
 /// A folha aberta na tela.
 #[derive(Debug, Clone, PartialEq)]
 enum Aberta {
@@ -175,7 +122,7 @@ pub(crate) fn Usuarios() -> Element {
             Err(e) => erro_lista.set(Some(e)),
         }
     };
-    let agora = agora();
+    let agora = crate::plataforma::agora();
     let estado = lista.read().clone();
     rsx! {
         div { class: "cabeca quebra",
@@ -515,7 +462,7 @@ fn FolhaSenha(
 ) -> Element {
     let (mut aberta, mut recarga) = (aberta, recarga);
     // None = nao tentou; Some(false) = o navegador nao deixou copiar
-    let mut copiada = use_signal(|| None::<bool>);
+    let copiada = use_signal(|| None::<bool>);
     let para_copiar = senha.clone();
     rsx! {
         div { class: "veu",
@@ -528,7 +475,10 @@ fn FolhaSenha(
                     button {
                         class: "botao contorno pequeno",
                         id: "copiar-senha",
-                        onclick: move |_| copiada.set(Some(copiar(&para_copiar))),
+                        onclick: move |_| {
+                            let mut copiada = copiada;
+                            crate::plataforma::copiar(&para_copiar, move |ok| copiada.set(Some(ok)));
+                        },
                         if copiada() == Some(true) { {t("usuarios.copiada")} } else { {t("usuarios.copiar")} }
                     }
                 }

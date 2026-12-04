@@ -260,56 +260,16 @@ pub(crate) fn itens(acoes: &[Acao], r: Option<&ResultadoBusca>) -> Vec<Item> {
     v
 }
 
-/// O ouvinte das teclas no documento, ligado uma vez so' por pagina.
-#[cfg(target_arch = "wasm32")]
+/// O ouvinte das teclas da pagina: `/` ou Ctrl+K (Cmd+K) levam a busca, menos com uma folha aberta (a busca
+/// ficaria escondida atras dela).
 fn ouvir_os_atalhos() {
-    use std::cell::Cell;
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::JsCast;
-
-    thread_local! {
-        static LIGADO: Cell<bool> = const { Cell::new(false) };
-    }
-    if LIGADO.with(|l| l.replace(true)) {
-        return;
-    }
-    let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
-        return;
-    };
-    let ouvinte =
-        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
-            let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
-                return;
-            };
-            // com uma folha aberta, a busca ficaria escondida atras dela
-            if documento.query_selector(".veu").ok().flatten().is_some() {
-                return;
-            }
-            let editavel = e
-                .target()
-                .and_then(|alvo| alvo.dyn_into::<web_sys::Element>().ok())
-                .is_some_and(|el| {
-                    matches!(
-                        el.tag_name().to_ascii_lowercase().as_str(),
-                        "input" | "textarea" | "select"
-                    ) || el
-                        .dyn_ref::<web_sys::HtmlElement>()
-                        .is_some_and(|h| h.is_content_editable())
-                });
-            if atalho_da_busca(&e.key(), editavel, e.ctrl_key(), e.alt_key(), e.meta_key()) {
-                e.prevent_default();
-                crate::focar("busca-global");
-            }
-        });
-    let _ = documento.add_event_listener_with_callback("keydown", ouvinte.as_ref().unchecked_ref());
-    // vive enquanto a pagina viver
-    ouvinte.forget();
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn ouvir_os_atalhos() {
-    // fora do navegador nao ha' teclado para ouvir
-    let _ = atalho_da_busca;
+    crate::plataforma::ouvir_teclas(|t| {
+        if t.folha || !atalho_da_busca(&t.tecla, t.editavel, t.ctrl, t.alt, t.meta) {
+            return false;
+        }
+        crate::focar("busca-global");
+        true
+    });
 }
 
 /// O titulo de um grupo da lista.

@@ -21,6 +21,7 @@ use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{classe_da_categoria, dias_na_etapa, iniciais, reais};
 use crate::negocio::{FolhaNegocio, FolhaPerda, RecargaNegocios};
+use crate::plataforma;
 use crate::textos::t;
 use crate::{use_eu, Rota};
 
@@ -477,9 +478,17 @@ fn Vista(
                     x.ativo = true;
                     capturar(x.id, x.pointer);
                 }
-                rolar_na_borda(p.x);
-                x.sobre = alvo_sob(p.x, p.y);
+                plataforma::rolar_na_borda("quadro", p.x, rolagem_na_borda);
                 arraste.set(Some(x));
+                // no aplicativo a resposta chega depois: vale se ainda e' o mesmo arraste
+                plataforma::sob_o_ponto(p.x, p.y, move |achado| {
+                    let mut arraste = arraste;
+                    let atual = *arraste.peek();
+                    if let Some(mut atual) = atual.filter(|a| a.id == x.id && a.pointer == x.pointer) {
+                        atual.sobre = alvo_do_atributo(achado);
+                        arraste.set(Some(atual));
+                    }
+                });
             },
             onpointerup: move |e: PointerEvent| {
                 let Some(x) = arraste() else { return };
@@ -489,9 +498,12 @@ fn Vista(
                 }
                 ignorar_clique.set(true);
                 let p = e.client_coordinates();
-                if let Some(alvo) = alvo_sob(p.x, p.y) {
-                    soltar(x.id, alvo);
-                }
+                plataforma::sob_o_ponto(p.x, p.y, move |achado| {
+                    if let Some(alvo) = alvo_do_atributo(achado) {
+                        let mut soltar = soltar;
+                        soltar(x.id, alvo);
+                    }
+                });
             },
             onpointercancel: move |_| arraste.set(None),
             for (i, c) in v.colunas.iter().cloned().enumerate() {
@@ -703,68 +715,37 @@ pub(crate) fn MenuMover(
     }
 }
 
-/// O alvo sob o ponto da janela: a coluna (`data-etapa`) ou a zona de fechar (`data-fechar`).
-#[cfg(target_arch = "wasm32")]
-fn alvo_sob(x: f64, y: f64) -> Option<Alvo> {
-    let el = web_sys::window()?
-        .document()?
-        .element_from_point(x as f32, y as f32)?;
-    let alvo = el.closest("[data-etapa],[data-fechar]").ok()??;
-    if let Some(e) = alvo.get_attribute("data-etapa") {
-        return e.parse().ok().map(Alvo::Etapa);
-    }
-    match alvo.get_attribute("data-fechar").as_deref() {
-        Some("ganho") => Some(Alvo::Ganho),
-        Some("perdido") => Some(Alvo::Perdido),
+/// O alvo que o atributo achado sob o ponto diz: a coluna (`data-etapa`) ou a zona de fechar (`data-fechar`).
+fn alvo_do_atributo(achado: Option<(String, String)>) -> Option<Alvo> {
+    let (nome, valor) = achado?;
+    match (nome.as_str(), valor.as_str()) {
+        ("etapa", e) => e.parse().ok().map(Alvo::Etapa),
+        ("fechar", "ganho") => Some(Alvo::Ganho),
+        ("fechar", "perdido") => Some(Alvo::Perdido),
         _ => None,
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn alvo_sob(_x: f64, _y: f64) -> Option<Alvo> {
-    None
-}
-
 /// Prende o ponteiro no cartao: soltar fora do quadro (ou fora da janela) ainda chega aqui.
-#[cfg(target_arch = "wasm32")]
 fn capturar(negocio: i64, pointer: i32) {
-    let el = web_sys::window().and_then(|w| w.document()).and_then(|d| {
-        d.query_selector(&format!("[data-negocio=\"{negocio}\"]"))
-            .ok()
-            .flatten()
-    });
-    if let Some(el) = el {
-        let _ = el.set_pointer_capture(pointer);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn capturar(_negocio: i64, _pointer: i32) {}
-
-/// Rola o quadro quando o ponteiro arrastado chega a uma borda dele.
-#[cfg(target_arch = "wasm32")]
-fn rolar_na_borda(x: f64) {
-    let quadro = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id("quadro"));
-    if let Some(q) = quadro {
-        let r = q.get_bounding_client_rect();
-        let dx = rolagem_na_borda(x, r.left(), r.right());
-        if dx != 0.0 {
-            q.scroll_by_with_x_and_y(dx, 0.0);
-        }
-    }
-}
-
-/// Fora do navegador nao ha' quadro para rolar; a conta e' a mesma (e e' ela que o teste prova).
-#[cfg(not(target_arch = "wasm32"))]
-fn rolar_na_borda(x: f64) {
-    let _ = rolagem_na_borda(x, 0.0, 0.0);
+    plataforma::prender_ponteiro(&format!("[data-negocio=\"{negocio}\"]"), pointer);
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_atributo_sob_o_ponto_vira_o_alvo() {
+        let a = |n: &str, v: &str| alvo_do_atributo(Some((n.into(), v.into())));
+        assert_eq!(a("etapa", "7"), Some(Alvo::Etapa(7)));
+        assert_eq!(a("fechar", "ganho"), Some(Alvo::Ganho));
+        assert_eq!(a("fechar", "perdido"), Some(Alvo::Perdido));
+        assert_eq!(a("etapa", "x"), None);
+        assert_eq!(a("fechar", "outro"), None);
+        assert_eq!(a("ganho", "ganho"), None);
+        assert_eq!(alvo_do_atributo(None), None);
+    }
     use crm360_tipos::negocio::{Coluna, Etapa};
 
     fn cartao(id: i64, valor: i64, parado: bool) -> Cartao {

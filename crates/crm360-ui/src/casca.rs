@@ -113,11 +113,11 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
 }
 
 fn barra_guardada_recolhida() -> bool {
-    crate::armazem::ler(CHAVE_BARRA).is_some_and(|v| v == "1")
+    crate::plataforma::guardado(CHAVE_BARRA).is_some_and(|v| v == "1")
 }
 
 fn guardar_barra(recolhida: bool) {
-    crate::armazem::gravar(CHAVE_BARRA, if recolhida { "1" } else { "0" });
+    crate::plataforma::guardar(CHAVE_BARRA, if recolhida { "1" } else { "0" });
 }
 
 #[component]
