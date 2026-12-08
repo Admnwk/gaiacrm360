@@ -488,7 +488,18 @@ fn Conteudo(
                     }
                 }
                 if let Some(fone) = telefone {
-                    a { class: "botao", href: "tel:{fone}", Icone { nome: NomeIcone::Ligacao } {t("ficha.ligar")} }
+                    if crate::plataforma::DISCA {
+                        // a WebView do aplicativo nao entrega o `tel:` ao sistema: o discador vem pelo aparelho
+                        button {
+                            class: "botao",
+                            id: "ligar",
+                            onclick: { let fone = fone.clone(); move |_| { crate::plataforma::discar(&fone); } },
+                            Icone { nome: NomeIcone::Ligacao }
+                            {t("ficha.ligar")}
+                        }
+                    } else {
+                        a { class: "botao", id: "ligar", href: "tel:{fone}", Icone { nome: NomeIcone::Ligacao } {t("ficha.ligar")} }
+                    }
                 }
                 if let Some(m) = email {
                     a { class: "botao", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }

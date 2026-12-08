@@ -477,7 +477,8 @@ fn FolhaSenha(
                         id: "copiar-senha",
                         onclick: move |_| {
                             let mut copiada = copiada;
-                            crate::plataforma::copiar(&para_copiar, move |ok| copiada.set(Some(ok)));
+                            // senha: no celular a copia vai marcada e a previa do sistema nao mostra o texto
+                            crate::plataforma::copiar(&para_copiar, true, move |ok| copiada.set(Some(ok)));
                         },
                         if copiada() == Some(true) { {t("usuarios.copiada")} } else { {t("usuarios.copiar")} }
                     }

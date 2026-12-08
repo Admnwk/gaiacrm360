@@ -51,19 +51,125 @@ pub(crate) fn focar(id: &str) {
 
 /// Copia o texto para a area de transferencia e diz depois se deu certo (`false` = o lugar nao deixou). No
 /// navegador e' dentro do clique (um campo escondido, selecionado e copiado: funciona tambem em http pela rede,
-/// onde a API assincrona nao existe).
-pub(crate) fn copiar(texto: &str, quando: impl FnOnce(bool) + 'static) {
+/// onde a API assincrona nao existe). `sensivel` (senha): no Android a copia vai marcada e a previa do sistema nao
+/// mostra o texto; o navegador nao tem como marcar.
+pub(crate) fn copiar(texto: &str, sensivel: bool, quando: impl FnOnce(bool) + 'static) {
     #[cfg(target_arch = "wasm32")]
-    quando(copiar_no_navegador(texto));
-    #[cfg(app)]
-    app::perguntar(script_copiar(texto), move |r: Option<bool>| {
-        quando(r.unwrap_or(false))
-    });
+    {
+        let _ = sensivel;
+        quando(copiar_no_navegador(texto));
+    }
+    #[cfg(all(app, target_os = "android"))]
+    aparelho::pedir(Pedido::copiar(texto, sensivel), quando);
+    #[cfg(all(app, not(target_os = "android")))]
+    {
+        let _ = sensivel;
+        app::perguntar(script_copiar(texto), move |r: Option<bool>| {
+            quando(r.unwrap_or(false))
+        });
+    }
     #[cfg(not(any(target_arch = "wasm32", app)))]
     {
-        let _ = texto;
+        let _ = (texto, sensivel);
         quando(false);
     }
+}
+
+/// O "Ligar" chama o discador pelo aparelho (no aplicativo). Fora dele a tela usa o link `tel:`, que o navegador
+/// entrega ao sistema; a WebView do aplicativo nao entrega.
+pub(crate) const DISCA: bool = cfg!(app);
+
+/// Compartilhar (a folha do sistema com os aplicativos de mensagem) existe so' no aplicativo.
+pub(crate) const COMPARTILHA: bool = cfg!(app);
+
+/// Abre o discador com o numero (a pessoa ainda aperta para ligar). `false` = este lugar nao disca, ou o numero nao
+/// tem digito.
+pub(crate) fn discar(fone: &str) -> bool {
+    #[cfg(all(app, target_os = "android"))]
+    {
+        match Pedido::discar(fone) {
+            Some(p) => {
+                aparelho::pedir(p, |_| {});
+                true
+            }
+            None => false,
+        }
+    }
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        let _ = fone;
+        false
+    }
+}
+
+/// Abre a folha de compartilhar do sistema com o texto. `false` = este lugar nao compartilha.
+pub(crate) fn compartilhar(titulo: &str, texto: &str) -> bool {
+    #[cfg(all(app, target_os = "android"))]
+    {
+        aparelho::pedir(Pedido::compartilhar(titulo, texto), |_| {});
+        true
+    }
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        let _ = (titulo, texto);
+        false
+    }
+}
+
+/// A chave que o Android le na descricao da copia para nao mostrar o texto na previa
+/// (`ClipDescription.EXTRA_IS_SENSITIVE`, API 33; nas anteriores a chave e' ignorada).
+#[cfg(any(test, all(app, target_os = "android")))]
+const CHAVE_SENSIVEL: &str = "android.content.extra.IS_SENSITIVE";
+
+/// O que a tela pede ao aparelho, como dado: o executor do Android so' traduz cada um em chamadas ao sistema.
+#[cfg(any(test, all(app, target_os = "android")))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pedido {
+    /// Abrir o discador (`ACTION_DIAL`): `tel:` so' com digitos.
+    Discar { uri: String },
+    /// A folha de compartilhar (`ACTION_SEND` de texto).
+    Compartilhar { titulo: String, texto: String },
+    /// Imprimir a pagina pela impressao do sistema.
+    Imprimir { nome: String },
+    /// Copiar para a area de transferencia.
+    Copiar { texto: String, sensivel: bool },
+}
+
+#[cfg(any(test, all(app, target_os = "android")))]
+impl Pedido {
+    fn discar(fone: &str) -> Option<Self> {
+        uri_de_discar(fone).map(|uri| Pedido::Discar { uri })
+    }
+    fn compartilhar(titulo: &str, texto: &str) -> Self {
+        Pedido::Compartilhar {
+            titulo: titulo.into(),
+            texto: texto.into(),
+        }
+    }
+    fn imprimir() -> Self {
+        Pedido::Imprimir {
+            nome: "gaiacrm360".into(),
+        }
+    }
+    fn copiar(texto: &str, sensivel: bool) -> Self {
+        Pedido::Copiar {
+            texto: texto.into(),
+            sensivel,
+        }
+    }
+}
+
+/// `tel:` com os digitos do telefone (e o `+` do comeco, do codigo de pais). Sem `;`, `#`, `*` nem letra: o
+/// discador so' recebe o numero. Sem digito, ou com mais de 20, nao e' telefone.
+#[cfg(any(test, all(app, target_os = "android")))]
+fn uri_de_discar(fone: &str) -> Option<String> {
+    let fone = fone.trim();
+    let digitos: String = fone.chars().filter(char::is_ascii_digit).collect();
+    if digitos.is_empty() || digitos.len() > 20 {
+        return None;
+    }
+    let mais = if fone.starts_with('+') { "+" } else { "" };
+    Some(format!("tel:{mais}{digitos}"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -98,17 +204,19 @@ fn copiar_no_navegador(texto: &str) -> bool {
     copiou
 }
 
-/// Imprimir (ou salvar em PDF) existe aqui. A WebView do Android nao imprime pela pagina: no aplicativo o botao
-/// nao aparece ate' a impressao pelo aparelho (pendente, junto das outras integracoes do aparelho).
-pub(crate) const IMPRIME: bool = !cfg!(app);
+/// Imprimir (ou salvar em PDF) existe nos dois lugares: no navegador pela janela dele; no aplicativo pela
+/// impressao do sistema (a WebView do Android nao imprime pela pagina).
+pub(crate) const IMPRIME: bool = true;
 
-/// Abre a janela de impressao do navegador.
+/// Abre a janela de impressao (do navegador, ou do sistema no aplicativo).
 pub(crate) fn imprimir() {
     #[cfg(target_arch = "wasm32")]
     if let Some(j) = web_sys::window() {
         // sem impressora ou com a janela bloqueada, nada acontece: a pagina continua igual
         let _ = j.print();
     }
+    #[cfg(all(app, target_os = "android"))]
+    aparelho::pedir(Pedido::imprimir(), |_| {});
 }
 
 /// Abre o endereco fora desta tela (outra aba no navegador; o navegador ou o aplicativo que abre o link no celular).
@@ -479,6 +587,193 @@ mod app {
     }
 }
 
+/// O Android pelo Java: cada `Pedido` vira chamadas ao sistema, na thread da tela (o `dispatch` do wry entrega o
+/// ambiente, a atividade e a WebView; nada de `unsafe`). A resposta volta para a tela por um canal.
+#[cfg(all(app, target_os = "android"))]
+mod aparelho {
+    use super::{Pedido, CHAVE_SENSIVEL};
+    use dioxus::mobile::wry::prelude::dispatch;
+    use jni::objects::{JObject, JValue};
+    use jni::JNIEnv;
+
+    /// Pede e entrega `true` se o sistema aceitou o pedido sem erro.
+    pub(super) fn pedir(p: Pedido, quando: impl FnOnce(bool) + 'static) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        dispatch(move |env, atividade, webview| {
+            let ok = env
+                .with_local_frame(16, |env| atender(env, atividade, webview, &p))
+                .is_ok();
+            if !ok {
+                // uma excecao do Java fica pendente no ambiente ate' ser limpa
+                let _ = env.exception_clear();
+            }
+            let _ = tx.send(ok);
+        });
+        dioxus::prelude::spawn(async move {
+            quando(rx.await.unwrap_or(false));
+        });
+    }
+
+    fn atender(
+        env: &mut JNIEnv,
+        atividade: &JObject,
+        webview: &JObject,
+        p: &Pedido,
+    ) -> jni::errors::Result<()> {
+        match p {
+            Pedido::Discar { uri } => {
+                let texto = env.new_string(uri)?;
+                let uri = env
+                    .call_static_method(
+                        "android/net/Uri",
+                        "parse",
+                        "(Ljava/lang/String;)Landroid/net/Uri;",
+                        &[(&texto).into()],
+                    )?
+                    .l()?;
+                let acao = env.new_string("android.intent.action.DIAL")?;
+                let intencao = env.new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[(&acao).into(), (&uri).into()],
+                )?;
+                abrir(env, atividade, &intencao)
+            }
+            Pedido::Compartilhar { titulo, texto } => {
+                let acao = env.new_string("android.intent.action.SEND")?;
+                let intencao = env.new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;)V",
+                    &[(&acao).into()],
+                )?;
+                let tipo = env.new_string("text/plain")?;
+                env.call_method(
+                    &intencao,
+                    "setType",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[(&tipo).into()],
+                )?;
+                let chave = env.new_string("android.intent.extra.TEXT")?;
+                let texto = env.new_string(texto)?;
+                env.call_method(
+                    &intencao,
+                    "putExtra",
+                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                    &[(&chave).into(), (&texto).into()],
+                )?;
+                let titulo = env.new_string(titulo)?;
+                let escolha = env
+                    .call_static_method(
+                        "android/content/Intent",
+                        "createChooser",
+                        "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;",
+                        &[(&intencao).into(), (&titulo).into()],
+                    )?
+                    .l()?;
+                abrir(env, atividade, &escolha)
+            }
+            Pedido::Imprimir { nome } => {
+                if webview.is_null() {
+                    return Err(jni::errors::Error::NullPtr("webview"));
+                }
+                let impressao = servico(env, atividade, "print")?;
+                let nome = env.new_string(nome)?;
+                let adaptador = env
+                    .call_method(
+                        webview,
+                        "createPrintDocumentAdapter",
+                        "(Ljava/lang/String;)Landroid/print/PrintDocumentAdapter;",
+                        &[(&nome).into()],
+                    )?
+                    .l()?;
+                env.call_method(
+                    &impressao,
+                    "print",
+                    "(Ljava/lang/String;Landroid/print/PrintDocumentAdapter;Landroid/print/PrintAttributes;)Landroid/print/PrintJob;",
+                    &[(&nome).into(), (&adaptador).into(), (&JObject::null()).into()],
+                )?;
+                Ok(())
+            }
+            Pedido::Copiar { texto, sensivel } => {
+                let area = servico(env, atividade, "clipboard")?;
+                let rotulo = env.new_string("gaiacrm360")?;
+                let texto = env.new_string(texto)?;
+                let copia = env
+                    .call_static_method(
+                        "android/content/ClipData",
+                        "newPlainText",
+                        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                        &[(&rotulo).into(), (&texto).into()],
+                    )?
+                    .l()?;
+                if *sensivel {
+                    let descricao = env
+                        .call_method(
+                            &copia,
+                            "getDescription",
+                            "()Landroid/content/ClipDescription;",
+                            &[],
+                        )?
+                        .l()?;
+                    let extras = env.new_object("android/os/PersistableBundle", "()V", &[])?;
+                    let chave = env.new_string(CHAVE_SENSIVEL)?;
+                    env.call_method(
+                        &extras,
+                        "putBoolean",
+                        "(Ljava/lang/String;Z)V",
+                        &[(&chave).into(), JValue::Bool(1)],
+                    )?;
+                    env.call_method(
+                        &descricao,
+                        "setExtras",
+                        "(Landroid/os/PersistableBundle;)V",
+                        &[(&extras).into()],
+                    )?;
+                }
+                env.call_method(
+                    &area,
+                    "setPrimaryClip",
+                    "(Landroid/content/ClipData;)V",
+                    &[(&copia).into()],
+                )?;
+                Ok(())
+            }
+        }
+    }
+
+    /// `activity.startActivity(intencao)`.
+    fn abrir(env: &mut JNIEnv, atividade: &JObject, intencao: &JObject) -> jni::errors::Result<()> {
+        env.call_method(
+            atividade,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[intencao.into()],
+        )?;
+        Ok(())
+    }
+
+    /// `activity.getSystemService(nome)`.
+    fn servico<'a>(
+        env: &mut JNIEnv<'a>,
+        atividade: &JObject,
+        nome: &str,
+    ) -> jni::errors::Result<JObject<'a>> {
+        let nome = env.new_string(nome)?;
+        let s = env
+            .call_method(
+                atividade,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[(&nome).into()],
+            )?
+            .l()?;
+        if s.is_null() {
+            return Err(jni::errors::Error::NullPtr("servico"));
+        }
+        Ok(s)
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -572,6 +867,100 @@ mod testes {
         assert_eq!(guardado("crm360_tema").as_deref(), Some("escuro"));
         assert!(pasta.join("pref_crm360_tema").exists());
         let _ = std::fs::remove_dir_all(&pasta);
+    }
+
+    #[test]
+    fn o_numero_para_discar_so_leva_digitos_e_o_mais_do_comeco() {
+        assert_eq!(
+            uri_de_discar("(11) 98765-4321").as_deref(),
+            Some("tel:11987654321")
+        );
+        assert_eq!(
+            uri_de_discar(" +55 (11) 3333-4444 ").as_deref(),
+            Some("tel:+551133334444")
+        );
+        // o mais no meio nao e' codigo de pais; letra, `#`, `*` e `;` (que encadeiam pedidos ao discador) saem
+        assert_eq!(uri_de_discar("11+22").as_deref(), Some("tel:1122"));
+        assert_eq!(uri_de_discar("1;2#3*4w5").as_deref(), Some("tel:12345"));
+        assert_eq!(uri_de_discar(""), None);
+        assert_eq!(uri_de_discar("+"), None);
+        assert_eq!(uri_de_discar("sem numero"), None);
+        // mais de 20 digitos nao e' telefone
+        assert_eq!(uri_de_discar(&"9".repeat(21)), None);
+        assert_eq!(
+            uri_de_discar(&"9".repeat(20)).as_deref(),
+            Some(format!("tel:{}", "9".repeat(20)).as_str())
+        );
+    }
+
+    #[test]
+    fn fora_do_aplicativo_o_aparelho_nao_atende_e_a_tela_usa_o_link() {
+        // no navegador o "Ligar" e' o link `tel:` e o compartilhar nao aparece; imprimir existe nos dois
+        assert_eq!([DISCA, COMPARTILHA, IMPRIME], [false, false, true]);
+        assert!(!discar("11 98765-4321"));
+        assert!(!compartilhar("Formulario", "https://crm.exemplo.com.br/f/abc"));
+        let respondeu = std::rc::Rc::new(std::cell::Cell::new(None));
+        let r = respondeu.clone();
+        copiar("segredo", true, move |ok| r.set(Some(ok)));
+        assert_eq!(respondeu.get(), Some(false));
+    }
+
+    #[test]
+    fn o_pedido_ao_aparelho_leva_o_que_a_tela_pediu() {
+        assert_eq!(
+            Pedido::discar("(11) 2222-3333"),
+            Some(Pedido::Discar {
+                uri: "tel:1122223333".into()
+            })
+        );
+        assert_eq!(Pedido::discar("x"), None);
+        assert_eq!(
+            Pedido::copiar("abc", true),
+            Pedido::Copiar {
+                texto: "abc".into(),
+                sensivel: true
+            }
+        );
+        // o texto sai inteiro: o aparelho recebe a String, sem script no meio
+        assert_eq!(
+            Pedido::compartilhar("T", MALVADO),
+            Pedido::Compartilhar {
+                titulo: "T".into(),
+                texto: MALVADO.into()
+            }
+        );
+        // o nome do trabalho de impressao e' o do programa, nao o titulo da pagina
+        assert_eq!(
+            Pedido::imprimir(),
+            Pedido::Imprimir {
+                nome: "gaiacrm360".into()
+            }
+        );
+        // a chave que o Android le para esconder a copia na previa (ClipDescription.EXTRA_IS_SENSITIVE)
+        assert_eq!(CHAVE_SENSIVEL, "android.content.extra.IS_SENSITIVE");
+    }
+
+    #[test]
+    fn so_a_plataforma_fala_com_o_android() {
+        let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut fora = Vec::new();
+        for e in std::fs::read_dir(&pasta).unwrap() {
+            let p = e.unwrap().path();
+            let nome = p.file_name().unwrap().to_string_lossy().into_owned();
+            if nome == "plataforma.rs" || p.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let texto = std::fs::read_to_string(&p).unwrap();
+            for (n, l) in texto.lines().enumerate() {
+                if l.contains("jni") || l.contains("JNIEnv") || l.contains("dispatch(") {
+                    fora.push(format!("{nome}:{}", n + 1));
+                }
+            }
+        }
+        assert!(
+            fora.is_empty(),
+            "android tocado fora da plataforma: {fora:?}"
+        );
     }
 
     #[test]

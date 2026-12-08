@@ -349,6 +349,17 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
                     a { class: "link quebra", href: "{endereco_do_formulario(&b, &o.chave)}", target: "_blank", rel: "noopener", "data-endereco": "{id}",
                         {endereco_do_formulario(&b, &o.chave)}
                     }
+                    if crate::plataforma::COMPARTILHA {
+                        button {
+                            class: "botao contorno pequeno",
+                            "data-compartilhar": "{id}",
+                            onclick: {
+                                let link = endereco_do_formulario(&b, &o.chave);
+                                move |_| { crate::plataforma::compartilhar(t("canais.compartilhar_titulo"), &link); }
+                            },
+                            {t("canais.compartilhar")}
+                        }
+                    }
                 }
                 label { class: "campo",
                     span { {t("canais.trecho")} }
