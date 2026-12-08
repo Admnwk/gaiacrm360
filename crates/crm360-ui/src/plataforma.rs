@@ -898,7 +898,10 @@ mod testes {
         // no navegador o "Ligar" e' o link `tel:` e o compartilhar nao aparece; imprimir existe nos dois
         assert_eq!([DISCA, COMPARTILHA, IMPRIME], [false, false, true]);
         assert!(!discar("11 98765-4321"));
-        assert!(!compartilhar("Formulario", "https://crm.exemplo.com.br/f/abc"));
+        assert!(!compartilhar(
+            "Formulario",
+            "https://crm.exemplo.com.br/f/abc"
+        ));
         let respondeu = std::rc::Rc::new(std::cell::Cell::new(None));
         let r = respondeu.clone();
         copiar("segredo", true, move |ok| r.set(Some(ok)));
