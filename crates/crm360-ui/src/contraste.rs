@@ -232,3 +232,22 @@ fn o_css_nao_escreve_cor() {
     }
     assert!(achadas.is_empty(), "{}", achadas.join("\n"));
 }
+
+#[test]
+fn a_impressao_sai_com_as_cores_claras_em_qualquer_tema() {
+    // papel e' claro: no tema escuro os cartoes sairiam escuros com o texto escuro do `@media print` do app.css
+    let gerado = crate::TOKENS;
+    let p = gerado
+        .find("@media print{")
+        .expect("o CSS das cores sem o bloco de impressao");
+    let bloco = &gerado[p..];
+    assert!(bloco.contains(".app[data-tema]{"), "{bloco}");
+    for (nome, valor) in cores("claro") {
+        let linha = format!(
+            "--{}:{};",
+            nome.replace('_', "-"),
+            valor.as_str().expect("cor em texto")
+        );
+        assert!(bloco.contains(&linha), "falta {linha} na impressao");
+    }
+}
