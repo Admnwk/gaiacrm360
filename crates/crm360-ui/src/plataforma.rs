@@ -485,7 +485,7 @@ fn script_focar(id: &str) -> String {
     )
 }
 
-#[cfg(any(test, app))]
+#[cfg(any(test, all(app, not(target_os = "android"))))]
 fn script_copiar(texto: &str) -> String {
     format!(
         "const t = {};
@@ -549,6 +549,44 @@ fn script_rolar(id: &str, dx: f64) -> String {
         "const el = document.getElementById({}); if (el) el.scrollBy({}, 0);",
         literal(id),
         literal(dx)
+    )
+}
+
+/// Cada evento do laco de eventos do aplicativo passa por aqui (`Config::with_custom_event_handler`, na thread do
+/// laco).
+///
+/// No Android o laco do tao 0.34 so' esvazia a fila dos eventos do usuario (o `Poll` que acorda a tela) quando o
+/// looper volta com "acordado". Se o despertar chega junto com um evento do ciclo de vida (sair para o compartilhar
+/// ou a impressao e voltar), o looper devolve o do ciclo de vida, o despertar se perde e o `Poll` fica na fila; a
+/// tela nao redesenha mais, embora o toque chegue ao Rust. Aqui o looper e' acordado de novo depois de todo evento
+/// que nao e' do proprio laco: a volta seguinte volta "acordada" e esvazia a fila. A versao 0.37 do tao corrigiu no
+/// proprio laco; sai daqui quando a interface chegar nela.
+#[cfg(app)]
+pub(crate) fn no_laco<T>(evento: &dioxus::mobile::tao::event::Event<'_, T>) {
+    #[cfg(target_os = "android")]
+    if acordar_de_novo(evento) {
+        use dioxus::mobile::tao::platform::android::prelude::ndk::looper::ForeignLooper;
+        if let Some(looper) = ForeignLooper::for_thread() {
+            looper.wake();
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = evento;
+}
+
+/// Se o looper precisa de outro despertar depois deste evento: todos menos os que o laco entrega a cada volta e o
+/// do usuario (acordar neles faria o laco girar sem parar).
+#[cfg(all(app, any(test, target_os = "android")))]
+fn acordar_de_novo<T>(evento: &dioxus::mobile::tao::event::Event<'_, T>) -> bool {
+    use dioxus::mobile::tao::event::Event;
+    !matches!(
+        evento,
+        Event::NewEvents(_)
+            | Event::MainEventsCleared
+            | Event::RedrawRequested(_)
+            | Event::RedrawEventsCleared
+            | Event::UserEvent(_)
+            | Event::LoopDestroyed
     )
 }
 
@@ -943,6 +981,23 @@ mod testes {
         assert_eq!(CHAVE_SENSIVEL, "android.content.extra.IS_SENSITIVE");
     }
 
+    /// So' com a feature `mobile` (`teste -p crm360-ui --features mobile -- laco`): o evento do tao so' existe nela.
+    #[cfg(app)]
+    #[test]
+    fn o_laco_acorda_de_novo_depois_de_todo_evento_que_nao_e_dele_mesmo() {
+        use dioxus::mobile::tao::event::{Event, StartCause};
+        // ciclo de vida (e janela, foco, toque: o mesmo braco) pode ter engolido o despertar do `Poll`
+        assert!(acordar_de_novo::<()>(&Event::Suspended));
+        assert!(acordar_de_novo::<()>(&Event::Resumed));
+        // o que o proprio laco entrega a cada volta, e o evento do usuario (a fila ja' esta' sendo esvaziada), nao:
+        // acordar neles faria o laco girar sem parar
+        assert!(!acordar_de_novo(&Event::UserEvent(())));
+        assert!(!acordar_de_novo::<()>(&Event::NewEvents(StartCause::Poll)));
+        assert!(!acordar_de_novo::<()>(&Event::MainEventsCleared));
+        assert!(!acordar_de_novo::<()>(&Event::RedrawEventsCleared));
+        assert!(!acordar_de_novo::<()>(&Event::LoopDestroyed));
+    }
+
     #[test]
     fn so_a_plataforma_fala_com_o_android() {
         let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -955,7 +1010,11 @@ mod testes {
             }
             let texto = std::fs::read_to_string(&p).unwrap();
             for (n, l) in texto.lines().enumerate() {
-                if l.contains("jni") || l.contains("JNIEnv") || l.contains("dispatch(") {
+                if l.contains("jni")
+                    || l.contains("JNIEnv")
+                    || l.contains("dispatch(")
+                    || l.contains("looper")
+                {
                     fora.push(format!("{nome}:{}", n + 1));
                 }
             }

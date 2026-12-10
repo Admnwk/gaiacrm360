@@ -211,7 +211,11 @@ fn main() {
     );
     #[cfg(app)]
     dioxus::LaunchBuilder::new()
-        .with_cfg(dioxus::mobile::Config::new().with_custom_index(PAGINA_DO_APP.into()))
+        .with_cfg(
+            dioxus::mobile::Config::new()
+                .with_custom_index(PAGINA_DO_APP.into())
+                .with_custom_event_handler(|evento, _| plataforma::no_laco(evento)),
+        )
         .launch(App);
     #[cfg(not(app))]
     dioxus::launch(App);
