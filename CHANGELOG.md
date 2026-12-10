@@ -10,6 +10,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   reais no fuso da organização.
 * Aplicativo do celular: o topo da tela ficava por baixo da barra de status no Android 15 em diante; a tela agora
   respeita a área segura do aparelho.
+* Lista de pessoas: no filtro por campo, o limite da faixa ("de"/"até") que a pessoa estava digitando voltava vazio
+  quando a lista chegava no meio da digitação (rede lenta); agora ele fica até o Enter ou a saída do campo.
 
 ### Mudou
 
