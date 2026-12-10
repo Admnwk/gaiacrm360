@@ -758,6 +758,33 @@ pub(crate) fn Pessoas() -> Element {
     }
 }
 
+/// Um limite da faixa ("de" ou "ate"). O que a pessoa digita fica no rascunho e so' vira filtro no Enter ou ao sair
+/// do campo. Preso so' ao filtro aplicado, o campo voltava vazio quando a lista chegava no meio da digitacao (o
+/// redesenho regrava o valor).
+#[component]
+fn LimiteDaFaixa(
+    id: &'static str,
+    nome: String,
+    data: bool,
+    aplicado: String,
+    aplicar: Callback<String>,
+) -> Element {
+    let mut rascunho = use_signal(move || aplicado);
+    rsx! {
+        label { class: "campo",
+            span { "{nome}" }
+            input {
+                id: "{id}",
+                r#type: if data { "date" } else { "text" },
+                inputmode: if data { "" } else { "decimal" },
+                value: "{rascunho}",
+                oninput: move |ev: FormEvent| rascunho.set(ev.value()),
+                onchange: move |ev: FormEvent| aplicar.call(ev.value()),
+            }
+        }
+    }
+}
+
 /// "Campos customizados": filtrar por um campo e escolher ate' 3 como coluna da lista.
 #[component]
 fn PorCampo(
@@ -814,22 +841,21 @@ fn PorCampo(
             if let (Some(d), true) = (escolhido, atual.condicao == "faixa") {
                 div { class: "lado-a-lado",
                     for (nome, id, valor) in [(t("pessoas.campo_de"), "filtro-de", atual.de.clone()), (t("pessoas.campo_ate"), "filtro-ate", atual.ate.clone())] {
-                        label { class: "campo", key: "{id}",
-                            span { "{nome}" }
-                            input {
-                                id: "{id}",
-                                r#type: if d.tipo == TipoCampo::Data { "date" } else { "text" },
-                                inputmode: if d.tipo == TipoCampo::Data { "" } else { "decimal" },
-                                value: "{valor}",
-                                onchange: {
-                                    let atual = atual.clone();
-                                    move |ev: FormEvent| {
-                                        let mut n = atual.clone();
-                                        if id == "filtro-de" { n.de = ev.value() } else { n.ate = ev.value() }
-                                        mudar.call(n);
-                                    }
-                                },
-                            }
+                        LimiteDaFaixa {
+                            // outro campo = limite novo, com o rascunho vazio
+                            key: "{atual.chave}-{id}",
+                            id,
+                            nome,
+                            data: d.tipo == TipoCampo::Data,
+                            aplicado: valor,
+                            aplicar: {
+                                let atual = atual.clone();
+                                move |v: String| {
+                                    let mut n = atual.clone();
+                                    if id == "filtro-de" { n.de = v } else { n.ate = v }
+                                    mudar.call(n);
+                                }
+                            },
                         }
                     }
                 }
