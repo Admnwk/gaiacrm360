@@ -4,6 +4,11 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Segurança
+
+* Dependências atualizadas por avisos de segurança: `lettre` 0.11.26 (envio de e-mail: injeção de comando SMTP e de
+  cabeçalho, entre outros; RUSTSEC-2026-0665 a 0669) e `serde_json` 1.0.157 (RUSTSEC-2026-0649, 0650 e 0659).
+
 ### Corrigido
 
 * Impressão: no tema escuro os cartões saíam escuros no papel, com o texto escuro; a impressão sai agora com as cores
