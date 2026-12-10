@@ -37,6 +37,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         writeln!(css, "}}")?;
     }
 
+    // papel e' claro: a impressao sai com as cores do tema claro em qualquer tema (vem depois dos dois temas e tem
+    // o mesmo peso de seletor, entao vence)
+    let claro = tokens["cor"]["claro"]
+        .as_object()
+        .ok_or("tokens.json sem cor.claro")?;
+    writeln!(css, "@media print{{")?;
+    writeln!(css, ".app[data-tema]{{")?;
+    for (nome, valor) in claro {
+        let valor = valor
+            .as_str()
+            .ok_or_else(|| format!("cor.claro.{nome} nao e' texto"))?;
+        writeln!(css, "  --{}:{valor};", nome.replace('_', "-"))?;
+    }
+    writeln!(css, "}}")?;
+    writeln!(css, "}}")?;
+
     let saida = PathBuf::from(std::env::var("OUT_DIR")?).join("tokens.css");
     std::fs::write(saida, css)?;
     Ok(())

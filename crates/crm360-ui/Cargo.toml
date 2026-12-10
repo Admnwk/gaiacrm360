@@ -35,7 +35,8 @@ time = { workspace = true }
 reqwest = { workspace = true, optional = true, features = ["cookies"] }
 rustls = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
+# `sync`: a resposta do aparelho (Android) volta para a tela por um canal.
+tokio = { workspace = true, optional = true, features = ["sync"] }
 url = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,6 +45,11 @@ gloo-timers = { version = "0.3.0", features = ["futures"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Document", "DomRect", "Element", "HtmlElement", "Storage", "MediaQueryList", "Location", "Event", "EventTarget", "KeyboardEvent", "Node", "HtmlDocument", "HtmlTextAreaElement"] }
+
+# O aplicativo fala com o Android pelo Java (discar, compartilhar, imprimir, copiar), so' em `src/plataforma.rs`. A
+# versao e' a do wry, que entrega o ambiente do Java ja' pronto (sem `unsafe`).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
 
 [build-dependencies]
 serde_json = "1"

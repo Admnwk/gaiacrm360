@@ -1054,6 +1054,7 @@ dependencies = [
  "dioxus",
  "gloo-net",
  "gloo-timers",
+ "jni 0.21.1",
  "js-sys",
  "rcgen",
  "reqwest 0.13.5",

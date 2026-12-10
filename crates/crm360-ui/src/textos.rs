@@ -1188,6 +1188,8 @@ const PT_BR: &[(&str, &str)] = &[
     ("canais.recebendo", "Recebendo"),
     ("canais.desligado", "Desligado"),
     ("canais.link", "Link do formulário"),
+    ("canais.compartilhar", "Compartilhar o link"),
+    ("canais.compartilhar_titulo", "Compartilhar o link do formulário"),
     ("canais.trecho", "Para colar na página do site"),
     ("canais.endereco_webhook", "Endereço para o outro sistema enviar (POST, JSON)"),
     (

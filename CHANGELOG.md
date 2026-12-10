@@ -6,6 +6,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Corrigido
 
+* Impressão: no tema escuro os cartões saíam escuros no papel, com o texto escuro; a impressão sai agora com as cores
+  do tema claro em qualquer tema.
 * Aplicativo do celular: a tela Hoje usava sempre o mesmo dia (e a saudação, a mesma hora); agora são o dia e a hora
   reais no fuso da organização.
 * Aplicativo do celular: o topo da tela ficava por baixo da barra de status no Android 15 em diante; a tela agora
@@ -17,8 +19,10 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 * Aplicativo do celular: arrastar no funil com o dedo, copiar a senha sorteada, o foco dos botões (como "Anotar"), os
   atalhos de teclado e o tema escolhido (que fica no aparelho) passam a funcionar como no navegador; o link do
-  formulário usa o servidor pareado. O botão de imprimir não aparece no aplicativo (a impressão pelo aparelho vem
-  depois).
+  formulário usa o servidor pareado.
+* Aplicativo do celular (Android): "Ligar" abre o discador com o número; o link do formulário em Canais pode ser
+  compartilhado pela folha do sistema; imprimir abre a impressão do aparelho; a senha sorteada é copiada marcada como
+  sensível, e a prévia do sistema não mostra o texto.
 
 * O executável da release sai de um executor do GitHub (`.github/workflows/release.yml`), com o SHA-256 ao lado:
   o binário não leva mais caminho de pasta da máquina em que foi compilado.
