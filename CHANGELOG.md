@@ -11,6 +11,7 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Dependências atualizadas: `rustls` 0.23.48, `rcgen` 0.14.12, `sha2` 0.11.3, `getrandom` 0.4.4 e `brotli` 9.1.5.
   O provedor de cifra `ring`, que o `rustls` passou a marcar como obsoleto por não ter a troca de chaves
   pós-quântica, continua em uso por ora.
+* Dependências atualizadas: `base64` 0.23.1, e na interface web `gloo-net` 0.8.0 e `gloo-timers` 0.4.1.
 
 ### Corrigido
 
