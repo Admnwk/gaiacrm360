@@ -4,7 +4,7 @@ CRM com visão 360 do cliente, para quem ainda não tem um CRM e quer começar. 
 
 ## Estado
 
-**Versão 0.4.0 para Windows**, num computador ou pela rede: os outros computadores e celulares da equipe abrem pelo
+**Versão 0.5.0 para Windows**, num computador ou pela rede: os outros computadores e celulares da equipe abrem pelo
 navegador, por conexão cifrada.
 Já tem: pessoas e empresas com contatos, endereços e etiquetas; aviso de duplicidade por documento, telefone e e-mail,
 e mescla com desfazer; linha do tempo; negócios em funil; tarefas e a tela Hoje; captura de interessados com triagem
