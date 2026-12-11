@@ -36,6 +36,8 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 libsqlite3-sys = { version = "0.40.0", features = ["bundled-sqlcipher-vendored-openssl"] }
 # O unico cliente de rede do workspace (avisos para outro sistema). rustls com o provedor ring (o padrao do reqwest
 # 0.13 e' o aws-lc-rs, que pede CMake e NASM no build); sem proxy do sistema e sem HTTP/2: so' o que o aviso usa.
+# Desde o rustls 0.23.48 o provedor ring e' marcado obsoleto (nao tem a troca de chaves pos-quantica
+# X25519MLKEM768): cada chamada leva `#[allow(deprecated)]`; a troca de provedor e' decisao a parte.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.4", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 thiserror = "2.0.21"

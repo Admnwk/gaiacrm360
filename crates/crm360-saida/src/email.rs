@@ -82,6 +82,8 @@ impl Email {
     /// O envio. `local` = aceita o proprio computador como servidor (so' a opcao de console para teste).
     pub fn nova(local: bool) -> Self {
         // o provedor de cifra do TLS: ja' instalado por outra parte do programa = segue com aquele
+        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         Self {
             local,

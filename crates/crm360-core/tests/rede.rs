@@ -33,6 +33,8 @@ fn ip(s: &str) -> IpAddr {
 
 /// Confere `folha` contra a `raiz` para o `nome`, no instante `em`.
 fn confere(raiz: &[u8], folha: &[u8], nome: &str, em: OffsetDateTime) -> Result<(), rustls::Error> {
+    // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut raizes = RootCertStore::empty();
     raizes.add(CertificateDer::from(raiz.to_vec())).unwrap();
