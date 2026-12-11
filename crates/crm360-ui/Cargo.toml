@@ -40,8 +40,8 @@ tokio = { workspace = true, optional = true, features = ["sync"] }
 url = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-net = { version = "0.6.0", default-features = false, features = ["http", "json"] }
-gloo-timers = { version = "0.3.0", features = ["futures"] }
+gloo-net = { version = "0.8.0", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.4.1", features = ["futures"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Document", "DomRect", "Element", "HtmlElement", "Storage", "MediaQueryList", "Location", "Event", "EventTarget", "KeyboardEvent", "Node", "HtmlDocument", "HtmlTextAreaElement"] }
