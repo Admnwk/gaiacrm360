@@ -4,6 +4,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.5.0 - 2026-12-11
+
+Atualizações de segurança das dependências, correções na impressão e no filtro de pessoas, e o executável compilado
+pelo GitHub, sem caminho de pasta da máquina. O aplicativo do celular segue em desenvolvimento e ainda não tem pacote
+publicado; os itens dele abaixo valem para quando ele sair. O banco da 0.4.0 abre nesta versão sem passo extra; antes
+de trocar o executável, faça um backup ("Atualizar para uma versão nova" no guia de instalação).
+
 ### Segurança
 
 * Dependências atualizadas por avisos de segurança: `lettre` 0.11.26 (envio de e-mail: injeção de comando SMTP e de
@@ -32,7 +39,6 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Aplicativo do celular (Android): "Ligar" abre o discador com o número; o link do formulário em Canais pode ser
   compartilhado pela folha do sistema; imprimir abre a impressão do aparelho; a senha sorteada é copiada marcada como
   sensível, e a prévia do sistema não mostra o texto.
-
 * O executável da release sai de um executor do GitHub (`.github/workflows/release.yml`), com o SHA-256 ao lado:
   o binário não leva mais caminho de pasta da máquina em que foi compilado.
 
