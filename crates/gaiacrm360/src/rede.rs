@@ -43,6 +43,8 @@ pub(crate) fn enderecos(ip: Option<IpAddr>, porta: u16) -> Vec<String> {
 }
 
 fn config_tls(c: &Certificados) -> Result<ServerConfig, String> {
+    // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
+    #[allow(deprecated)]
     let provedor = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
     let mut cfg = ServerConfig::builder_with_provider(provedor)
         .with_safe_default_protocol_versions()
@@ -163,6 +165,8 @@ mod testes {
     async fn pedir(end: SocketAddr, raiz: &[u8], nome: &str) -> Result<String, String> {
         let mut raizes = RootCertStore::empty();
         raizes.add(CertificateDer::from(raiz.to_vec())).unwrap();
+        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
+        #[allow(deprecated)]
         let provedor = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
         let cfg = ClientConfig::builder_with_provider(provedor)
             .with_safe_default_protocol_versions()

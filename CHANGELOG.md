@@ -8,6 +8,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 * Dependências atualizadas por avisos de segurança: `lettre` 0.11.26 (envio de e-mail: injeção de comando SMTP e de
   cabeçalho, entre outros; RUSTSEC-2026-0665 a 0669) e `serde_json` 1.0.157 (RUSTSEC-2026-0649, 0650 e 0659).
+* Dependências atualizadas: `rustls` 0.23.48, `rcgen` 0.14.12, `sha2` 0.11.3, `getrandom` 0.4.4 e `brotli` 9.1.5.
+  O provedor de cifra `ring`, que o `rustls` passou a marcar como obsoleto por não ter a troca de chaves
+  pós-quântica, continua em uso por ora.
 
 ### Corrigido
 
