@@ -16,3 +16,7 @@ publisher = "gaiacrm360"
 min_sdk = 26
 target_sdk = 36
 compile_sdk = 36
+
+# A camera dentro da tela (fotografar para anexar, ler o QR de parear): o Android pergunta a pessoa na primeira vez.
+[permissions]
+camera = { description = "Fotografar documentos para anexar e ler o QR de ligar o aplicativo ao servidor." }

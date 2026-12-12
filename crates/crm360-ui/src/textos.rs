@@ -140,12 +140,19 @@ const PT_BR: &[(&str, &str)] = &[
     ("parear.parear", "Ligar"),
     ("parear.pareando", "Ligando..."),
     ("parear.trocar", "Trocar de servidor"),
+    ("parear.ler_qr", "Ler o QR do computador"),
+    ("parear.ou_digite", "ou digite o endereço e o código"),
     ("rede.app_titulo", "Aplicativo do celular"),
     (
         "rede.app_explica",
         "No aplicativo do gaiacrm360, digite um destes endereços e o código. O aplicativo confere o certificado sozinho: no celular não é preciso instalar nada.",
     ),
     ("rede.app_codigo", "Código"),
+    (
+        "rede.app_qr",
+        "Ou, no aplicativo, toque em \"Ler o QR do computador\" e aponte a câmera para um destes QR.",
+    ),
+    ("rede.qr_rotulo", "QR para ligar o aplicativo em {endereco}"),
     ("rede.app_ligar", "Ligue o uso pela rede (acima) para o aplicativo do celular se conectar."),
     ("rede.titulo", "Uso pela rede"),
     (
@@ -735,6 +742,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("anexo.oculto", "Arquivo {tipo}"),
     ("anexo.baixar", "Baixar o arquivo"),
     ("anexo.anexar", "Anexar arquivo"),
+    ("anexo.foto", "Tirar foto"),
     ("anexo.enviando", "Enviando..."),
     ("anexo.tipos", "PDF ou imagem PNG, JPEG ou WebP."),
     ("anexo.anexado", "Arquivo anexado."),
@@ -745,6 +753,27 @@ const PT_BR: &[(&str, &str)] = &[
     ("anexo.cheia", "A ficha já tem o máximo de anexos. Remova um para anexar outro."),
     ("anexo.nao_leu", "Não foi possível ler o arquivo. Escolha de novo."),
     ("anexo.grande_demais", "Arquivo de {tamanho}: o limite é {teto}. Nada foi enviado."),
+    // camera do aplicativo (fotografar para anexar, ler o QR de parear)
+    ("camera.titulo_foto", "Tirar foto para anexar"),
+    ("camera.titulo_qr", "Ler o QR do computador"),
+    ("camera.fotografar", "Fotografar"),
+    ("camera.ligando", "Abrindo a câmera..."),
+    (
+        "camera.aponte",
+        "Aponte para o QR da tela \"Uso pela rede\" do computador.",
+    ),
+    (
+        "camera.outro_qr",
+        "Este QR não é o de ligar o aplicativo. Aponte para o da tela \"Uso pela rede\".",
+    ),
+    (
+        "camera.sem_permissao",
+        "Sem permissão para usar a câmera. Libere a câmera para o gaiacrm360 nas configurações do celular.",
+    ),
+    ("camera.sem_camera", "Nenhuma câmera disponível neste aparelho."),
+    ("camera.ocupada", "A câmera está em uso por outro aplicativo. Feche-o e tente de novo."),
+    ("camera.erro", "Não foi possível usar a câmera. Feche e tente de novo."),
+    ("camera.nao_fotografou", "A foto não saiu. Tente de novo."),
     ("ficha.excluir_pergunta", "Excluir a ficha de {nome}?"),
     (
         "ficha.excluir_explica",

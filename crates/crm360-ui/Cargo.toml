@@ -20,7 +20,7 @@ web = ["dioxus/web"]
 nativo = ["dep:reqwest", "dep:rustls", "dep:sha2", "dep:tokio", "dep:url"]
 # O aplicativo do celular (`dx build --android` liga esta feature). Traz a janela nativa, que no Linux pede as
 # bibliotecas de sistema da WebView: por isso o CI lista as features em vez de `--all-features`.
-mobile = ["nativo", "dioxus/mobile"]
+mobile = ["nativo", "dioxus/mobile", "dep:rqrr"]
 
 [dependencies]
 crm360-tipos.workspace = true
@@ -29,6 +29,10 @@ dioxus = { version = "0.7.10", features = ["router"] }
 serde.workspace = true
 serde_json.workspace = true
 time = { workspace = true }
+# O QR de parear que a tela "Uso pela rede" desenha (so' a matriz: o desenho e' `svg` pelo rsx).
+qrcode = { version = "0.15.0", default-features = false }
+# A leitura do QR pela camera do aplicativo (a imagem chega em tons de cinza; sem decodificador de imagem).
+rqrr = { version = "0.11.0", optional = true }
 
 # Fora do navegador o cliente do servidor so' vem com a feature `nativo`; sem ela (teste das regras de tela) as
 # chamadas devolvem "sem conexao".
@@ -55,6 +59,8 @@ jni = "0.21.1"
 serde_json = "1"
 
 [dev-dependencies]
+# O teste desenha o QR e le de volta pelo mesmo caminho do aplicativo.
+rqrr = "0.11.0"
 # O servidor falso do teste do cliente nativo: certificado gerado na hora e a ponta servidora do TLS.
 rcgen.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
