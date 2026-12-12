@@ -103,8 +103,13 @@ mod testes {
     fn o_desenho_tem_a_margem_e_um_quadrado_por_modulo_escuro() {
         let (lado, caminho) =
             desenho("gaiacrm360:parear?endereco=1.2.3.4:8361&codigo=0A1B2C3D4E5F6071").unwrap();
-        // versao 4 (33 modulos) + 4 de margem de cada lado
-        assert!(lado >= 29 + 2 * MARGEM, "{lado}");
+        // o lado e' o do QR mais a margem de 4 modulos de cada lado
+        let qr = qrcode::QrCode::with_error_correction_level(
+            "gaiacrm360:parear?endereco=1.2.3.4:8361&codigo=0A1B2C3D4E5F6071".as_bytes(),
+            qrcode::EcLevel::M,
+        )
+        .unwrap();
+        assert_eq!(lado, qr.width() + 2 * MARGEM);
         // o canto de cima a esquerda do localizador e' escuro e fica depois da margem
         assert!(
             caminho.starts_with(&format!("M{MARGEM} {MARGEM}h1v1h-1z")),

@@ -124,8 +124,10 @@ pub(crate) fn Camera(
             "aria-label": titulo,
             "data-estado": match estado() { Estado::Ligando => "ligando", Estado::Pronta => "pronta", Estado::Erro(_) => "erro" },
             div { class: "camera-quadro",
+                // sem imagem ainda (ou sem permissao) o video fica escondido: a WebView desenharia o "play" dela
                 video {
                     id: VIDEO,
+                    class: if estado() == Estado::Pronta { "" } else { "apagado" },
                     autoplay: true,
                     muted: true,
                     "playsinline": "true",
@@ -174,7 +176,10 @@ mod testes {
             conferir_qr("gaiacrm360:parear?endereco=192.168.0.10:8361&codigo=0A1B2C3D4E5F6071"),
             Ok(())
         );
-        assert_eq!(conferir_qr("WIFI:S:loja;T:WPA;P:segredo;;"), Err("camera.outro_qr"));
+        assert_eq!(
+            conferir_qr("WIFI:S:loja;T:WPA;P:segredo;;"),
+            Err("camera.outro_qr")
+        );
         assert_eq!(conferir_qr(""), Err("camera.outro_qr"));
     }
 }

@@ -268,8 +268,9 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
 /* camera do aplicativo: a tela toda, preta; a barra fica acima da navegacao do sistema */
 .camera{position:fixed;inset:0;z-index:20;background:#000;color:#fff;display:flex;flex-direction:column;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
-.camera-quadro{position:relative;flex:1;min-height:0;display:grid;place-items:center}
+.camera-quadro{position:relative;flex:1;min-height:0;display:grid;place-items:center;overflow:hidden}
 .camera-quadro video{width:100%;height:100%;object-fit:contain;background:#000}
+.camera-quadro video.apagado{visibility:hidden}
 .camera-mira{position:absolute;width:min(64vw,64vh);aspect-ratio:1;border:3px solid rgba(255,255,255,.9);
   border-radius:20px;box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}
 .camera-aviso{margin:0;padding:12px 20px;min-height:24px;text-align:center;color:#fff}
