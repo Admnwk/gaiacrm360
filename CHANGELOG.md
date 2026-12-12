@@ -4,6 +4,19 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Adicionado
+
+* Aplicativo do celular: "Tirar foto" na ficha abre a câmera de trás dentro da tela; a foto vai como anexo JPEG, com
+  a data e a hora locais no nome (`foto-20261212-153045.jpg`). O Android pede a permissão da câmera na primeira vez;
+  sem ela, a tela diz como liberar.
+* A tela "Uso pela rede" mostra um QR para cada endereço, com o endereço e o código de pareamento. No aplicativo,
+  "Ler o QR do computador" lê esse QR pela câmera, preenche os dois campos e liga ao servidor.
+
+### Corrigido
+
+* Aplicativo do celular: "Anexar arquivo" e o campo do arquivo da importação não abriam nada; agora abrem o seletor
+  do Android (arquivos, galeria, nuvem) e o arquivo escolhido é enviado.
+
 ## 0.5.0 - 2026-12-11
 
 Atualizações de segurança das dependências, correções na impressão e no filtro de pessoas, e o executável compilado
