@@ -116,6 +116,147 @@ pub(crate) fn compartilhar(titulo: &str, texto: &str) -> bool {
     }
 }
 
+// ---- arquivo escolhido e camera (no aplicativo, pela pagina) ----
+
+/// No aplicativo o arquivo escolhido e' lido pela pagina: o interpretador do dioxus fora do navegador troca o
+/// seletor da pagina pelo do sistema operacional, que no Android nao existe (o campo ficava sem resposta). A pagina
+/// do aplicativo deixa a WebView abrir o seletor dela (`preparar_o_app`) e o arquivo volta por aqui.
+pub(crate) const ARQUIVO_PELA_PAGINA: bool = cfg!(app);
+
+/// A camera dentro da tela (fotografar para anexar, ler o QR de parear): so' no aplicativo.
+pub(crate) const CAMERA: bool = cfg!(app);
+
+/// O arquivo do campo, lido pela pagina. `conteudo` vem vazio (`None`) quando o arquivo passa do teto: a tela avisa
+/// sem ler 10 MB a toa.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub(crate) struct ArquivoDaPagina {
+    pub(crate) nome: String,
+    pub(crate) bytes: u64,
+    pub(crate) conteudo: Option<String>,
+}
+
+/// Um quadro da camera em tons de cinza (um byte por ponto, linha a linha).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Quadro {
+    pub(crate) largura: usize,
+    pub(crate) altura: usize,
+    pub(crate) cinza: Vec<u8>,
+}
+
+/// O maior lado de um quadro aceito (o script reduz antes; acima disso a resposta e' outra coisa).
+#[cfg(any(test, app))]
+const LADO_MAXIMO: usize = 2000;
+
+/// O que o script do quadro devolve (o cinza em base64).
+#[cfg(any(test, app))]
+#[derive(Debug, serde::Deserialize)]
+struct QuadroDaPagina {
+    w: usize,
+    h: usize,
+    cinza: String,
+}
+
+#[cfg(any(test, app))]
+impl QuadroDaPagina {
+    /// O quadro so' se o tamanho bate com o que veio (largura x altura bytes, dentro do limite).
+    fn quadro(self) -> Option<Quadro> {
+        use base64::Engine as _;
+        if self.w == 0 || self.h == 0 || self.w > LADO_MAXIMO || self.h > LADO_MAXIMO {
+            return None;
+        }
+        let cinza = base64::engine::general_purpose::STANDARD
+            .decode(self.cinza.as_bytes())
+            .ok()?;
+        (cinza.len() == self.w * self.h).then_some(Quadro {
+            largura: self.w,
+            altura: self.h,
+            cinza,
+        })
+    }
+}
+
+/// Prepara a pagina do aplicativo (uma vez, na primeira tela): o clique num campo de arquivo segue para a WebView,
+/// que abre o seletor do sistema (galeria, arquivos, Drive), em vez de ir ao interpretador do dioxus.
+pub(crate) fn preparar_o_app() {
+    #[cfg(app)]
+    app::rodar(SCRIPT_SELETOR);
+}
+
+/// O arquivo escolhido no campo `id`, lido pela pagina (so' no aplicativo; fora dele `None`).
+pub(crate) async fn arquivo_do_campo(id: &str, teto: i64) -> Option<ArquivoDaPagina> {
+    #[cfg(app)]
+    {
+        app::perguntar_ja(script_arquivo(id, teto)).await
+    }
+    #[cfg(not(app))]
+    {
+        let _ = (id, teto);
+        None
+    }
+}
+
+/// Liga a camera de tras no `video` `id`. `Err` leva o nome do erro do navegador (`NotAllowedError`...).
+pub(crate) async fn camera_ligar(id: &str) -> Result<(), String> {
+    #[cfg(app)]
+    {
+        match app::perguntar_ja::<String>(script_camera_ligar(id)).await {
+            Some(r) if r == "ok" => Ok(()),
+            Some(r) => Err(r),
+            None => Err(String::new()),
+        }
+    }
+    #[cfg(not(app))]
+    {
+        let _ = id;
+        Err("NotFoundError".into())
+    }
+}
+
+/// A foto do que o `video` `id` mostra agora, em JPEG (base64). `None` = a camera ainda nao mostra nada.
+pub(crate) async fn camera_foto(id: &str) -> Option<String> {
+    #[cfg(app)]
+    {
+        app::perguntar_ja(script_camera_foto(id)).await
+    }
+    #[cfg(not(app))]
+    {
+        let _ = id;
+        None
+    }
+}
+
+/// O proximo quadro da camera, reduzido para `lado` pontos no lado maior (espera um pouco antes: o laco de leitura do
+/// QR nao fica girando).
+pub(crate) async fn camera_quadro(id: &str, lado: u32) -> Option<Quadro> {
+    #[cfg(app)]
+    {
+        app::perguntar_ja::<QuadroDaPagina>(script_camera_quadro(id, lado))
+            .await
+            .and_then(QuadroDaPagina::quadro)
+    }
+    #[cfg(not(app))]
+    {
+        let _ = (id, lado);
+        None
+    }
+}
+
+/// Desliga a camera (a luz do aparelho apaga).
+pub(crate) fn camera_desligar() {
+    #[cfg(app)]
+    app::rodar(SCRIPT_CAMERA_DESLIGAR);
+}
+
+/// A chave do texto para o erro da camera.
+pub(crate) fn erro_da_camera(nome: &str) -> &'static str {
+    match nome {
+        "NotAllowedError" | "SecurityError" => "camera.sem_permissao",
+        "NotFoundError" | "OverconstrainedError" | "TypeError" => "camera.sem_camera",
+        "NotReadableError" | "AbortError" => "camera.ocupada",
+        _ => "camera.erro",
+    }
+}
+
 /// A chave que o Android le na descricao da copia para nao mostrar o texto na previa
 /// (`ClipDescription.EXTRA_IS_SENSITIVE`, API 33; nas anteriores a chave e' ignorada).
 #[cfg(any(test, all(app, target_os = "android")))]
@@ -552,6 +693,84 @@ fn script_rolar(id: &str, dx: f64) -> String {
     )
 }
 
+/// O clique num campo de arquivo para na fase de captura do documento: o ouvinte do interpretador (na janela, na
+/// volta) nao o ve e o seletor da WebView abre. Uma vez so' por pagina.
+#[cfg(any(test, app))]
+const SCRIPT_SELETOR: &str = "if (!window.__crm360Seletor) { window.__crm360Seletor = true;
+document.addEventListener('click', (e) => { const a = e.target;
+  if (a instanceof HTMLInputElement && a.type === 'file') e.stopPropagation(); }, true); }";
+
+/// Os bytes em base64, aos pedacos (o `apply` com o arquivo inteiro estoura a pilha).
+#[cfg(any(test, app))]
+const JS_BASE64: &str = "const b64 = (b) => { let s = ''; for (let k = 0; k < b.length; k += 0x8000) s += String.fromCharCode.apply(null, b.subarray(k, k + 0x8000)); return btoa(s); };";
+
+#[cfg(any(test, app))]
+fn script_arquivo(id: &str, teto: i64) -> String {
+    format!(
+        "{JS_BASE64}
+const i = document.getElementById({}); const f = i && i.files && i.files[0];
+if (!f) return null;
+const teto = {};
+if (teto > 0 && f.size > teto) return {{ nome: f.name, bytes: f.size, conteudo: null }};
+return {{ nome: f.name, bytes: f.size, conteudo: b64(new Uint8Array(await f.arrayBuffer())) }};",
+        literal(id),
+        literal(teto)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_camera_ligar(id: &str) -> String {
+    format!(
+        "const id = {};
+if (!document.getElementById(id)) return 'fechada';
+if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return 'NotFoundError';
+let s;
+try {{ s = await navigator.mediaDevices.getUserMedia({{ video: {{ facingMode: {{ ideal: 'environment' }}, width: {{ ideal: 1920 }} }}, audio: false }}); }}
+catch (e) {{ return (e && e.name) ? e.name : 'erro'; }}
+const v = document.getElementById(id);
+if (!v) {{ s.getTracks().forEach((t) => t.stop()); return 'fechada'; }}
+if (window.__crm360Camera) window.__crm360Camera.getTracks().forEach((t) => t.stop());
+window.__crm360Camera = s; v.srcObject = s;
+try {{ await v.play(); }} catch (e) {{}}
+return 'ok';",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+const SCRIPT_CAMERA_DESLIGAR: &str =
+    "const s = window.__crm360Camera; window.__crm360Camera = null;
+if (s) s.getTracks().forEach((t) => t.stop());";
+
+#[cfg(any(test, app))]
+fn script_camera_foto(id: &str) -> String {
+    format!(
+        "const v = document.getElementById({}); if (!v || !v.videoWidth) return null;
+const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+c.getContext('2d').drawImage(v, 0, 0); const u = c.toDataURL('image/jpeg', 0.85);
+return u.slice(u.indexOf(',') + 1);",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_camera_quadro(id: &str, lado: u32) -> String {
+    format!(
+        "{JS_BASE64}
+await new Promise((r) => setTimeout(r, 250));
+const v = document.getElementById({}); if (!v || !v.videoWidth) return null;
+const k = Math.min(1, {} / Math.max(v.videoWidth, v.videoHeight));
+const w = Math.max(1, Math.round(v.videoWidth * k)), h = Math.max(1, Math.round(v.videoHeight * k));
+const c = document.createElement('canvas'); c.width = w; c.height = h;
+const x = c.getContext('2d', {{ willReadFrequently: true }}); x.drawImage(v, 0, 0, w, h);
+const d = x.getImageData(0, 0, w, h).data; const g = new Uint8Array(w * h);
+for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+return {{ w, h, cinza: b64(g) }};",
+        literal(id),
+        literal(lado)
+    )
+}
+
 /// Cada evento do laco de eventos do aplicativo passa por aqui (`Config::with_custom_event_handler`, na thread do
 /// laco).
 ///
@@ -609,6 +828,11 @@ mod app {
         spawn(async move {
             quando(document::eval(&script).join::<T>().await.ok());
         });
+    }
+
+    /// Roda o script e espera o que ele devolver (`None` = nao respondeu ou respondeu outra coisa).
+    pub(super) async fn perguntar_ja<T: DeserializeOwned + 'static>(script: String) -> Option<T> {
+        document::eval(&script).join::<T>().await.ok()
     }
 
     /// Roda o script que fica ouvindo e entrega cada `dioxus.send` dele, enquanto o aplicativo viver.
@@ -996,6 +1220,95 @@ mod testes {
         assert!(!acordar_de_novo::<()>(&Event::MainEventsCleared));
         assert!(!acordar_de_novo::<()>(&Event::RedrawEventsCleared));
         assert!(!acordar_de_novo::<()>(&Event::LoopDestroyed));
+    }
+
+    #[test]
+    fn os_scripts_da_camera_e_do_arquivo_so_levam_o_valor_como_literal() {
+        so_como_literal(&script_arquivo(MALVADO, 10), MALVADO);
+        so_como_literal(&script_camera_ligar(MALVADO), MALVADO);
+        so_como_literal(&script_camera_foto(MALVADO), MALVADO);
+        so_como_literal(&script_camera_quadro(MALVADO, 800), MALVADO);
+        let a = script_arquivo("anexar", 10_485_760);
+        assert!(a.contains("const teto = 10485760;"), "{a}");
+        assert!(a.contains("conteudo: null"), "acima do teto nao le: {a}");
+        assert!(script_camera_quadro("camera-video", 800).contains("Math.min(1, 800 /"));
+        assert!(script_camera_ligar("v").contains("facingMode: { ideal: 'environment' }"));
+        assert!(SCRIPT_CAMERA_DESLIGAR.contains("t.stop()"));
+        // o clique no campo de arquivo para na captura (o seletor da WebView abre) e o ouvinte entra uma vez so'
+        assert!(SCRIPT_SELETOR.contains("e.stopPropagation(); }, true)"));
+        assert!(SCRIPT_SELETOR.starts_with("if (!window.__crm360Seletor)"));
+    }
+
+    #[test]
+    fn o_quadro_so_vale_com_o_tamanho_que_diz() {
+        use base64::Engine as _;
+        let b = |v: &[u8]| base64::engine::general_purpose::STANDARD.encode(v);
+        let q = QuadroDaPagina {
+            w: 3,
+            h: 2,
+            cinza: b(&[1, 2, 3, 4, 5, 6]),
+        }
+        .quadro()
+        .unwrap();
+        assert_eq!((q.largura, q.altura, q.cinza.len()), (3, 2, 6));
+        assert!(
+            QuadroDaPagina {
+                w: 3,
+                h: 2,
+                cinza: b(&[1, 2, 3])
+            }
+            .quadro()
+            .is_none(),
+            "faltando"
+        );
+        assert!(
+            QuadroDaPagina {
+                w: 0,
+                h: 2,
+                cinza: String::new()
+            }
+            .quadro()
+            .is_none(),
+            "vazio"
+        );
+        assert!(
+            QuadroDaPagina {
+                w: 2001,
+                h: 1,
+                cinza: b(&[0; 2001])
+            }
+            .quadro()
+            .is_none(),
+            "grande"
+        );
+        assert!(
+            QuadroDaPagina {
+                w: 1,
+                h: 1,
+                cinza: "!!".into()
+            }
+            .quadro()
+            .is_none(),
+            "base64 torto"
+        );
+        // o que o script manda vira `QuadroDaPagina`: um nome trocado de um lado so' cala a leitura do QR
+        let j: QuadroDaPagina = serde_json::from_str(r#"{"w":1,"h":1,"cinza":"AA=="}"#).unwrap();
+        assert!(j.quadro().is_some());
+        let s = script_camera_quadro("v", 800);
+        assert!(s.contains("return { w, h, cinza: b64(g) };"), "{s}");
+        let a: ArquivoDaPagina =
+            serde_json::from_str(r#"{"nome":"rg.pdf","bytes":12,"conteudo":null}"#).unwrap();
+        assert_eq!(a.conteudo, None);
+    }
+
+    #[test]
+    fn o_erro_da_camera_diz_o_que_fazer() {
+        assert_eq!(erro_da_camera("NotAllowedError"), "camera.sem_permissao");
+        assert_eq!(erro_da_camera("SecurityError"), "camera.sem_permissao");
+        assert_eq!(erro_da_camera("NotFoundError"), "camera.sem_camera");
+        assert_eq!(erro_da_camera("NotReadableError"), "camera.ocupada");
+        assert_eq!(erro_da_camera(""), "camera.erro");
+        assert_eq!(erro_da_camera("fechada"), "camera.erro");
     }
 
     #[test]

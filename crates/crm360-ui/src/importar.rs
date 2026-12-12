@@ -6,8 +6,6 @@
 //! ja' existe e o que tem erro, linha por linha) e so' entao importar. Embaixo, as importacoes feitas, cada uma com
 //! "Desfazer".
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::campo::Campos;
 use crm360_tipos::importacao::{
@@ -18,6 +16,7 @@ use crm360_tipos::pessoa::Revisao;
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::arquivo::{escolhido, Escolhido};
 use crate::entrar::Falha;
 use crate::formato::{data, hora};
 use crate::textos::t;
@@ -181,21 +180,22 @@ pub(crate) fn Importar() -> Element {
         ocupado.set(false);
     };
     let escolher = move |ev: FormEvent| async move {
-        let Some(f) = ev.files().into_iter().next() else {
-            return;
-        };
-        feita.set(None);
-        simulacao.set(None);
-        erro.set(None);
         ocupado.set(true);
-        let lido = f.read_bytes().await;
+        // no aplicativo a pagina le o arquivo do campo: o campo so' e' recriado vazio depois
+        let lido = escolhido(ev, "arquivo", 0).await;
         campo_arquivo += 1;
+        if lido != Escolhido::Nenhum {
+            feita.set(None);
+            simulacao.set(None);
+            erro.set(None);
+        }
         match lido {
-            Ok(b) => {
-                arquivo.set(Some((f.name(), BASE64.encode(&b))));
+            Escolhido::Nenhum => {}
+            Escolhido::Lido { nome, conteudo } => {
+                arquivo.set(Some((nome, conteudo)));
                 simular(None).await;
             }
-            Err(_) => erro.set(Some(ErroApi {
+            Escolhido::Grande { .. } | Escolhido::NaoLeu => erro.set(Some(ErroApi {
                 mensagem: t("importar.nao_leu").into(),
                 ..Default::default()
             })),

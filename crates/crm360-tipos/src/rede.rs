@@ -65,6 +65,51 @@ pub fn codigo_de_pareamento(impressao: &str) -> String {
         .join(" ")
 }
 
+/// O comeco do texto do QR de pareamento. O QR so' serve ao aplicativo: a camera do celular mostra o texto, nao abre
+/// nada (um endereco `https://` levaria o navegador a uma autoridade que ele ainda nao conhece).
+pub const QR_PAREAR: &str = "gaiacrm360:parear?";
+
+/// O tamanho maximo do endereco que o QR leva (um endereco de rede interna e' bem menor).
+const ENDERECO_MAX: usize = 120;
+
+/// O texto do QR que a tela "Uso pela rede" mostra para um endereco: o endereco (sem `https://`) e o codigo de
+/// pareamento, sem espacos. Vazio sem impressao.
+pub fn texto_do_qr(endereco: &str, impressao: &str) -> String {
+    let codigo = codigo_de_pareamento(impressao).replace(' ', "");
+    if codigo.is_empty() {
+        return String::new();
+    }
+    let endereco = endereco.trim().trim_start_matches("https://");
+    format!("{QR_PAREAR}endereco={endereco}&codigo={codigo}")
+}
+
+/// O endereco e o codigo lidos de um QR de pareamento. `None` = o QR e' outro (de outro programa, de um site) ou veio
+/// com endereco ou codigo que nao servem: o aplicativo nao preenche nada.
+pub fn ler_texto_do_qr(texto: &str) -> Option<(String, String)> {
+    let resto = texto.trim().strip_prefix(QR_PAREAR)?;
+    let (mut endereco, mut codigo) = (None, None);
+    for par in resto.split('&') {
+        let (chave, valor) = par.split_once('=')?;
+        let lugar = match chave {
+            "endereco" => &mut endereco,
+            "codigo" => &mut codigo,
+            _ => return None,
+        };
+        if lugar.replace(valor).is_some() {
+            return None;
+        }
+    }
+    let (endereco, codigo) = (endereco?, codigo?);
+    let endereco_ok = !endereco.is_empty()
+        && endereco.len() <= ENDERECO_MAX
+        && endereco
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']'));
+    let codigo_ok =
+        codigo.len() == DIGITOS_DO_CODIGO && codigo.chars().all(|c| c.is_ascii_hexdigit());
+    (endereco_ok && codigo_ok).then(|| (endereco.to_string(), codigo.to_ascii_uppercase()))
+}
+
 /// O codigo digitado confere com a impressao: os 16 digitos, sem contar espaco, `:` e `-`, maiuscula ou minuscula.
 /// Digito a menos, a mais ou outro caractere nao confere.
 pub fn codigo_confere(impressao: &str, digitado: &str) -> bool {
@@ -129,5 +174,59 @@ mod testes {
             assert!(!codigo_confere(IMPRESSAO, d), "{d}");
         }
         assert!(!codigo_confere("", "0A1B 2C3D 4E5F 6071"));
+    }
+
+    #[test]
+    fn o_qr_leva_o_endereco_e_o_codigo_e_volta_igual() {
+        let t = texto_do_qr("https://192.168.0.10:8361", IMPRESSAO);
+        assert_eq!(
+            t,
+            "gaiacrm360:parear?endereco=192.168.0.10:8361&codigo=0A1B2C3D4E5F6071"
+        );
+        let (e, c) = ler_texto_do_qr(&t).unwrap();
+        assert_eq!(e, "192.168.0.10:8361");
+        assert!(codigo_confere(IMPRESSAO, &c), "{c}");
+        assert_eq!(
+            texto_do_qr("192.168.0.10:8361", ""),
+            "",
+            "sem impressao, sem QR"
+        );
+        let ipv6 = texto_do_qr("https://[fe80::1]:8361", IMPRESSAO);
+        assert_eq!(ler_texto_do_qr(&ipv6).unwrap().0, "[fe80::1]:8361");
+        let minuscula = "gaiacrm360:parear?codigo=0a1b2c3d4e5f6071&endereco=loja.local:8361";
+        assert_eq!(
+            ler_texto_do_qr(minuscula),
+            Some(("loja.local:8361".into(), "0A1B2C3D4E5F6071".into())),
+            "a ordem nao importa e o codigo sai em maiuscula"
+        );
+    }
+
+    #[test]
+    fn qr_de_outro_programa_ou_torto_nao_preenche_nada() {
+        let longo = format!(
+            "gaiacrm360:parear?endereco={}&codigo=0A1B2C3D4E5F6071",
+            "a".repeat(121)
+        );
+        for t in [
+            "",
+            "https://192.168.0.10:8361",
+            "WIFI:S:loja;T:WPA;P:segredo;;",
+            "gaiacrm360:parear?",
+            "gaiacrm360:parear?endereco=192.168.0.10:8361",
+            "gaiacrm360:parear?codigo=0A1B2C3D4E5F6071",
+            "gaiacrm360:parear?endereco=&codigo=0A1B2C3D4E5F6071",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&codigo=0A1B2C3D4E5F607",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&codigo=0A1B2C3D4E5F607G",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&codigo=0A1B2C3D4E5F60711",
+            "gaiacrm360:parear?endereco=1.2.3.4/x&codigo=0A1B2C3D4E5F6071",
+            "gaiacrm360:parear?endereco=evil.com@1.2.3.4&codigo=0A1B2C3D4E5F6071",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&codigo=0A1B2C3D4E5F6071&mais=1",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&endereco=5.6.7.8:1&codigo=0A1B2C3D4E5F6071",
+            "gaiacrm360:parear?endereco=1.2.3.4:1&codigo",
+            "outro:gaiacrm360:parear?endereco=1.2.3.4:1&codigo=0A1B2C3D4E5F6071",
+            &longo,
+        ] {
+            assert_eq!(ler_texto_do_qr(t), None, "{t}");
+        }
     }
 }

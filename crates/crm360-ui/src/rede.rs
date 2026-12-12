@@ -7,11 +7,12 @@
 //! instalar em cada computador e celular).
 
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::rede::{codigo_de_pareamento, ConfigRede, EstadoRede};
+use crm360_tipos::rede::{codigo_de_pareamento, texto_do_qr, ConfigRede, EstadoRede};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
+use crate::qr::Qr;
 use crate::textos::t;
 use crate::use_eu;
 
@@ -149,6 +150,18 @@ fn Aplicativo(e: EstadoRede) -> Element {
                 }
                 p { class: "legenda", {t("rede.app_codigo")} }
                 code { class: "codigo-grande", id: "rede-codigo", "{codigo}" }
+                p { class: "legenda", {t("rede.app_qr")} }
+                div { class: "qr-lista", id: "rede-qr",
+                    for end in e.enderecos.iter() {
+                        figure { class: "qr-item", key: "{end}",
+                            Qr {
+                                texto: texto_do_qr(end, &e.impressao),
+                                rotulo: t("rede.qr_rotulo").replace("{endereco}", end.trim_start_matches("https://")),
+                            }
+                            figcaption { code { {end.trim_start_matches("https://")} } }
+                        }
+                    }
+                }
             } else {
                 p { class: "legenda", id: "rede-app-ligar", {t("rede.app_ligar")} }
             }

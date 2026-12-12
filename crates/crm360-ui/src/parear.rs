@@ -4,12 +4,15 @@
 
 //! O pareamento do aplicativo do celular com o servidor da loja: a pessoa digita o endereco e o codigo que a tela
 //! "Uso pela rede" do computador mostra. Sem o codigo certo o aplicativo nao conversa com ninguem (quem estiver no
-//! meio da rede nao se passa pelo servidor).
+//! meio da rede nao se passa pelo servidor). Ou le os dois do QR da mesma tela, pela camera.
 
+use crm360_tipos::rede::ler_texto_do_qr;
 use dioxus::prelude::*;
 
 use crate::api::{self, ErroApi, Situacao};
+use crate::camera::{Camera, ModoCamera};
 use crate::entrar::Falha;
+use crate::plataforma;
 use crate::textos::t;
 use crate::Tentativa;
 
@@ -22,8 +25,9 @@ pub(crate) fn Parear() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
-    let parear = move |e: FormEvent| async move {
-        e.prevent_default();
+    let mut camera = use_signal(|| false);
+
+    let fazer = move || async move {
         if enviando() {
             return;
         }
@@ -38,6 +42,19 @@ pub(crate) fn Parear() -> Element {
         }
         enviando.set(false);
     };
+    let parear = move |ev: FormEvent| async move {
+        ev.prevent_default();
+        fazer().await;
+    };
+    // o QR lido preenche os dois campos (a pessoa ve o que entrou) e pareia de uma vez
+    let lido = move |texto: String| async move {
+        camera.set(false);
+        if let Some((end, cod)) = ler_texto_do_qr(&texto) {
+            endereco.set(end);
+            codigo.set(cod);
+            fazer().await;
+        }
+    };
 
     rsx! {
         div { class: "centro",
@@ -45,6 +62,17 @@ pub(crate) fn Parear() -> Element {
                 div { class: "marca grande", b { "360" } }
                 h1 { {t("parear.titulo")} }
                 p { class: "suave", {t("parear.explica")} }
+                if plataforma::CAMERA {
+                    button {
+                        r#type: "button",
+                        class: "botao cheio largo",
+                        id: "parear-qr",
+                        disabled: enviando(),
+                        onclick: move |_| camera.set(true),
+                        {t("parear.ler_qr")}
+                    }
+                    p { class: "legenda centro-texto", {t("parear.ou_digite")} }
+                }
                 label { class: "campo",
                     span { {t("parear.endereco")} }
                     input {
@@ -77,12 +105,19 @@ pub(crate) fn Parear() -> Element {
                     Falha { erro: x }
                 }
                 button {
-                    class: "botao cheio largo",
+                    class: if plataforma::CAMERA { "botao contorno largo" } else { "botao cheio largo" },
                     id: "botao-parear",
                     r#type: "submit",
                     disabled: enviando(),
                     if enviando() { {t("parear.pareando")} } else { {t("parear.parear")} }
                 }
+            }
+        }
+        if camera() {
+            Camera {
+                modo: ModoCamera::Pareamento,
+                pronto: lido,
+                fechar: move |_| camera.set(false),
             }
         }
     }

@@ -9,8 +9,10 @@
 
 mod anexos;
 mod api;
+mod arquivo;
 mod backup;
 mod busca;
+mod camera;
 mod canais;
 mod casca;
 mod configuracoes;
@@ -44,6 +46,7 @@ mod parear;
 mod pessoas;
 mod plataforma;
 mod preferencias;
+mod qr;
 mod rede;
 mod saidas;
 mod segmentos;
@@ -272,6 +275,9 @@ fn App() -> Element {
             plataforma::escuro_do_sistema_depois(move |e| escuro.set(e));
         }
     });
+
+    // no aplicativo, o clique no campo de arquivo abre o seletor do sistema
+    use_hook(plataforma::preparar_o_app);
 
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
     let mut tentativa = use_context_provider(|| Signal::new(Tentativa(0)));

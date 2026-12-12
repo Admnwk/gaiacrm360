@@ -7,15 +7,16 @@
 //! O tamanho e' conferido antes de ler o arquivo (a tela diz o limite sem mandar 10 MB a toa); o tipo, quem confere
 //! e' o servidor, pelos bytes. Baixar e' um link comum: o navegador baixa com a sessao, como a exportacao.
 
-use base64::engine::general_purpose::STANDARD as BASE64;
-use base64::Engine as _;
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::anexo::{Anexado, Anexo, Anexos, NovoAnexo, TipoAnexo};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::arquivo::{escolhido, Escolhido};
+use crate::camera::{Camera, ModoCamera};
 use crate::entrar::Falha;
-use crate::formato::{data, tamanho};
+use crate::formato::{data, fuso, tamanho};
+use crate::plataforma;
 use crate::textos::t;
 use crate::use_eu;
 
@@ -48,6 +49,26 @@ pub(crate) fn grande_demais(bytes: u64, teto: i64) -> Option<String> {
             .replace("{tamanho}", &tamanho(bytes as i64))
             .replace("{teto}", &tamanho(teto))
     })
+}
+
+/// O nome da foto tirada pela camera do aplicativo: a hora local da organizacao (`foto-20261212-153045.jpg`).
+pub(crate) fn nome_da_foto(agora: time::OffsetDateTime, fuso_minutos: i32) -> String {
+    let l = agora.to_offset(fuso(fuso_minutos));
+    format!(
+        "foto-{:04}{:02}{:02}-{:02}{:02}{:02}.jpg",
+        l.year(),
+        u8::from(l.month()),
+        l.day(),
+        l.hour(),
+        l.minute(),
+        l.second()
+    )
+}
+
+/// Os bytes que o base64 carrega (sem decodificar: so' para o aviso do teto).
+pub(crate) fn bytes_do_base64(b64: &str) -> u64 {
+    let sobra = b64.bytes().rev().take_while(|&c| c == b'=').count() as u64;
+    (b64.len() as u64 / 4 * 3).saturating_sub(sobra)
 }
 
 /// A recusa do arquivo com o motivo: os campos do anexo (o nome e o conteudo) nao tem caixa na tela onde a mensagem
@@ -93,47 +114,58 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
     let teto = v.teto_bytes;
     let cheia = v.itens.len() as i64 >= v.por_ficha;
 
+    let mut camera = use_signal(|| false);
+    let subir = move |nome: String, conteudo: String| async move {
+        enviando.set(true);
+        let p = NovoAnexo { nome, conteudo };
+        match api
+            .enviar::<Anexado, _>(Metodo::Post, &format!("/pessoas/{pessoa_id}/anexos"), &p)
+            .await
+        {
+            Ok(r) => {
+                let m = if r.repetido {
+                    t("anexo.ja_estava")
+                } else {
+                    t("anexo.anexado")
+                };
+                aviso.set(Some((m.to_string(), true)));
+                recarga += 1;
+                recarregar.call(());
+            }
+            Err(e) => erro.set(Some(com_motivo(e))),
+        }
+        enviando.set(false);
+    };
+
     let escolher = move |ev: FormEvent| async move {
-        let Some(f) = ev.files().into_iter().next() else {
-            return;
-        };
         erro.set(None);
         aviso.set(None);
+        // no aplicativo a pagina le o arquivo do campo: o campo so' e' recriado vazio depois
+        let e = escolhido(ev, "anexar", teto).await;
         campo_arquivo += 1;
-        if let Some(m) = grande_demais(f.size(), teto) {
-            aviso.set(Some((m, false)));
-            return;
-        }
-        enviando.set(true);
-        match f.read_bytes().await {
-            Ok(b) => {
-                let p = NovoAnexo {
-                    nome: f.name(),
-                    conteudo: BASE64.encode(&b),
-                };
-                match api
-                    .enviar::<Anexado, _>(Metodo::Post, &format!("/pessoas/{pessoa_id}/anexos"), &p)
-                    .await
-                {
-                    Ok(r) => {
-                        let m = if r.repetido {
-                            t("anexo.ja_estava")
-                        } else {
-                            t("anexo.anexado")
-                        };
-                        aviso.set(Some((m.to_string(), true)));
-                        recarga += 1;
-                        recarregar.call(());
-                    }
-                    Err(e) => erro.set(Some(com_motivo(e))),
-                }
-            }
-            Err(_) => erro.set(Some(ErroApi {
+        match e {
+            Escolhido::Nenhum => {}
+            Escolhido::Grande { bytes } => aviso.set(Some((
+                grande_demais(bytes, teto).unwrap_or_default(),
+                false,
+            ))),
+            Escolhido::Lido { nome, conteudo } => subir(nome, conteudo).await,
+            Escolhido::NaoLeu => erro.set(Some(ErroApi {
                 mensagem: t("anexo.nao_leu").into(),
                 ..Default::default()
             })),
         }
-        enviando.set(false);
+    };
+
+    let fotografada = move |jpeg: String| async move {
+        camera.set(false);
+        erro.set(None);
+        aviso.set(None);
+        if let Some(m) = grande_demais(bytes_do_base64(&jpeg), teto) {
+            aviso.set(Some((m, false)));
+            return;
+        }
+        subir(nome_da_foto(plataforma::agora(), eu.fuso_minutos), jpeg).await;
     };
 
     let quantos = t("anexo.quantos")
@@ -228,7 +260,24 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                             }
                         }
                     }
+                    if plataforma::CAMERA {
+                        button {
+                            r#type: "button",
+                            class: "botao contorno",
+                            id: "anexar-foto",
+                            disabled: enviando(),
+                            onclick: move |_| camera.set(true),
+                            {t("anexo.foto")}
+                        }
+                    }
                     p { class: "legenda", {t("anexo.tipos")} }
+                }
+            }
+            if camera() {
+                Camera {
+                    modo: ModoCamera::Foto,
+                    pronto: fotografada,
+                    fechar: move |_| camera.set(false),
                 }
             }
             if let Some((m, ok)) = aviso() { div { class: if ok { "aviso ok" } else { "aviso" }, id: "anexo-aviso", role: "status", "{m}" } }
@@ -288,6 +337,26 @@ mod testes {
             sem.mensagem, "Sem permissão.",
             "sem campos, a mensagem geral fica"
         );
+    }
+
+    #[test]
+    fn a_foto_leva_a_hora_local_no_nome() {
+        let utc = time::macros::datetime!(2026-12-12 18:30:45 UTC);
+        assert_eq!(nome_da_foto(utc, -180), "foto-20261212-153045.jpg");
+        assert_eq!(nome_da_foto(utc, 0), "foto-20261212-183045.jpg");
+        let virada = time::macros::datetime!(2027-01-01 01:02:03 UTC);
+        assert_eq!(nome_da_foto(virada, -180), "foto-20261231-220203.jpg");
+    }
+
+    #[test]
+    fn o_tamanho_da_foto_sai_do_base64() {
+        assert_eq!(bytes_do_base64(""), 0);
+        assert_eq!(bytes_do_base64("QUJD"), 3);
+        assert_eq!(bytes_do_base64("QUI="), 2);
+        assert_eq!(bytes_do_base64("QQ=="), 1);
+        let teto = 10 * 1024 * 1024;
+        let grande = "A".repeat(((teto as usize) / 3 + 1) * 4);
+        assert!(grande_demais(bytes_do_base64(&grande), teto).is_some());
     }
 
     #[test]
