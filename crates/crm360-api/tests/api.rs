@@ -1161,7 +1161,12 @@ async fn atencao_agora_do_negocio_e_da_ficha_pela_api() {
     let v = api.logado("vera", Perfil::Vendedor).await;
     let c = api.logado("cida", Perfil::Consulta).await;
     let p = api
-        .enviar("POST", "/api/v1/pessoas", Some(&v), json!({"nome": "Helena Prado"}))
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&v),
+            json!({"nome": "Helena Prado"}),
+        )
         .await
         .corpo["id"]
         .as_i64()
@@ -1176,7 +1181,8 @@ async fn atencao_agora_do_negocio_e_da_ficha_pela_api() {
         .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
     let id = r.corpo["id"].as_i64().unwrap();
-    let vencida = json!([{"motivo": "previsao_vencida", "quantidade": 1, "dias": null, "negocio_id": id}]);
+    let vencida =
+        json!([{"motivo": "previsao_vencida", "quantidade": 1, "dias": null, "negocio_id": id}]);
     let sem_dias = |mut corpo: Value| {
         for a in corpo["avisos"].as_array_mut().unwrap() {
             assert!(a["dias"].as_i64().unwrap() > 0, "{a:?}");
@@ -1186,28 +1192,53 @@ async fn atencao_agora_do_negocio_e_da_ficha_pela_api() {
     };
     // a ficha recem-cadastrada ainda nao pede contato: so' a previsao vencida, no negocio e na ficha, para quem le
     for quem in [v.as_str(), c.as_str()] {
-        let a = api.get(&format!("/api/v1/negocios/{id}/atencao"), Some(quem)).await;
+        let a = api
+            .get(&format!("/api/v1/negocios/{id}/atencao"), Some(quem))
+            .await;
         assert_eq!(a.status, StatusCode::OK, "{:?}", a.corpo);
         assert_eq!(sem_dias(a.corpo), vencida);
-        let a = api.get(&format!("/api/v1/pessoas/{p}/atencao"), Some(quem)).await;
+        let a = api
+            .get(&format!("/api/v1/pessoas/{p}/atencao"), Some(quem))
+            .await;
         assert_eq!(a.status, StatusCode::OK, "{:?}", a.corpo);
         assert_eq!(sem_dias(a.corpo), vencida);
     }
     // ganhou: o negocio fechado nao pede atencao
-    let rev = api.get(&format!("/api/v1/negocios/{id}"), Some(&v)).await.corpo["rev"].clone();
+    let rev = api
+        .get(&format!("/api/v1/negocios/{id}"), Some(&v))
+        .await
+        .corpo["rev"]
+        .clone();
     let g = api
-        .enviar("POST", &format!("/api/v1/negocios/{id}/ganhar"), Some(&v), json!({"rev": rev}))
+        .enviar(
+            "POST",
+            &format!("/api/v1/negocios/{id}/ganhar"),
+            Some(&v),
+            json!({"rev": rev}),
+        )
         .await;
     assert_eq!(g.status, StatusCode::OK, "{:?}", g.corpo);
-    for caminho in [format!("/api/v1/negocios/{id}/atencao"), format!("/api/v1/pessoas/{p}/atencao")] {
+    for caminho in [
+        format!("/api/v1/negocios/{id}/atencao"),
+        format!("/api/v1/pessoas/{p}/atencao"),
+    ] {
         let a = api.get(&caminho, Some(&v)).await;
         assert_eq!(a.corpo, json!({"avisos": []}), "{caminho}");
     }
-    for caminho in ["/api/v1/negocios/999999/atencao", "/api/v1/pessoas/999999/atencao"] {
-        assert_eq!(api.get(caminho, Some(&v)).await.status, StatusCode::NOT_FOUND, "{caminho}");
+    for caminho in [
+        "/api/v1/negocios/999999/atencao",
+        "/api/v1/pessoas/999999/atencao",
+    ] {
+        assert_eq!(
+            api.get(caminho, Some(&v)).await.status,
+            StatusCode::NOT_FOUND,
+            "{caminho}"
+        );
     }
     assert_eq!(
-        api.get(&format!("/api/v1/pessoas/{p}/atencao"), None).await.status,
+        api.get(&format!("/api/v1/pessoas/{p}/atencao"), None)
+            .await
+            .status,
         StatusCode::UNAUTHORIZED
     );
 }
