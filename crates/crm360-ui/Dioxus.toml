@@ -20,3 +20,8 @@ compile_sdk = 36
 # A camera dentro da tela (fotografar para anexar, ler o QR de parear): o Android pergunta a pessoa na primeira vez.
 [permissions]
 camera = { description = "Fotografar documentos para anexar e ler o QR de ligar o aplicativo ao servidor." }
+
+# O tema do app segue o claro/escuro do sistema: a WebView so' responde `prefers-color-scheme: dark` se o tema do
+# aplicativo for DayNight (o do `dx` e' sempre claro).
+[android.application]
+theme = "@style/Theme.AppCompat.DayNight.NoActionBar"

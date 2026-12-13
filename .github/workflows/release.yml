@@ -64,3 +64,57 @@ jobs:
           name: gaiacrm360-windows
           path: pacote/
           if-no-files-found: error
+
+  android:
+    # O aplicativo para celular (arm64-v8a), assinado com a chave do projeto (segredos ANDROID_KEYSTORE_B64 e
+    # ANDROID_KEYSTORE_SENHA). O app instalado so' aceita atualizacao assinada com a mesma chave.
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSAO: 28.2.13676358
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-android
+      - name: NDK e ferramenta da interface
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSAO}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSAO}" >> "$GITHUB_ENV"
+          if ! dx --version 2>/dev/null | grep -qF "$DX_VERSAO"; then cargo install dioxus-cli --version "$DX_VERSAO" --locked; fi
+          dx --version
+      - name: Chave de assinatura
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_B64" || { echo "segredo ANDROID_KEYSTORE_B64 ausente"; exit 1; }
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/gaiacrm360.jks"
+          echo "CRM360_ANDROID_KEYSTORE=$RUNNER_TEMP/gaiacrm360.jks" >> "$GITHUB_ENV"
+      - name: APK assinado
+        shell: pwsh
+        env:
+          CRM360_ANDROID_KEYSTORE_SENHA: ${{ secrets.ANDROID_KEYSTORE_SENHA }}
+        run: ./crates/crm360-ui/apk.ps1 -Release
+      - name: Conferir assinatura e alinhamento, empacotar
+        run: |
+          rm -f "$RUNNER_TEMP/gaiacrm360.jks"
+          ferramentas="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          apk=target/dx/crm360-ui/release/android/app/app/build/outputs/apk/release/app-release.apk
+          "$ferramentas/apksigner" verify --print-certs "$apk"
+          "$ferramentas/zipalign" -c -P 16 4 "$apk"
+          nome="gaiacrm360-${{ inputs.ref || github.ref_name }}-android-arm64.apk"
+          mkdir -p pacote && cp "$apk" "pacote/$nome"
+          (cd pacote && sha256sum "$nome" > SHA256SUMS-android && cat SHA256SUMS-android)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gaiacrm360-android
+          path: pacote/
+          if-no-files-found: error
