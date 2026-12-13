@@ -11,7 +11,7 @@
 //!   negocio de exemplo, que nasce sem evento) nao inventa entrada: a passagem incerta fica de fora;
 //! * no negocio aberto a passagem atual e' a da linha dele (`etapa_id`, `etapa_desde`), que nunca falta;
 //! * o tempo medio do painel conta so' as passagens que SAIRAM da etapa no periodo, de negocio e ficha vivos; a lista
-//!   que ele abre usa a mesma conta ([`sairam`]).
+//!   que ele abre usa a mesma conta.
 
 use std::collections::{BTreeMap, BTreeSet};
 
