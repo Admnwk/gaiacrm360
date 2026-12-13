@@ -16,10 +16,11 @@ use crm360_tipos::acesso::{Perfil, Permissao};
 use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
 use crm360_tipos::pessoa::{Gravado, Revisao};
 use dioxus::prelude::*;
+use time::Date;
 
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
-use crate::formato::{classe_da_categoria, dias_na_etapa, iniciais, reais};
+use crate::formato::{classe_da_categoria, dias_na_etapa, iniciais, ler_dia, reais};
 use crate::negocio::{FolhaNegocio, FolhaPerda, RecargaNegocios};
 use crate::plataforma;
 use crate::textos::t;
@@ -99,7 +100,7 @@ struct Aviso {
 
 /// Move o cartao para a etapa no quadro local, acertando os numeros das duas colunas. Devolve `false` se o cartao
 /// nao esta no quadro, ja' esta na etapa ou a etapa nao e' do quadro.
-pub(crate) fn mover_no_quadro(q: &mut Quadro, id: i64, etapa: i64) -> bool {
+pub(crate) fn mover_no_quadro(q: &mut Quadro, id: i64, etapa: i64, hoje: Date) -> bool {
     if !q.colunas.iter().any(|c| c.etapa.id == etapa) {
         return false;
     }
@@ -122,12 +123,47 @@ pub(crate) fn mover_no_quadro(q: &mut Quadro, id: i64, etapa: i64) -> bool {
     cartao.dias_na_etapa = 0;
     cartao.parado = false;
     if let Some(d) = q.colunas.iter_mut().find(|c| c.etapa.id == etapa) {
+        // o prazo da etapa nova conta de hoje (a conta do servidor: a entrada mais o limite)
+        cartao.mover_ate = if d.etapa.dias_parado > 0 {
+            (hoje + time::Duration::days(d.etapa.dias_parado)).to_string()
+        } else {
+            String::new()
+        };
         d.quantidade += 1;
         d.total_centavos += cartao.valor_centavos;
         // entrou agora: e' o mais novo na etapa, vai para o fim
         d.cartoes.push(cartao);
     }
     true
+}
+
+/// O tom do cartao: atrasado (tarefa atrasada ou previsao vencida) pesa mais que parado.
+pub(crate) fn tom_do_cartao(c: &Cartao) -> &'static str {
+    if c.tarefa_atrasada || c.previsao_vencida {
+        "atrasado"
+    } else if c.parado {
+        "parado"
+    } else {
+        ""
+    }
+}
+
+/// A cor da barra ate' a previsao: vencida = perigo; a partir de 80% do tempo = atencao.
+pub(crate) fn tom_da_barra(pct: i64, vencida: bool) -> &'static str {
+    if vencida {
+        "perigo"
+    } else if pct >= 80 {
+        "atencao"
+    } else {
+        "primaria"
+    }
+}
+
+/// `AAAA-MM-DD` como `dd/mm`; vazio se nao for data.
+pub(crate) fn dia_e_mes(dia: &str) -> String {
+    ler_dia(dia)
+        .map(|d| format!("{:02}/{:02}", d.day(), u8::from(d.month())))
+        .unwrap_or_default()
 }
 
 /// Tira o cartao do quadro local (ganho, perdido): os numeros da coluna e do funil descem. Devolve o cartao.
@@ -303,7 +339,12 @@ fn Vista(
                 .unwrap_or_default()
         };
         if no_quadro {
-            if !mover_no_quadro(&mut vista.write(), id, etapa) {
+            if !mover_no_quadro(
+                &mut vista.write(),
+                id,
+                etapa,
+                crate::hoje_no_fuso(eu.fuso_minutos),
+            ) {
                 return;
             }
         } else if tirar_do_quadro(&mut vista.write(), id).is_none() {
@@ -538,7 +579,11 @@ fn Vista(
                     for n in c.cartoes.iter().cloned() {
                         div {
                             key: "{n.id}",
-                            class: if a.is_some_and(|a| a.ativo && a.id == n.id) { "negocio saindo" } else { "negocio" },
+                            class: format!(
+                                "negocio {} {}",
+                                tom_do_cartao(&n),
+                                if a.is_some_and(|a| a.ativo && a.id == n.id) { "saindo" } else { "" }
+                            ),
                             "data-negocio": "{n.id}",
                             onpointerdown: move |e: PointerEvent| {
                                 ignorar_clique.set(false);
@@ -579,6 +624,16 @@ fn Vista(
                                 }
                             }
                             div { class: "legenda", "{n.pessoa_nome}" if n.exemplo { " " crate::exemplos::SeloExemplo {} } }
+                            if n.tarefa_atrasada || n.previsao_vencida {
+                                div { class: "atrasos-cartao",
+                                    if n.tarefa_atrasada {
+                                        span { class: "pilula p-perigo", "data-atraso": "tarefa", {t("funil.tarefa_atrasada")} }
+                                    }
+                                    if n.previsao_vencida {
+                                        span { class: "pilula p-perigo", "data-atraso": "previsao", {t("funil.previsao_vencida")} }
+                                    }
+                                }
+                            }
                             if n.sem_tarefa {
                                 div { class: "sem-tarefa", title: t("funil.sem_tarefa_explica"), {t("funil.sem_tarefa")} }
                             }
@@ -588,11 +643,29 @@ fn Vista(
                                     span { class: "pilula p-parado", title: t("funil.parado_explica"),
                                         {t("funil.parado_ha").replace("{dias}", &dias_na_etapa(n.dias_na_etapa))}
                                     }
+                                } else if !n.mover_ate.is_empty() {
+                                    span { class: "legenda", "data-mover-ate": "{n.mover_ate}", title: t("funil.mover_ate_explica"),
+                                        {dias_na_etapa(n.dias_na_etapa)} " · " {t("funil.mover_ate").replace("{dia}", &dia_e_mes(&n.mover_ate))}
+                                    }
                                 } else {
                                     span { class: "legenda", {dias_na_etapa(n.dias_na_etapa)} }
                                 }
                                 if !meus && !n.responsavel_nome.is_empty() {
                                     span { class: "avatar p", title: "{n.responsavel_nome}", {iniciais(&n.responsavel_nome)} }
+                                }
+                            }
+                            if let Some(pct) = n.previsao_pct {
+                                div { class: "previsao-cartao",
+                                    div {
+                                        class: "barra-previsao",
+                                        role: "progressbar",
+                                        "aria-valuemin": "0",
+                                        "aria-valuemax": "100",
+                                        "aria-valuenow": "{pct}",
+                                        "aria-label": t("funil.ate_a_previsao"),
+                                        div { class: "barra-feita tom-{tom_da_barra(pct, n.previsao_vencida)}", style: "width:{pct}%" }
+                                    }
+                                    span { class: "legenda", {t("funil.previsao_dia").replace("{dia}", &dia_e_mes(&n.previsao))} }
                                 }
                             }
                             if pode {
@@ -761,10 +834,16 @@ mod testes {
             dias_na_etapa: if parado { 9 } else { 1 },
             parado,
             sem_tarefa: false,
+            tarefa_atrasada: false,
+            previsao_vencida: false,
+            mover_ate: String::new(),
+            previsao_pct: None,
             rev: 1,
             exemplo: false,
         }
     }
+
+    const HOJE: Date = time::macros::date!(2026 - 12 - 13);
 
     fn coluna(etapa: i64, cartoes: Vec<Cartao>) -> Coluna {
         Coluna {
@@ -801,26 +880,61 @@ mod testes {
     #[test]
     fn mover_leva_o_cartao_e_os_numeros_para_a_outra_coluna() {
         let mut q = quadro();
-        assert!(mover_no_quadro(&mut q, 1, 20));
+        assert!(mover_no_quadro(&mut q, 1, 20, HOJE));
         let (a, b) = (&q.colunas[0], &q.colunas[1]);
         assert_eq!((a.quantidade, a.total_centavos, a.parados), (1, 200, 0));
         assert_eq!((b.quantidade, b.total_centavos, b.parados), (2, 400, 0));
         let movido = b.cartoes.last().unwrap();
         assert_eq!(
-            (movido.id, movido.dias_na_etapa, movido.parado),
-            (1, 0, false)
+            (
+                movido.id,
+                movido.dias_na_etapa,
+                movido.parado,
+                movido.mover_ate.as_str()
+            ),
+            (1, 0, false, "2026-12-16")
         );
         // o funil continua com os mesmos negocios abertos
         assert_eq!((q.quantidade, q.total_centavos), (3, 600));
     }
 
     #[test]
+    fn mover_para_etapa_sem_limite_tira_o_prazo() {
+        let mut q = quadro();
+        q.colunas[1].etapa.dias_parado = 0;
+        q.colunas[0].cartoes[0].mover_ate = "2026-12-01".into();
+        assert!(mover_no_quadro(&mut q, 1, 20, HOJE));
+        assert_eq!(q.colunas[1].cartoes.last().unwrap().mover_ate, "");
+    }
+
+    #[test]
+    fn o_atraso_pesa_mais_que_o_parado() {
+        let mut c = cartao(1, 100, true);
+        assert_eq!(tom_do_cartao(&c), "parado");
+        c.tarefa_atrasada = true;
+        assert_eq!(tom_do_cartao(&c), "atrasado");
+        c.tarefa_atrasada = false;
+        c.previsao_vencida = true;
+        assert_eq!(tom_do_cartao(&c), "atrasado");
+        assert_eq!(tom_do_cartao(&cartao(2, 100, false)), "");
+    }
+
+    #[test]
+    fn a_barra_esquenta_perto_da_previsao() {
+        assert_eq!(tom_da_barra(79, false), "primaria");
+        assert_eq!(tom_da_barra(80, false), "atencao");
+        assert_eq!(tom_da_barra(100, true), "perigo");
+        assert_eq!(dia_e_mes("2026-12-06"), "06/12");
+        assert_eq!(dia_e_mes(""), "");
+    }
+
+    #[test]
     fn mover_para_a_mesma_coluna_ou_para_fora_do_quadro_nao_muda_nada() {
         let mut q = quadro();
         let antes = q.clone();
-        assert!(!mover_no_quadro(&mut q, 1, 10));
-        assert!(!mover_no_quadro(&mut q, 1, 99));
-        assert!(!mover_no_quadro(&mut q, 42, 20));
+        assert!(!mover_no_quadro(&mut q, 1, 10, HOJE));
+        assert!(!mover_no_quadro(&mut q, 1, 99, HOJE));
+        assert!(!mover_no_quadro(&mut q, 42, 20, HOJE));
         assert_eq!(q, antes);
     }
 

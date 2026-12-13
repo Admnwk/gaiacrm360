@@ -15,19 +15,21 @@
 //!   conflito em vez de perder a etapa nova;
 //! * "parado" e' estar na etapa ha' mais dias que o limite dela, contando as datas no fuso da organizacao.
 
+use std::collections::BTreeSet;
+
 use crm360_tipos::negocio::{
     AlteraEtapa, AlteraFunil, ArquivarEtapa, BuscaQuadro, Cartao, Coluna, Etapa, Funil,
     MotivoEntrada, MotivoPerda, NovaEtapa, NovoFunil, OrdemEtapas, Quadro,
 };
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
-use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
+use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::mensagens::{texto as msg, Idioma};
-use crate::{tempo, texto};
+use crate::{atencao, tarefa, tempo, texto};
 
 /// Tamanho maximo de nome de funil, etapa e motivo, em caracteres.
 const NOME_MAX: usize = 60;
@@ -258,6 +260,12 @@ pub fn esta_parado(dias: i64, dias_parado: i64) -> bool {
     dias_parado > 0 && dias > dias_parado
 }
 
+/// O ultimo dia na etapa antes de contar como parado (o dia seguinte ja' passa do limite, como em
+/// [`esta_parado`]): o dia local da entrada mais o limite. Limite 0 = sem prazo.
+pub fn mover_ate(entrada: Date, dias_parado: i64) -> Option<Date> {
+    (dias_parado > 0).then(|| entrada + Duration::days(dias_parado))
+}
+
 /// O instante (UTC, texto do banco) antes do qual a entrada na etapa ja' conta como parado: o comeco do dia local
 /// `hoje - dias_parado`. Entrar antes desse instante e' ter `dias > dias_parado`.
 fn corte_de_parado(dias_parado: i64, agora: OffsetDateTime, fuso: UtcOffset) -> Option<String> {
@@ -302,6 +310,21 @@ pub async fn quadro(
         .fetch_all(&mut *c)
         .await?;
     let fuso = b.fuso();
+    let (hoje, hora) = tarefa::local(agora, fuso);
+    // os negocios abertos do funil com tarefa atrasada: a regra do "Hoje", aplicada a cada tarefa aberta
+    let abertas: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT t.negocio_id, t.dia, t.hora FROM tarefa t
+         JOIN negocio n ON n.id = t.negocio_id JOIN etapa e ON e.id = n.etapa_id
+         WHERE e.funil_id = ? AND n.estado = 'aberto' AND t.estado = 'aberta' AND t.excluido_em IS NULL",
+    )
+    .bind(fid)
+    .fetch_all(&mut *c)
+    .await?;
+    let com_atraso: BTreeSet<i64> = abertas
+        .into_iter()
+        .filter(|(_, dia, h)| tarefa::atrasada(dia, h, hoje, hora))
+        .map(|(id, _, _)| id)
+        .collect();
     let mut colunas = Vec::with_capacity(etapas.len());
     let (mut quantidade, mut total) = (0_i64, 0_i64);
     for e in etapas {
@@ -324,7 +347,7 @@ pub async fn quadro(
                     COALESCE(u.nome, ''), n.etapa_desde, n.rev,
                     NOT EXISTS (SELECT 1 FROM tarefa t WHERE t.negocio_id = n.id AND t.estado = 'aberta'
                                 AND t.excluido_em IS NULL),
-                    n.exemplo
+                    n.exemplo, n.criado_em
              FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id LEFT JOIN usuario u ON u.id = n.responsavel_id
              WHERE n.etapa_id = ?1 AND n.estado = 'aberto' AND n.excluido_em IS NULL AND p.excluido_em IS NULL
                AND (?2 IS NULL OR n.responsavel_id = ?2)
@@ -340,13 +363,25 @@ pub async fn quadro(
             .map(|r| {
                 let desde: String = r.get(8);
                 let dias = dias_na_etapa(&desde, agora, fuso);
+                let id: i64 = r.get(0);
+                let previsao: String = r.get(5);
+                let dia_local = |texto: &str| tempo::ler(texto).map(|t| tempo::data_local(t, fuso));
+                let aberto = dia_local(&r.get::<String, _>(12));
                 Cartao {
-                    id: r.get(0),
+                    id,
                     titulo: r.get(1),
                     pessoa_id: r.get(2),
                     pessoa_nome: r.get(3),
                     valor_centavos: r.get(4),
-                    previsao: r.get(5),
+                    tarefa_atrasada: com_atraso.contains(&id),
+                    previsao_vencida: atencao::previsao_vencida_ha(&previsao, hoje).is_some(),
+                    mover_ate: dia_local(&desde)
+                        .and_then(|d| mover_ate(d, e.dias_parado))
+                        .map(|d| d.to_string())
+                        .unwrap_or_default(),
+                    previsao_pct: aberto
+                        .and_then(|a| atencao::progresso_previsao(a, &previsao, hoje)),
+                    previsao,
                     responsavel_id: r.get(6),
                     responsavel_nome: r.get(7),
                     dias_na_etapa: dias,
@@ -941,4 +976,26 @@ pub async fn alterar_motivo(b: &Banco, id: i64, m: &MotivoEntrada, autor: &Autor
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use time::macros::date;
+
+    #[test]
+    fn mover_ate_e_o_ultimo_dia_antes_de_parar() {
+        let entrou = date!(2026 - 12 - 10);
+        assert_eq!(mover_ate(entrou, 3), Some(date!(2026 - 12 - 13)));
+        assert_eq!(mover_ate(entrou, 0), None);
+        // no dia do prazo ainda nao parou; no seguinte, parou
+        assert!(!esta_parado(
+            (date!(2026 - 12 - 13) - entrou).whole_days(),
+            3
+        ));
+        assert!(esta_parado(
+            (date!(2026 - 12 - 14) - entrou).whole_days(),
+            3
+        ));
+    }
 }

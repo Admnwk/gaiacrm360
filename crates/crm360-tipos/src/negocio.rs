@@ -253,6 +253,19 @@ pub struct Cartao {
     /// Sem tarefa aberta (nenhum proximo passo agendado).
     #[serde(default)]
     pub sem_tarefa: bool,
+    /// Tem tarefa aberta que ja' passou do dia (ou da hora).
+    #[serde(default)]
+    pub tarefa_atrasada: bool,
+    /// A previsao de fechamento ja' passou.
+    #[serde(default)]
+    pub previsao_vencida: bool,
+    /// O ultimo dia na etapa antes de contar como parado, `AAAA-MM-DD`; vazio = a etapa nao tem limite.
+    #[serde(default)]
+    pub mover_ate: String,
+    /// Quanto do tempo entre a abertura e a previsao ja' passou, de 0 a 100; vazio = sem previsao (ou previsao no
+    /// dia da abertura ou antes).
+    #[serde(default)]
+    pub previsao_pct: Option<i64>,
     /// Revisao.
     pub rev: i64,
     /// Dado de exemplo (ficticio): sai ao remover os exemplos.
