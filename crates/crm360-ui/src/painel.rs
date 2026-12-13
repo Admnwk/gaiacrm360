@@ -22,7 +22,7 @@ use dioxus::prelude::*;
 
 use crate::api::use_api;
 use crate::entrar::Falha;
-use crate::formato::{codificar, data_do_dia, nome_da_origem, reais};
+use crate::formato::{codificar, data_do_dia, duracao, nome_da_origem, reais};
 use crate::pessoas::{Filtro, Recorte};
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -392,7 +392,7 @@ fn Conteudo(p: DadosPainel, responsavel: Option<i64>) -> Element {
         }
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
-                Funil { f: p.funil.clone(), r }
+                Funil { f: p.funil.clone(), j: p.janela.clone(), r }
                 Historico { p: p.clone() }
                 Perdas { p: p.clone(), r }
                 Novas { p: p.clone(), r }
@@ -476,13 +476,41 @@ fn Barra(
 }
 
 #[component]
-fn Funil(f: crm360_tipos::painel::FunilPainel, r: Option<i64>) -> Element {
+fn Funil(
+    f: crm360_tipos::painel::FunilPainel,
+    j: crm360_tipos::painel::Janela,
+    r: Option<i64>,
+) -> Element {
     let maior = f.etapas.iter().map(|e| e.abertos).max().unwrap_or(0);
     let com_parados: Vec<(i64, String, i64)> = f
         .etapas
         .iter()
         .filter(|e| e.parados > 0)
         .map(|e| (e.etapa_id, e.nome.clone(), e.parados))
+        .collect();
+    let com_tempo: Vec<(i64, String, String)> = f
+        .etapas
+        .iter()
+        .filter_map(|e| {
+            let te = e.tempo;
+            let media = te.media_segundos?;
+            let chave = if te.negocios == 1 {
+                "painel.tempo_em_1"
+            } else {
+                "painel.tempo_em_n"
+            };
+            let mut texto = t(chave)
+                .replace("{e}", &e.nome)
+                .replace("{d}", &duracao(media))
+                .replace("{n}", &te.negocios.to_string());
+            if let Some(antes) = te.media_anterior_segundos {
+                texto = format!(
+                    "{texto} ({})",
+                    t("painel.tempo_antes").replace("{d}", &duracao(antes))
+                );
+            }
+            Some((e.etapa_id, e.nome.clone(), texto))
+        })
         .collect();
     let abertos: i64 = f.etapas.iter().map(|e| e.abertos).sum();
     let valor: i64 = f.etapas.iter().map(|e| e.valor_centavos).sum();
@@ -521,6 +549,23 @@ fn Funil(f: crm360_tipos::painel::FunilPainel, r: Option<i64>) -> Element {
                             dica: dica(&t("painel.parados_em").replace("{e}", &nome), &n.to_string()),
                             classe: "chip t-atencao",
                             {t("painel.parados_em_n").replace("{e}", &nome).replace("{n}", &n.to_string())}
+                        }
+                    }
+                }
+            }
+            if !f.etapas.is_empty() {
+                div { class: "parados-do-funil", id: "tempo-do-funil",
+                    span { class: "legenda", title: t("painel.tempo_explica"), {t("painel.tempo")} }
+                    if com_tempo.is_empty() {
+                        span { class: "legenda", id: "tempo-vazio", {t("painel.tempo_vazio")} }
+                    }
+                    for (etapa, nome, texto) in com_tempo {
+                        Numero {
+                            id: "tempo-{etapa}",
+                            abre: Abre::Negocios(abrir::tempo(&j, r, etapa)),
+                            dica: dica(&t("painel.tempo_em").replace("{e}", &nome), &texto),
+                            classe: "chip",
+                            "{texto}"
                         }
                     }
                 }

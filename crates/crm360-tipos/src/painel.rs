@@ -100,6 +100,23 @@ pub struct EtapaPainel {
     pub valor_centavos: i64,
     /// Quantos deles estao parados (mais dias na etapa que o limite dela).
     pub parados: i64,
+    /// O tempo na etapa das passagens que sairam dela no periodo (mudaram de etapa, ganharam ou perderam).
+    #[serde(default)]
+    pub tempo: TempoEtapa,
+}
+
+/// O tempo medio numa etapa: so' as passagens que ja' sairam dela, pelo dia em que sairam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct TempoEtapa {
+    /// Passagens que sairam da etapa no periodo (o mesmo negocio pode passar mais de uma vez).
+    pub passagens: i64,
+    /// Quantos negocios fizeram essas passagens (o numero da lista que o tempo abre).
+    pub negocios: i64,
+    /// A media de segundos nelas; vazio sem passagem.
+    pub media_segundos: Option<i64>,
+    /// A mesma media no periodo anterior; vazio sem passagem.
+    pub media_anterior_segundos: Option<i64>,
 }
 
 /// O funil, agora (nao depende do periodo).
@@ -357,6 +374,16 @@ pub mod abrir {
             estado: Some(EstadoNegocio::Aberto),
             etapa_id: Some(etapa_id),
             parado: true,
+            ..negocios(responsavel)
+        }
+    }
+
+    /// Os que sairam da etapa no periodo (o tempo medio dela).
+    pub fn tempo(j: &Janela, responsavel: Option<i64>, etapa_id: i64) -> BuscaNegocios {
+        BuscaNegocios {
+            saiu_etapa_id: Some(etapa_id),
+            saiu_de: j.de.clone(),
+            saiu_ate: j.ate.clone(),
             ..negocios(responsavel)
         }
     }

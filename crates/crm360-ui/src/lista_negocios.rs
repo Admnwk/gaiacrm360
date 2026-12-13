@@ -34,6 +34,7 @@ pub(crate) fn caminho(b: &BuscaNegocios, antes_de: Option<i64>) -> String {
         ("etapa_id", b.etapa_id),
         ("motivo_perda_id", b.motivo_perda_id),
         ("responsavel_id", b.responsavel_id),
+        ("saiu_etapa_id", b.saiu_etapa_id),
     ] {
         if let Some(id) = id {
             c.push_str(&format!("&{nome}={id}"));
@@ -47,6 +48,8 @@ pub(crate) fn caminho(b: &BuscaNegocios, antes_de: Option<i64>) -> String {
         ("fechado_ate", &b.fechado_ate),
         ("criado_de", &b.criado_de),
         ("criado_ate", &b.criado_ate),
+        ("saiu_de", &b.saiu_de),
+        ("saiu_ate", &b.saiu_ate),
     ] {
         if !valor.is_empty() {
             c.push_str(&format!("&{nome}={}", codificar(valor)));
@@ -71,6 +74,7 @@ pub(crate) enum Peca {
     Etapa,
     Responsavel,
     Parado,
+    Saiu,
 }
 
 /// Os nomes que os chips mostram no lugar dos ids.
@@ -147,6 +151,21 @@ pub(crate) fn chips(b: &BuscaNegocios, n: &Nomes) -> Vec<(Peca, String)> {
     if b.parado {
         v.push((Peca::Parado, t("lista_negocios.parados").to_string()));
     }
+    if b.saiu_etapa_id.is_some() || !b.saiu_de.is_empty() || !b.saiu_ate.is_empty() {
+        let etapa = match b.saiu_etapa_id {
+            Some(id) => ou_id(n.etapa(id), id),
+            None => t("lista_negocios.qualquer_etapa").to_string(),
+        };
+        v.push((
+            Peca::Saiu,
+            if b.saiu_de.is_empty() && b.saiu_ate.is_empty() {
+                t("lista_negocios.saiu").replace(" {d}", "")
+            } else {
+                texto_de_dias("lista_negocios.saiu", &b.saiu_de, &b.saiu_ate)
+            }
+            .replace("{e}", &etapa),
+        ));
+    }
     v
 }
 
@@ -169,6 +188,11 @@ pub(crate) fn tirar(b: &mut BuscaNegocios, p: Peca) {
             b.sem_responsavel = false;
         }
         Peca::Parado => b.parado = false,
+        Peca::Saiu => {
+            b.saiu_etapa_id = None;
+            b.saiu_de.clear();
+            b.saiu_ate.clear();
+        }
     }
 }
 
@@ -499,6 +523,45 @@ mod testes {
             tirar(&mut b, peca);
         }
         assert_eq!(b, BuscaNegocios::default());
+    }
+
+    #[test]
+    fn saiu_da_etapa_vai_no_caminho_vira_chip_e_sai() {
+        let mut b = BuscaNegocios {
+            saiu_etapa_id: Some(2),
+            saiu_de: "2026-11-01".into(),
+            saiu_ate: "2026-11-30".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            caminho(&b, None),
+            "/negocios?limite=30&saiu_etapa_id=2&saiu_de=2026-11-01&saiu_ate=2026-11-30"
+        );
+        let c = chips(&b, &nomes());
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].0, Peca::Saiu);
+        assert!(
+            c[0].1.contains("Proposta")
+                && c[0].1.contains("01/11/2026")
+                && c[0].1.contains("30/11/2026"),
+            "{c:?}"
+        );
+        tirar(&mut b, Peca::Saiu);
+        assert_eq!(b, BuscaNegocios::default());
+        // so' a etapa: sem texto de dias; etapa que nao se conhece: #id
+        let so = BuscaNegocios {
+            saiu_etapa_id: Some(9),
+            ..Default::default()
+        };
+        assert_eq!(chips(&so, &nomes())[0].1, "Saíram de #9");
+        // so' os dias: qualquer etapa
+        let dias = BuscaNegocios {
+            saiu_de: "2026-11-01".into(),
+            ..Default::default()
+        };
+        assert!(chips(&dias, &nomes())[0]
+            .1
+            .starts_with("Saíram de uma etapa"));
     }
 
     #[test]

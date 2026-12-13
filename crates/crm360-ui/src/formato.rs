@@ -329,9 +329,45 @@ pub(crate) fn dias_na_etapa(dias: i64) -> String {
     }
 }
 
+/// Um tempo em segundos para ler: `menos de 1 h`, `5 h`, `1 dia`, `2,5 dias` (dias com uma casa, arredondada).
+pub(crate) fn duracao(segundos: i64) -> String {
+    const HORA: i64 = 3600;
+    const DIA: i64 = 24 * HORA;
+    let s = segundos.max(0);
+    if s < HORA {
+        return t("formato.menos_de_hora").into();
+    }
+    if s < DIA {
+        return t("formato.horas").replace("{n}", &(s / HORA).to_string());
+    }
+    let decimos = (s * 10 + DIA / 2) / DIA;
+    if decimos == 10 {
+        return t("formato.um_dia").into();
+    }
+    let n = if decimos % 10 == 0 {
+        (decimos / 10).to_string()
+    } else {
+        format!("{},{}", decimos / 10, decimos % 10)
+    };
+    t("formato.dias").replace("{n}", &n)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn duracao_em_horas_e_dias() {
+        assert_eq!(duracao(-5), "menos de 1 h");
+        assert_eq!(duracao(3599), "menos de 1 h");
+        assert_eq!(duracao(3600), "1 h");
+        assert_eq!(duracao(86_399), "23 h");
+        assert_eq!(duracao(86_400), "1 dia");
+        assert_eq!(duracao(86_400 + 4319), "1 dia"); // 1,04: arredonda para 1,0
+        assert_eq!(duracao(86_400 + 4320), "1,1 dias"); // 1,05: o meio sobe
+        assert_eq!(duracao(2 * 86_400), "2 dias");
+        assert_eq!(duracao(5 * 86_400 / 2), "2,5 dias");
+    }
 
     #[test]
     fn tamanho_de_arquivo_arredonda_para_cima() {

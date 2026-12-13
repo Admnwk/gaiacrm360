@@ -30,7 +30,7 @@ use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::funil::{self, dias_na_etapa, esta_parado};
-use crate::{tempo, texto};
+use crate::{andamento, tempo, texto};
 
 /// Tamanhos maximos, em caracteres.
 const TITULO_MAX: usize = 200;
@@ -229,13 +229,19 @@ pub async fn listar(
         ("fechado_ate", &q.fechado_ate),
     );
     let criado = datas(("criado_de", &q.criado_de), ("criado_ate", &q.criado_ate));
-    let (fechado, criado) = match (fechado, criado) {
-        (Ok(f), Ok(c)) => (f, c),
-        (Err(Erro::Campos(mut a)), Err(Erro::Campos(b))) => {
-            a.extend(b);
-            return Err(Erro::Campos(a));
+    let saiu = datas(("saiu_de", &q.saiu_de), ("saiu_ate", &q.saiu_ate));
+    let (fechado, criado, saiu) = match (fechado, criado, saiu) {
+        (Ok(f), Ok(c), Ok(s)) => (f, c, s),
+        (f, c, s) => {
+            let mut problemas = Vec::new();
+            for r in [f.err(), c.err(), s.err()].into_iter().flatten() {
+                match r {
+                    Erro::Campos(p) => problemas.extend(p),
+                    outro => return Err(outro),
+                }
+            }
+            return Err(Erro::Campos(problemas));
         }
-        (Err(e), _) | (_, Err(e)) => return Err(e),
     };
     let limite = if q.limite <= 0 { 50 } else { q.limite.min(200) };
     let hoje = tempo::data_local(agora, fuso);
@@ -283,10 +289,26 @@ pub async fn listar(
         binds.push(Valor::Texto(hoje.to_string()));
         binds.push(Valor::Texto(format!("{:+} minutes", fuso.whole_minutes())));
     }
+    let mut c = b.pool().acquire().await?;
+    if q.saiu_etapa_id.is_some() || saiu.0.is_some() || saiu.1.is_some() {
+        // a conta do tempo medio do painel: os negocios com passagem que saiu da etapa no periodo
+        let ids = andamento::ids_que_sairam(
+            &mut c,
+            q.saiu_etapa_id,
+            saiu.0.as_deref().unwrap_or(""),
+            saiu.1.as_deref().unwrap_or("~"),
+        )
+        .await?;
+        onde.push(if ids.is_empty() {
+            "0".into()
+        } else {
+            let lista: Vec<String> = ids.iter().map(i64::to_string).collect();
+            format!("n.id IN ({})", lista.join(", "))
+        });
+    }
     let onde = onde.join(" AND ");
     let base =
         "FROM negocio n JOIN pessoa p ON p.id = n.pessoa_id JOIN etapa e ON e.id = n.etapa_id";
-    let mut c = b.pool().acquire().await?;
     let mut contar = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*), COALESCE(SUM(n.valor_centavos), 0) {base} WHERE {onde}"
     )));

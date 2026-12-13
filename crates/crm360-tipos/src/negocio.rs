@@ -414,6 +414,12 @@ pub struct BuscaNegocios {
     pub criado_ate: String,
     /// `true` = so' os abertos parados (mais dias na etapa que o limite dela), a conta do quadro.
     pub parado: bool,
+    /// So' os que sairam desta etapa (mudaram de etapa, ganharam ou perderam): a conta do tempo medio do painel.
+    pub saiu_etapa_id: Option<i64>,
+    /// Sairam da etapa a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub saiu_de: String,
+    /// Sairam da etapa ate' este dia, `AAAA-MM-DD`; vazio = sem limite.
+    pub saiu_ate: String,
     /// O cursor devolvido pela pagina anterior.
     pub antes_de: Option<i64>,
     /// Quantos por pagina (1 a 200; 0 = 50).
@@ -471,4 +477,48 @@ pub struct ListaNegocios {
     pub quantidade: i64,
     /// A soma do valor deles, em centavos.
     pub total_centavos: i64,
+}
+
+/// Uma passagem do negocio por uma etapa: de quando entrou a quando saiu (mudou de etapa, ganhou ou perdeu).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Passagem {
+    /// Quando entrou (UTC).
+    pub entrou: String,
+    /// Quando saiu (UTC); vazio = ainda esta' nela.
+    pub saiu: Option<String>,
+    /// Segundos nela (ate' agora, na que nao saiu).
+    pub segundos: i64,
+}
+
+/// Uma etapa no andamento do negocio.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EtapaAndamento {
+    /// A etapa.
+    pub etapa_id: i64,
+    /// O nome dela.
+    pub nome: String,
+    /// O nome do funil dela.
+    pub funil_nome: String,
+    /// `true` = o negocio aberto esta' nela agora.
+    pub atual: bool,
+    /// As vezes que o negocio passou por ela, da primeira para a ultima; vazio = nunca passou.
+    pub passagens: Vec<Passagem>,
+    /// A soma dos segundos das passagens.
+    pub segundos: i64,
+    /// O limite de dias da etapa (0 = sem limite).
+    pub dias_parado: i64,
+    /// So' na etapa atual com limite: dias que faltam para passar do limite (negativo = passou ha' tantos dias).
+    pub dias_restantes: Option<i64>,
+}
+
+/// Por onde o negocio passou: as etapas do funil dele na ordem, e as de fora (outro funil, etapa arquivada).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Andamento {
+    /// As etapas ativas do funil em que o negocio esta', na ordem, passou ou nao por elas.
+    pub etapas: Vec<EtapaAndamento>,
+    /// As outras etapas por onde passou, na ordem da primeira entrada.
+    pub outras: Vec<EtapaAndamento>,
 }

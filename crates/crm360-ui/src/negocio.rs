@@ -9,8 +9,8 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::negocio::{
-    AlteraNegocio, EstadoNegocio, Funil, MotivoPerda, Mover, Negocio as DadosNegocio, NovoNegocio,
-    Perder,
+    AlteraNegocio, Andamento, EstadoNegocio, EtapaAndamento, Funil, MotivoPerda, Mover,
+    Negocio as DadosNegocio, NovoNegocio, Perder,
 };
 use crm360_tipos::pessoa::{Evento, Gravado, Pagina, PessoaResumo, Responsavel, Revisao};
 use std::collections::BTreeMap;
@@ -22,7 +22,8 @@ use crate::api::{esperar, use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::ficha::PorDia;
 use crate::formato::{
-    codificar, data, data_do_dia, dias_na_etapa, ler_dia, ler_reais, reais, reais_para_editar,
+    codificar, data, data_do_dia, dias_na_etapa, duracao, ler_dia, ler_reais, reais,
+    reais_para_editar,
 };
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
@@ -473,10 +474,15 @@ fn NegocioDe(id: i64) -> Element {
         api.ler::<Pagina<Evento>>(&format!("/negocios/{id}/eventos?limite=50"))
             .await
     });
+    let mut andamento = use_resource(move || async move {
+        api.ler::<Andamento>(&format!("/negocios/{id}/andamento"))
+            .await
+    });
     let mut recarga = use_context::<Signal<RecargaNegocios>>();
     let recarregar = move |_: ()| {
         negocio.restart();
         historia.restart();
+        andamento.restart();
         recarga.write().0 += 1;
     };
     let estado = negocio.read().clone();
@@ -501,13 +507,22 @@ fn NegocioDe(id: i64) -> Element {
                 Some(Ok(p)) => p.itens.clone(),
                 _ => Vec::new(),
             };
-            rsx! { Detalhe { n, eventos, recarregar } }
+            let andamento = match &*andamento.read() {
+                Some(Ok(a)) => Some(a.clone()),
+                _ => None,
+            };
+            rsx! { Detalhe { n, eventos, andamento, recarregar } }
         }
     }
 }
 
 #[component]
-fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> Element {
+fn Detalhe(
+    n: DadosNegocio,
+    eventos: Vec<Evento>,
+    andamento: Option<Andamento>,
+    recarregar: Callback<()>,
+) -> Element {
     let api = use_api();
     let eu = use_eu();
     let navegador = use_navigator();
@@ -580,13 +595,30 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
         enviando.set(false);
     };
 
-    let etapas: Vec<(i64, String)> = match &*funis.read() {
-        Some(Ok(fs)) => fs
-            .iter()
-            .find(|f| f.id == n.funil_id)
-            .map(|f| f.etapas.iter().map(|e| (e.id, e.nome.clone())).collect())
-            .unwrap_or_default(),
-        _ => Vec::new(),
+    // o andamento traz as etapas com o tempo; ate' ele chegar (ou se falhar), so' os nomes do funil
+    let (etapas, outras): (Vec<EtapaAndamento>, Vec<EtapaAndamento>) = match andamento {
+        Some(a) => (a.etapas, a.outras),
+        None => match &*funis.read() {
+            Some(Ok(fs)) => (
+                fs.iter()
+                    .find(|f| f.id == n.funil_id)
+                    .map(|f| {
+                        f.etapas
+                            .iter()
+                            .filter(|e| !e.arquivada)
+                            .map(|e| EtapaAndamento {
+                                etapa_id: e.id,
+                                nome: e.nome.clone(),
+                                atual: e.id == n.etapa_id && n.estado == EstadoNegocio::Aberto,
+                                ..Default::default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                Vec::new(),
+            ),
+            _ => (Vec::new(), Vec::new()),
+        },
     };
     let aberto = n.estado == EstadoNegocio::Aberto;
     let conflito = erro().is_some_and(|e| e.status == 409);
@@ -633,18 +665,38 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
 
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
-                if pode && aberto && !etapas.is_empty() {
-                    div { class: "cartao", id: "mover-para",
-                        h2 { {t("funil.mover_para")} }
-                        div { class: "chips", style: "flex-wrap:wrap",
-                            for (eid, nome) in etapas {
-                                button {
-                                    class: if eid == n.etapa_id { "chip ativo" } else { "chip" },
-                                    "aria-pressed": if eid == n.etapa_id { "true" } else { "false" },
-                                    disabled: enviando() || eid == n.etapa_id,
-                                    "data-destino": "{eid}",
-                                    onclick: move |_| mover(eid),
-                                    "{nome}"
+                if !etapas.is_empty() {
+                    div { class: "cartao", id: "andamento",
+                        h2 { {t("negocio.andamento")} }
+                        if pode && aberto {
+                            p { class: "legenda", {t("negocio.andamento_mover")} }
+                        }
+                        // so' o negocio aberto, para quem pode, muda de etapa por aqui (`mover-para`)
+                        div { class: "andamento", id: if pode && aberto { "mover-para" } else { "andamento-etapas" },
+                            for e in etapas {
+                                PassoAndamento {
+                                    key: "{e.etapa_id}",
+                                    e: e.clone(),
+                                    fuso: eu.fuso_minutos,
+                                    move_aqui: pode && aberto && !e.atual,
+                                    ocupado: enviando(),
+                                    mover: move |eid: i64| mover(eid),
+                                }
+                            }
+                        }
+                        if !outras.is_empty() {
+                            h3 { class: "legenda", style: "margin-top:12px", {t("negocio.andamento_fora")} }
+                            div { class: "andamento", id: "andamento-fora",
+                                for e in outras {
+                                    PassoAndamento {
+                                        key: "{e.etapa_id}",
+                                        // a etapa de fora leva o nome do funil dela
+                                        e: EtapaAndamento { nome: format!("{} · {}", e.nome, e.funil_nome), ..e.clone() },
+                                        fuso: eu.fuso_minutos,
+                                        move_aqui: false,
+                                        ocupado: false,
+                                        mover: move |_: i64| {},
+                                    }
                                 }
                             }
                         }
@@ -727,6 +779,96 @@ fn Detalhe(n: DadosNegocio, eventos: Vec<Evento>, recarregar: Callback<()>) -> E
                         recarregar.call(());
                     }
                 },
+            }
+        }
+    }
+}
+
+/// O prazo da etapa atual: `faltam 3 dias`, `o prazo vence hoje`, `venceu ha' 2 dias`.
+pub(crate) fn prazo(dias_restantes: i64) -> String {
+    match dias_restantes {
+        0 => t("negocio.vence_hoje").into(),
+        1 => t("negocio.falta_1").into(),
+        -1 => t("negocio.venceu_1").into(),
+        d if d > 0 => t("negocio.faltam").replace("{n}", &d.to_string()),
+        d => t("negocio.venceu").replace("{n}", &(-d).to_string()),
+    }
+}
+
+/// O texto de baixo de uma etapa no andamento: quando entrou e saiu (ou desde quando esta'), e quantas vezes passou.
+pub(crate) fn detalhe_do_passo(e: &EtapaAndamento, fuso: i32) -> String {
+    let Some(p) = e.passagens.last() else {
+        return String::new();
+    };
+    let quando = match &p.saiu {
+        Some(s) => t("negocio.entrou_saiu")
+            .replace("{e}", &data(&p.entrou, fuso))
+            .replace("{s}", &data(s, fuso)),
+        None => t("negocio.desde").replace("{e}", &data(&p.entrou, fuso)),
+    };
+    match e.passagens.len() {
+        1 => quando,
+        n => format!(
+            "{quando} · {}",
+            t("negocio.vezes").replace("{n}", &n.to_string())
+        ),
+    }
+}
+
+/// A linha de uma etapa no andamento: o tempo nela, quando entrou e saiu, e o prazo da atual. Para quem pode mudar o
+/// negocio de etapa, a linha de outra etapa e' o botao que o leva para la'.
+#[component]
+fn PassoAndamento(
+    e: EtapaAndamento,
+    fuso: i32,
+    move_aqui: bool,
+    ocupado: bool,
+    mover: EventHandler<i64>,
+) -> Element {
+    let passou = !e.passagens.is_empty();
+    let tempo = if passou {
+        duracao(e.segundos)
+    } else {
+        t("negocio.nao_passou").to_string()
+    };
+    let detalhe = detalhe_do_passo(&e, fuso);
+    let vencido = e.dias_restantes.is_some_and(|d| d < 0);
+    let classe = format!(
+        "passo{}{}",
+        if e.atual { " atual" } else { "" },
+        if passou || e.atual { "" } else { " nunca" }
+    );
+    let corpo = rsx! {
+        span { class: "passo-nome",
+            b { "{e.nome}" }
+            if !detalhe.is_empty() { span { class: "legenda", "{detalhe}" } }
+        }
+        span { class: "passo-lado",
+            span { class: if passou { "passo-tempo" } else { "passo-tempo suave" }, "{tempo}" }
+            if let Some(d) = e.dias_restantes {
+                span { class: if vencido { "legenda t-atencao" } else { "legenda" }, "data-prazo": "{d}", {prazo(d)} }
+            }
+        }
+    };
+    let eid = e.etapa_id;
+    if move_aqui {
+        rsx! {
+            button {
+                class: "{classe}",
+                "data-destino": "{eid}",
+                title: t("negocio.mover_para_etapa").replace("{e}", &e.nome),
+                disabled: ocupado,
+                onclick: move |_| mover.call(eid),
+                {corpo}
+            }
+        }
+    } else {
+        rsx! {
+            div {
+                class: "{classe}",
+                "data-etapa": "{eid}",
+                "aria-current": if e.atual { "step" } else { "false" },
+                {corpo}
             }
         }
     }
@@ -929,6 +1071,32 @@ pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crm360_tipos::negocio::Passagem;
+
+    #[test]
+    fn prazo_da_etapa_atual() {
+        assert_eq!(prazo(3), "faltam 3 dias");
+        assert_eq!(prazo(1), "falta 1 dia");
+        assert_eq!(prazo(0), "o prazo vence hoje");
+        assert_eq!(prazo(-1), "venceu há 1 dia");
+        assert_eq!(prazo(-4), "venceu há 4 dias");
+    }
+
+    #[test]
+    fn detalhe_do_passo_pela_ultima_passagem() {
+        let p = |entrou: &str, saiu: Option<&str>| Passagem {
+            entrou: entrou.into(),
+            saiu: saiu.map(Into::into),
+            segundos: 0,
+        };
+        let mut e = EtapaAndamento::default();
+        assert_eq!(detalhe_do_passo(&e, -180), "");
+        // 02:00 UTC ainda e' o dia anterior em Brasilia
+        e.passagens = vec![p("2026-12-02T02:00:00Z", Some("2026-12-05T15:00:00Z"))];
+        assert_eq!(detalhe_do_passo(&e, -180), "01/12/2026 a 05/12/2026");
+        e.passagens.push(p("2026-12-08T15:00:00Z", None));
+        assert_eq!(detalhe_do_passo(&e, -180), "desde 08/12/2026 · 2 vezes");
+    }
 
     fn com_pessoa() -> RascunhoNegocio {
         RascunhoNegocio {

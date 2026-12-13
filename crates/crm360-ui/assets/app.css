@@ -537,6 +537,17 @@ details summary{cursor:pointer;padding:6px 0}
 .barra-numero.numero-abre{font-size:13px;line-height:18px}
 .parados-do-funil{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px}
 .parados-do-funil .chip{height:32px;text-decoration:none}
+.andamento{display:flex;flex-direction:column;gap:6px}
+.passo{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:48px;
+  padding:8px 12px;border-radius:var(--r-m);border:1px solid var(--contorno);background:var(--superficie);
+  color:inherit;font:inherit;text-align:left;overflow-wrap:anywhere}
+.passo.atual{background:var(--primaria-suave);color:var(--sobre-primaria-suave);border-color:transparent}
+.passo.nunca .passo-nome b{font-weight:600}
+button.passo{cursor:pointer}
+button.passo:hover,button.passo:focus-visible{border-color:var(--primaria)}
+.passo-nome{display:flex;flex-direction:column;gap:2px;min-width:0}
+.passo-lado{display:flex;flex-direction:column;align-items:flex-end;gap:2px;flex:none;text-align:right}
+.passo-tempo{font-weight:700}
 
 /* busca global + paleta: titulos de grupo e acao com icone */
 .grupo-busca{padding:10px 12px 4px;font-size:12px;font-weight:700;letter-spacing:.02em;color:var(--texto-suave);

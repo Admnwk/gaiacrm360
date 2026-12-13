@@ -1104,6 +1104,45 @@ async fn negocio_do_quadro_ao_fechamento_pela_api() {
             "negocio.aberto"
         ]
     );
+    // o andamento: uma passagem pela 1a etapa; duas pela 2a (ganhou nela, reabriu nela, perdeu nela); nenhuma atual
+    let a = api.get(&uri("andamento"), Some(&v)).await;
+    assert_eq!(a.status, StatusCode::OK, "{:?}", a.corpo);
+    let passagens = |i: usize| a.corpo["etapas"][i]["passagens"].as_array().unwrap().len();
+    assert_eq!((passagens(0), passagens(1), passagens(2)), (1, 2, 0));
+    assert!(a.corpo["etapas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["atual"] == false));
+    assert_eq!(a.corpo["outras"], json!([]));
+    let r = api.get("/api/v1/negocios/999999/andamento", Some(&v)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // o tempo medio do painel e a lista que ele abre
+    let p = api.get("/api/v1/painel?periodo=hoje", Some(&v)).await;
+    assert_eq!(p.status, StatusCode::OK);
+    let t1 = &p.corpo["funil"]["etapas"][1]["tempo"];
+    assert_eq!(
+        (t1["passagens"].as_i64(), t1["negocios"].as_i64()),
+        (Some(2), Some(1))
+    );
+    assert!(t1["media_segundos"].as_i64().is_some());
+    let dia = p.corpo["janela"]["de"].as_str().unwrap().to_string();
+    let l = api
+        .get(
+            &format!(
+                "/api/v1/negocios?saiu_etapa_id={}&saiu_de={dia}&saiu_ate={dia}",
+                etapas[1]
+            ),
+            Some(&v),
+        )
+        .await;
+    assert_eq!(l.status, StatusCode::OK, "{:?}", l.corpo);
+    assert_eq!(l.corpo["quantidade"], 1);
+    let l = api
+        .get("/api/v1/negocios?saiu_de=2026-02-30", Some(&v))
+        .await;
+    assert_eq!(l.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(l.corpo["erro"]["campos"][0]["campo"], "saiu_de");
     // o vendedor nao exclui
     let r = api
         .pedir(
