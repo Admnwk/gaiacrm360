@@ -669,6 +669,30 @@
         ],
         "type": "string"
       },
+      "Andamento": {
+        "description": "Por onde o negocio passou: as etapas do funil dele na ordem, e as de fora (outro funil, etapa arquivada).",
+        "properties": {
+          "etapas": {
+            "description": "As etapas ativas do funil em que o negocio esta', na ordem, passou ou nao por elas.",
+            "items": {
+              "$ref": "#/components/schemas/EtapaAndamento"
+            },
+            "type": "array"
+          },
+          "outras": {
+            "description": "As outras etapas por onde passou, na ordem da primeira entrada.",
+            "items": {
+              "$ref": "#/components/schemas/EtapaAndamento"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "etapas",
+          "outras"
+        ],
+        "type": "object"
+      },
       "Anexado": {
         "description": "O resultado de anexar.",
         "properties": {
@@ -3348,6 +3372,63 @@
         ],
         "type": "object"
       },
+      "EtapaAndamento": {
+        "description": "Uma etapa no andamento do negocio.",
+        "properties": {
+          "atual": {
+            "description": "`true` = o negocio aberto esta' nela agora.",
+            "type": "boolean"
+          },
+          "dias_parado": {
+            "description": "O limite de dias da etapa (0 = sem limite).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "dias_restantes": {
+            "description": "So' na etapa atual com limite: dias que faltam para passar do limite (negativo = passou ha' tantos dias).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "etapa_id": {
+            "description": "A etapa.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "funil_nome": {
+            "description": "O nome do funil dela.",
+            "type": "string"
+          },
+          "nome": {
+            "description": "O nome dela.",
+            "type": "string"
+          },
+          "passagens": {
+            "description": "As vezes que o negocio passou por ela, da primeira para a ultima; vazio = nunca passou.",
+            "items": {
+              "$ref": "#/components/schemas/Passagem"
+            },
+            "type": "array"
+          },
+          "segundos": {
+            "description": "A soma dos segundos das passagens.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "etapa_id",
+          "nome",
+          "funil_nome",
+          "atual",
+          "passagens",
+          "segundos",
+          "dias_parado"
+        ],
+        "type": "object"
+      },
       "EtapaPainel": {
         "description": "Uma etapa do funil, agora.",
         "properties": {
@@ -3369,6 +3450,10 @@
             "description": "Quantos deles estao parados (mais dias na etapa que o limite dela).",
             "format": "int64",
             "type": "integer"
+          },
+          "tempo": {
+            "$ref": "#/components/schemas/TempoEtapa",
+            "description": "O tempo na etapa das passagens que sairam dela no periodo (mudaram de etapa, ganharam ou perderam)."
           },
           "valor_centavos": {
             "description": "A soma do valor deles, em centavos.",
@@ -6568,6 +6653,32 @@
         ],
         "type": "object"
       },
+      "Passagem": {
+        "description": "Uma passagem do negocio por uma etapa: de quando entrou a quando saiu (mudou de etapa, ganhou ou perdeu).",
+        "properties": {
+          "entrou": {
+            "description": "Quando entrou (UTC).",
+            "type": "string"
+          },
+          "saiu": {
+            "description": "Quando saiu (UTC); vazio = ainda esta' nela.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "segundos": {
+            "description": "Segundos nela (ate' agora, na que nao saiu).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entrou",
+          "segundos"
+        ],
+        "type": "object"
+      },
       "Passo": {
         "description": "Um passo do livro, com os dados dele.",
         "oneOf": [
@@ -8930,6 +9041,42 @@
           "vencidas",
           "hoje",
           "feitas"
+        ],
+        "type": "object"
+      },
+      "TempoEtapa": {
+        "description": "O tempo medio numa etapa: so' as passagens que ja' sairam dela, pelo dia em que sairam.",
+        "properties": {
+          "media_anterior_segundos": {
+            "description": "A mesma media no periodo anterior; vazio sem passagem.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "media_segundos": {
+            "description": "A media de segundos nelas; vazio sem passagem.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "negocios": {
+            "description": "Quantos negocios fizeram essas passagens (o numero da lista que o tempo abre).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "passagens": {
+            "description": "Passagens que sairam da etapa no periodo (o mesmo negocio pode passar mais de uma vez).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "passagens",
+          "negocios"
         ],
         "type": "object"
       },
@@ -15266,6 +15413,34 @@
             }
           },
           {
+            "description": "So' os que sairam desta etapa (mudaram de etapa, ganharam ou perderam): a conta do tempo medio do painel.",
+            "in": "query",
+            "name": "saiu_etapa_id",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Sairam da etapa a partir deste dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "query",
+            "name": "saiu_de",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sairam da etapa ate' este dia, `AAAA-MM-DD`; vazio = sem limite.",
+            "in": "query",
+            "name": "saiu_ate",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "O cursor devolvido pela pagina anterior.",
             "in": "query",
             "name": "antes_de",
@@ -15633,6 +15808,73 @@
           }
         ],
         "summary": "Altera titulo, valor, previsao e responsavel.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
+    "/negocios/{id}/andamento": {
+      "get": {
+        "operationId": "andamento_do_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Andamento"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Por onde o negocio passou: as etapas do funil dele, na ordem, com as passagens, o tempo e o prazo da atual.",
         "tags": [
           "negocios"
         ]

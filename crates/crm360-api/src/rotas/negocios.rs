@@ -7,13 +7,13 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use crm360_core::{evento, funil, mascara, negocio, tempo};
+use crm360_core::{andamento, evento, funil, mascara, negocio, tempo};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::negocio::{
-    AlteraEtapa, AlteraFunil, AlteraNegocio, ArquivarEtapa, BuscaNegocios, BuscaQuadro, Funil,
-    ListaNegocios, MotivoEntrada, MotivoPerda, Mover, Negocio, NovaEtapa, NovoFunil, NovoNegocio,
-    OrdemEtapas, Perder, Quadro,
+    AlteraEtapa, AlteraFunil, AlteraNegocio, Andamento, ArquivarEtapa, BuscaNegocios, BuscaQuadro,
+    Funil, ListaNegocios, MotivoEntrada, MotivoPerda, Mover, Negocio, NovaEtapa, NovoFunil,
+    NovoNegocio, OrdemEtapas, Perder, Quadro,
 };
 use crm360_tipos::pessoa::{Evento, Gravado, Pagina, Revisao};
 use serde::Deserialize;
@@ -42,6 +42,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(perder))
         .routes(routes!(reabrir))
         .routes(routes!(eventos_do_negocio))
+        .routes(routes!(andamento_do_negocio))
         .routes(routes!(negocios_da_pessoa))
 }
 
@@ -423,6 +424,22 @@ async fn eventos_do_negocio(
         p.itens.iter_mut().for_each(mascara::evento);
     }
     Ok(Json(p))
+}
+
+/// Por onde o negocio passou: as etapas do funil dele, na ordem, com as passagens, o tempo e o prazo da atual.
+#[utoipa::path(get, path = "/negocios/{id}/andamento", tag = "negocios",
+    params(("id" = i64, Path, description = "Id do negocio")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Andamento), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn andamento_do_negocio(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+) -> Res<Json<Andamento>> {
+    s.exigir(Permissao::NegocioLer)?;
+    Ok(Json(
+        andamento::do_negocio(&e.banco, id, tempo::agora()).await?,
+    ))
 }
 
 /// Os negocios da pessoa: os abertos primeiro, depois os fechados.

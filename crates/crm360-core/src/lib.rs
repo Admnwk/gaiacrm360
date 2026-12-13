@@ -16,6 +16,7 @@
 //! outro sistema (webhook de saida) [`consulta`], a regra da consulta de CNPJ e CEP num servico publico, [`email`], o servidor de e-mail, e [`aviso_email`], os avisos por e-mail para a equipe.
 
 mod acaso;
+pub mod andamento;
 pub mod anexo;
 pub mod aviso_email;
 pub mod backup;

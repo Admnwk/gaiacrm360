@@ -16,7 +16,9 @@
 //! * os numeros de cada pessoa da equipe, lado a lado, so' para quem gerencia;
 //! * o historico do funil vem da foto diaria ([`fotografar`]): a mesma conta do bloco do funil, guardada por dia,
 //!   etapa e responsavel. O dia que corre e' o funil de agora (o bloco do funil); dia que passou sem foto e' "sem
-//!   foto", nunca zero.
+//!   foto", nunca zero;
+//! * o tempo medio de cada etapa e' o das passagens que SAIRAM dela no periodo ([`andamento`]): a que ainda corre nao
+//!   entra, porque o numero dela muda a cada dia.
 
 use std::collections::BTreeMap;
 
@@ -31,7 +33,7 @@ use time::{Date, Duration, Month, OffsetDateTime, Time, UtcOffset};
 
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
-use crate::{pessoa, tarefa, tempo};
+use crate::{andamento, pessoa, tarefa, tempo};
 
 /// O periodo mais longo, em dias (contando o primeiro e o ultimo).
 pub const DIAS_MAX: i64 = 366;
@@ -297,9 +299,38 @@ async fn bloco_funil(
                 abertos: r.get(2),
                 valor_centavos: r.get(3),
                 parados: r.get(4),
+                tempo: Default::default(),
             })
             .collect(),
     })
+}
+
+/// O tempo medio de cada etapa do funil: as passagens que sairam dela no periodo e no anterior.
+async fn bloco_tempo(
+    c: &mut SqliteConnection,
+    funil: &mut FunilPainel,
+    responsavel: Option<i64>,
+    agora: &Trecho,
+    antes: &Trecho,
+) -> Resultado<()> {
+    if funil.etapas.is_empty() {
+        return Ok(());
+    }
+    let soma = |l: &[(i64, andamento::Trecho)], t: &Trecho| {
+        andamento::por_etapa(l.iter().map(|(id, x)| (*id, x)), &t.inicio, &t.fim)
+    };
+    let a = soma(
+        &andamento::sairam(c, responsavel, &agora.inicio, &agora.fim).await?,
+        agora,
+    );
+    let b = soma(
+        &andamento::sairam(c, responsavel, &antes.inicio, &antes.fim).await?,
+        antes,
+    );
+    for e in &mut funil.etapas {
+        e.tempo = andamento::tempo_da_etapa(a.get(&e.etapa_id), b.get(&e.etapa_id));
+    }
+    Ok(())
 }
 
 /// (ganhos, valor ganho, perdidos, valor perdido) fechados no trecho.
@@ -809,7 +840,8 @@ pub async fn ler(
     let anterior = Trecho::de(d.anterior_de, d.anterior_ate, fuso);
     let r = q.responsavel_id;
     let mut c = b.pool().acquire().await?;
-    let funil = bloco_funil(&mut c, q.funil_id, r, hoje, fuso).await?;
+    let mut funil = bloco_funil(&mut c, q.funil_id, r, hoje, fuso).await?;
+    bloco_tempo(&mut c, &mut funil, r, &periodo, &anterior).await?;
     let mut historico = bloco_historico(&mut c, funil.funil_id, r, d.de, d.ate).await?;
     // o dia que corre e' o funil de agora: a foto dele so' fica quando o dia acaba
     if d.ate == hoje {
