@@ -288,12 +288,13 @@ mod testes {
     }
 
     #[test]
-    fn previsao_vence_so_depois_do_dia_e_so_no_aberto() {
+    fn previsao_vence_so_depois_do_dia_nunca_a_futura_e_so_no_aberto() {
         let mut fechado = negocio(7, "2026-01-01", false, 0);
         fechado.estado = EstadoNegocio::Ganho;
         let n = [
             negocio(5, "2026-12-13", false, 0),
             negocio(6, "2026-12-12", false, 0),
+            negocio(9, "2026-12-20", false, 0),
             fechado,
         ];
         assert_eq!(
