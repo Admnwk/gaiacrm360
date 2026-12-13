@@ -6,6 +6,17 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
+* Aplicativo do celular publicado: `gaiacrm360-vX.Y.Z-android-arm64.apk` na página da versão, assinado com a chave
+  do projeto (Android 8 ou mais novo, 64 bits). Instalação, ligação ao servidor e atualização em
+  `docs/INSTALACAO_ANDROID.md`. O aplicativo segue o claro ou escuro do celular até a pessoa escolher um no menu.
+* "Atenção agora" no topo do negócio e da ficha: tarefa atrasada, previsão de fechamento vencida, negócio parado na
+  etapa e pessoa sem contato há 30 dias ou mais, o mais urgente primeiro. Cada aviso leva ao bloco ou à tela que
+  resolve. API: `GET /negocios/{id}/atencao` e `GET /pessoas/{id}/atencao`.
+* Cartão do quadro do funil: borda e rótulo de "Tarefa atrasada" e "Previsão vencida", "mover até dd/mm" (o último
+  dia na etapa antes de contar como parado) e uma barra com o tempo que já passou até a previsão de fechamento.
+* Painel: tempo médio em cada etapa do funil no período, com a lista dos negócios que saíram dela. Negócio: cartão
+  "Andamento no funil" com o tempo em cada etapa, a entrada e a saída, e o prazo da etapa atual; tocar numa etapa
+  move o negócio. API: `GET /negocios/{id}/andamento`.
 * Aplicativo do celular: "Tirar foto" na ficha abre a câmera de trás dentro da tela; a foto vai como anexo JPEG, com
   a data e a hora locais no nome (`foto-20261212-153045.jpg`). O Android pede a permissão da câmera na primeira vez;
   sem ela, a tela diz como liberar.
