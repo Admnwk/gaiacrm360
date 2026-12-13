@@ -289,6 +289,19 @@ async fn o_tempo_medio_abre_a_lista_com_o_mesmo_numero_de_negocios() {
         ..Default::default()
     };
     assert_eq!(quantos(&b, &q).await, 1);
+    // o dia corta cada passagem, nao o negocio: em 24/11 o n6 saiu da e0, nao da e1 (que deixou em 22/11)
+    let q = BuscaNegocios {
+        saiu_etapa_id: Some(e[1]),
+        saiu_de: "2026-11-24".into(),
+        saiu_ate: "2026-11-24".into(),
+        ..Default::default()
+    };
+    assert_eq!(quantos(&b, &q).await, 0);
+    let q = BuscaNegocios {
+        saiu_etapa_id: Some(e[0]),
+        ..q
+    };
+    assert_eq!(quantos(&b, &q).await, 1);
     // ninguem saiu: lista vazia, sem erro
     let q = BuscaNegocios {
         saiu_etapa_id: Some(e[2]),
@@ -404,6 +417,13 @@ async fn andamento_de_negocio_fechado_de_outro_funil_e_sem_evento() {
     assert_eq!(a.outras[0].funil_nome, nome_vendas);
     assert_eq!(a.outras[0].segundos, DIA);
     assert!(!a.outras[0].atual);
+    // ida e volta entre os funis: a etapa de fora aparece uma vez, com as duas passagens
+    moveu(&b, n, "2026-11-03T12:00:00Z", x[0].id, e[0]).await;
+    moveu(&b, n, "2026-11-05T12:00:00Z", e[0], x[0].id).await;
+    let a = andamento::do_negocio(&b, n, AGORA).await.unwrap();
+    assert_eq!(a.outras.len(), 1);
+    assert_eq!(a.outras[0].passagens.len(), 2);
+    assert_eq!(a.outras[0].segundos, 3 * DIA);
 
     // fechado: nenhuma etapa atual; o tempo ate' ganhar conta na etapa
     let g = negocio_sql(&b, ana, e[0], None, "2026-11-01T12:00:00Z").await;
