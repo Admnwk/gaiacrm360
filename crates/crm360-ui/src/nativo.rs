@@ -114,9 +114,8 @@ impl Cliente {
         if url.host().is_none() || !so_o_servidor {
             return Err(erro_endereco("app.endereco_invalido"));
         }
-        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let construtor = reqwest::Client::builder()
             .cookie_provider(Arc::new(PoteGuardado::novo(url.clone(), guarda)))
             .connect_timeout(Duration::from_secs(5))
@@ -274,9 +273,8 @@ pub(crate) async fn parear(endereco: &str, codigo: &str) -> Result<Servidor, Err
             autoridade: None,
         });
     }
-    // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // so' para baixar o certificado publico: o que chega so' vale depois de o codigo conferir
     let sem_confianca = reqwest::Client::builder()
         .tls_danger_accept_invalid_certs(true)
@@ -447,9 +445,8 @@ mod testes {
 
     /// Autoridade nova e o certificado do servidor (`localhost` e `127.0.0.1`) assinado por ela.
     fn autoridade() -> Autoridade {
-        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
         ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();

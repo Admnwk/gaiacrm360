@@ -63,9 +63,8 @@ impl Saida {
     /// O envio. `local` = aceita o proprio computador como destino (so' a opcao de console para teste).
     pub fn nova(local: bool) -> Result<Self, String> {
         // o provedor de cifra do TLS: ja' instalado por outra parte do programa = segue com aquele
-        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         Ok(Self {
             local,
             publico: cliente(false, local)?,

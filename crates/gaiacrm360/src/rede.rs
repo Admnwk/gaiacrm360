@@ -43,9 +43,8 @@ pub(crate) fn enderecos(ip: Option<IpAddr>, porta: u16) -> Vec<String> {
 }
 
 fn config_tls(c: &Certificados) -> Result<ServerConfig, String> {
-    // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-    #[allow(deprecated)]
-    let provedor = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+    let provedor = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let mut cfg = ServerConfig::builder_with_provider(provedor)
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("tls: {e}"))?
@@ -165,9 +164,8 @@ mod testes {
     async fn pedir(end: SocketAddr, raiz: &[u8], nome: &str) -> Result<String, String> {
         let mut raizes = RootCertStore::empty();
         raizes.add(CertificateDer::from(raiz.to_vec())).unwrap();
-        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-        #[allow(deprecated)]
-        let provedor = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+        let provedor = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
         let cfg = ClientConfig::builder_with_provider(provedor)
             .with_safe_default_protocol_versions()
             .unwrap()
@@ -196,6 +194,37 @@ mod testes {
             assert!(r.starts_with("HTTP/1.1 200"), "{r}");
             assert!(r.ends_with("127.0.0.1"), "{r}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_troca_de_chaves_e_pos_quantica() {
+        let c = certificados().await;
+        let end = no_ar(&c).await;
+        let mut raizes = RootCertStore::empty();
+        raizes
+            .add(CertificateDer::from(c.autoridade.clone()))
+            .unwrap();
+        let provedor = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+        let cfg = ClientConfig::builder_with_provider(provedor)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(raizes)
+            .with_no_client_auth();
+        let tcp = TcpStream::connect(end).await.unwrap();
+        let nome = tokio_rustls::rustls::pki_types::ServerName::try_from("127.0.0.1").unwrap();
+        let s = TlsConnector::from(Arc::new(cfg))
+            .connect(nome, tcp)
+            .await
+            .unwrap();
+        let grupo = s
+            .get_ref()
+            .1
+            .negotiated_key_exchange_group()
+            .map(|g| g.name());
+        assert_eq!(
+            grupo,
+            Some(tokio_rustls::rustls::NamedGroup::X25519MLKEM768)
+        );
     }
 
     #[tokio::test]

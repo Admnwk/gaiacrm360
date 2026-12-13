@@ -38,9 +38,8 @@ pub struct Consulta {
 impl Consulta {
     /// A consulta. `local` = aceita o proprio computador (so' a opcao de console para teste).
     pub fn nova(local: bool) -> Result<Self, String> {
-        // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let cliente = Client::builder()
             .redirect(Policy::none())
             .no_proxy()

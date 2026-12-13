@@ -31,9 +31,8 @@ struct Certificados {
 }
 
 fn certificados() -> Certificados {
-    // ring: o rustls marca obsoleto (sem troca de chaves pos-quantica); mantido de proposito, ver Cargo.toml
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();

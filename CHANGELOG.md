@@ -12,6 +12,12 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * A tela "Uso pela rede" mostra um QR para cada endereço, com o endereço e o código de pareamento. No aplicativo,
   "Ler o QR do computador" lê esse QR pela câmera, preenche os dois campos e liga ao servidor.
 
+### Segurança
+
+* As conexões cifradas (uso pela rede, avisos para outro sistema, e-mail, consulta de CNPJ e CEP e o aplicativo do
+  celular) passam a usar o provedor de criptografia aws-lc-rs, com troca de chaves pós-quântica (X25519MLKEM768)
+  preferida quando o outro lado oferece.
+
 ### Corrigido
 
 * Aplicativo do celular: "Anexar arquivo" e o campo do arquivo da importação não abriam nada; agora abrem o seletor
