@@ -1483,6 +1483,12 @@ const PT_BR: &[(&str, &str)] = &[
     ("tarefa.proxima", "Próxima tarefa"),
     ("tarefa.nenhuma_agendada", "Nenhuma agendada"),
     ("funil.sem_tarefa", "sem próxima tarefa"),
+    ("funil.tarefa_atrasada", "Tarefa atrasada"),
+    ("funil.previsao_vencida", "Previsão vencida"),
+    ("funil.mover_ate", "mover até {dia}"),
+    ("funil.mover_ate_explica", "Último dia nesta etapa antes de contar como parado."),
+    ("funil.ate_a_previsao", "Tempo até a previsão de fechamento"),
+    ("funil.previsao_dia", "previsão {dia}"),
     ("funil.sem_tarefa_explica", "Nenhuma tarefa aberta neste negócio: agende o próximo passo."),
     // backup
     ("casca.backup", "Backup"),

@@ -926,6 +926,126 @@ async fn o_quadro_tem_so_abertos_e_filtra_por_responsavel() {
     assert_eq!(dela.colunas[0].cartoes[0].responsavel_nome, "ana");
 }
 
+async fn executar(b: &Banco, sql: &str, binds: &[&str]) {
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql.to_string()));
+    for v in binds {
+        q = q.bind(v.to_string());
+    }
+    q.execute(b.pool()).await.unwrap();
+}
+
+/// Uma tarefa aberta do negocio `n` no dia e hora dados (hora vazia = o dia todo).
+async fn tarefa_do_negocio(b: &Banco, p: i64, n: i64, resp: i64, dia: &str, hora: &str) {
+    executar(
+        b,
+        "INSERT INTO tarefa (titulo, tipo, dia, hora, pessoa_id, negocio_id, responsavel_id, criado_em, atualizado_em)
+         VALUES ('Ligar', 'ligacao', ?1, ?2, CAST(?3 AS INTEGER), CAST(?4 AS INTEGER), CAST(?5 AS INTEGER),
+                 '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z')",
+        &[dia, hora, &p.to_string(), &n.to_string(), &resp.to_string()],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn o_cartao_diz_o_atraso_o_prazo_da_etapa_e_o_tempo_ate_a_previsao() {
+    let b = banco().await;
+    let p = pessoa(&b, "Helena").await;
+    let ana = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    let e = etapas(&b).await;
+    // agora = 26/11 12:00 em Brasilia; a 1a etapa espera 3 dias, a 2a fica sem limite
+    executar(
+        &b,
+        "UPDATE etapa SET dias_parado = 0 WHERE id = CAST(?1 AS INTEGER)",
+        &[&e[1].0.to_string()],
+    )
+    .await;
+    let atrasado = abrir(&b, p, "Atrasado", 0).await;
+    let em_dia = abrir(&b, p, "Em dia", 0).await;
+    let sem_limite = abrir(&b, p, "Sem limite", 0).await;
+    for (id, desde, criado, previsao) in [
+        (
+            atrasado,
+            "2026-11-24T12:00:00Z",
+            "2026-11-15T12:00:00Z",
+            "2026-11-25",
+        ),
+        (
+            em_dia,
+            "2026-11-26T12:00:00Z",
+            "2026-11-16T12:00:00Z",
+            "2026-12-06",
+        ),
+        (
+            sem_limite,
+            "2026-11-20T12:00:00Z",
+            "2026-11-20T12:00:00Z",
+            "",
+        ),
+    ] {
+        executar(
+            &b,
+            "UPDATE negocio SET etapa_desde = ?1, criado_em = ?2, previsao = ?3 WHERE id = CAST(?4 AS INTEGER)",
+            &[desde, criado, previsao, &id.to_string()],
+        )
+        .await;
+    }
+    executar(
+        &b,
+        "UPDATE negocio SET etapa_id = CAST(?1 AS INTEGER) WHERE id = CAST(?2 AS INTEGER)",
+        &[&e[1].0.to_string(), &sem_limite.to_string()],
+    )
+    .await;
+    // atrasada pelo dia; a de hoje depois da hora ainda nao; a de hoje antes da hora ja'
+    tarefa_do_negocio(&b, p, atrasado, ana, "2026-11-25", "").await;
+    tarefa_do_negocio(&b, p, em_dia, ana, "2026-11-26", "13:00").await;
+    tarefa_do_negocio(&b, p, sem_limite, ana, "2026-11-26", "11:00").await;
+    // a feita nao conta
+    tarefa_do_negocio(&b, p, em_dia, ana, "2026-11-01", "").await;
+    executar(&b, "UPDATE tarefa SET estado = 'feita', concluida_em = '2026-11-02T00:00:00Z' WHERE dia = '2026-11-01'", &[]).await;
+
+    let q = funil::quadro(&b, None, &BuscaQuadro::default(), agora())
+        .await
+        .unwrap();
+    let cartao = |id: i64| {
+        q.colunas
+            .iter()
+            .flat_map(|c| &c.cartoes)
+            .find(|c| c.id == id)
+            .unwrap()
+            .clone()
+    };
+    let a = cartao(atrasado);
+    assert_eq!(
+        (
+            a.tarefa_atrasada,
+            a.previsao_vencida,
+            a.mover_ate.as_str(),
+            a.previsao_pct
+        ),
+        (true, true, "2026-11-27", Some(100))
+    );
+    let d = cartao(em_dia);
+    assert_eq!(
+        (
+            d.tarefa_atrasada,
+            d.previsao_vencida,
+            d.mover_ate.as_str(),
+            d.previsao_pct
+        ),
+        (false, false, "2026-11-29", Some(50))
+    );
+    let s = cartao(sem_limite);
+    assert_eq!(
+        (
+            s.tarefa_atrasada,
+            s.previsao_vencida,
+            s.mover_ate.as_str(),
+            s.previsao_pct
+        ),
+        (true, false, "", None)
+    );
+}
+
 #[tokio::test]
 async fn parado_e_passar_do_limite_contando_os_dias_no_fuso_da_organizacao() {
     let b = banco().await;

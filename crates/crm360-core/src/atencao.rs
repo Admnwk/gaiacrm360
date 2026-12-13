@@ -47,6 +47,22 @@ fn dias_desde(dia: &str, hoje: Date) -> Option<i64> {
     tempo::ler_data(dia).map(|d| (hoje - d).whole_days())
 }
 
+/// Ha' quantos dias a previsao `previsao` (`AAAA-MM-DD`) venceu em `hoje`; `None` = nao venceu (hoje, futura,
+/// vazia ou invalida).
+pub fn previsao_vencida_ha(previsao: &str, hoje: Date) -> Option<i64> {
+    dias_desde(previsao, hoje).filter(|d| *d > 0)
+}
+
+/// Quanto do tempo entre `aberto` (o dia em que o negocio abriu) e a `previsao` ja' passou em `hoje`, de 0 a 100.
+/// `None` = sem previsao valida, ou previsao no dia da abertura ou antes (nao ha' tempo a medir).
+pub fn progresso_previsao(aberto: Date, previsao: &str, hoje: Date) -> Option<i64> {
+    let total = (tempo::ler_data(previsao)? - aberto).whole_days();
+    if total <= 0 {
+        return None;
+    }
+    Some(((hoje - aberto).whole_days() * 100 / total).clamp(0, 100))
+}
+
 /// Junta os itens de um motivo num aviso: quantos, o pior (mais dias) e o negocio quando e' um so'.
 fn juntar(motivo: MotivoAtencao, itens: &[(Option<i64>, i64)], avisos: &mut Vec<AvisoAtencao>) {
     if itens.is_empty() {
@@ -86,11 +102,7 @@ pub fn montar(
             .filter(|n| n.estado == EstadoNegocio::Aberto)
     };
     let vencidas: Vec<(Option<i64>, i64)> = abertos()
-        .filter_map(|n| {
-            dias_desde(&n.previsao, hoje)
-                .filter(|d| *d > 0)
-                .map(|d| (Some(n.id), d))
-        })
+        .filter_map(|n| previsao_vencida_ha(&n.previsao, hoje).map(|d| (Some(n.id), d)))
         .collect();
     juntar(MotivoAtencao::PrevisaoVencida, &vencidas, &mut avisos);
     let parados: Vec<(Option<i64>, i64)> = abertos()
@@ -366,6 +378,30 @@ mod testes {
     fn inativa_nao_pede_contato() {
         assert!(montar(&[], &[], Some(contato(true, Some(300), 900)), HOJE).is_empty());
         assert!(montar(&[], &[], Some(contato(true, None, 900)), HOJE).is_empty());
+    }
+
+    #[test]
+    fn o_progresso_vai_da_abertura_a_previsao() {
+        let aberto = date!(2026 - 12 - 3);
+        assert_eq!(progresso_previsao(aberto, "2026-12-23", aberto), Some(0));
+        assert_eq!(progresso_previsao(aberto, "2026-12-23", HOJE), Some(50));
+        assert_eq!(progresso_previsao(aberto, "2026-12-14", HOJE), Some(90));
+        assert_eq!(progresso_previsao(aberto, "2026-12-13", HOJE), Some(100));
+        // vencida fica cheia; antes da abertura (data mexida) fica vazia
+        assert_eq!(progresso_previsao(aberto, "2026-12-05", HOJE), Some(100));
+        assert_eq!(
+            progresso_previsao(aberto, "2026-12-23", date!(2026 - 12 - 1)),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn sem_tempo_a_medir_nao_ha_barra() {
+        let aberto = date!(2026 - 12 - 3);
+        assert_eq!(progresso_previsao(aberto, "", HOJE), None);
+        assert_eq!(progresso_previsao(aberto, "logo", HOJE), None);
+        assert_eq!(progresso_previsao(aberto, "2026-12-03", HOJE), None);
+        assert_eq!(progresso_previsao(aberto, "2026-12-01", HOJE), None);
     }
 
     #[test]

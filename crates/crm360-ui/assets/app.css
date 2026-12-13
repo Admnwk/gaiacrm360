@@ -307,6 +307,12 @@ h2+.linha-ed,p+.linha-ed{border-top:0;padding-top:4px}
 .negocio{position:relative;display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:var(--r-m);
   background:var(--superficie);border:1px solid var(--contorno);box-shadow:var(--sombra-baixa);cursor:grab;min-width:0}
 .negocio.saindo{opacity:.35}
+.atrasos-cartao{display:flex;gap:4px;flex-wrap:wrap}
+.previsao-cartao{display:flex;align-items:center;gap:8px}
+.barra-previsao{flex:1;height:6px;border-radius:999px;background:var(--superficie-variante);overflow:hidden}
+.barra-feita.tom-primaria{background:var(--primaria)}
+.barra-feita.tom-atencao{background:var(--atencao)}
+.barra-feita.tom-perigo{background:var(--perigo)}
 .topo-cartao{display:flex;align-items:flex-start;gap:6px}
 .titulo-cartao{flex:1;min-width:0;padding:0;text-align:left;font-weight:600;overflow-wrap:anywhere;cursor:pointer}
 .titulo-cartao:hover{text-decoration:underline}
@@ -634,6 +640,9 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .coluna .nome-coluna{color:var(--cat)}
 .coluna .cabeca-coluna .legenda{color:var(--cat);font-weight:700}
 .app .coluna .negocio{border-left:4px solid var(--cat)}
+/* o cartao que pede atencao troca a cor da coluna pela do sinal (atraso pesa mais que parado) */
+.app .coluna .negocio.atrasado{border-left-color:var(--perigo)}
+.app .coluna .negocio.parado{border-left-color:var(--atencao)}
 /* ladrilho do tipo de tarefa (e, na parte B-2, do tipo de registro) */
 .tipo-ladrilho{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
   background:var(--cat-suave,var(--superficie-variante));color:var(--cat,var(--texto-suave))}
