@@ -18,6 +18,7 @@
 mod acaso;
 pub mod andamento;
 pub mod anexo;
+pub mod atencao;
 pub mod aviso_email;
 pub mod backup;
 pub mod banco;

@@ -1437,6 +1437,16 @@ const PT_BR: &[(&str, &str)] = &[
     ("tarefa.como_foi_dica", "Ex.: pediu retorno na sexta. Ctrl+Enter conclui."),
     ("tarefa.concluir", "Concluir"),
     ("tarefa.concluir_e_agendar", "Concluir e agendar a próxima"),
+    // atencao agora
+    ("atencao.titulo", "Atenção agora"),
+    ("atencao.tarefa_uma", "Tarefa atrasada: venceu {quando}"),
+    ("atencao.tarefa_n", "{n} tarefas atrasadas: a mais antiga venceu {quando}"),
+    ("atencao.previsao_uma", "Previsão de fechamento venceu {quando}"),
+    ("atencao.previsao_n", "{n} negócios com a previsão de fechamento vencida"),
+    ("atencao.parado_um", "Parado na etapa há {dias}"),
+    ("atencao.parado_n", "{n} negócios parados na etapa"),
+    ("atencao.sem_contato", "Último contato {quando}"),
+    ("atencao.nunca_contato", "Nenhum contato desde o cadastro"),
     // hoje
     ("hoje.bom_dia", "Bom dia"),
     ("hoje.boa_tarde", "Boa tarde"),

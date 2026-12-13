@@ -859,7 +859,7 @@ pub(crate) fn ListaTarefas(
     let (abertas, feitas) = separar(itens);
 
     rsx! {
-        div { class: "cartao", id: "{id}",
+        div { class: "cartao", id: "{id}", tabindex: "-1",
             div { class: "secao",
                 h2 { {t("tarefa.da_lista")} }
                 if pode {

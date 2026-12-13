@@ -10,6 +10,7 @@
 mod anexos;
 mod api;
 mod arquivo;
+mod atencao;
 mod backup;
 mod busca;
 mod camera;
