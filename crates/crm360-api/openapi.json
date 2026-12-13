@@ -801,6 +801,22 @@
         ],
         "type": "object"
       },
+      "Atencao": {
+        "description": "A faixa \"Atencao agora\"; vazia = nada pede atencao.",
+        "properties": {
+          "avisos": {
+            "description": "Os avisos, o mais urgente primeiro.",
+            "items": {
+              "$ref": "#/components/schemas/AvisoAtencao"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "avisos"
+        ],
+        "type": "object"
+      },
       "Avaliacao": {
         "description": "A avaliacao do incidente e do risco (art. 6 par. 2 e art. 10 par. 1).",
         "properties": {
@@ -891,6 +907,41 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "AvisoAtencao": {
+        "description": "Um aviso da faixa.",
+        "properties": {
+          "dias": {
+            "description": "Ha' quantos dias, pelo pior item: desde o dia da tarefa mais antiga, a previsao mais antiga, a entrada na\netapa do mais parado, o ultimo contato. Vazio = sem contato real desde o cadastro.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoAtencao",
+            "description": "O motivo."
+          },
+          "negocio_id": {
+            "description": "O negocio, quando o aviso e' de um so' (para abrir).",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quantidade": {
+            "description": "Quantos itens o aviso junta (tarefas, negocios); 1 no aviso de contato.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "motivo",
+          "quantidade"
+        ],
         "type": "object"
       },
       "AvisoEmail": {
@@ -5025,6 +5076,16 @@
         "enum": [
           "todos",
           "algum"
+        ],
+        "type": "string"
+      },
+      "MotivoAtencao": {
+        "description": "Por que pede atencao. A ordem de [`MotivoAtencao::TODOS`] e' a da faixa: o mais urgente primeiro.",
+        "enum": [
+          "tarefa_atrasada",
+          "previsao_vencida",
+          "parado",
+          "sem_contato"
         ],
         "type": "string"
       },
@@ -15880,6 +15941,73 @@
         ]
       }
     },
+    "/negocios/{id}/atencao": {
+      "get": {
+        "operationId": "atencao_do_negocio",
+        "parameters": [
+          {
+            "description": "Id do negocio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Atencao"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "\"Atencao agora\" do negocio: tarefa dele atrasada, previsao vencida, parado na etapa e a pessoa sem contato ha'\n30 dias ou mais. Negocio fechado = vazia.",
+        "tags": [
+          "negocios"
+        ]
+      }
+    },
     "/negocios/{id}/eventos": {
       "get": {
         "operationId": "eventos_do_negocio",
@@ -17904,6 +18032,73 @@
         "summary": "Anonimiza a pessoa para atender o pedido de eliminacao aberto, conforme a previa vista (`hash`). Nao tem volta.",
         "tags": [
           "titular"
+        ]
+      }
+    },
+    "/pessoas/{id}/atencao": {
+      "get": {
+        "operationId": "atencao_da_ficha",
+        "parameters": [
+          {
+            "description": "Id da pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Atencao"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "\"Atencao agora\" da ficha: tarefas atrasadas da pessoa, negocios abertos com a previsao vencida ou parados (so'\npara quem le negocios) e a pessoa sem contato ha' 30 dias ou mais.",
+        "tags": [
+          "pessoas"
         ]
       }
     },

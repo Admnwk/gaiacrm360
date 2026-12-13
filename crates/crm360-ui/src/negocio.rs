@@ -8,6 +8,7 @@
 //! nao perde nada.
 
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::atencao::Atencao;
 use crm360_tipos::negocio::{
     AlteraNegocio, Andamento, EstadoNegocio, EtapaAndamento, Funil, MotivoPerda, Mover,
     Negocio as DadosNegocio, NovoNegocio, Perder,
@@ -19,6 +20,7 @@ use crm360_tipos::campo::{Campos, ValorCampo};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::atencao::{FaixaAtencao, Onde};
 use crate::entrar::Falha;
 use crate::ficha::PorDia;
 use crate::formato::{
@@ -478,11 +480,18 @@ fn NegocioDe(id: i64) -> Element {
         api.ler::<Andamento>(&format!("/negocios/{id}/andamento"))
             .await
     });
+    // tarefa gravada aqui (ou na folha) muda a faixa: a atrasada some ao concluir
+    let recarga_tarefas = use_context::<Signal<crate::tarefa::RecargaTarefas>>();
+    let mut atencao = use_resource(move || async move {
+        let _ = recarga_tarefas();
+        api.ler::<Atencao>(&format!("/negocios/{id}/atencao")).await
+    });
     let mut recarga = use_context::<Signal<RecargaNegocios>>();
     let recarregar = move |_: ()| {
         negocio.restart();
         historia.restart();
         andamento.restart();
+        atencao.restart();
         recarga.write().0 += 1;
     };
     let estado = negocio.read().clone();
@@ -511,7 +520,11 @@ fn NegocioDe(id: i64) -> Element {
                 Some(Ok(a)) => Some(a.clone()),
                 _ => None,
             };
-            rsx! { Detalhe { n, eventos, andamento, recarregar } }
+            let atencao = match &*atencao.read() {
+                Some(Ok(a)) => a.clone(),
+                _ => Atencao::default(),
+            };
+            rsx! { Detalhe { n, eventos, andamento, atencao, recarregar } }
         }
     }
 }
@@ -521,6 +534,7 @@ fn Detalhe(
     n: DadosNegocio,
     eventos: Vec<Evento>,
     andamento: Option<Andamento>,
+    atencao: Atencao,
     recarregar: Callback<()>,
 ) -> Element {
     let api = use_api();
@@ -659,6 +673,8 @@ fn Detalhe(
             }
         }
 
+        FaixaAtencao { atencao, onde: Onde::Negocio { pessoa_id: n.pessoa_id } }
+
         if editando() {
             Edicao { n: n.clone(), ao_terminar: move |gravou: bool| { editando.set(false); if gravou { recarregar.call(()); } } }
         }
@@ -666,7 +682,7 @@ fn Detalhe(
         div { class: "grade g2", style: "margin-top:12px",
             div { class: "grade",
                 if !etapas.is_empty() {
-                    div { class: "cartao", id: "andamento",
+                    div { class: "cartao", id: "andamento", tabindex: "-1",
                         h2 { {t("negocio.andamento")} }
                         if pode && aberto {
                             p { class: "legenda", {t("negocio.andamento_mover")} }
@@ -1031,7 +1047,7 @@ pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
         _ => Vec::new(),
     };
     rsx! {
-        div { class: "cartao", id: "negocios-da-pessoa",
+        div { class: "cartao", id: "negocios-da-pessoa", tabindex: "-1",
             div { class: "secao",
                 h2 { {t("negocio.da_pessoa")} }
                 if pode {

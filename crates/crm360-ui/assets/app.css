@@ -186,6 +186,13 @@ input.codigo-digitado{font-family:ui-monospace,Consolas,monospace;letter-spacing
 .aviso{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;border-radius:var(--r-m);
   background:var(--atencao-suave);color:var(--sobre-atencao-suave);font-size:13px;font-weight:600}
 .aviso .link{color:inherit}
+.atencao-agora{margin-top:12px;border-left:4px solid var(--atencao)}
+.titulo-atencao{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:15px;color:var(--atencao)}
+.avisos-atencao{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.aviso-atencao{padding:8px 12px;border-radius:var(--r-m);font-size:14px;font-weight:600}
+.aviso-atencao .link{color:inherit;text-align:left}
+.aviso-atencao.tom-perigo{background:var(--perigo-suave);color:var(--sobre-perigo-suave)}
+.aviso-atencao.tom-atencao{background:var(--atencao-suave);color:var(--sobre-atencao-suave)}
 .falha{display:flex;flex-direction:column;gap:6px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;
   border-radius:var(--r-m);background:var(--perigo-suave);color:var(--sobre-perigo-suave);font-size:14px;font-weight:600}
 .falha .legenda{color:inherit;opacity:.85;font-weight:400}

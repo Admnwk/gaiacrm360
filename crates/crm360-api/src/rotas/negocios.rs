@@ -7,8 +7,9 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use crm360_core::{andamento, evento, funil, mascara, negocio, tempo};
+use crm360_core::{andamento, atencao, evento, funil, mascara, negocio, tempo};
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::atencao::Atencao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::negocio::{
     AlteraEtapa, AlteraFunil, AlteraNegocio, Andamento, ArquivarEtapa, BuscaNegocios, BuscaQuadro,
@@ -43,6 +44,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(reabrir))
         .routes(routes!(eventos_do_negocio))
         .routes(routes!(andamento_do_negocio))
+        .routes(routes!(atencao_do_negocio))
         .routes(routes!(negocios_da_pessoa))
 }
 
@@ -439,6 +441,23 @@ async fn andamento_do_negocio(
     s.exigir(Permissao::NegocioLer)?;
     Ok(Json(
         andamento::do_negocio(&e.banco, id, tempo::agora()).await?,
+    ))
+}
+
+/// "Atencao agora" do negocio: tarefa dele atrasada, previsao vencida, parado na etapa e a pessoa sem contato ha'
+/// 30 dias ou mais. Negocio fechado = vazia.
+#[utoipa::path(get, path = "/negocios/{id}/atencao", tag = "negocios",
+    params(("id" = i64, Path, description = "Id do negocio")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Atencao), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn atencao_do_negocio(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+) -> Res<Json<Atencao>> {
+    s.exigir(Permissao::NegocioLer)?;
+    Ok(Json(
+        atencao::do_negocio(&e.banco, id, tempo::agora()).await?,
     ))
 }
 

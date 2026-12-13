@@ -8,8 +8,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::tempo;
-use crm360_core::{pessoa, usuario, visto};
+use crm360_core::{atencao, pessoa, usuario, visto};
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::atencao::Atencao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::{
     BuscaEventos, BuscaPessoas, ContagemPessoas, Etiqueta, Evento, Ficha, Gravado, NovaNota,
@@ -28,6 +29,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(listar_pessoas, criar_pessoa))
         .routes(routes!(contar_pessoas))
         .routes(routes!(ficha, alterar_pessoa, excluir_pessoa))
+        .routes(routes!(atencao_da_ficha))
         .routes(routes!(eventos))
         .routes(routes!(nota))
         .routes(routes!(parecidas))
@@ -133,6 +135,23 @@ async fn ficha(
         visto::ficha(&e.banco, s.eu.id, id, agora).await?;
     }
     Ok(Json(f))
+}
+
+/// "Atencao agora" da ficha: tarefas atrasadas da pessoa, negocios abertos com a previsao vencida ou parados (so'
+/// para quem le negocios) e a pessoa sem contato ha' 30 dias ou mais.
+#[utoipa::path(get, path = "/pessoas/{id}/atencao", tag = "pessoas", params(("id" = i64, Path, description = "Id da pessoa")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Atencao), (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn atencao_da_ficha(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+) -> Res<Json<Atencao>> {
+    s.exigir(Permissao::PessoaLer)?;
+    let com_negocios = s.eu.perfil.pode(Permissao::NegocioLer);
+    Ok(Json(
+        atencao::da_pessoa(&e.banco, id, tempo::agora(), com_negocios).await?,
+    ))
 }
 
 /// Altera a ficha. `rev` = a revisao que a tela carregou: se outra pessoa gravou antes, 409 e nada muda.

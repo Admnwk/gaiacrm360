@@ -8,6 +8,7 @@
 //! cima da nova enquanto ela carrega.
 
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::atencao::Atencao;
 use crm360_tipos::pessoa::{
     Estagio, Evento, Ficha as DadosFicha, GrupoEvento, NovaNota, Pagina, Resumo360, TipoContato,
     TipoPessoa, TipoRegistro,
@@ -16,6 +17,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::atencao::{FaixaAtencao, Onde};
 use crate::entrar::Falha;
 use crate::formato::{
     classe_da_categoria, classe_do_estagio, cor_do_estagio, data, data_do_dia, dias_sem_contato,
@@ -333,6 +335,13 @@ fn FichaDe(id: i64) -> Element {
         let _ = recarga_tarefas();
         api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await
     });
+    // a faixa muda com a tarefa e com o negocio gravados (concluir, mover, ganhar), e com a ficha
+    let recarga_negocios = use_context::<Signal<crate::negocio::RecargaNegocios>>();
+    let mut atencao = use_resource(move || async move {
+        let _ = recarga_tarefas();
+        let _ = recarga_negocios();
+        api.ler::<Atencao>(&format!("/pessoas/{id}/atencao")).await
+    });
     let mut antigos = use_signal(Antigos::default);
     // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
     let corte = use_signal(Corte::default);
@@ -344,6 +353,7 @@ fn FichaDe(id: i64) -> Element {
             ..Default::default()
         });
         ficha.restart();
+        atencao.restart();
     };
 
     let estado = ficha.read().clone();
@@ -363,15 +373,22 @@ fn FichaDe(id: i64) -> Element {
                 button { class: "botao", onclick: move |_| ficha.restart(), {t("geral.tentar_de_novo")} }
             }
         },
-        Some(Ok(f)) => rsx! {
-            Conteudo { f, antigos, corte, recarregar }
-        },
+        Some(Ok(f)) => {
+            let atencao = match &*atencao.read() {
+                Some(Ok(a)) => a.clone(),
+                _ => Atencao::default(),
+            };
+            rsx! {
+                Conteudo { f, atencao, antigos, corte, recarregar }
+            }
+        }
     }
 }
 
 #[component]
 fn Conteudo(
     f: DadosFicha,
+    atencao: Atencao,
     antigos: Signal<Antigos>,
     corte: Signal<Corte>,
     recarregar: Callback<()>,
@@ -513,6 +530,8 @@ fn Conteudo(
             }
             }
         }
+
+        FaixaAtencao { atencao, onde: Onde::Ficha }
 
         if conversa() {
             div { style: "margin-top:12px",
