@@ -4,6 +4,14 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.6.0 - 2026-12-13
+
+O aplicativo do celular passa a ser publicado, assinado, na página da versão (instalação em
+`docs/INSTALACAO_ANDROID.md`). O que precisa de atenção aparece antes que alguém pergunte: a faixa "Atenção agora" no
+negócio e na ficha, o cartão do quadro com o atraso e o prazo, e o tempo em cada etapa do funil. O banco da 0.5.0 abre
+nesta versão sem passo extra; antes de trocar o executável, faça um backup ("Atualizar para uma versão nova" no guia
+de instalação).
+
 ### Adicionado
 
 * Aplicativo do celular publicado: `gaiacrm360-vX.Y.Z-android-arm64.apk` na página da versão, assinado com a chave
