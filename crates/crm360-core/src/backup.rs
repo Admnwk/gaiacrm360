@@ -242,19 +242,40 @@ fn apagar_copia(arquivo: &Path) {
 
 // ------------------------------------------------------------------ fazer e conferir
 
+/// Reserva o nome da copia criando o arquivo vazio com `create_new`, que falha se outro processo ja' o criou: a
+/// linha de comando e a rotina do servidor fazem backup do mesmo banco e, no mesmo segundo, escolhiam o mesmo nome
+/// (os dois `VACUUM INTO` escreviam no mesmo arquivo, e o erro de um apagava a copia do outro). O `VACUUM INTO`
+/// aceita arquivo existente e vazio: so' recusa tamanho > 0 (sqlcipher-src 4.21.0, `sqlcipher.c`, "output file
+/// already exists"). Um `.cofre` solto com o nome tambem pula para o proximo.
+fn reservar(pasta: &Path, agora: OffsetDateTime) -> R<(String, PathBuf)> {
+    let base = nome_do_arquivo(agora);
+    let mut nome = base.clone();
+    let mut n = 2;
+    loop {
+        let destino = pasta.join(&nome);
+        if !com_sufixo(&destino, ".cofre").exists() {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&destino)
+            {
+                Ok(_) => return Ok((nome, destino)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        nome = format!("{}-{n}{SUFIXO}", base.trim_end_matches(SUFIXO));
+        n += 1;
+    }
+}
+
 /// Faz o backup do banco na pasta, confere, poe o cofre ao lado e anota na trilha. Devolve a copia; se a conferencia
 /// falhar, a copia sai da pasta e o erro volta.
 pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &Autor) -> R<Copia> {
     let (caminho, chave) = banco.arquivo().ok_or(ErroBackup::SemArquivo)?;
     std::fs::create_dir_all(pasta)?;
-    let base = nome_do_arquivo(agora);
-    let mut nome = base.clone();
-    let mut n = 2;
-    while pasta.join(&nome).exists() || com_sufixo(&pasta.join(&nome), ".cofre").exists() {
-        nome = format!("{}-{n}{SUFIXO}", base.trim_end_matches(SUFIXO));
-        n += 1;
-    }
-    let destino = pasta.join(&nome);
+    let (nome, destino) = reservar(pasta, agora)?;
+    // Daqui em diante o nome e' deste processo: se a copia falhar, apagar so' apaga o que ele mesmo reservou.
     let laudo = match copiar_e_conferir(banco, caminho, chave, &destino).await {
         Ok(l) => l,
         Err(e) => {
