@@ -283,23 +283,28 @@ fn a_excecao_so_libera_o_trecho_dela() {
     assert_eq!(achados("name = \"ceu-azul\"", "x", &termos).len(), 1);
 }
 
-/// O rodape de coautoria do projeto: a unica linha de mensagem de commit que pode citar esses nomes. E' montado em
-/// pedacos para este arquivo nao casar com a propria lista de termos.
-fn rodape_de_autoria() -> String {
+/// Os rodapes de coautoria do projeto: as unicas linhas de mensagem de commit que podem citar esses nomes (o do
+/// modelo com o par e o do modelo sozinho). Montados em pedacos para este arquivo nao casar com a propria lista.
+fn rodapes_de_autoria() -> [String; 2] {
+    let comeco = ["Co-Authored-B", "y: Clau", "de Opus 5.5"].concat();
+    let fim = ["<noreply@anthrop", "ic.com>"].concat();
     [
-        "Co-Authored-B",
-        "y: Clau",
-        "de Opus 5.5, Fable 5.2 <noreply@anthrop",
-        "ic.com>",
+        format!("{comeco}, Fable 5.2 {fim}"),
+        format!("{comeco} {fim}"),
     ]
-    .concat()
 }
 
-/// A mensagem com a linha do rodape de autoria em branco (so' a linha exata; qualquer variacao e' varrida).
+/// A mensagem com as linhas de rodape de autoria em branco (so' a linha exata; qualquer variacao e' varrida).
 fn sem_o_rodape_de_autoria(msg: &str) -> String {
-    let rodape = rodape_de_autoria();
+    let rodapes = rodapes_de_autoria();
     msg.lines()
-        .map(|l| if l.trim() == rodape { "" } else { l })
+        .map(|l| {
+            if rodapes.iter().any(|r| l.trim() == r) {
+                ""
+            } else {
+                l
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -307,21 +312,22 @@ fn sem_o_rodape_de_autoria(msg: &str) -> String {
 #[test]
 fn so_o_rodape_exato_de_autoria_passa() {
     let t = termos();
-    let rodape = rodape_de_autoria();
-    let mensagem = format!("Corrige o calculo da base\n\nDetalhe da mudanca.\n\n{rodape}\n");
-    assert!(achados(&sem_o_rodape_de_autoria(&mensagem), "commit", &t).is_empty());
-    // qualquer variacao continua reprovada: outro nome, texto antes ou depois, outro endereco
-    for variacao in [
-        rodape.replace("Opus 5.5, Fable 5.2", "Outro Nome"),
-        format!("{rodape} e mais alguem"),
-        format!("Revisado por {rodape}"),
-        rodape.replace("noreply", "contato"),
-    ] {
-        let mensagem = format!("Corrige o calculo da base\n\n{variacao}\n");
-        assert!(
-            !achados(&sem_o_rodape_de_autoria(&mensagem), "commit", &t).is_empty(),
-            "variacao do rodape passou: {variacao}"
-        );
+    for rodape in rodapes_de_autoria() {
+        let mensagem = format!("Corrige o calculo da base\n\nDetalhe da mudanca.\n\n{rodape}\n");
+        assert!(achados(&sem_o_rodape_de_autoria(&mensagem), "commit", &t).is_empty());
+        // qualquer variacao continua reprovada: outro nome, texto antes ou depois, outro endereco
+        for variacao in [
+            rodape.replace("Opus 5.5", "Outro Nome"),
+            format!("{rodape} e mais alguem"),
+            format!("Revisado por {rodape}"),
+            rodape.replace("noreply", "contato"),
+        ] {
+            let mensagem = format!("Corrige o calculo da base\n\n{variacao}\n");
+            assert!(
+                !achados(&sem_o_rodape_de_autoria(&mensagem), "commit", &t).is_empty(),
+                "variacao do rodape passou: {variacao}"
+            );
+        }
     }
 }
 
