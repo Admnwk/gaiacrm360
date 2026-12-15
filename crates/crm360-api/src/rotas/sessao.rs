@@ -15,7 +15,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::{Ip, IpCliente};
+use super::IpCliente;
 use crate::erro::{Corpo, Recusa, Res, ResLimitada};
 use crate::logado::{cookie, token, Logado};
 use crate::Estado;
@@ -29,7 +29,8 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
 }
 
 /// Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).
-/// Senha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta.
+/// Senha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta. O limite de tentativas conta
+/// pelo endereco do cliente (atras do tunel local, o que o tunel informa), nao pelo par da conexao.
 #[utoipa::path(post, path = "/sessao", tag = "sessao", request_body = Entrar,
     responses(
         (status = 200, body = SessaoAberta),
@@ -38,7 +39,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         (status = 422, body = Envelope)))]
 async fn entrar(
     State(e): State<Estado>,
-    Ip(ip): Ip,
+    IpCliente(ip): IpCliente,
     Corpo(pedido): Corpo<Entrar>,
 ) -> ResLimitada<impl IntoResponse> {
     if let Some(ip) = ip {

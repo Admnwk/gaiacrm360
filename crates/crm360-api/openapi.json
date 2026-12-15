@@ -20491,7 +20491,7 @@
             "description": "sessao.muitas_tentativas"
           }
         },
-        "summary": "Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).\nSenha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta.",
+        "summary": "Entra com login e senha. Grava o cookie da sessao e devolve tambem o token (para quem nao usa cookie).\nSenha errada, login inexistente, usuario inativo e bloqueado dao a mesma resposta. O limite de tentativas conta\npelo endereco do cliente (atras do tunel local, o que o tunel informa), nao pelo par da conexao.",
         "tags": [
           "sessao"
         ]

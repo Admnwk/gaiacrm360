@@ -351,6 +351,41 @@ async fn muitas_entradas_do_mesmo_ip_esperam() {
 }
 
 #[tokio::test]
+async fn atras_do_tunel_o_limite_de_entrada_e_por_cliente() {
+    // Pelo tunel local o par e' sempre o proprio computador: o limite conta pelo endereco que o tunel informa,
+    // senao um cliente que erra a senha faz todos os outros esperarem.
+    let api = Api::nova().await;
+    let par: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let pedido = |i: usize, cf: &str| {
+        let mut req = Request::post("/api/v1/sessao")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("cf-connecting-ip", cf)
+            .body(Body::from(
+                json!({"login": format!("u{i}"), "senha": "errada errada errada"}).to_string(),
+            ))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(par));
+        req
+    };
+    for i in 0..10 {
+        let r = api.pedir(pedido(i, "198.51.100.1")).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "tentativa {i}");
+    }
+    let r = api.pedir(pedido(10, "198.51.100.1")).await;
+    assert_eq!(
+        r.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "o que errou espera"
+    );
+    let r = api.pedir(pedido(11, "198.51.100.2")).await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNAUTHORIZED,
+        "o outro cliente nao espera"
+    );
+}
+
+#[tokio::test]
 async fn aviso_do_login_so_na_propria_maquina_com_senha_provisoria() {
     let api = Api::nova().await;
     let provisoria = usuario::semear_administrador(&api.banco)
