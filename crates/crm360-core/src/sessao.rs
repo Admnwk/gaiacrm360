@@ -11,8 +11,9 @@
 //!   (`sessao.credenciais`), e o login inexistente gasta o mesmo tempo de um hash de verdade: a resposta nao diz
 //!   quais logins existem.
 //! * O bloqueio e' da conta: a 5a tentativa errada seguida bloqueia por 1 minuto, e cada erro depois dele dobra o
-//!   tempo, ate' 30 minutos. A tentativa e' contada ANTES de conferir a senha, num UPDATE so': pedidos em paralelo
-//!   nao passam do limite. Acertar zera a contagem. Falha de banco no meio = nao entra.
+//!   tempo, ate' 30 minutos. A tentativa e' contada ANTES de conferir a senha, e a contagem e o bloqueio entram na
+//!   mesma transacao de escrita: pedidos em paralelo nao passam do limite. Acertar zera a contagem. Falha de banco
+//!   no meio = nao entra.
 
 use crm360_tipos::acesso::{Entrar, Eu, Perfil, Permissao};
 use serde_json::json;
@@ -161,25 +162,28 @@ pub async fn entrar(b: &Banco, pedido: &Entrar, agora: OffsetDateTime) -> Result
         let minutos = Duration::minutes(1i64 << passos).min(BLOQUEIO_MAXIMO);
         tempo::texto(agora + minutos)
     };
+    // contagem e bloqueio na MESMA transacao de escrita: entre os dois, outro pedido nao conta nem confere
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let falhas: Option<i64> = sqlx::query_scalar(
         "UPDATE usuario SET falhas = falhas + 1 WHERE id = ? AND (bloqueado_ate IS NULL OR bloqueado_ate <= ?)
          RETURNING falhas",
     )
     .bind(u.id)
     .bind(&em)
-    .fetch_optional(b.pool())
+    .fetch_optional(&mut *tx)
     .await?;
-    let Some(falhas) = falhas else {
+    if let Some(n) = falhas.filter(|n| *n >= TENTATIVAS) {
+        sqlx::query("UPDATE usuario SET bloqueado_ate = ? WHERE id = ?")
+            .bind(fim_do_bloqueio(n))
+            .bind(u.id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    if falhas.is_none() {
         senha::conferir_em_vao(&pedido.senha);
         falha(b, Some(u.id), &em, json!({ "motivo": "bloqueado" })).await?;
         return Err(CREDENCIAIS);
-    };
-    if falhas >= TENTATIVAS {
-        sqlx::query("UPDATE usuario SET bloqueado_ate = ? WHERE id = ?")
-            .bind(fim_do_bloqueio(falhas))
-            .bind(u.id)
-            .execute(b.pool())
-            .await?;
     }
 
     let certa = senha::confere(&pedido.senha, &u.senha_hash);

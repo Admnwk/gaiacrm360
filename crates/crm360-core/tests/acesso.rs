@@ -653,6 +653,39 @@ async fn o_bloqueio_cresce_a_cada_erro_e_tem_teto() {
     assert!(duracoes.iter().all(|m| *m <= 30));
 }
 
+/// Tentativas em paralelo nao passam do limite: com o pool de 8 conexoes de um banco de arquivo, a contagem e o
+/// bloqueio entram juntos, e so' as 5 primeiras chegam a conferir a senha.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tentativas_em_paralelo_nao_passam_do_limite() {
+    let pasta = std::env::temp_dir().join(format!("crm360-acesso-paralelo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let s = crm360_core::cofre::Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = crm360_core::cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let t = agora();
+    let mut tarefas = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let b = b.clone();
+        tarefas.spawn(async move {
+            sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), t).await
+        });
+    }
+    while let Some(r) = tarefas.join_next().await {
+        assert!(r.unwrap().is_err());
+    }
+    let falhas: i64 = sqlx::query_scalar("SELECT falhas FROM usuario WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+    assert_eq!(falhas, sessao::TENTATIVAS, "so' as 5 primeiras contam");
+}
+
 #[tokio::test]
 async fn desbloquear_libera_na_hora() {
     let b = banco().await;
