@@ -4,6 +4,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.6.1 - 2026-12-14
+
+Correções de robustez: o aviso de nome parecido passa a comparar todas as fichas, o painel lê tudo no mesmo instante e
+a restauração de backup e a redefinição de senha pela console não deixam nada pela metade sem avisar. O banco da
+0.6.0 abre nesta versão sem passo extra; antes de trocar o executável, faça um backup ("Atualizar para uma versão
+nova" no guia de instalação).
+
 ### Corrigido
 
 * Aviso de nome parecido no cadastro: com mais de 50 mil fichas, as mais antigas deixavam de ser comparadas sem
