@@ -753,13 +753,18 @@ pub async fn restaurar(
             alvo.push(sufixo);
             let para = guardado.join(alvo);
             if let Err(e) = std::fs::rename(&de, &para) {
-                // devolve o que ja' saiu e desiste
-                for (d, p) in movidos.iter().rev() {
-                    let _ = std::fs::rename(p, d);
-                }
+                // devolve o que ja' saiu e desiste; o que nao voltou e' dito, com a pasta onde ficou
+                let presos = devolver(&movidos);
                 let _ = std::fs::remove_file(&novo);
                 let _ = std::fs::remove_file(&cofre_novo);
-                return Err(e.into());
+                if presos.is_empty() {
+                    return Err(e.into());
+                }
+                return Err(ErroBackup::Disco(format!(
+                    "{e}; nao voltaram ao lugar {presos} arquivo(s), que ficaram em {}",
+                    guardado.display(),
+                    presos = presos.len()
+                )));
             }
             movidos.push((de, para));
         }
@@ -800,10 +805,42 @@ pub async fn restaurar(
     })
 }
 
+/// Devolve cada arquivo guardado (`(origem, guardado)`) ao lugar de origem, do ultimo ao primeiro. Devolve os que
+/// nao voltaram (o caminho onde ficaram).
+fn devolver(movidos: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+    movidos
+        .iter()
+        .rev()
+        .filter(|(origem, guardado)| std::fs::rename(guardado, origem).is_err())
+        .map(|(_, guardado)| guardado.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
     use time::macros::datetime;
+
+    #[test]
+    fn devolver_diz_o_que_nao_voltou() {
+        let pasta = std::env::temp_dir().join(format!("crm360-devolver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        std::fs::create_dir_all(pasta.join("guardado")).unwrap();
+        let volta = (
+            pasta.join("banco.db"),
+            pasta.join("guardado").join("banco.db"),
+        );
+        std::fs::write(&volta.1, b"x").unwrap();
+        // o guardado sumiu: este nao tem como voltar
+        let sumiu = (
+            pasta.join("banco.db-wal"),
+            pasta.join("guardado").join("banco.db-wal"),
+        );
+        let presos = devolver(&[volta.clone(), sumiu.clone()]);
+        assert_eq!(presos, [sumiu.1]);
+        assert!(volta.0.exists() && !volta.1.exists());
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
 
     #[test]
     fn nome_ida_e_volta() {

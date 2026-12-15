@@ -1617,6 +1617,9 @@ impl Valor {
 /// A semelhanca minima (0 a 1) para avisar nome parecido.
 pub const NOME_PARECIDO: f64 = 0.92;
 
+/// Quantas fichas o aviso de nome parecido le' por vez (le' todas, lote a lote).
+const LOTE_DE_NOMES: i64 = 5000;
+
 /// As fichas vivas de nome parecido pelo som (ate' 5, a mais parecida primeiro): so' AVISO (`duplicidade.nome`),
 /// nunca duplicidade. Nome de uma palavra so' nao se compara.
 pub async fn nomes_parecidos(
@@ -1637,17 +1640,30 @@ pub(crate) async fn nomes_parecidos_em(
     if texto::fonetica(nome).len() < 2 {
         return Ok(Vec::new());
     }
-    let linhas: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, nome FROM pessoa WHERE excluido_em IS NULL AND id <> ? ORDER BY id DESC LIMIT 50000",
-    )
-    .bind(excluir.unwrap_or(0))
-    .fetch_all(c)
-    .await?;
-    let mut achadas: Vec<(f64, i64, String)> = linhas
-        .into_iter()
-        .map(|(id, n)| (texto::semelhanca_de_nomes(nome, &n), id, n))
-        .filter(|(s, _, _)| *s >= NOME_PARECIDO)
-        .collect();
+    // todas as fichas vivas, em lotes (a memoria fica num lote so'): um teto aqui esconderia, calado, as antigas
+    let mut achadas: Vec<(f64, i64, String)> = Vec::new();
+    let mut antes = i64::MAX;
+    loop {
+        let linhas: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT id, nome FROM pessoa WHERE excluido_em IS NULL AND id <> ?1 AND id < ?2
+             ORDER BY id DESC LIMIT ?3",
+        )
+        .bind(excluir.unwrap_or(0))
+        .bind(antes)
+        .bind(LOTE_DE_NOMES)
+        .fetch_all(&mut *c)
+        .await?;
+        let Some(&(ultimo, _)) = linhas.last() else {
+            break;
+        };
+        antes = ultimo;
+        achadas.extend(
+            linhas
+                .into_iter()
+                .map(|(id, n)| (texto::semelhanca_de_nomes(nome, &n), id, n))
+                .filter(|(s, _, _)| *s >= NOME_PARECIDO),
+        );
+    }
     achadas.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     Ok(achadas
         .into_iter()

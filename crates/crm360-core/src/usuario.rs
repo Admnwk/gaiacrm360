@@ -390,16 +390,28 @@ pub async fn trocar_senha(b: &Banco, s: &Sessao, troca: &TrocaSenha) -> Resultad
 pub async fn redefinir_senha(b: &Banco, id: i64, autor: &Autor) -> Resultado<String> {
     let nova = senha::sortear()?;
     let hash = senha::hash(&nova)?;
-    let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    gravar_redefinicao(&mut tx, id, autor, &hash).await?;
+    tx.commit().await?;
+    Ok(nova)
+}
+
+/// A redefinicao na transacao de quem chama: senha provisoria, sem bloqueio, sessoes derrubadas, trilha.
+async fn gravar_redefinicao(
+    c: &mut sqlx::SqliteConnection,
+    id: i64,
+    autor: &Autor,
+    hash: &str,
+) -> Resultado<()> {
+    let em = tempo::agora_texto();
     let n = sqlx::query(
         "UPDATE usuario SET senha_hash = ?, trocar_senha = 1, falhas = 0, bloqueado_ate = NULL, rev = rev + 1,
                 atualizado_em = ? WHERE id = ?",
     )
-    .bind(&hash)
+    .bind(hash)
     .bind(&em)
     .bind(id)
-    .execute(&mut *tx)
+    .execute(&mut *c)
     .await?
     .rows_affected();
     if n == 0 {
@@ -407,17 +419,16 @@ pub async fn redefinir_senha(b: &Banco, id: i64, autor: &Autor) -> Resultado<Str
     }
     sqlx::query("DELETE FROM sessao WHERE usuario_id = ?")
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *c)
         .await?;
     evento::registrar(
-        &mut tx,
+        c,
         autor,
         &em,
         evento_de_usuario(tipo::SENHA_REDEFINIDA, id, json!({})),
     )
     .await?;
-    tx.commit().await?;
-    Ok(nova)
+    Ok(())
 }
 
 /// Tira o bloqueio por tentativas.
@@ -490,14 +501,20 @@ pub async fn semear_administrador(b: &Banco) -> Resultado<Option<String>> {
 
 /// Pela console do servidor (sem rota na API): senha provisoria nova para o login, ativo e desbloqueado.
 pub async fn redefinir_pela_console(b: &Banco, login: &str) -> Resultado<String> {
+    let nova = senha::sortear()?;
+    let hash = senha::hash(&nova)?;
+    // achar, reativar e redefinir na mesma transacao: nada fica pela metade
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let id: i64 = sqlx::query_scalar("SELECT id FROM usuario WHERE login = ?")
         .bind(login.trim())
-        .fetch_optional(b.pool())
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or(Erro::NaoEncontrado)?;
     sqlx::query("UPDATE usuario SET ativo = 1 WHERE id = ?")
         .bind(id)
-        .execute(b.pool())
+        .execute(&mut *tx)
         .await?;
-    redefinir_senha(b, id, &Autor::sistema()).await
+    gravar_redefinicao(&mut tx, id, &Autor::sistema(), &hash).await?;
+    tx.commit().await?;
+    Ok(nova)
 }
