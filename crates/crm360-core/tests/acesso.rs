@@ -1038,3 +1038,51 @@ async fn primeiros_passos_saem_do_banco() {
     let p = passos::situacao(&b).await.unwrap();
     assert!(p.pessoas && p.negocios && !p.equipe, "{p:?}");
 }
+
+#[tokio::test]
+async fn redefinir_pela_console_reativa_e_a_nova_entra() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let antes = tipos_da_trilha(&b).await;
+    assert!(matches!(
+        usuario::redefinir_pela_console(&b, "ninguem").await,
+        Err(Erro::NaoEncontrado)
+    ));
+    assert_eq!(tipos_da_trilha(&b).await, antes);
+    let nova = usuario::redefinir_pela_console(&b, " ANA ").await.unwrap();
+    let e = sessao::entrar(&b, &entrar("ana", &nova), agora())
+        .await
+        .unwrap();
+    assert!(e.eu.trocar_senha);
+}
+
+#[tokio::test]
+async fn redefinir_pela_console_e_tudo_ou_nada() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    sqlx::query("UPDATE usuario SET ativo = 0 WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    // a troca da senha falha depois de o usuario ser reativado: nada pode ficar pela metade
+    sqlx::query(
+        "CREATE TRIGGER barra_senha BEFORE UPDATE OF senha_hash ON usuario
+         BEGIN SELECT RAISE(ABORT, 'barrado'); END",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert!(usuario::redefinir_pela_console(&b, "ana").await.is_err());
+    let ativo: i64 = sqlx::query_scalar("SELECT ativo FROM usuario WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(ativo, 0);
+}

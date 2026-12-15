@@ -4,6 +4,18 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Corrigido
+
+* Aviso de nome parecido no cadastro: com mais de 50 mil fichas, as mais antigas deixavam de ser comparadas sem
+  avisar; agora todas as fichas vivas entram na comparação.
+* Painel: os blocos (funil, fechados, coorte, perdas, tarefas e os demais) passam a ler o banco no mesmo instante; um
+  negócio fechado durante a montagem do painel não aparece mais em dois blocos nem some de todos.
+* Foto diária do funil: grava com a mesma trava de escrita das outras gravações.
+* Restauração de backup: se algo falhar no meio e um arquivo do banco não voltar ao lugar, a mensagem agora diz
+  quantos ficaram e em que pasta (antes a segunda falha era engolida).
+* `gaiacrm360 redefinir-senha` pela console: achar o usuário, reativá-lo e trocar a senha acontecem numa só
+  transação; se a troca falhar, o usuário não fica reativado sem senha nova.
+
 ## 0.6.0 - 2026-12-13
 
 O aplicativo do celular passa a ser publicado, assinado, na página da versão (instalação em

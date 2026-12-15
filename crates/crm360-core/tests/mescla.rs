@@ -760,3 +760,22 @@ async fn campo_novo_na_que_sai_depois_do_plano_muda_o_hash() {
         "{r:?}"
     );
 }
+
+#[tokio::test]
+async fn nome_parecido_compara_todas_as_fichas_vivas_e_nao_so_as_recentes() {
+    let b = banco().await;
+    let ana = salvar(&b, entrada("Ana Souza")).await;
+    // 50 mil fichas mais novas que a dela, de nomes que nao se parecem
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+         INSERT INTO pessoa (tipo, nome, nome_busca, criado_em, atualizado_em)
+         SELECT 'pf', 'Zeca ' || i, 'zeca ' || i, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z' FROM n",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let v = pessoa::nomes_parecidos(&b, "Ana  Souza", None)
+        .await
+        .unwrap();
+    assert_eq!(v.iter().map(|p| p.id).collect::<Vec<_>>(), [ana]);
+}

@@ -744,7 +744,7 @@ pub async fn fotografar(b: &Banco, agora: OffsetDateTime) -> Resultado<String> {
     let hoje = tempo::data_local(agora, fuso);
     let dia = tempo::data_texto(hoje);
     let deslocamento = format!("{:+} minutes", fuso.whole_minutes());
-    let mut tx = b.pool().begin().await?;
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM painel_dia WHERE dia = ?")
         .bind(&dia)
         .execute(&mut *tx)
@@ -839,10 +839,13 @@ pub async fn ler(
     let periodo = Trecho::de(d.de, d.ate, fuso);
     let anterior = Trecho::de(d.anterior_de, d.anterior_ate, fuso);
     let r = q.responsavel_id;
-    let mut c = b.pool().acquire().await?;
-    let mut funil = bloco_funil(&mut c, q.funil_id, r, hoje, fuso).await?;
-    bloco_tempo(&mut c, &mut funil, r, &periodo, &anterior).await?;
-    let mut historico = bloco_historico(&mut c, funil.funil_id, r, d.de, d.ate).await?;
+    // uma transacao de leitura: os blocos leem a mesma foto do banco (WAL), e um negocio fechado no meio da
+    // conta nao cai em dois blocos nem em nenhum
+    let mut leitura = b.pool().begin().await?;
+    let c: &mut SqliteConnection = &mut leitura;
+    let mut funil = bloco_funil(c, q.funil_id, r, hoje, fuso).await?;
+    bloco_tempo(c, &mut funil, r, &periodo, &anterior).await?;
+    let mut historico = bloco_historico(c, funil.funil_id, r, d.de, d.ate).await?;
     // o dia que corre e' o funil de agora: a foto dele so' fica quando o dia acaba
     if d.ate == hoje {
         if let Some(ultimo) = historico.last_mut() {
@@ -854,27 +857,27 @@ pub async fn ler(
             });
         }
     }
-    let fechados = bloco_fechados(&mut c, r, &periodo, &anterior).await?;
-    let coorte = bloco_coorte(&mut c, r, &periodo, d.ate, hoje).await?;
-    let perdas = bloco_perdas(&mut c, r, &periodo).await?;
-    let (vencidas, pendentes_hoje) = tarefas_abertas(&mut c, r, hoje, hora).await?;
+    let fechados = bloco_fechados(c, r, &periodo, &anterior).await?;
+    let coorte = bloco_coorte(c, r, &periodo, d.ate, hoje).await?;
+    let perdas = bloco_perdas(c, r, &periodo).await?;
+    let (vencidas, pendentes_hoje) = tarefas_abertas(c, r, hoje, hora).await?;
     let tarefas = TarefasPainel {
         vencidas: vencidas.values().sum(),
         hoje: pendentes_hoje,
         feitas: medida(
-            feitas_em(&mut c, r, &periodo).await?,
-            feitas_em(&mut c, r, &anterior).await?,
+            feitas_em(c, r, &periodo).await?,
+            feitas_em(c, r, &anterior).await?,
         ),
     };
-    let contato = bloco_contato(&mut c, r, hoje, fuso).await?;
-    let origens = bloco_origens(&mut c, r, &periodo).await?;
-    let novas = bloco_novas(&mut c, r, d, &periodo, &anterior, fuso).await?;
+    let contato = bloco_contato(c, r, hoje, fuso).await?;
+    let origens = bloco_origens(c, r, &periodo).await?;
+    let novas = bloco_novas(c, r, d, &periodo, &anterior, fuso).await?;
     let equipe_linhas = if equipe {
-        bloco_equipe(&mut c, r, &periodo, &vencidas).await?
+        bloco_equipe(c, r, &periodo, &vencidas).await?
     } else {
         Vec::new()
     };
-    Ok(Painel {
+    let painel = Painel {
         janela: d.janela(),
         funil,
         fechados,
@@ -887,5 +890,7 @@ pub async fn ler(
         equipe_visivel: equipe,
         equipe: equipe_linhas,
         historico,
-    })
+    };
+    leitura.commit().await?;
+    Ok(painel)
 }
