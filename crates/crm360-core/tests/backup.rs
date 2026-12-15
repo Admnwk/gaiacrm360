@@ -182,6 +182,40 @@ async fn dois_backups_no_mesmo_segundo_nao_se_sobrescrevem() {
     b.fechar().await;
 }
 
+/// Dois processos no mesmo banco (a linha de comando e a rotina do servidor: cada um com o seu pool) fazendo backup
+/// no mesmo segundo: os dois saem inteiros, com nomes diferentes. Antes, os dois escolhiam o mesmo nome livre, o
+/// segundo `VACUUM INTO` falhava e o tratamento do erro apagava a copia e o cofre do primeiro.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dois_processos_no_mesmo_segundo_guardam_os_dois_backups() {
+    let p = Pasta::nova("dois-processos");
+    let (servidor, db, s) = banco_novo(&p).await;
+    marcar(&servidor, "x").await;
+    let chave = cofre::abrir(&db, &s).unwrap();
+    let console = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let pasta = p.arq("backup");
+    let eu = Autor::sistema();
+    let mut nomes = HashSet::new();
+    for rodada in 0..8 {
+        let agora = AGORA + Duration::seconds(rodada);
+        let (a, c) = tokio::join!(
+            backup::fazer(&servidor, &pasta, agora, &eu),
+            backup::fazer(&console, &pasta, agora, &eu),
+        );
+        let (a, c) = (a.unwrap(), c.unwrap());
+        assert_ne!(a.nome, c.nome, "rodada {rodada}");
+        nomes.insert(a.nome);
+        nomes.insert(c.nome);
+    }
+    assert_eq!(nomes.len(), 16);
+    for nome in &nomes {
+        let copia = pasta.join(nome);
+        assert!(cofre::caminho_do_cofre(&copia).exists(), "{nome} sem cofre");
+        backup::conferir(&copia, &chave).await.unwrap();
+    }
+    console.fechar().await;
+    servidor.fechar().await;
+}
+
 #[tokio::test]
 async fn banco_em_memoria_nao_tem_backup() {
     let b = Banco::em_memoria().await.unwrap();
