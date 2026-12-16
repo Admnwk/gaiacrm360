@@ -770,7 +770,10 @@ async fn recusas_em_paralelo_entram_uma_vez() {
         });
     }
     while let Some(r) = tarefas.join_next().await {
-        assert!(r.unwrap().is_err());
+        assert!(
+            matches!(r.unwrap(), Err(Erro::NaoAutenticado("sessao.credenciais"))),
+            "a recusa em paralelo nao vira erro de banco"
+        );
     }
     let f = falhas_da_trilha(&b).await;
     b.fechar().await;
