@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 
-/// Quantas chaves a janela guarda, no maximo. Cheia (depois de soltar as que sairam da janela), chave NOVA e' recusada:
-/// quem ja' estava continua contado, e a memoria nao cresce com quem troca de endereco a cada pedido.
+/// Quantas chaves a janela guarda, no maximo. Cheia (depois de soltar as que sairam da janela), a chave nova entra no
+/// lugar da que esta' parada ha' mais tempo: a memoria nao cresce com quem troca de endereco a cada pedido, e quem
+/// enche a tabela (um /48 tem 65.536 redes /64) nao deixa o cliente novo de fora. A senha segue protegida pelo
+/// bloqueio da conta, que nao depende do endereco.
 const TETO_DE_CHAVES: usize = 10_000;
 
 /// A chave do limite para o endereco do cliente:
@@ -39,7 +41,7 @@ pub(crate) struct Janela<K = IpAddr> {
     marcas: Mutex<HashMap<K, VecDeque<Instant>>>,
 }
 
-impl<K: Hash + Eq> Janela<K> {
+impl<K: Hash + Eq + Clone> Janela<K> {
     pub(crate) fn nova(maximo: usize, janela: Duration) -> Self {
         Self {
             maximo,
@@ -59,7 +61,13 @@ impl<K: Hash + Eq> Janela<K> {
                     .is_some_and(|t| agora.duration_since(*t) < self.janela)
             });
             if m.len() >= TETO_DE_CHAVES {
-                return Err(self.janela);
+                let parada = m
+                    .iter()
+                    .min_by_key(|(_, v)| v.back().copied())
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = parada {
+                    m.remove(&k);
+                }
             }
         }
         let fila = m.entry(ip).or_default();
@@ -121,19 +129,30 @@ mod testes {
     }
 
     #[test]
-    fn cheia_recusa_chave_nova_e_quem_ja_estava_segue_contado() {
+    fn cheia_a_chave_nova_entra_no_lugar_da_mais_parada() {
         let j: Janela<u32> = Janela::nova(2, Duration::from_secs(60));
         let t0 = Instant::now();
-        for k in 0..TETO_DE_CHAVES as u32 {
-            assert_eq!(j.tentar(k, t0), Ok(()));
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(j.tentar(0, t0), Ok(()));
+        for k in 1..TETO_DE_CHAVES as u32 {
+            assert_eq!(j.tentar(k, t1), Ok(()));
         }
-        assert!(
-            j.tentar(u32::MAX, t0).is_err(),
-            "chave nova com a janela cheia"
+        // cheia: o cliente novo entra, nunca espera por causa dos outros
+        let t2 = t0 + Duration::from_secs(2);
+        assert_eq!(
+            j.tentar(u32::MAX, t2),
+            Ok(()),
+            "chave nova com a tabela cheia"
         );
-        assert_eq!(j.tentar(0, t0), Ok(()), "a que ja' estava continua");
-        // passada a janela, as velhas saem e cabe a nova
-        assert_eq!(j.tentar(u32::MAX, t0 + Duration::from_secs(60)), Ok(()));
+        {
+            let m = j.marcas.lock().unwrap();
+            assert_eq!(m.len(), TETO_DE_CHAVES, "a tabela nao cresce");
+            assert!(!m.contains_key(&0), "saiu a mais parada");
+            assert!(m.contains_key(&u32::MAX));
+        }
+        // quem ja' estava segue contado
+        assert_eq!(j.tentar(1, t2), Ok(()));
+        assert!(j.tentar(1, t2).is_err());
     }
 
     #[test]
