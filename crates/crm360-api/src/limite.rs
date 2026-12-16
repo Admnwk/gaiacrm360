@@ -7,12 +7,33 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
+
+/// Quantas chaves a janela guarda, no maximo. Cheia (depois de soltar as que sairam da janela), a chave nova entra no
+/// lugar da que esta' parada ha' mais tempo: a memoria nao cresce com quem troca de endereco a cada pedido, e quem
+/// enche a tabela (um /48 tem 65.536 redes /64) nao deixa o cliente novo de fora. A senha segue protegida pelo
+/// bloqueio da conta, que nao depende do endereco.
+const TETO_DE_CHAVES: usize = 10_000;
+
+/// A chave do limite para o endereco do cliente:
+/// * IPv6 conta pela rede /64 (o que um provedor entrega a um cliente; dentro dela o endereco se troca a vontade);
+/// * IPv4 escrito como IPv6 (`::ffff:a.b.c.d`) e' o proprio IPv4;
+/// * sem endereco (servidor montado sem `ConnectInfo`), todos dividem a mesma chave: o limite nunca e' pulado.
+pub(crate) fn chave(ip: Option<IpAddr>) -> IpAddr {
+    match ip {
+        None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        Some(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1))),
+        },
+        Some(v4) => v4,
+    }
+}
 
 pub(crate) struct Janela<K = IpAddr> {
     maximo: usize,
@@ -20,7 +41,7 @@ pub(crate) struct Janela<K = IpAddr> {
     marcas: Mutex<HashMap<K, VecDeque<Instant>>>,
 }
 
-impl<K: Hash + Eq> Janela<K> {
+impl<K: Hash + Eq + Clone> Janela<K> {
     pub(crate) fn nova(maximo: usize, janela: Duration) -> Self {
         Self {
             maximo,
@@ -31,14 +52,23 @@ impl<K: Hash + Eq> Janela<K> {
 
     /// `Ok` = pode tentar (e a tentativa fica contada); `Err` = quanto falta para abrir uma vaga (o `Retry-After`).
     pub(crate) fn tentar(&self, ip: K, agora: Instant) -> Result<(), Duration> {
-        let Ok(mut m) = self.marcas.lock() else {
-            return Err(self.janela); // trava envenenada: na duvida, recusa
-        };
-        if m.len() > 10_000 {
+        // trava envenenada (um pedido entrou em panico com ela): as marcas continuam certas, segue com elas; recusar
+        // aqui fecharia o login para sempre
+        let mut m = self.marcas.lock().unwrap_or_else(|e| e.into_inner());
+        if m.len() >= TETO_DE_CHAVES && !m.contains_key(&ip) {
             m.retain(|_, v| {
                 v.back()
                     .is_some_and(|t| agora.duration_since(*t) < self.janela)
             });
+            if m.len() >= TETO_DE_CHAVES {
+                let parada = m
+                    .iter()
+                    .min_by_key(|(_, v)| v.back().copied())
+                    .map(|(k, _)| k.clone());
+                if let Some(k) = parada {
+                    m.remove(&k);
+                }
+            }
         }
         let fila = m.entry(ip).or_default();
         while fila
@@ -74,7 +104,70 @@ mod testes {
     use axum::http::header;
     use axum::response::IntoResponse;
 
-    use super::{com_espera, Janela};
+    use std::net::IpAddr;
+
+    use super::{chave, com_espera, Janela, TETO_DE_CHAVES};
+
+    fn ip(t: &str) -> Option<IpAddr> {
+        Some(t.parse().unwrap())
+    }
+
+    #[test]
+    fn ipv6_conta_pela_rede_64_e_ipv4_mapeado_e_o_proprio_ipv4() {
+        assert_eq!(
+            chave(ip("2001:db8:1:2::1")),
+            chave(ip("2001:db8:1:2:ffff:ffff:ffff:fffe"))
+        );
+        assert_ne!(chave(ip("2001:db8:1:2::1")), chave(ip("2001:db8:1:3::1")));
+        assert_eq!(chave(ip("::ffff:198.51.100.7")), chave(ip("198.51.100.7")));
+        assert_ne!(chave(ip("198.51.100.7")), chave(ip("198.51.100.8")));
+        assert_eq!(
+            chave(None),
+            chave(None),
+            "sem endereco, a mesma chave para todos"
+        );
+    }
+
+    #[test]
+    fn cheia_a_chave_nova_entra_no_lugar_da_mais_parada() {
+        let j: Janela<u32> = Janela::nova(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(j.tentar(0, t0), Ok(()));
+        for k in 1..TETO_DE_CHAVES as u32 {
+            assert_eq!(j.tentar(k, t1), Ok(()));
+        }
+        // cheia: o cliente novo entra, nunca espera por causa dos outros
+        let t2 = t0 + Duration::from_secs(2);
+        assert_eq!(
+            j.tentar(u32::MAX, t2),
+            Ok(()),
+            "chave nova com a tabela cheia"
+        );
+        {
+            let m = j.marcas.lock().unwrap();
+            assert_eq!(m.len(), TETO_DE_CHAVES, "a tabela nao cresce");
+            assert!(!m.contains_key(&0), "saiu a mais parada");
+            assert!(m.contains_key(&u32::MAX));
+        }
+        // quem ja' estava segue contado
+        assert_eq!(j.tentar(1, t2), Ok(()));
+        assert!(j.tentar(1, t2).is_err());
+    }
+
+    #[test]
+    fn trava_envenenada_nao_fecha_a_porta() {
+        let j: Janela<u8> = Janela::nova(2, Duration::from_secs(60));
+        let _ = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _g = j.marcas.lock().unwrap();
+                panic!("pedido que caiu com a trava na mao");
+            })
+            .join()
+        });
+        assert!(j.marcas.is_poisoned());
+        assert_eq!(j.tentar(1, Instant::now()), Ok(()));
+    }
 
     #[test]
     fn a_espera_e_o_que_falta_para_a_marca_mais_antiga_sair_da_janela() {

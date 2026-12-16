@@ -124,6 +124,34 @@ fn hash_e_argon2id_com_sal_proprio_e_confere_em_qualquer_forma_unicode() {
 }
 
 #[test]
+fn texto_maior_que_qualquer_senha_cadastravel_nao_vai_ao_argon2() {
+    // o hash nao tem teto (quem barra o cadastro e' a politica); a conferencia tem: o login manda o que vier no corpo
+    let enorme = "a".repeat(senha::TETO_CONFERIDO + 1);
+    let h = senha::hash(&enorme).unwrap();
+    assert!(
+        !senha::confere(&enorme, &h),
+        "texto acima do teto nao confere"
+    );
+    // nem contra o hash do vazio (o que o Argon2 confere no lugar do texto longo)
+    assert!(!senha::confere(&enorme, &senha::hash("").unwrap()));
+    // e custa o mesmo que uma senha comum: o texto longo nao passa pela normalizacao nem pelo Argon2
+    let comum = std::time::Instant::now();
+    senha::confere(SENHA, &h);
+    let comum = comum.elapsed();
+    let gigante = "a".repeat(32 << 20);
+    let longa = std::time::Instant::now();
+    senha::confere(&gigante, &h);
+    let longa = longa.elapsed();
+    assert!(longa < comum * 5, "comum {comum:?}, 32 MiB {longa:?}");
+    // no teto ainda confere: cabe a maior senha cadastravel em qualquer forma Unicode
+    let no_teto = "a".repeat(senha::TETO_CONFERIDO);
+    assert!(senha::confere(&no_teto, &senha::hash(&no_teto).unwrap()));
+    let maior = "\u{e9}".repeat(senha::MAXIMO);
+    let decomposta = "e\u{301}".repeat(senha::MAXIMO);
+    assert!(senha::confere(&decomposta, &senha::hash(&maior).unwrap()));
+}
+
+#[test]
 fn senha_sorteada_tem_16_simbolos_sem_os_que_se_confundem() {
     let s = senha::sortear().unwrap();
     assert_eq!(s.chars().count(), 16);
@@ -1264,10 +1292,31 @@ async fn redefinir_pela_console_reativa_e_a_nova_entra() {
     ));
     assert_eq!(tipos_da_trilha(&b).await, antes);
     let nova = usuario::redefinir_pela_console(&b, " ANA ").await.unwrap();
+    // a reativacao entra na trilha como alteracao do campo `ativo`, antes da senha redefinida
+    let depois = tipos_da_trilha(&b).await;
+    assert_eq!(
+        depois[antes.len()..],
+        ["usuario.alterado", "usuario.senha_redefinida"],
+        "{depois:?}"
+    );
+    let dados: String = sqlx::query_scalar(
+        "SELECT dados FROM evento WHERE alvo = 'usuario' AND tipo = 'usuario.alterado' ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_one(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(dados, r#"{"campos":["ativo"]}"#);
     let e = sessao::entrar(&b, &entrar("ana", &nova), agora())
         .await
         .unwrap();
     assert!(e.eu.trocar_senha);
+    // ja' ativo: so' a senha redefinida
+    let antes = tipos_da_trilha(&b).await;
+    usuario::redefinir_pela_console(&b, "ana").await.unwrap();
+    assert_eq!(
+        tipos_da_trilha(&b).await[antes.len()..],
+        ["usuario.senha_redefinida"]
+    );
 }
 
 #[tokio::test]

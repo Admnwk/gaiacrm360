@@ -17,13 +17,13 @@ use crate::textos::t;
 use crate::Tentativa;
 
 #[component]
-pub(crate) fn Parear() -> Element {
+pub(crate) fn Parear(aviso: Option<ErroApi>) -> Element {
     let mut situacao = use_context::<Signal<Situacao>>();
     let mut tentativa = use_context::<Signal<Tentativa>>();
     let mut endereco = use_signal(String::new);
     let mut codigo = use_signal(String::new);
     let mut enviando = use_signal(|| false);
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut erro = use_signal(move || aviso);
 
     let mut camera = use_signal(|| false);
 
