@@ -31,13 +31,13 @@ pub(crate) enum SituacaoUsuario {
     Inativo,
 }
 
-/// Inativo vence tudo; depois o bloqueio que ainda vale; depois a senha provisoria.
+/// Inativo vence tudo; depois o bloqueio que ainda vale; depois a senha provisoria. O servidor so' manda o prazo que
+/// ainda vale: prazo que nao se le aqui conta como bloqueado (dizer "livre" esconderia o bloqueio de quem administra).
 pub(crate) fn situacao(u: &Usuario, agora: OffsetDateTime) -> SituacaoUsuario {
     let bloqueado = u
         .bloqueado_ate
         .as_deref()
-        .and_then(|b| OffsetDateTime::parse(b, &Rfc3339).ok())
-        .is_some_and(|ate| ate > agora);
+        .is_some_and(|b| OffsetDateTime::parse(b, &Rfc3339).map_or(true, |ate| ate > agora));
     if !u.ativo {
         SituacaoUsuario::Inativo
     } else if bloqueado {
@@ -552,6 +552,12 @@ mod testes {
             ..vencido
         };
         assert_eq!(situacao(&livre, agora), SituacaoUsuario::Ativo);
+        // o servidor so' manda o prazo que ainda vale; ilegivel aqui = bloqueado, nao "livre"
+        let ilegivel = Usuario {
+            bloqueado_ate: Some("29/11/2026 13:00".into()),
+            ..livre
+        };
+        assert_eq!(situacao(&ilegivel, agora), SituacaoUsuario::Bloqueado);
     }
 
     #[test]

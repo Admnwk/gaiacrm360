@@ -24,8 +24,9 @@ use crate::textos::t;
 /// Em que pe' esta a sessao.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Situacao {
-    /// O aplicativo do celular ainda nao sabe com qual servidor conversar: mostra o pareamento.
-    Parear,
+    /// O aplicativo do celular ainda nao sabe com qual servidor conversar: mostra o pareamento. `aviso` = o que deu
+    /// errado ao esquecer o servidor anterior.
+    Parear { aviso: Option<ErroApi> },
     /// Conferindo se ha' sessao aberta (a primeira carga).
     Conferindo,
     /// O servidor nao respondeu na primeira carga.
@@ -149,9 +150,9 @@ impl Api {
 
     /// "Trocar de servidor" (so' no aplicativo): esquece o servidor e o que foi digitado, e volta ao pareamento.
     pub(crate) fn trocar_servidor(mut self) {
-        esquecer_servidor();
+        let aviso = esquecer_servidor().err();
         self.do_usuario.esquecer();
-        self.situacao.set(Situacao::Parear);
+        self.situacao.set(Situacao::Parear { aviso });
     }
 
     /// "Sair": a tela sai de qualquer jeito. Se o servidor nao confirma (sem conexao, erro dele), a sessao segue
@@ -321,9 +322,15 @@ pub(crate) async fn parear(endereco: &str, codigo: &str) -> Result<(), ErroApi> 
 }
 
 /// "Trocar de servidor": o aplicativo esquece o servidor e a sessao.
-pub(crate) fn esquecer_servidor() {
+pub(crate) fn esquecer_servidor() -> Result<(), ErroApi> {
     #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
-    transporte::esquecer();
+    {
+        transporte::esquecer()
+    }
+    #[cfg(not(all(not(target_arch = "wasm32"), feature = "nativo")))]
+    {
+        Ok(())
+    }
 }
 
 /// Espera `ms` milissegundos (no navegador e no aplicativo); no teste das regras de tela, nao espera.

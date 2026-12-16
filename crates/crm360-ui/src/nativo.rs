@@ -37,6 +37,18 @@ use crate::textos::t;
 /// O teto do certificado baixado no pareamento: uma autoridade tem perto de 1 KB.
 const TETO_DA_AUTORIDADE: usize = 64 * 1024;
 
+/// A vez do servidor atual: sobe a cada troca de servidor (parear, "Trocar de servidor", partida). Quem grava a sessao
+/// na pasta segura esta trava e so' grava se ainda e' a vez do seu servidor: a resposta que chega atrasada do servidor
+/// antigo nao regrava o cookie dele depois da troca.
+static VEZ: Mutex<u64> = Mutex::new(0);
+
+/// Passa a vez (nenhum cliente antigo grava mais a sessao) e faz `f` com a trava na mao.
+fn passar_a_vez<T>(f: impl FnOnce() -> T) -> T {
+    let mut v = VEZ.lock().unwrap_or_else(|e| e.into_inner());
+    *v += 1;
+    f()
+}
+
 /// O cookie da sessao: o pote do `reqwest` e, no aparelho, a copia na pasta privada, regravada a cada resposta que
 /// mexe nele (entrar grava, "Sair" e sessao vencida apagam).
 struct PoteGuardado {
@@ -44,6 +56,7 @@ struct PoteGuardado {
     base: reqwest::Url,
     guarda: Option<Guarda>,
     ultimo: Mutex<Option<String>>,
+    vez: u64,
 }
 
 impl PoteGuardado {
@@ -60,6 +73,7 @@ impl PoteGuardado {
             base,
             guarda,
             ultimo: Mutex::new(guardado),
+            vez: *VEZ.lock().unwrap_or_else(|e| e.into_inner()),
         }
     }
 }
@@ -73,6 +87,10 @@ impl CookieStore for PoteGuardado {
             .cookies(&self.base)
             .and_then(|v| v.to_str().ok().map(str::to_string));
         let mut ultimo = self.ultimo.lock().unwrap_or_else(|e| e.into_inner());
+        let vez = VEZ.lock().unwrap_or_else(|e| e.into_inner());
+        if *vez != self.vez {
+            return; // o servidor ja' foi trocado: a sessao dele nao volta para a pasta
+        }
         if *ultimo != agora {
             // sem conseguir gravar, a sessao vale so' ate' fechar o aplicativo
             let _ = g.gravar_sessao(agora.as_deref());
@@ -337,6 +355,7 @@ static ATUAL: RwLock<Atual> = RwLock::new(Atual {
 /// Passa a conversar com `base`; sem chamar antes, todo pedido da' "sem conexao".
 pub(crate) fn configurar(base: &str, autoridade_der: Option<&[u8]>) -> Result<(), ErroApi> {
     let mut a = ATUAL.write().unwrap_or_else(|e| e.into_inner());
+    passar_a_vez(|| ());
     a.cliente = Some(Cliente::novo(base, autoridade_der, a.guarda.clone())?);
     Ok(())
 }
@@ -389,20 +408,30 @@ pub(crate) fn lembrar(s: &Servidor) -> Result<(), ErroApi> {
         .guarda
         .clone();
     if let Some(g) = &guarda {
-        let _ = g.gravar_sessao(None);
-        g.gravar_servidor(s)
-            .map_err(|_| erro_app("app.nao_gravou", "app.nao_gravou"))?;
+        guardar_troca(g, s).map_err(|_| erro_app("app.nao_gravou", "app.nao_gravou"))?;
     }
     configurar(&s.base, s.autoridade.as_deref())
 }
 
-/// "Trocar de servidor": esquece o servidor e a sessao; o proximo passo e' parear de novo.
-pub(crate) fn esquecer() {
+/// Grava o servidor novo na pasta. A sessao do antigo sai ANTES: se ficasse, na proxima partida o cookie dela iria
+/// para o novo.
+fn guardar_troca(g: &Guarda, s: &Servidor) -> std::io::Result<()> {
+    passar_a_vez(|| g.gravar_sessao(None).and_then(|()| g.gravar_servidor(s)))
+}
+
+/// "Trocar de servidor": esquece o servidor e a sessao; o proximo passo e' parear de novo. `Err` = a pasta nao
+/// apagou: fechado sem parear, o aplicativo voltaria ao servidor antigo (a tela de parear avisa).
+pub(crate) fn esquecer() -> Result<(), ErroApi> {
     let mut a = ATUAL.write().unwrap_or_else(|e| e.into_inner());
-    if let Some(g) = &a.guarda {
-        let _ = g.esquecer();
-    }
     a.cliente = None;
+    match &a.guarda {
+        Some(g) => passar_a_vez(|| g.esquecer())
+            .map_err(|_| erro_app("app.nao_esqueceu", "app.nao_esqueceu")),
+        None => {
+            passar_a_vez(|| ());
+            Ok(())
+        }
+    }
 }
 
 pub(super) async fn pedir(
@@ -432,8 +461,16 @@ mod testes {
     use tokio_rustls::rustls::{self, ServerConfig};
     use tokio_rustls::TlsAcceptor;
 
-    use super::{endereco_digitado, impressao, parear, pem_para_der, Cliente, Metodo};
-    use crate::guarda::Guarda;
+    use super::{
+        endereco_digitado, guardar_troca, impressao, parear, passar_a_vez, pem_para_der, Cliente,
+        Metodo, PoteGuardado,
+    };
+    use crate::guarda::{Guarda, Servidor};
+    use reqwest::cookie::CookieStore;
+    use reqwest::header::HeaderValue;
+
+    /// Os testes que passam a vez rodam um de cada vez (a vez e' do processo inteiro).
+    static UM_DE_CADA_VEZ: Mutex<()> = Mutex::new(());
     use base64::engine::general_purpose::STANDARD;
     use base64::Engine;
     use crm360_tipos::rede::codigo_de_pareamento;
@@ -746,6 +783,52 @@ mod testes {
         let p = std::env::temp_dir().join(format!("crm360_nativo_{nome}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         p
+    }
+
+    #[test]
+    fn sem_apagar_a_sessao_antiga_o_servidor_novo_nao_fica_gravado() {
+        let _serie = UM_DE_CADA_VEZ.lock().unwrap_or_else(|e| e.into_inner());
+        let p = pasta("troca");
+        let g = Guarda::em(&p);
+        // a sessao que nao se apaga: no lugar do arquivo, uma pasta com algo dentro
+        std::fs::create_dir_all(p.join("sessao").join("preso")).unwrap();
+        let novo = Servidor {
+            base: "https://192.168.0.20:8361".into(),
+            autoridade: Some(vec![1, 2, 3]),
+        };
+        assert!(guardar_troca(&g, &novo).is_err());
+        assert_eq!(
+            g.servidor(),
+            None,
+            "o cookie do antigo iria para o novo na proxima partida"
+        );
+        std::fs::remove_dir_all(p.join("sessao")).unwrap();
+        guardar_troca(&g, &novo).unwrap();
+        assert_eq!(g.servidor(), Some(novo));
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn resposta_atrasada_do_servidor_antigo_nao_regrava_a_sessao() {
+        let _serie = UM_DE_CADA_VEZ.lock().unwrap_or_else(|e| e.into_inner());
+        let p = pasta("atrasada");
+        let g = Guarda::em(&p);
+        let url = reqwest::Url::parse("https://192.168.0.10:8361").unwrap();
+        let pote = PoteGuardado::novo(url.clone(), Some(g.clone()));
+        let cookie = |v: &str| {
+            HeaderValue::from_str(&format!("__Host-crm360_sessao={v}; Path=/; Secure")).unwrap()
+        };
+        pote.set_cookies(&mut [&cookie("a")].into_iter(), &url);
+        assert!(
+            g.sessao().is_some_and(|s| s.contains("=a")),
+            "{:?}",
+            g.sessao()
+        );
+        // "Trocar de servidor" apaga a pasta; depois chega a resposta que estava a caminho
+        passar_a_vez(|| g.esquecer()).unwrap();
+        pote.set_cookies(&mut [&cookie("b")].into_iter(), &url);
+        assert_eq!(g.sessao(), None);
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     #[test]

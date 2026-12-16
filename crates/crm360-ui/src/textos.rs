@@ -63,6 +63,7 @@ const PT_BR: &[(&str, &str)] = &[
         "app.codigo_nao_confere",
         "O código não confere com o deste servidor. Confira os 16 caracteres em Configurações, Uso pela rede; se estiverem certos, não continue: a rede pode não ser a da loja.",
     ),
+    ("app.nao_esqueceu", "O aplicativo não conseguiu esquecer o servidor anterior. Pareie o novo agora; fechado antes disso, ele volta ao anterior."),
     ("app.nao_gravou", "O aplicativo não conseguiu guardar o servidor. Libere espaço no celular e tente de novo."),
     (
         "erro.resposta_estranha",

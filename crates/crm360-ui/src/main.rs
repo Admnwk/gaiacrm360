@@ -312,7 +312,7 @@ const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
 fn App() -> Element {
     let situacao = use_context_provider(|| {
         Signal::new(if api::precisa_parear() {
-            Situacao::Parear
+            Situacao::Parear { aviso: None }
         } else {
             Situacao::Conferindo
         })
@@ -337,7 +337,7 @@ fn App() -> Element {
         let _ = tentativa();
         let mut situacao = situacao;
         if api::precisa_parear() {
-            situacao.set(Situacao::Parear);
+            situacao.set(Situacao::Parear { aviso: None });
             return;
         }
         spawn(async move {
@@ -363,7 +363,7 @@ fn App() -> Element {
         style { {ESTILO} }
         div { class: "app", "data-tema": "{tema}",
             match situacao() {
-                Situacao::Parear => rsx! { parear::Parear {} },
+                Situacao::Parear { aviso } => rsx! { parear::Parear { aviso } },
                 Situacao::Conferindo => rsx! {
                     div { class: "centro", span { class: "suave", {t("geral.carregando")} } }
                 },
