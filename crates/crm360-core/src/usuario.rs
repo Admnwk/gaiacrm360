@@ -363,12 +363,21 @@ pub async fn trocar_senha(b: &Banco, s: &Sessao, troca: &TrocaSenha) -> Resultad
     let hash = senha::hash(&troca.nova)?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("UPDATE usuario SET senha_hash = ?, trocar_senha = 0, rev = rev + 1, atualizado_em = ? WHERE id = ?")
-        .bind(&hash)
-        .bind(&em)
-        .bind(s.eu.id)
-        .execute(&mut *tx)
-        .await?;
+    // so' grava se o hash ainda e' o conferido: outra troca ou a redefinicao do admin no meio fazem a atual nao valer
+    let n = sqlx::query(
+        "UPDATE usuario SET senha_hash = ?, trocar_senha = 0, rev = rev + 1, atualizado_em = ?
+          WHERE id = ? AND senha_hash = ?",
+    )
+    .bind(&hash)
+    .bind(&em)
+    .bind(s.eu.id)
+    .bind(&hash_atual)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(Erro::campo("atual", "usuario.senha_atual_errada"));
+    }
     sqlx::query("DELETE FROM sessao WHERE usuario_id = ? AND token_hash <> ?")
         .bind(s.eu.id)
         .bind(&s.token_hash)
