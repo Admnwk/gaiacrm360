@@ -123,10 +123,42 @@ pub(crate) fn use_api() -> Api {
     use_context::<Api>()
 }
 
+/// Marca, no navegador ou na pasta do aplicativo, o "Sair" que o servidor nao confirmou.
+const SAIR_PENDENTE: &str = "crm360_sair_pendente";
+
+/// Ha' um "Sair" que o servidor ainda nao confirmou neste navegador ou aparelho.
+fn saida_pendente() -> bool {
+    crate::plataforma::guardado(SAIR_PENDENTE).is_some_and(|v| v == "1")
+}
+
 impl Api {
     /// O cliente sobre a situacao da sessao (so' a raiz do aplicativo cria).
     pub(crate) fn nova(situacao: Signal<Situacao>) -> Self {
         Self { situacao }
+    }
+
+    /// "Sair": a tela sai de qualquer jeito. Se o servidor nao confirma (sem conexao, erro dele), a sessao segue
+    /// valendo la' e o cookie continua no navegador; a saida fica pendente aqui, a tela avisa, e a proxima abertura
+    /// ou entrada encerra a sessao antiga antes de tudo ([`Api::refazer_saida`]).
+    pub(crate) async fn sair(mut self) {
+        let confirmou = self
+            .fazer::<()>(Metodo::Delete, "/sessao", None)
+            .await
+            .is_ok();
+        crate::plataforma::guardar(SAIR_PENDENTE, if confirmou { "0" } else { "1" });
+        let aviso = (!confirmou).then(|| t("casca.sair_sem_conexao").to_string());
+        self.situacao.set(Situacao::Fora { aviso });
+    }
+
+    /// Encerra no servidor a sessao de um "Sair" pendente. Sem pendencia, nao pede nada. Enquanto o servidor nao
+    /// confirmar, devolve o erro: quem chama nao segue para dentro.
+    pub(crate) async fn refazer_saida(self) -> Result<(), ErroApi> {
+        if !saida_pendente() {
+            return Ok(());
+        }
+        self.fazer::<()>(Metodo::Delete, "/sessao", None).await?;
+        crate::plataforma::guardar(SAIR_PENDENTE, "0");
+        Ok(())
     }
 
     /// GET com resposta JSON.

@@ -9,7 +9,7 @@
 use crm360_tipos::acesso::{Perfil, Permissao};
 use dioxus::prelude::*;
 
-use crate::api::{self, use_api, Metodo, Situacao};
+use crate::api::{self, use_api};
 use crate::busca::BuscaGlobal;
 use crate::configuracoes::em_configuracoes;
 use crate::icones::{Icone, NomeIcone};
@@ -124,7 +124,6 @@ fn guardar_barra(recolhida: bool) {
 pub(crate) fn Casca() -> Element {
     let eu = use_eu();
     let api = use_api();
-    let mut situacao = use_context::<Signal<Situacao>>();
     let mut escuro = use_context::<Signal<bool>>();
     let mut folha = use_context::<Signal<FolhaAberta>>();
     let mut folha_negocio = use_context::<Signal<negocio::FolhaNegocio>>();
@@ -348,11 +347,8 @@ pub(crate) fn Casca() -> Element {
                                 class: "item-menu",
                                 role: "menuitem",
                                 id: "sair",
-                                onclick: move |_| async move {
-                                    // sair nao depende da resposta: a sessao local acaba de qualquer jeito
-                                    let _ = api.fazer::<()>(Metodo::Delete, "/sessao", None).await;
-                                    situacao.set(Situacao::Fora { aviso: None });
-                                },
+                                // a tela sai de qualquer jeito; sem confirmacao do servidor, a saida fica pendente
+                                onclick: move |_| api.sair(),
                                 {t("casca.sair")}
                             }
                         }

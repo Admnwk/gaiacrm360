@@ -74,6 +74,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("casca.pessoas", "Pessoas"),
     ("casca.novo", "Novo"),
     ("casca.sair", "Sair"),
+    (
+        "casca.sair_sem_conexao",
+        "Você saiu, mas sem conexão o servidor não soube: a sessão será encerrada lá assim que este aparelho voltar a falar com ele.",
+    ),
     ("casca.tema", "Tema claro ou escuro"),
     ("casca.claro", "Claro"),
     ("casca.escuro", "Escuro"),
