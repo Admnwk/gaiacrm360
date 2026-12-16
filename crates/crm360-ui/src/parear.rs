@@ -126,7 +126,7 @@ pub(crate) fn Parear() -> Element {
 /// "Trocar de servidor", so' no aplicativo (no navegador o servidor e' o endereco da pagina).
 #[component]
 pub(crate) fn TrocarServidor() -> Element {
-    let mut situacao = use_context::<Signal<Situacao>>();
+    let api = api::use_api();
     if !api::NO_APP {
         return rsx! {};
     }
@@ -135,10 +135,7 @@ pub(crate) fn TrocarServidor() -> Element {
             class: "link",
             id: "trocar-servidor",
             r#type: "button",
-            onclick: move |_| {
-                api::esquecer_servidor();
-                situacao.set(Situacao::Parear);
-            },
+            onclick: move |_| api.trocar_servidor(),
             {t("parear.trocar")}
         }
     }
