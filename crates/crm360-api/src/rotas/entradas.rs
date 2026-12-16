@@ -291,13 +291,14 @@ async fn receber_webhook(
     corpo: Body,
 ) -> Response {
     let agora = tempo::agora();
-    if let Some(ip) = ip {
-        if let Err(falta) = e.limite_de_envio.tentar(ip, std::time::Instant::now()) {
-            return crate::limite::com_espera(
-                ErroHttp(Erro::NaoAutenticado("entrada.muitos_envios")).into_response(),
-                falta,
-            );
-        }
+    if let Err(falta) = e
+        .limite_de_envio
+        .tentar(crate::limite::chave(ip), std::time::Instant::now())
+    {
+        return crate::limite::com_espera(
+            ErroHttp(Erro::NaoAutenticado("entrada.muitos_envios")).into_response(),
+            falta,
+        );
     }
     let origem = match entrada::origem_publica(&e.banco, &chave, agora).await {
         Ok(Some(o)) if o.tipo == TipoOrigem::Webhook => o,

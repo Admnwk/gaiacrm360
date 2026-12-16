@@ -30,7 +30,7 @@ mod rotas;
 
 pub use borda::CABECALHO_ID;
 pub use face::{tipo_do_arquivo, Arquivo};
-pub use logado::COOKIE_SESSAO;
+pub use logado::{COOKIE_SESSAO, COOKIE_SESSAO_SEGURO};
 
 /// O que toda rota recebe.
 #[derive(Clone)]
@@ -217,7 +217,7 @@ impl Modify for Seguranca {
         let c = api.components.get_or_insert_with(Default::default);
         c.add_security_scheme(
             "cookie",
-            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(COOKIE_SESSAO))),
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(COOKIE_SESSAO_SEGURO))),
         );
         c.add_security_scheme(
             "token",

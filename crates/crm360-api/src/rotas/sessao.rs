@@ -42,13 +42,14 @@ async fn entrar(
     IpCliente(ip): IpCliente,
     Corpo(pedido): Corpo<Entrar>,
 ) -> ResLimitada<impl IntoResponse> {
-    if let Some(ip) = ip {
-        if let Err(falta) = e.limite_de_entrada.tentar(ip, std::time::Instant::now()) {
-            return Err(Recusa::Limite(
-                Erro::NaoAutenticado("sessao.muitas_tentativas"),
-                falta,
-            ));
-        }
+    if let Err(falta) = e
+        .limite_de_entrada
+        .tentar(crate::limite::chave(ip), std::time::Instant::now())
+    {
+        return Err(Recusa::Limite(
+            Erro::NaoAutenticado("sessao.muitas_tentativas"),
+            falta,
+        ));
     }
     let aberta = sessao::entrar(&e.banco, &pedido, tempo::agora()).await?;
     Ok((
@@ -66,7 +67,7 @@ async fn entrar(
 /// Sai: encerra a sessao do pedido e apaga o cookie. Sem sessao, nao e' erro.
 #[utoipa::path(delete, path = "/sessao", tag = "sessao", responses((status = 204)))]
 async fn sair(State(e): State<Estado>, h: HeaderMap) -> Res<impl IntoResponse> {
-    if let Some(t) = token(&h) {
+    if let Some(t) = token(&h, e.config.cookie_seguro) {
         sessao::sair(&e.banco, t.texto()).await?;
     }
     Ok((

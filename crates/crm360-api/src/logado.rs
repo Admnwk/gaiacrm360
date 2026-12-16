@@ -17,8 +17,20 @@ use crm360_core::sessao::{self, Sessao};
 use crate::erro::ErroHttp;
 use crate::Estado;
 
-/// O nome do cookie da sessao.
+/// O nome do cookie da sessao sem `Secure` (rede local em http).
 pub const COOKIE_SESSAO: &str = "crm360_sessao";
+/// O nome com `Secure` (https, o padrao): o prefixo `__Host-` faz o navegador so' aceitar o cookie vindo de https, com
+/// `Path=/` e sem `Domain`, entao outro site do mesmo dominio nao consegue plantar uma sessao nele.
+pub const COOKIE_SESSAO_SEGURO: &str = "__Host-crm360_sessao";
+
+/// O nome do cookie para a configuracao do servidor.
+pub(crate) fn nome_do_cookie(seguro: bool) -> &'static str {
+    if seguro {
+        COOKIE_SESSAO_SEGURO
+    } else {
+        COOKIE_SESSAO
+    }
+}
 
 /// O token do pedido e de onde veio.
 pub(crate) enum Token {
@@ -34,17 +46,22 @@ impl Token {
     }
 }
 
-pub(crate) fn token(h: &HeaderMap) -> Option<Token> {
+/// O token do pedido. Com `seguro`, so' o cookie `__Host-`: o de nome sem prefixo pode ter sido plantado.
+pub(crate) fn token(h: &HeaderMap, seguro: bool) -> Option<Token> {
     if let Some(v) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(t) = v.strip_prefix("Bearer ") {
-            return Some(Token::Portador(t.trim().to_string()));
+        // o esquema nao diferencia maiusculas (RFC 9110, 11.1)
+        if let Some((esquema, t)) = v.trim_start().split_once(' ') {
+            if esquema.eq_ignore_ascii_case("bearer") {
+                return Some(Token::Portador(t.trim().to_string()));
+            }
         }
     }
+    let cookie = nome_do_cookie(seguro);
     for v in h.get_all(header::COOKIE) {
         let Ok(v) = v.to_str() else { continue };
         for par in v.split(';') {
             if let Some((nome, valor)) = par.trim().split_once('=') {
-                if nome == COOKIE_SESSAO && !valor.is_empty() {
+                if nome == cookie && !valor.is_empty() {
                     return Some(Token::Cookie(valor.to_string()));
                 }
             }
@@ -87,7 +104,7 @@ impl FromRequestParts<Estado> for Logado {
         parts: &mut Parts,
         estado: &Estado,
     ) -> Result<Self, Self::Rejection> {
-        let Some(t) = token(&parts.headers) else {
+        let Some(t) = token(&parts.headers, estado.config.cookie_seguro) else {
             return Err(ErroHttp(Erro::NaoAutenticado("sessao.expirada")));
         };
         let muda = !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
@@ -106,6 +123,7 @@ pub(crate) fn cookie(token: &str, seguro: bool) -> String {
     } else {
         sessao::DURACAO_MAXIMA.whole_seconds()
     };
+    let nome = nome_do_cookie(seguro);
     let seguro = if seguro { "; Secure" } else { "" };
-    format!("{COOKIE_SESSAO}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={idade}{seguro}")
+    format!("{nome}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={idade}{seguro}")
 }

@@ -9950,7 +9950,7 @@
     "securitySchemes": {
       "cookie": {
         "in": "cookie",
-        "name": "crm360_sessao",
+        "name": "__Host-crm360_sessao",
         "type": "apiKey"
       },
       "token": {

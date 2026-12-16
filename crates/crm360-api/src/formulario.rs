@@ -336,21 +336,22 @@ pub(crate) async fn receber(
     corpo: Body,
 ) -> Response {
     let agora = tempo::agora();
-    if let Some(ip) = ip {
-        if let Err(falta) = e.limite_de_formulario.tentar(ip, std::time::Instant::now()) {
-            return crate::limite::com_espera(
-                html(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    pagina_simples(
-                        &t("formulario.falhou"),
-                        &t("entrada.muitos_envios"),
-                        "muitos",
-                    ),
-                    &[],
+    if let Err(falta) = e
+        .limite_de_formulario
+        .tentar(crate::limite::chave(ip), std::time::Instant::now())
+    {
+        return crate::limite::com_espera(
+            html(
+                StatusCode::TOO_MANY_REQUESTS,
+                pagina_simples(
+                    &t("formulario.falhou"),
+                    &t("entrada.muitos_envios"),
+                    "muitos",
                 ),
-                falta,
-            );
-        }
+                &[],
+            ),
+            falta,
+        );
     }
     let o = match canal(&e, &chave).await {
         Ok(o) => o,

@@ -36,11 +36,15 @@ struct Api {
 
 impl Api {
     async fn nova() -> Self {
+        Self::com_cookie(true).await
+    }
+
+    async fn com_cookie(cookie_seguro: bool) -> Self {
         let banco = Banco::em_memoria().await.unwrap();
         let app = roteador(Estado::novo(
             banco.clone(),
             Config {
-                cookie_seguro: true,
+                cookie_seguro,
                 entradas_por_minuto: 10,
             },
         ));
@@ -252,7 +256,7 @@ async fn primeira_entrada_com_senha_provisoria_so_deixa_trocar_a_senha() {
     assert_eq!(r.status, StatusCode::OK);
     let cookie = r.headers[header::SET_COOKIE].to_str().unwrap().to_string();
     for parte in [
-        "crm360_sessao=",
+        "__Host-crm360_sessao=",
         "HttpOnly",
         "SameSite=Strict",
         "Secure",
@@ -351,6 +355,26 @@ async fn muitas_entradas_do_mesmo_ip_esperam() {
 }
 
 #[tokio::test]
+async fn sem_endereco_do_cliente_o_limite_de_entrada_vale_igual() {
+    // servidor montado sem ConnectInfo: todos dividem a mesma conta, o limite nao some calado
+    let api = Api::nova().await;
+    let mut ultimo = StatusCode::OK;
+    for i in 0..11 {
+        let req = Request::post("/api/v1/sessao")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"login": format!("u{i}"), "senha": "errada errada errada"}).to_string(),
+            ))
+            .unwrap();
+        ultimo = api.pedir(req).await.status;
+        if i < 10 {
+            assert_eq!(ultimo, StatusCode::UNAUTHORIZED, "tentativa {i}");
+        }
+    }
+    assert_eq!(ultimo, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn atras_do_tunel_o_limite_de_entrada_e_por_cliente() {
     // Pelo tunel local o par e' sempre o proprio computador: o limite conta pelo endereco que o tunel informa,
     // senao um cliente que erra a senha faz todos os outros esperarem.
@@ -445,13 +469,52 @@ async fn aviso_do_login_so_na_propria_maquina_com_senha_provisoria() {
 }
 
 #[tokio::test]
+async fn com_https_so_o_cookie_host_vale_e_o_bearer_ignora_maiusculas() {
+    async fn lista(api: &Api, cookie: Option<String>, auth: Option<String>) -> StatusCode {
+        let mut b = Request::get("/api/v1/pessoas");
+        if let Some(c) = cookie {
+            b = b.header(header::COOKIE, c);
+        }
+        if let Some(a) = auth {
+            b = b.header(header::AUTHORIZATION, a);
+        }
+        api.pedir(b.body(Body::empty()).unwrap()).await.status
+    }
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Vendedor).await;
+    assert_eq!(
+        lista(&api, Some(format!("__Host-crm360_sessao={t}")), None).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        lista(&api, Some(format!("crm360_sessao={t}")), None).await,
+        StatusCode::UNAUTHORIZED,
+        "sem o prefixo, o cookie pode ter sido plantado por outro site do dominio"
+    );
+    for esquema in ["Bearer", "bearer", "BEARER"] {
+        assert_eq!(
+            lista(&api, None, Some(format!("{esquema} {t}"))).await,
+            StatusCode::OK,
+            "{esquema}"
+        );
+    }
+    // rede local em http: sem Secure o navegador recusaria o prefixo, o nome e' o simples
+    let local = Api::com_cookie(false).await;
+    let t = local.logado("ana", Perfil::Vendedor).await;
+    assert_eq!(
+        lista(&local, Some(format!("crm360_sessao={t}")), None).await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn cookie_vale_so_na_propria_origem_para_mudar_algo() {
     let api = Api::nova().await;
     let t = api.logado("ana", Perfil::Vendedor).await;
     let pedido = |origem: Option<&str>, site: Option<&str>| {
         let mut b = Request::post("/api/v1/pessoas")
             .header(header::HOST, "crm.exemplo.com.br")
-            .header(header::COOKIE, format!("outro=1; crm360_sessao={t}"))
+            .header(header::COOKIE, format!("outro=1; __Host-crm360_sessao={t}"))
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(o) = origem {
             b = b.header(header::ORIGIN, o);
@@ -489,7 +552,7 @@ async fn cookie_vale_so_na_propria_origem_para_mudar_algo() {
     );
     // leitura pelo cookie vale de qualquer jeito; o token no cabecalho nao depende de origem
     let req = Request::get("/api/v1/pessoas")
-        .header(header::COOKIE, format!("crm360_sessao={t}"))
+        .header(header::COOKIE, format!("__Host-crm360_sessao={t}"))
         .body(Body::empty())
         .unwrap();
     assert_eq!(api.pedir(req).await.status, StatusCode::OK);
