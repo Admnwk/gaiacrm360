@@ -32,6 +32,12 @@ pub(crate) fn Entrar(aviso: Option<String>) -> Element {
         }
         enviando.set(true);
         erro.set(None);
+        // a sessao de um "Sair" sem conexao acaba antes: senao a proxima abertura derrubaria a nova
+        if let Err(e) = api.refazer_saida().await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let pedido = PedidoEntrar {
             login: login(),
             senha: senha(),
@@ -144,10 +150,7 @@ pub(crate) fn TrocarSenha(eu: Eu) -> Element {
         }
         enviando.set(false);
     };
-    let sair = move |_| async move {
-        let _ = api.fazer::<()>(Metodo::Delete, "/sessao", None).await;
-        situacao.set(Situacao::Fora { aviso: None });
-    };
+    let sair = move |_| api.sair();
 
     let geral = erro().filter(|e| e.campos.is_empty());
     rsx! {

@@ -293,6 +293,11 @@ fn App() -> Element {
             if let Ok(m) = api.ler::<BTreeMap<String, String>>("/mensagens").await {
                 catalogo.set(Catalogo(m));
             }
+            // "Sair" sem conexao da ultima vez: encerra a sessao antiga antes; sem isso, nao entra
+            if let Err(e) = api.refazer_saida().await {
+                situacao.set(Situacao::SemServidor(e));
+                return;
+            }
             match api.ler::<Eu>("/eu").await {
                 Ok(eu) => situacao.set(Situacao::Dentro(eu)),
                 Err(e) if e.status == 401 => situacao.set(Situacao::Fora { aviso: None }),
