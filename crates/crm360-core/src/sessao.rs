@@ -14,6 +14,8 @@
 //!   tempo, ate' 30 minutos. A tentativa e' contada ANTES de conferir a senha, e a contagem e o bloqueio entram na
 //!   mesma transacao de escrita: pedidos em paralelo nao passam do limite. Acertar zera a contagem. Falha de banco
 //!   no meio = nao entra.
+//! * A trilha guarda o motivo da recusa, nunca o login digitado que nao existe (pode ser um CPF ou a senha no campo
+//!   errado). Login inexistente e conta bloqueada entram uma vez por [`FALHA_REPETIDA`] e por conta.
 
 use crm360_tipos::acesso::{Entrar, Eu, Perfil, Permissao};
 use serde_json::json;
@@ -37,6 +39,9 @@ pub const BLOQUEIO_MAXIMO: Duration = Duration::minutes(30);
 pub const SESSOES_POR_USUARIO: i64 = 10;
 /// O uso da sessao e' regravado no maximo uma vez por este intervalo.
 const REGRAVAR_USO: Duration = Duration::seconds(60);
+/// A mesma recusa sem senha conferida (login inexistente; conta bloqueada) entra na trilha uma vez por este
+/// intervalo e por conta.
+pub const FALHA_REPETIDA: Duration = Duration::minutes(10);
 
 /// Tipos de evento de acesso.
 pub mod tipo {
@@ -145,14 +150,8 @@ pub async fn entrar(b: &Banco, pedido: &Entrar, agora: OffsetDateTime) -> Result
     .await?;
     let Some(u) = u else {
         senha::conferir_em_vao(&pedido.senha);
-        let login_curto: String = login.chars().take(60).collect();
-        falha(
-            b,
-            None,
-            &em,
-            json!({ "motivo": "login_inexistente", "login": login_curto }),
-        )
-        .await?;
+        // o que foi digitado (um CPF, a senha no campo errado) nao vai para a trilha, que nao se apaga
+        falha_sem_repetir(b, None, agora, "login_inexistente").await?;
         return Err(CREDENCIAIS);
     };
 
@@ -182,7 +181,7 @@ pub async fn entrar(b: &Banco, pedido: &Entrar, agora: OffsetDateTime) -> Result
     tx.commit().await?;
     if falhas.is_none() {
         senha::conferir_em_vao(&pedido.senha);
-        falha(b, Some(u.id), &em, json!({ "motivo": "bloqueado" })).await?;
+        falha_sem_repetir(b, Some(u.id), agora, "bloqueado").await?;
         return Err(CREDENCIAIS);
     }
 
@@ -261,6 +260,39 @@ async fn falha(
         dados,
     };
     evento::registrar(&mut c, &Autor::sistema(), em, novo).await?;
+    Ok(())
+}
+
+/// A recusa entra na trilha se a mesma (motivo e conta) nao entrou nos ultimos [`FALHA_REPETIDA`]: sem sessao, quem
+/// martela o login nao enche a trilha. Conferir e gravar na mesma transacao de escrita: em paralelo entra 1.
+async fn falha_sem_repetir(
+    b: &Banco,
+    usuario: Option<i64>,
+    agora: OffsetDateTime,
+    motivo: &str,
+) -> Resultado<()> {
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let ja: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM evento WHERE alvo = 'usuario' AND alvo_id IS ? AND tipo = ? AND em > ?
+           AND json_extract(dados, '$.motivo') = ? LIMIT 1",
+    )
+    .bind(usuario)
+    .bind(tipo::FALHA)
+    .bind(tempo::texto(agora - FALHA_REPETIDA))
+    .bind(motivo)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if ja.is_none() {
+        let novo = Novo {
+            tipo: tipo::FALHA,
+            pessoa_id: None,
+            alvo: "usuario",
+            alvo_id: usuario,
+            dados: json!({ "motivo": motivo }),
+        };
+        evento::registrar(&mut tx, &Autor::sistema(), &tempo::texto(agora), novo).await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 

@@ -686,6 +686,98 @@ async fn tentativas_em_paralelo_nao_passam_do_limite() {
     assert_eq!(falhas, sessao::TENTATIVAS, "so' as 5 primeiras contam");
 }
 
+async fn falhas_da_trilha(b: &Banco) -> Vec<(Option<i64>, String)> {
+    sqlx::query_as("SELECT alvo_id, dados FROM evento WHERE tipo = 'sessao.falha' ORDER BY id")
+        .fetch_all(b.pool())
+        .await
+        .unwrap()
+}
+
+/// O que foi digitado no login que nao existe (um CPF, a senha no campo errado) nao vai para a trilha, que nao se
+/// apaga: so' o motivo.
+#[tokio::test]
+async fn login_inexistente_nao_grava_o_que_foi_digitado() {
+    let b = banco().await;
+    for digitado in ["123.456.789-09", "cafe com leite no campo errado"] {
+        let _ = sessao::entrar(&b, &entrar(digitado, OUTRA), agora()).await;
+        let _ = sessao::entrar(&b, &entrar(digitado, OUTRA), agora() + Duration::hours(1)).await;
+    }
+    let falhas = falhas_da_trilha(&b).await;
+    assert!(!falhas.is_empty());
+    for (alvo, dados) in falhas {
+        assert_eq!(alvo, None);
+        assert_eq!(dados, r#"{"motivo":"login_inexistente"}"#);
+    }
+}
+
+/// Sem sessao, quem martela o login enche a trilha: a mesma recusa (login inexistente, conta bloqueada) entra 1 vez
+/// por [`sessao::FALHA_REPETIDA`] e por conta; senha errada entra sempre (o bloqueio ja' a limita).
+#[tokio::test]
+async fn a_mesma_recusa_repetida_entra_uma_vez_na_janela() {
+    let b = banco().await;
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let t = agora().replace_nanosecond(0).unwrap();
+    for i in 0..30 {
+        let _ = sessao::entrar(&b, &entrar(&format!("ninguem{i}"), OUTRA), t).await;
+    }
+    for _ in 0..30 {
+        let _ = sessao::entrar(&b, &entrar("ana", "senha errada de verdade"), t).await;
+    }
+    let contar = |f: &[(Option<i64>, String)], alvo: Option<i64>, motivo: &str| {
+        f.iter()
+            .filter(|(a, d)| *a == alvo && d.contains(&format!(r#""motivo":"{motivo}""#)))
+            .count()
+    };
+    let f = falhas_da_trilha(&b).await;
+    assert_eq!(contar(&f, None, "login_inexistente"), 1, "{f:?}");
+    assert_eq!(contar(&f, Some(id), "senha"), 5, "{f:?}");
+    assert_eq!(contar(&f, Some(id), "bloqueado"), 1, "{f:?}");
+    // vencida a janela, entra de novo
+    let depois = t + sessao::FALHA_REPETIDA;
+    let _ = sessao::entrar(&b, &entrar("ninguem", OUTRA), depois).await;
+    let _ = sessao::entrar(&b, &entrar("ninguem", OUTRA), depois).await;
+    let f = falhas_da_trilha(&b).await;
+    assert_eq!(contar(&f, None, "login_inexistente"), 2, "{f:?}");
+    // a outra conta nao some na janela da primeira
+    let bia = pronto(&b, "bia", Perfil::Vendedor).await;
+    let mut tb = t;
+    for _ in 0..6 {
+        let _ = sessao::entrar(&b, &entrar("bia", "senha errada de verdade"), tb).await;
+        tb += Duration::seconds(1);
+    }
+    let f = falhas_da_trilha(&b).await;
+    assert_eq!(contar(&f, Some(bia), "bloqueado"), 1, "{f:?}");
+    assert_eq!(contar(&f, Some(id), "bloqueado"), 1, "{f:?}");
+}
+
+/// Em paralelo (banco de arquivo, pool de 8) a recusa repetida tambem entra 1 vez: conferir e gravar na mesma
+/// transacao de escrita.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn recusas_em_paralelo_entram_uma_vez() {
+    let pasta = std::env::temp_dir().join(format!("crm360-falha-paralela-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let s = crm360_core::cofre::Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = crm360_core::cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let t = agora();
+    let mut tarefas = tokio::task::JoinSet::new();
+    for i in 0..20 {
+        let b = b.clone();
+        tarefas.spawn(async move {
+            sessao::entrar(&b, &entrar(&format!("ninguem{i}"), OUTRA), t).await
+        });
+    }
+    while let Some(r) = tarefas.join_next().await {
+        assert!(r.unwrap().is_err());
+    }
+    let f = falhas_da_trilha(&b).await;
+    b.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+    assert_eq!(f.len(), 1, "{f:?}");
+}
+
 /// Banco de ARQUIVO (o `em_memoria` tem 1 conexao e esconde a corrida) com a "ana" pronta e `n` sessoes dela.
 async fn banco_de_arquivo_com_sessoes(
     nome: &str,
