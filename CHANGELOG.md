@@ -4,6 +4,40 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.6.2 - 2026-12-16
+
+Correções de segurança na entrada, na sessão e no backup. O banco da 0.6.1 abre nesta versão sem passo extra; antes de
+trocar o executável, faça um backup ("Atualizar para uma versão nova" no guia de instalação). Quem usa pela rede
+(conexão cifrada) entra de novo uma vez depois da troca: o cookie da sessão mudou de nome.
+
+### Corrigido
+
+* Backup: dois backups pedidos no mesmo segundo (o automático e o da tela, ou dois processos) gravavam no mesmo
+  arquivo e um apagava o do outro; agora cada um reserva o próprio nome antes de copiar.
+* Entrar: a contagem de senhas erradas e o bloqueio da conta acontecem juntos; tentativas em paralelo não passam mais
+  do limite de 5.
+* Entrar: pelo túnel, o limite de tentativas conta pelo endereço de quem acessa, não pelo do túnel (um cliente que
+  errava a senha fazia todos os outros esperarem).
+* Entrar: o limite por endereço conta o IPv6 pela rede /64, trata o IPv4 escrito como IPv6 como o próprio IPv4, vale
+  também quando o servidor não sabe o endereço, e guarda no máximo 10 mil endereços sem deixar um cliente novo de fora.
+  O mesmo vale para o formulário público e o webhook de entrada.
+* Entrar: senha com mais de 2048 bytes não é conferida (antes ia inteira para o cálculo do hash).
+* Entrar: login que não existe não é mais gravado na trilha (alguém que digitasse a senha ou o CPF no campo do login
+  deixava isso gravado para sempre), e a mesma recusa repetida entra na trilha uma vez a cada 10 minutos por conta.
+* Trocar a senha: duas trocas ao mesmo tempo não passam juntas, e a redefinição feita pelo administrador no meio da
+  troca prevalece.
+* Sair sem conexão: a tela sai e avisa; a sessão é encerrada no servidor na próxima abertura ou entrada, antes de
+  qualquer outra coisa (antes o navegador e o aplicativo voltavam logados).
+* Rascunhos e filtros da tela pertencem a quem digitou: outro usuário que entra no mesmo navegador ou aparelho começa
+  em branco; o mesmo usuário que volta de uma sessão vencida reencontra o que deixou.
+* Sessão por conexão cifrada: o cookie passa a se chamar `__Host-crm360_sessao`, que o navegador só aceita do próprio
+  servidor, por https; um cookie de mesmo nome sem o prefixo não abre sessão.
+* `Authorization: Bearer` aceito com o esquema em qualquer caixa (`bearer`, `BEARER`).
+* Aplicativo: ao trocar de servidor, a sessão do servidor antigo não vai para o novo, e uma resposta atrasada do
+  antigo não regrava a sessão; se o aparelho não conseguir esquecer o servidor anterior, a tela de pareamento avisa.
+* Usuários: prazo de bloqueio que não se consegue ler aparece como bloqueado, não como livre.
+* `gaiacrm360 redefinir-senha` pela console: reativar a conta entra na trilha, como na tela.
+
 ## 0.6.1 - 2026-12-14
 
 Correções de robustez: o aviso de nome parecido passa a comparar todas as fichas, o painel lê tudo no mesmo instante e
