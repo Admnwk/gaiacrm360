@@ -25,6 +25,9 @@ use crate::mensagens::Codigo;
 pub const MINIMO: usize = 15;
 /// Maximo de caracteres (o hash de texto enorme vira negacao de servico).
 pub const MAXIMO: usize = 128;
+/// Teto, em bytes, do texto que a conferencia passa ao Argon2: folga para a maior senha cadastravel em qualquer
+/// forma Unicode (ate' 4 bytes por ponto de codigo, decomposta em ate' 4). Acima disso nao ha' senha que confira.
+pub const TETO_CONFERIDO: usize = MAXIMO * 16;
 
 fn argon() -> Resultado<Argon2<'static>> {
     let params = Params::new(19_456, 2, 1, None)
@@ -89,12 +92,16 @@ pub fn hash(senha: &str) -> Resultado<String> {
         .to_string())
 }
 
-/// `true` se a senha confere com o hash. Hash ilegivel = nao confere.
+/// `true` se a senha confere com o hash. Hash ilegivel = nao confere. Texto acima de [`TETO_CONFERIDO`] nao confere
+/// e nao vai ao Argon2 (nem a normalizacao): o Argon2 roda sobre o vazio, no mesmo tempo de uma conferencia comum.
 pub fn confere(senha: &str, hash_gravado: &str) -> bool {
-    match (PasswordHash::new(hash_gravado), argon()) {
+    let longa = senha.len() > TETO_CONFERIDO;
+    let senha = if longa { "" } else { senha };
+    let certa = match (PasswordHash::new(hash_gravado), argon()) {
         (Ok(h), Ok(a)) => a.verify_password(nfc(senha).as_bytes(), &h).is_ok(),
         _ => false,
-    }
+    };
+    certa && !longa
 }
 
 /// Gasta o mesmo tempo de uma conferencia de verdade, para login inexistente nao responder mais rapido.

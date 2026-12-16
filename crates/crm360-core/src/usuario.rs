@@ -45,6 +45,45 @@ pub fn login_normalizado(login: &str) -> Option<String> {
     ok.then_some(l)
 }
 
+#[cfg(test)]
+mod testes {
+    use super::Linha;
+
+    fn com_bloqueio(ate: &str) -> Linha {
+        Linha {
+            id: 1,
+            login: "ana".into(),
+            nome: "Ana".into(),
+            perfil: "vendedor".into(),
+            ativo: 1,
+            trocar_senha: 0,
+            bloqueado_ate: Some(ate.into()),
+            email: None,
+            rev: 1,
+        }
+    }
+
+    #[test]
+    fn o_bloqueio_que_termina_agora_ja_nao_vale() {
+        // a mesma fronteira do login (`bloqueado_ate <= agora` entra): no instante exato a conta ja' esta' livre
+        let agora = "2026-12-16T12:00:00Z";
+        assert_eq!(com_bloqueio(agora).usuario(agora).bloqueado_ate, None);
+        assert_eq!(
+            com_bloqueio("2026-12-16T12:00:01Z")
+                .usuario(agora)
+                .bloqueado_ate
+                .as_deref(),
+            Some("2026-12-16T12:00:01Z")
+        );
+        assert_eq!(
+            com_bloqueio("2026-12-16T11:59:59Z")
+                .usuario(agora)
+                .bloqueado_ate,
+            None
+        );
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct Linha {
     id: i64,
@@ -514,15 +553,25 @@ pub async fn redefinir_pela_console(b: &Banco, login: &str) -> Resultado<String>
     let hash = senha::hash(&nova)?;
     // achar, reativar e redefinir na mesma transacao: nada fica pela metade
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let id: i64 = sqlx::query_scalar("SELECT id FROM usuario WHERE login = ?")
+    let (id, ativo): (i64, i64) = sqlx::query_as("SELECT id, ativo FROM usuario WHERE login = ?")
         .bind(login.trim())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(Erro::NaoEncontrado)?;
-    sqlx::query("UPDATE usuario SET ativo = 1 WHERE id = ?")
-        .bind(id)
-        .execute(&mut *tx)
+    if ativo != 1 {
+        sqlx::query("UPDATE usuario SET ativo = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        // a reativacao e' alteracao do usuario como a da tela: entra na trilha
+        evento::registrar(
+            &mut tx,
+            &Autor::sistema(),
+            &tempo::agora_texto(),
+            evento_de_usuario(tipo::ALTERADO, id, json!({ "campos": ["ativo"] })),
+        )
         .await?;
+    }
     gravar_redefinicao(&mut tx, id, &Autor::sistema(), &hash).await?;
     tx.commit().await?;
     Ok(nova)
