@@ -204,6 +204,73 @@ pub(crate) struct Tentativa(pub(crate) u32);
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct FolhaAberta(pub(crate) bool);
 
+/// Declara o que a tela guarda de quem esta' dentro: cada estado vira um contexto (as telas o pegam pelo tipo,
+/// como sempre) e entra no [`DoUsuario::zerar`] sem ser listado de novo.
+macro_rules! estado_do_usuario {
+    ($($campo:ident: $tipo:ty),* $(,)?) => {
+        /// O que a tela guarda de quem esta' dentro (rascunhos, buscas, filtros, folhas abertas) pertence ao usuario
+        /// que digitou: entra OUTRO usuario e encontra tudo em branco; o MESMO, de volta de uma sessao que terminou
+        /// no servidor, reencontra o que deixou. "Sair" e "Trocar de servidor" esquecem tudo. Estado novo que
+        /// guarde algo digitado ou escolhido por quem esta' dentro entra na lista do [`App`].
+        #[derive(Clone, Copy)]
+        pub(crate) struct DoUsuario {
+            /// De quem e' o que esta' guardado; `None` = de ninguem (em branco).
+            de_quem: Signal<Option<i64>>,
+            $($campo: Signal<$tipo>,)*
+        }
+
+        impl DoUsuario {
+            /// Cria os contextos (so' a raiz do aplicativo chama, uma vez).
+            fn prover() -> Self {
+                Self {
+                    de_quem: use_context_provider(|| Signal::new(None)),
+                    $($campo: use_context_provider(|| Signal::new(<$tipo>::default())),)*
+                }
+            }
+
+            fn zerar(&mut self) {
+                $(self.$campo.set(<$tipo>::default());)*
+            }
+        }
+    };
+}
+
+estado_do_usuario! {
+    pessoa_nova: novo::Rascunho,
+    edicoes: edicao::Rascunhos,
+    // o filtro da lista mora acima das telas: voltar da ficha encontra a lista como estava
+    filtro_pessoas: pessoas::Filtro,
+    busca_negocios: crm360_tipos::negocio::BuscaNegocios,
+    folha_pessoa: FolhaAberta,
+    so_meus: funil::SoMeus,
+    funil: funil::FunilEscolhido,
+    recarga_negocios: negocio::RecargaNegocios,
+    folha_negocio: negocio::FolhaNegocio,
+    negocio_novo: negocio::RascunhoNegocio,
+    recarga_tarefas: tarefa::RecargaTarefas,
+    folha_tarefa: tarefa::FolhaTarefa,
+    tarefa_nova: tarefa::RascunhoTarefa,
+    so_minhas: hoje::SoMinhas,
+    recarga_entradas: entradas::RecargaEntradas,
+    eliminada: titular::Eliminada,
+}
+
+impl DoUsuario {
+    /// `usuario` vai entrar: o que esta' guardado de outro usuario se apaga antes de a primeira tela aparecer.
+    pub(crate) fn entrou(mut self, usuario: i64) {
+        if *self.de_quem.peek() != Some(usuario) {
+            self.zerar();
+            self.de_quem.set(Some(usuario));
+        }
+    }
+
+    /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.
+    pub(crate) fn esquecer(mut self) {
+        self.zerar();
+        self.de_quem.set(None);
+    }
+}
+
 fn main() {
     // Fora do navegador a interface nao nasceu do servidor: diz com quem conversar. E' o servidor pareado (lembrado
     // na pasta privada do aplicativo); sem ele, o endereco dado na compilacao (so' no desenvolvimento); sem os dois,
@@ -251,24 +318,8 @@ fn App() -> Element {
         })
     });
     let mut catalogo = use_context_provider(|| Signal::new(Catalogo::default()));
-    let api = use_context_provider(|| Api::nova(situacao));
-    use_context_provider(|| Signal::new(novo::Rascunho::default()));
-    use_context_provider(|| Signal::new(edicao::Rascunhos::default()));
-    // o filtro da lista mora acima das telas: voltar da ficha encontra a lista como estava
-    use_context_provider(|| Signal::new(pessoas::Filtro::default()));
-    use_context_provider(|| Signal::new(crm360_tipos::negocio::BuscaNegocios::default()));
-    use_context_provider(|| Signal::new(FolhaAberta(false)));
-    use_context_provider(|| Signal::new(funil::SoMeus::default()));
-    use_context_provider(|| Signal::new(funil::FunilEscolhido::default()));
-    use_context_provider(|| Signal::new(negocio::RecargaNegocios::default()));
-    use_context_provider(|| Signal::new(negocio::FolhaNegocio::default()));
-    use_context_provider(|| Signal::new(negocio::RascunhoNegocio::default()));
-    use_context_provider(|| Signal::new(tarefa::RecargaTarefas::default()));
-    use_context_provider(|| Signal::new(tarefa::FolhaTarefa::default()));
-    use_context_provider(|| Signal::new(tarefa::RascunhoTarefa::default()));
-    use_context_provider(|| Signal::new(hoje::SoMinhas::default()));
-    use_context_provider(|| Signal::new(entradas::RecargaEntradas::default()));
-    use_context_provider(|| Signal::new(titular::Eliminada::default()));
+    let do_usuario = DoUsuario::prover();
+    let api = use_context_provider(|| Api::nova(situacao, do_usuario));
     let mut escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
     // sem escolha da pessoa, o tema do sistema (no aplicativo ele so' se sabe depois da primeira tela)
     use_hook(move || {
@@ -299,7 +350,7 @@ fn App() -> Element {
                 return;
             }
             match api.ler::<Eu>("/eu").await {
-                Ok(eu) => situacao.set(Situacao::Dentro(eu)),
+                Ok(eu) => api.entrou(eu),
                 Err(e) if e.status == 401 => situacao.set(Situacao::Fora { aviso: None }),
                 Err(e) => situacao.set(Situacao::SemServidor(e)),
             }

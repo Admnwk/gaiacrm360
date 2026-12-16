@@ -116,6 +116,7 @@ pub(crate) enum Metodo {
 #[derive(Clone, Copy)]
 pub(crate) struct Api {
     situacao: Signal<Situacao>,
+    do_usuario: crate::DoUsuario,
 }
 
 /// O cliente da API, ligado a situacao da sessao do aplicativo.
@@ -133,8 +134,24 @@ fn saida_pendente() -> bool {
 
 impl Api {
     /// O cliente sobre a situacao da sessao (so' a raiz do aplicativo cria).
-    pub(crate) fn nova(situacao: Signal<Situacao>) -> Self {
-        Self { situacao }
+    pub(crate) fn nova(situacao: Signal<Situacao>, do_usuario: crate::DoUsuario) -> Self {
+        Self {
+            situacao,
+            do_usuario,
+        }
+    }
+
+    /// Quem esta' dentro: o que a tela guardava de OUTRO usuario se apaga antes da primeira tela.
+    pub(crate) fn entrou(mut self, eu: Eu) {
+        self.do_usuario.entrou(eu.id);
+        self.situacao.set(Situacao::Dentro(eu));
+    }
+
+    /// "Trocar de servidor" (so' no aplicativo): esquece o servidor e o que foi digitado, e volta ao pareamento.
+    pub(crate) fn trocar_servidor(mut self) {
+        esquecer_servidor();
+        self.do_usuario.esquecer();
+        self.situacao.set(Situacao::Parear);
     }
 
     /// "Sair": a tela sai de qualquer jeito. Se o servidor nao confirma (sem conexao, erro dele), a sessao segue
@@ -147,6 +164,7 @@ impl Api {
             .is_ok();
         crate::plataforma::guardar(SAIR_PENDENTE, if confirmou { "0" } else { "1" });
         let aviso = (!confirmou).then(|| t("casca.sair_sem_conexao").to_string());
+        self.do_usuario.esquecer();
         self.situacao.set(Situacao::Fora { aviso });
     }
 

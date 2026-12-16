@@ -13,7 +13,6 @@ use crate::textos::t;
 #[component]
 pub(crate) fn Entrar(aviso: Option<String>) -> Element {
     let api = use_api();
-    let mut situacao = use_context::<Signal<Situacao>>();
     let mut login = use_signal(String::new);
     let mut senha = use_signal(String::new);
     let mut enviando = use_signal(|| false);
@@ -49,7 +48,7 @@ pub(crate) fn Entrar(aviso: Option<String>) -> Element {
             Ok(aberta) => {
                 // o token fica no cookie HttpOnly que o servidor gravou; a tela nao guarda nada
                 senha.set(String::new());
-                situacao.set(Situacao::Dentro(aberta.eu));
+                api.entrou(aberta.eu);
             }
             Err(e) => {
                 senha.set(String::new());
