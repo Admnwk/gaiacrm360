@@ -686,6 +686,87 @@ async fn tentativas_em_paralelo_nao_passam_do_limite() {
     assert_eq!(falhas, sessao::TENTATIVAS, "so' as 5 primeiras contam");
 }
 
+/// Banco de ARQUIVO (o `em_memoria` tem 1 conexao e esconde a corrida) com a "ana" pronta e `n` sessoes dela.
+async fn banco_de_arquivo_com_sessoes(
+    nome: &str,
+    n: usize,
+) -> (Banco, std::path::PathBuf, i64, Vec<sessao::Sessao>) {
+    let pasta = std::env::temp_dir().join(format!("crm360-{nome}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let s = crm360_core::cofre::Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = crm360_core::cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let id = pronto(&b, "ana", Perfil::Vendedor).await;
+    let mut sessoes = Vec::new();
+    for _ in 0..n {
+        let e = sessao::entrar(&b, &entrar("ana", OUTRA), agora())
+            .await
+            .unwrap();
+        sessoes.push(sessao::validar(&b, &e.token, agora()).await.unwrap());
+    }
+    (b, pasta, id, sessoes)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn trocas_de_senha_em_paralelo_so_uma_passa() {
+    let (b, pasta, _, sessoes) = banco_de_arquivo_com_sessoes("troca-paralela", 6).await;
+    let mut tarefas = tokio::task::JoinSet::new();
+    for (i, s) in sessoes.into_iter().enumerate() {
+        let b = b.clone();
+        tarefas.spawn(async move {
+            let nova = format!("senha nova numero {i} do teste");
+            let troca = TrocaSenha {
+                atual: OUTRA.into(),
+                nova: nova.clone(),
+            };
+            usuario::trocar_senha(&b, &s, &troca).await.map(|_| nova)
+        });
+    }
+    let mut passaram = Vec::new();
+    while let Some(r) = tarefas.join_next().await {
+        if let Ok(nova) = r.unwrap() {
+            passaram.push(nova);
+        }
+    }
+    let entra_com_a_que_passou = match passaram.as_slice() {
+        [nova] => sessao::entrar(&b, &entrar("ana", nova), agora())
+            .await
+            .is_ok(),
+        _ => false,
+    };
+    b.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+    assert_eq!(passaram.len(), 1, "a senha atual so' vale para uma troca");
+    assert!(entra_com_a_que_passou);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn redefinicao_do_admin_no_meio_da_troca_prevalece() {
+    let (b, pasta, id, sessoes) = banco_de_arquivo_com_sessoes("troca-redefinida", 3).await;
+    let mut trocas = tokio::task::JoinSet::new();
+    for (i, s) in sessoes.into_iter().enumerate() {
+        let b = b.clone();
+        trocas.spawn(async move {
+            let troca = TrocaSenha {
+                atual: OUTRA.into(),
+                nova: format!("senha nova numero {i} do teste"),
+            };
+            usuario::trocar_senha(&b, &s, &troca).await
+        });
+    }
+    let provisoria = usuario::redefinir_senha(&b, id, &Autor::sistema())
+        .await
+        .unwrap();
+    while trocas.join_next().await.is_some() {}
+    // qualquer ordem em serie termina na senha provisoria: troca antes e' sobrescrita, troca depois nao confere
+    let entra = sessao::entrar(&b, &entrar("ana", &provisoria), agora()).await;
+    b.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+    assert!(entra.expect("a provisoria do admin vale").eu.trocar_senha);
+}
+
 #[tokio::test]
 async fn desbloquear_libera_na_hora() {
     let b = banco().await;
