@@ -299,7 +299,78 @@ async fn reserva_vencida_volta_para_a_fila_com_o_mesmo_id() {
     let v = saida::reservar(&b, depois, 100).await.unwrap();
     assert_eq!(v.len(), 1);
     assert_eq!(v[0].msg_id, p.msg_id);
-    assert_eq!(v[0].tentativa, 1, "a queda nao conta como tentativa");
+    assert_eq!(
+        v[0].tentativa, 2,
+        "a queda conta como tentativa: o aviso pode ter saido"
+    );
+}
+
+/// A rodada que demorou alem do prazo perdeu a entrega para a seguinte: o resultado dela nao cai na reserva da outra.
+#[tokio::test]
+async fn so_a_dona_da_reserva_grava_o_resultado() {
+    let b = banco().await;
+    ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let t = agora();
+    let lenta = uma_rodada(&b, t).await.remove(0);
+    let depois = t + saida::RESERVA + Duration::seconds(1);
+    let nova = saida::reservar(&b, depois, 100).await.unwrap().remove(0);
+    assert_eq!(lenta.entrega_id, nova.entrega_id);
+    assert_eq!(
+        conflito(saida::registrar(&b, &lenta, resposta(204), depois).await),
+        "saida.entrega_encerrada"
+    );
+    assert_eq!(
+        saida::registrar(&b, &nova, resposta(204), depois)
+            .await
+            .unwrap(),
+        Desfecho::Entregue
+    );
+}
+
+/// A rodada que caiu (ou entregou e nao conseguiu gravar) deixa a entrega reservada; cada volta gasta uma tentativa,
+/// fica no registro do destino e, na ultima, a entrega desiste em vez de sair sem fim.
+#[tokio::test]
+async fn reserva_vencida_sem_resultado_gasta_tentativa_e_desiste_na_ultima() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let mut t = agora();
+    let p = uma_rodada(&b, t).await.remove(0);
+    for i in 1..TENTATIVAS_MAX {
+        t += saida::RESERVA + Duration::seconds(1);
+        let v = saida::reservar(&b, t, 100).await.unwrap();
+        assert_eq!(v.len(), 1, "volta {i}");
+        assert_eq!(v[0].tentativa, i + 1);
+    }
+    t += saida::RESERVA + Duration::seconds(1);
+    assert!(saida::reservar(&b, t, 100).await.unwrap().is_empty());
+    let (e, feitas, _) = estado(&b, p.entrega_id).await;
+    assert_eq!((e.as_str(), feitas), ("falhou", TENTATIVAS_MAX));
+    let registro = saida::tentativas(&b, d.id, 100).await.unwrap();
+    assert_eq!(registro.len(), TENTATIVAS_MAX as usize);
+    assert!(registro.iter().all(|r| r.codigo == "saida.sem_resultado"));
+}
+
+/// A lista de eventos do destino que nao se le (JSON valido, mas nao uma lista de nomes) nao anda o cursor: o evento
+/// espera a lista ser arrumada, em vez de passar sem sair.
+#[tokio::test]
+async fn eventos_ilegiveis_nao_andam_o_cursor() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    sqlx::query("UPDATE saida_destino SET eventos = '{}' WHERE id = ?")
+        .bind(d.id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    ficha(&b, "Ana").await;
+    assert!(uma_rodada(&b, agora()).await.is_empty());
+    sqlx::query("UPDATE saida_destino SET eventos = '[\"pessoa.cadastrada\"]' WHERE id = ?")
+        .bind(d.id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(uma_rodada(&b, agora()).await.len(), 1);
 }
 
 // ------------------------------------------------------------------ o corpo
@@ -406,7 +477,7 @@ async fn aceita_e_entregue_e_zera_as_falhas() {
     let d = ligado(&b, &["pessoa.cadastrada"], false).await;
     ficha(&b, "Ana").await;
     let p = uma_rodada(&b, agora()).await.remove(0);
-    let r = saida::registrar(&b, p.entrega_id, resposta(204), agora()).await;
+    let r = saida::registrar(&b, &p, resposta(204), agora()).await;
     assert_eq!(r.unwrap(), Desfecho::Entregue);
     assert_eq!(estado(&b, p.entrega_id).await.0, "entregue");
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
@@ -422,7 +493,7 @@ async fn falha_volta_depois_da_primeira_espera() {
     ficha(&b, "Ana").await;
     let t = agora();
     let p = uma_rodada(&b, t).await.remove(0);
-    let r = saida::registrar(&b, p.entrega_id, resposta(500), t).await;
+    let r = saida::registrar(&b, &p, resposta(500), t).await;
     assert_eq!(r.unwrap(), Desfecho::Tentar);
     let (e, n, proxima) = estado(&b, p.entrega_id).await;
     assert_eq!((e.as_str(), n), ("pendente", 1));
@@ -450,9 +521,7 @@ async fn desiste_na_ultima_tentativa() {
     let mut t = agora();
     let mut p = uma_rodada(&b, t).await.remove(0);
     for i in 1..=TENTATIVAS_MAX {
-        let d = saida::registrar(&b, p.entrega_id, resposta(503), t)
-            .await
-            .unwrap();
+        let d = saida::registrar(&b, &p, resposta(503), t).await.unwrap();
         if i < TENTATIVAS_MAX {
             assert_eq!(d, Desfecho::Tentar, "tentativa {i}");
             t += Duration::hours(11);
@@ -473,7 +542,7 @@ async fn resposta_410_desliga_na_hora_e_cancela_o_resto() {
     ficha(&b, "Bia").await;
     let v = uma_rodada(&b, agora()).await;
     assert_eq!(v.len(), 2);
-    let r = saida::registrar(&b, v[0].entrega_id, resposta(410), agora()).await;
+    let r = saida::registrar(&b, &v[0], resposta(410), agora()).await;
     assert_eq!(r.unwrap(), Desfecho::Desligou);
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
     assert!(!d.ativo);
@@ -485,7 +554,7 @@ async fn resposta_410_desliga_na_hora_e_cancela_o_resto() {
         .unwrap();
     assert_eq!(n, 1);
     // a outra entrega, que estava no meio do envio, chega tarde e nao reabre nada
-    let tarde = saida::registrar(&b, v[1].entrega_id, resposta(200), agora()).await;
+    let tarde = saida::registrar(&b, &v[1], resposta(200), agora()).await;
     assert_eq!(conflito(tarde), "saida.entrega_encerrada");
 }
 
@@ -497,18 +566,14 @@ async fn cinco_dias_sem_sucesso_desliga() {
     let t = agora() + Duration::days(4);
     let p = uma_rodada(&b, t).await.remove(0);
     assert_eq!(
-        saida::registrar(&b, p.entrega_id, resposta(500), t)
-            .await
-            .unwrap(),
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap(),
         Desfecho::Tentar,
         "4 dias ainda nao"
     );
     let t = agora() + Duration::days(5) + Duration::minutes(1);
     let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
     assert_eq!(
-        saida::registrar(&b, p.entrega_id, resposta(500), t)
-            .await
-            .unwrap(),
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap(),
         Desfecho::Desligou
     );
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
@@ -522,16 +587,12 @@ async fn sucesso_recente_segura_o_destino_ligado() {
     ficha(&b, "Ana").await;
     let t = agora() + Duration::days(4);
     let p = uma_rodada(&b, t).await.remove(0);
-    saida::registrar(&b, p.entrega_id, resposta(200), t)
-        .await
-        .unwrap();
+    saida::registrar(&b, &p, resposta(200), t).await.unwrap();
     ficha(&b, "Bia").await;
     let t = agora() + Duration::days(6);
     let p = uma_rodada(&b, t).await.remove(0);
     assert_eq!(
-        saida::registrar(&b, p.entrega_id, resposta(500), t)
-            .await
-            .unwrap(),
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap(),
         Desfecho::Tentar,
         "conta desde a ultima entrega, nao desde que ligou"
     );
@@ -565,7 +626,7 @@ async fn teste_tem_uma_tentativa_e_nunca_desliga() {
         .destino;
     let p = saida::teste(&b, d.id, agora()).await.unwrap();
     assert_eq!(corpo(&p)["type"], "teste");
-    let r = saida::registrar(&b, p.entrega_id, resposta(410), agora()).await;
+    let r = saida::registrar(&b, &p, resposta(410), agora()).await;
     assert_eq!(r.unwrap(), Desfecho::Falhou);
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
     assert_eq!(d.desligado_motivo, None);
@@ -584,9 +645,7 @@ async fn reenviar_o_que_falhou_com_o_destino_ligado() {
     let mut t = agora();
     let mut p = uma_rodada(&b, t).await.remove(0);
     for _ in 0..TENTATIVAS_MAX {
-        saida::registrar(&b, p.entrega_id, resposta(500), t)
-            .await
-            .unwrap();
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap();
         t += Duration::hours(11);
         if let Some(x) = saida::reservar(&b, t, 100).await.unwrap().pop() {
             p = x;
@@ -621,7 +680,7 @@ async fn registro_guarda_so_as_mais_novas() {
         .destino;
     for _ in 0..REGISTRO_MAX + 5 {
         let p = saida::teste(&b, d.id, agora()).await.unwrap();
-        saida::registrar(&b, p.entrega_id, resposta(200), agora())
+        saida::registrar(&b, &p, resposta(200), agora())
             .await
             .unwrap();
     }
@@ -672,9 +731,7 @@ async fn reenviar_com_o_destino_desligado_e_recusado() {
     let mut t = agora();
     let mut p = uma_rodada(&b, t).await.remove(0);
     for _ in 0..TENTATIVAS_MAX {
-        saida::registrar(&b, p.entrega_id, resposta(500), t)
-            .await
-            .unwrap();
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap();
         t += Duration::hours(11);
         if let Some(x) = saida::reservar(&b, t, 100).await.unwrap().pop() {
             p = x;

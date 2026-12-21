@@ -417,6 +417,8 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("saida.recusada", "O outro sistema recusou o aviso."),
     ("saida.removido", "O outro sistema disse que o endereço não existe mais. O destino foi desligado."),
     ("saida.sem_resposta", "O outro sistema não respondeu."),
+    ("saida.sem_resultado", "O resultado desta tentativa não foi gravado (o aviso pode ter chegado). Conta como tentativa."),
+    ("saida.sem_segredo", "O segredo do destino não pôde ser lido: o aviso não saiu sem assinatura. Gire o segredo."),
     ("saida.tempo_esgotado", "O outro sistema demorou demais para responder."),
     ("saida.rede_recusada", "O endereço passou a apontar para uma rede que não recebe avisos."),
     ("saida.redirecionou", "O outro sistema mandou para outro endereço; avisos não seguem redirecionamento."),
