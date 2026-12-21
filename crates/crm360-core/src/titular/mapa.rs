@@ -403,6 +403,9 @@ pub const MAPA: &[Tabela] = &[
             ("resposta", Fora),
             ("criado_em", Fora),
             ("atualizado_em", Fora),
+            // numeros de entrada (o cursor do aviso de entradas), nao o dado dela
+            ("desde_id", Fora),
+            ("ate_entrada", Fora),
         ],
     },
     Tabela {
