@@ -273,6 +273,54 @@ fn lista_so_os_backups_do_sistema_do_mais_novo_ao_mais_velho() {
     assert!(backup::listar(&p.arq("nao-existe")).unwrap().is_empty());
 }
 
+/// Copias do mesmo segundo levam `-2`, `-3`, ... `-10` no nome: a de N maior e' a mais nova. Na ordem de texto `-10`
+/// vem antes de `-2` e o nome sem sufixo antes dos dois, o que punha a mais velha do segundo no topo.
+fn criar_falso_n(pasta: &Path, em: OffsetDateTime, n: u32) -> String {
+    let base = backup::nome_do_arquivo(em);
+    let nome = format!("{}-{n}.db", base.trim_end_matches(".db"));
+    std::fs::write(pasta.join(&nome), b"x").unwrap();
+    nome
+}
+
+#[test]
+fn no_mesmo_segundo_a_copia_de_numero_maior_e_a_mais_nova() {
+    let p = Pasta::nova("mesmo-segundo");
+    let base = criar_falso(&p.0, AGORA);
+    let dois = criar_falso_n(&p.0, AGORA, 2);
+    let dez = criar_falso_n(&p.0, AGORA, 10);
+    let l = backup::listar(&p.0).unwrap();
+    assert_eq!(
+        l.iter().map(|i| i.nome.as_str()).collect::<Vec<_>>(),
+        [dez.as_str(), dois.as_str(), base.as_str()]
+    );
+}
+
+#[test]
+fn rotacao_guarda_a_copia_mais_nova_do_mesmo_segundo() {
+    let p = Pasta::nova("mesmo-segundo-rotacao");
+    let antes = AGORA - Duration::days(3);
+    let base = criar_falso(&p.0, antes);
+    let dois = criar_falso_n(&p.0, antes, 2);
+    let dez = criar_falso_n(&p.0, antes, 10);
+    let hoje = criar_falso(&p.0, AGORA);
+    let politica = Politica {
+        diarios: 2,
+        semanais: 0,
+        mensais: 0,
+    };
+    let mut removidos = backup::expurgar(&p.0, &politica, time::UtcOffset::UTC).unwrap();
+    removidos.sort();
+    let mut esperado = vec![base, dois];
+    esperado.sort();
+    assert_eq!(removidos, esperado);
+    let ficaram: Vec<String> = backup::listar(&p.0)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.nome)
+        .collect();
+    assert_eq!(ficaram, [hoje, dez]);
+}
+
 #[test]
 fn rotacao_guarda_o_mais_novo_de_cada_dia_semana_e_mes() {
     let p = Pasta::nova("rotacao");

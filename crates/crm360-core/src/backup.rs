@@ -196,17 +196,21 @@ pub fn nome_do_arquivo(em: OffsetDateTime) -> String {
     )
 }
 
-/// O momento do nome; `None` = nao e' um backup do sistema. Aceita o sufixo `-N` de dois backups no mesmo segundo.
-fn momento_do_nome(nome: &str) -> Option<OffsetDateTime> {
+/// O momento do nome e o numero da copia no segundo; `None` = nao e' um backup do sistema. Sem sufixo = 1, `-N` = N
+/// (o `reservar` numera em ordem de criacao, de 2 em diante). Numero que nao cabe em `u64` o `reservar` nunca faz:
+/// nao e' backup do sistema (nao entra na lista nem na rotacao, e nao passa a frente dos verdadeiros).
+fn momento_e_numero(nome: &str) -> Option<(OffsetDateTime, u64)> {
     let meio = nome.strip_prefix(PREFIXO)?.strip_suffix(SUFIXO)?;
     let (data, resto) = (meio.get(..16)?, meio.get(16..)?);
-    if !(resto.is_empty()
-        || resto
-            .strip_prefix('-')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
-    {
-        return None;
-    }
+    let numero = if resto.is_empty() {
+        1
+    } else {
+        let n = resto.strip_prefix('-')?;
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        n.parse::<u64>().ok()?
+    };
     let b = data.as_bytes();
     if b.len() != 16 || b[8] != b'-' || b[15] != b'Z' {
         return None;
@@ -225,7 +229,7 @@ fn momento_do_nome(nome: &str) -> Option<OffsetDateTime> {
         u8::try_from(num(13, 15)?).ok()?,
     )
     .ok()?;
-    Some(dia.with_time(hora).assume_utc())
+    Some((dia.with_time(hora).assume_utc(), numero))
 }
 
 fn com_sufixo(p: &Path, sufixo: &str) -> PathBuf {
@@ -410,21 +414,23 @@ pub fn listar(pasta: &Path) -> R<Vec<Item>> {
     for e in entradas {
         let e = e?;
         let nome = e.file_name().to_string_lossy().to_string();
-        let Some(em) = momento_do_nome(&nome) else {
+        let Some((em, numero)) = momento_e_numero(&nome) else {
             continue;
         };
         if !e.file_type()?.is_file() {
             continue;
         }
-        v.push(Item {
+        let item = Item {
             bytes: e.metadata()?.len(),
             com_cofre: com_sufixo(&e.path(), ".cofre").exists(),
             nome,
             em,
-        });
+        };
+        v.push((numero, item));
     }
-    v.sort_by(|a, b| b.em.cmp(&a.em).then_with(|| b.nome.cmp(&a.nome)));
-    Ok(v)
+    // no mesmo segundo, o numero maior e' a copia mais nova (`-10` depois de `-2`, que a ordem de texto inverte)
+    v.sort_by(|(na, a), (nb, b)| b.em.cmp(&a.em).then_with(|| nb.cmp(na)));
+    Ok(v.into_iter().map(|(_, i)| i).collect())
 }
 
 /// Tudo o que saiu nas 24 horas antes do backup mais novo fica, alem da regra: o backup pedido a tarde nao apaga o
@@ -868,20 +874,25 @@ mod testes {
         let em = datetime!(2026-11-27 15:04:05 UTC);
         let n = nome_do_arquivo(em);
         assert_eq!(n, "gaiacrm360_20261127-150405Z.db");
-        assert_eq!(momento_do_nome(&n), Some(em));
+        assert_eq!(momento_e_numero(&n), Some((em, 1)));
         assert_eq!(
-            momento_do_nome("gaiacrm360_20261127-150405Z-2.db"),
-            Some(em)
+            momento_e_numero("gaiacrm360_20261127-150405Z-2.db"),
+            Some((em, 2))
+        );
+        assert_eq!(
+            momento_e_numero("gaiacrm360_20261127-150405Z-10.db"),
+            Some((em, 10))
         );
         for ruim in [
             "gaiacrm360_20261127-150405Z-.db",
+            "gaiacrm360_20261127-150405Z-999999999999999999999.db",
             "gaiacrm360_20261127-150405Zx.db",
             "gaiacrm360_20261327-150405Z.db",
             "gaiacrm360_lixo.db",
             "outro_20261127-150405Z.db",
             "gaiacrm360_20261127-150405Z.db.cofre",
         ] {
-            assert_eq!(momento_do_nome(ruim), None, "{ruim}");
+            assert_eq!(momento_e_numero(ruim), None, "{ruim}");
         }
     }
 }
