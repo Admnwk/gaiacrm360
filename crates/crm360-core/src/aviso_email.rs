@@ -206,7 +206,7 @@ fn dia_da_janela(agora: OffsetDateTime, hora: u8, b: &Banco) -> Option<time::Dat
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Janela {
     /// O horario (o primeiro aviso, e os de antes do numero): conta as recebidas a partir dele.
-    desde: String,
+    desde: Option<String>,
     /// O numero da ultima entrada que o aviso anterior viu: conta as que vieram depois dela. Tem a vez sobre o horario.
     desde_id: Option<i64>,
 }
@@ -215,6 +215,10 @@ struct Janela {
 /// tem numero maior e cai no aviso seguinte). Pelo numero, a entrada do mesmo segundo do envio anterior nem some
 /// nem conta duas vezes; pelo horario (janela sem numero), o segundo de `desde` entra.
 async fn contar(c: &mut SqliteConnection, j: &Janela) -> R<(i64, i64)> {
+    if j.desde.is_none() && j.desde_id.is_none() {
+        // sem comeco nao ha' o que contar: contar tudo mandaria "N novas" com o total da fila
+        return Err(Erro::NaoEncontrado);
+    }
     Ok(sqlx::query_as(
         "SELECT (SELECT count(*) FROM entrada
                  WHERE estado = 'nova' AND (CASE WHEN ?2 IS NULL THEN recebida_em >= ?1 ELSE id > ?2 END)),
@@ -242,7 +246,7 @@ async fn inserir(
     .bind(tipo.codigo())
     .bind(usuario_id)
     .bind(chave)
-    .bind(janela.map(|j| j.desde.as_str()))
+    .bind(janela.and_then(|j| j.desde.as_deref()))
     .bind(janela.and_then(|j| j.desde_id))
     .bind(em)
     .execute(&mut *c)
@@ -274,7 +278,7 @@ async fn lead_de(
     .await?;
     let Some((estado, desde, desde_id, ate_entrada, criado_em, atualizado_em)) = ultimo else {
         return Ok(Some(Janela {
-            desde: tempo::texto(agora - RAJADA),
+            desde: Some(tempo::texto(agora - RAJADA)),
             desde_id: None,
         }));
     };
@@ -289,12 +293,12 @@ async fn lead_de(
     // envio); o que falhou cobre de novo a mesma janela
     Ok(Some(if estado == "falhou" {
         Janela {
-            desde: desde.unwrap_or(criado_em),
+            desde: Some(desde.unwrap_or(criado_em)),
             desde_id,
         }
     } else {
         Janela {
-            desde: atualizado_em,
+            desde: Some(atualizado_em),
             desde_id: ate_entrada,
         }
     }))
@@ -467,7 +471,7 @@ pub async fn montar(b: &Banco, r: &Reserva, agora: OffsetDateTime) -> R<Montagem
     let mensagem = match r.tipo {
         TipoAviso::Lead => {
             let janela = Janela {
-                desde: r.desde.clone().unwrap_or_default(),
+                desde: r.desde.clone(),
                 desde_id: r.desde_id,
             };
             let mut c = b.pool().acquire().await?;

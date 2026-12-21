@@ -341,6 +341,29 @@ async fn entrada_ja_contada_no_mesmo_segundo_nao_gera_outro_aviso() {
     assert_eq!(avisos(&b).await, de(&[("lead", "ana", "enviado")]));
 }
 
+/// Um aviso de entradas sem comeco (nem horario nem numero) nao sai: contar tudo mandaria "N novas" com o total da
+/// fila inteira.
+#[tokio::test]
+async fn aviso_de_entradas_sem_comeco_nao_sai_com_o_total_da_fila() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    let ana = pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t0 = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Antigo", t0 - Duration::days(30)).await;
+    sqlx::query(
+        "INSERT INTO aviso_email (tipo, usuario_id, chave, proxima_em, criado_em, atualizado_em)
+         VALUES ('lead', ?1, 'sem-comeco', ?2, ?2, ?2)",
+    )
+    .bind(ana)
+    .bind(tempo::texto(t0))
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let r = aviso::reservar(&b, t0, 10).await.unwrap();
+    assert_eq!(r.len(), 1);
+    assert!(aviso::montar(&b, &r[0], t0).await.is_err());
+}
+
 /// Duas rodadas ao mesmo tempo (dois processos no mesmo banco) criam um aviso de entradas so'.
 #[tokio::test]
 async fn duas_rodadas_juntas_criam_um_aviso_de_entradas_so() {
