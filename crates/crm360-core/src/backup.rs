@@ -197,8 +197,8 @@ pub fn nome_do_arquivo(em: OffsetDateTime) -> String {
 }
 
 /// O momento do nome e o numero da copia no segundo; `None` = nao e' um backup do sistema. Sem sufixo = 1, `-N` = N
-/// (o `reservar` numera em ordem de criacao). Numero grande demais para `u64` vale como o mais novo do segundo, sem
-/// tirar a copia da lista.
+/// (o `reservar` numera em ordem de criacao, de 2 em diante). Numero que nao cabe em `u64` o `reservar` nunca faz:
+/// nao e' backup do sistema (nao entra na lista nem na rotacao, e nao passa a frente dos verdadeiros).
 fn momento_e_numero(nome: &str) -> Option<(OffsetDateTime, u64)> {
     let meio = nome.strip_prefix(PREFIXO)?.strip_suffix(SUFIXO)?;
     let (data, resto) = (meio.get(..16)?, meio.get(16..)?);
@@ -209,7 +209,7 @@ fn momento_e_numero(nome: &str) -> Option<(OffsetDateTime, u64)> {
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        n.parse::<u64>().unwrap_or(u64::MAX)
+        n.parse::<u64>().ok()?
     };
     let b = data.as_bytes();
     if b.len() != 16 || b[8] != b'-' || b[15] != b'Z' {
@@ -885,6 +885,7 @@ mod testes {
         );
         for ruim in [
             "gaiacrm360_20261127-150405Z-.db",
+            "gaiacrm360_20261127-150405Z-999999999999999999999.db",
             "gaiacrm360_20261127-150405Zx.db",
             "gaiacrm360_20261327-150405Z.db",
             "gaiacrm360_lixo.db",
