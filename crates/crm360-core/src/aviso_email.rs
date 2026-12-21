@@ -15,7 +15,8 @@
 //! * resumo da manha: um por dia por usuario (chave = o dia local), so' dentro de `[hora, hora + 4 h)` no fuso da
 //!   instalacao; fora disso, nem nasce nem sai; sem nada a dizer, nao sai;
 //! * a rodada reserva cada aviso com prazo ([`RESERVA`]) por comparacao e troca: duas rodadas nao mandam o mesmo
-//!   aviso; a que morreu no meio solta o aviso quando o prazo vence;
+//!   aviso; a que morreu no meio (ou enviou e nao gravou) solta o aviso quando o prazo vence, e a volta gasta uma
+//!   tentativa (o e-mail pode ter saido); so' a dona da reserva grava o resultado (o prazo da reserva e' a marca);
 //! * falha espera 1, 5, 30 e 120 minutos e desiste na 5a tentativa; erro de configuracao (login, cifra, nome) nao
 //!   gasta tentativa e volta em 5 minutos;
 //! * o que encerrou ha' mais de [`GUARDA_DIAS`] dias e' apagado.
@@ -24,6 +25,7 @@ use crm360_tipos::acesso::{Perfil, Permissao};
 use crm360_tipos::email::{
     AvisoEmail, EstadoAviso, PreferenciaAvisos, SalvaPreferenciaAvisos, TipoAviso,
 };
+use sqlx::SqliteConnection;
 use time::{Duration, OffsetDateTime, PrimitiveDateTime, Time};
 
 use crate::banco::Banco;
@@ -46,14 +48,17 @@ pub mod codigo {
     pub const DESLIGADO: Codigo = "email.desligado";
     /// O aviso de entradas e' so' para quem tria a fila.
     pub const LEAD_SEM_TRIAGEM: Codigo = "email.lead_sem_triagem";
+    /// A reserva venceu sem resultado gravado em todas as tentativas (a rodada caiu ou nao gravou).
+    pub const SEM_RESULTADO: Codigo = "email.sem_resultado";
 }
 
 /// No maximo um aviso de entradas por usuario a cada tanto.
 pub const RAJADA: Duration = Duration::minutes(10);
 /// Quanto dura a janela do resumo da manha.
 pub const JANELA_RESUMO: Duration = Duration::hours(4);
-/// O prazo da reserva de uma rodada.
-pub const RESERVA: Duration = Duration::minutes(2);
+/// O prazo da reserva de uma rodada. Cobre a rodada inteira (cada envio com o tempo maximo da borda, um depois do
+/// outro): reserva que vence no meio da rodada deixa outra rodada mandar o mesmo aviso.
+pub const RESERVA: Duration = Duration::minutes(5);
 /// As esperas depois de cada falha (a quinta falha encerra).
 pub const ESPERAS: [Duration; 4] = [
     Duration::minutes(1),
@@ -197,20 +202,19 @@ fn dia_da_janela(agora: OffsetDateTime, hora: u8, b: &Banco) -> Option<time::Dat
     })
 }
 
-/// Quantas entradas novas chegaram depois de `desde`.
-async fn novas_desde(b: &Banco, desde: &str) -> R<i64> {
-    Ok(
-        sqlx::query_scalar(
-            "SELECT count(*) FROM entrada WHERE estado = 'nova' AND recebida_em > ?",
-        )
-        .bind(desde)
-        .fetch_one(b.pool())
-        .await?,
+/// Quantas entradas novas chegaram a partir de `desde`. O segundo de `desde` entra: a entrada que chegou no mesmo
+/// segundo do envio anterior, depois da contagem dele, conta aqui (no pior caso conta duas vezes; nunca some).
+async fn novas_desde(c: &mut SqliteConnection, desde: &str) -> R<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM entrada WHERE estado = 'nova' AND recebida_em >= ?",
     )
+    .bind(desde)
+    .fetch_one(&mut *c)
+    .await?)
 }
 
 async fn inserir(
-    b: &Banco,
+    c: &mut SqliteConnection,
     tipo: TipoAviso,
     usuario_id: i64,
     chave: &str,
@@ -226,19 +230,23 @@ async fn inserir(
     .bind(chave)
     .bind(desde)
     .bind(em)
-    .execute(b.pool())
+    .execute(&mut *c)
     .await?;
     Ok(r.rows_affected() == 1)
 }
 
 /// O aviso de entradas do usuario: (desde, ha' um pendente) a partir do ultimo.
-async fn lead_de(b: &Banco, usuario_id: i64, agora: OffsetDateTime) -> R<Option<String>> {
+async fn lead_de(
+    c: &mut SqliteConnection,
+    usuario_id: i64,
+    agora: OffsetDateTime,
+) -> R<Option<String>> {
     let ultimo: Option<(String, Option<String>, String, String)> = sqlx::query_as(
         "SELECT estado, desde, criado_em, atualizado_em FROM aviso_email
          WHERE tipo = 'lead' AND usuario_id = ? ORDER BY id DESC LIMIT 1",
     )
     .bind(usuario_id)
-    .fetch_optional(b.pool())
+    .fetch_optional(&mut *c)
     .await?;
     let Some((estado, desde, criado_em, atualizado_em)) = ultimo else {
         return Ok(Some(tempo::texto(agora - RAJADA)));
@@ -274,17 +282,21 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> R<u64> {
     let mut n = 0;
     for m in &equipe {
         if m.quer(TipoAviso::Lead) {
-            if let Some(desde) = lead_de(b, m.id, agora).await? {
-                if novas_desde(b, &desde).await? > 0
-                    && inserir(b, TipoAviso::Lead, m.id, &em, Some(&desde), &em).await?
+            // olhar o ultimo e criar o novo na mesma transacao: duas rodadas juntas (dois processos no mesmo banco)
+            // nao criam dois avisos com chaves (instantes) diferentes
+            let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(desde) = lead_de(&mut tx, m.id, agora).await? {
+                if novas_desde(&mut tx, &desde).await? > 0
+                    && inserir(&mut tx, TipoAviso::Lead, m.id, &em, Some(&desde), &em).await?
                 {
                     n += 1;
                 }
             }
+            tx.commit().await?;
         }
         if let Some(dia) = janela.filter(|_| m.quer(TipoAviso::Resumo)) {
             if inserir(
-                b,
+                &mut *b.pool().acquire().await?,
                 TipoAviso::Resumo,
                 m.id,
                 &tempo::data_texto(dia),
@@ -315,12 +327,26 @@ pub struct Reserva {
     pub chave: String,
     /// Entradas: conta as recebidas depois disto.
     pub desde: Option<String>,
+    /// O prazo desta reserva: a marca de quem reservou. So' quem tem a marca grava o resultado ou cancela (a rodada
+    /// que demorou alem do prazo perdeu o aviso para a seguinte).
+    pub reservado_ate: String,
 }
 
 /// Reserva ate' `limite` avisos que chegaram a vez (ou cuja reserva venceu). Cada um so' por comparacao e troca: a
-/// rodada que perdeu a corrida nao leva o aviso.
+/// rodada que perdeu a corrida nao leva o aviso. A reserva vencida volta gastando uma tentativa (a rodada caiu ou
+/// enviou e nao gravou); na ultima, o aviso desiste com [`codigo::SEM_RESULTADO`] em vez de reenviar sem fim.
 pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Reserva>> {
     let em = tempo::texto(agora);
+    sqlx::query(
+        "UPDATE aviso_email SET estado = 'falhou', tentativas = tentativas + 1, reservado_ate = NULL, codigo = ?1,
+             atualizado_em = ?2
+         WHERE estado = 'enviando' AND reservado_ate <= ?2 AND tentativas + 1 >= ?3",
+    )
+    .bind(codigo::SEM_RESULTADO)
+    .bind(&em)
+    .bind(TENTATIVAS)
+    .execute(b.pool())
+    .await?;
     let candidatos: Vec<i64> = sqlx::query_scalar(
         "SELECT id FROM aviso_email
          WHERE (estado = 'pendente' AND proxima_em <= ?1) OR (estado = 'enviando' AND reservado_ate <= ?1)
@@ -334,7 +360,8 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Re
     let mut v = Vec::new();
     for id in candidatos {
         let r: Option<(String, i64, String, Option<String>)> = sqlx::query_as(
-            "UPDATE aviso_email SET estado = 'enviando', reservado_ate = ?1, atualizado_em = ?2
+            "UPDATE aviso_email SET tentativas = tentativas + (estado = 'enviando'), estado = 'enviando',
+                 reservado_ate = ?1, atualizado_em = ?2
              WHERE id = ?3
                AND ((estado = 'pendente' AND proxima_em <= ?2) OR (estado = 'enviando' AND reservado_ate <= ?2))
              RETURNING tipo, usuario_id, chave, desde",
@@ -351,6 +378,7 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Re
                 usuario_id,
                 chave,
                 desde,
+                reservado_ate: ate.clone(),
             });
         }
     }
@@ -399,7 +427,11 @@ pub async fn montar(b: &Banco, r: &Reserva, agora: OffsetDateTime) -> R<Montagem
     let primeiro_nome = m.nome.split_whitespace().next().unwrap_or("").to_string();
     let mensagem = match r.tipo {
         TipoAviso::Lead => {
-            let n = novas_desde(b, r.desde.as_deref().unwrap_or("")).await?;
+            let n = novas_desde(
+                &mut *b.pool().acquire().await?,
+                r.desde.as_deref().unwrap_or(""),
+            )
+            .await?;
             if n == 0 {
                 return Ok(Montagem::Cancelar(codigo::VAZIO));
             }
@@ -471,14 +503,21 @@ pub struct Resultado {
     pub message_id: String,
 }
 
-/// Registra o resultado do envio de um aviso reservado e diz onde ele ficou. Aviso que nao esta mais reservado
-/// (outra rodada ja' registrou) e' conflito e nada muda.
-pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime) -> R<EstadoAviso> {
+/// Registra o resultado do envio de um aviso reservado e diz onde ele ficou. Aviso que nao esta mais nesta reserva
+/// (outra rodada ja' registrou, ou a reserva venceu e outra rodada o pegou) e' conflito e nada muda.
+pub async fn registrar(
+    b: &Banco,
+    reserva: &Reserva,
+    r: &Resultado,
+    agora: OffsetDateTime,
+) -> R<EstadoAviso> {
     let em = tempo::texto(agora);
+    let id = reserva.id;
     let tentativas: Option<i64> = sqlx::query_scalar(
-        "SELECT tentativas FROM aviso_email WHERE id = ? AND estado = 'enviando'",
+        "SELECT tentativas FROM aviso_email WHERE id = ? AND estado = 'enviando' AND reservado_ate = ?",
     )
     .bind(id)
+    .bind(&reserva.reservado_ate)
     .fetch_optional(b.pool())
     .await?;
     let tentativas = tentativas.ok_or(Erro::Conflito("geral.conflito"))?;
@@ -504,7 +543,7 @@ pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime)
     let n = sqlx::query(
         "UPDATE aviso_email SET estado = ?1, tentativas = ?2, proxima_em = ?3, reservado_ate = NULL,
              codigo = ?4, resposta = ?5, message_id = COALESCE(?6, message_id), atualizado_em = ?7
-         WHERE id = ?8 AND estado = 'enviando'",
+         WHERE id = ?8 AND estado = 'enviando' AND reservado_ate = ?9",
     )
     .bind(estado.codigo())
     .bind(tentativas)
@@ -514,6 +553,7 @@ pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime)
     .bind(r.ok.then_some(r.message_id.as_str()))
     .bind(&em)
     .bind(id)
+    .bind(&reserva.reservado_ate)
     .execute(b.pool())
     .await?
     .rows_affected();
@@ -523,15 +563,21 @@ pub async fn registrar(b: &Banco, id: i64, r: &Resultado, agora: OffsetDateTime)
     Ok(estado)
 }
 
-/// O aviso reservado nao sai (com o motivo).
-pub async fn cancelar(b: &Banco, id: i64, motivo: Codigo, agora: OffsetDateTime) -> R<()> {
+/// O aviso reservado nao sai (com o motivo). So' na reserva de quem cancela.
+pub async fn cancelar(
+    b: &Banco,
+    reserva: &Reserva,
+    motivo: Codigo,
+    agora: OffsetDateTime,
+) -> R<()> {
     sqlx::query(
         "UPDATE aviso_email SET estado = 'cancelado', reservado_ate = NULL, codigo = ?, atualizado_em = ?
-         WHERE id = ? AND estado = 'enviando'",
+         WHERE id = ? AND estado = 'enviando' AND reservado_ate = ?",
     )
     .bind(motivo)
     .bind(tempo::texto(agora))
-    .bind(id)
+    .bind(reserva.id)
+    .bind(&reserva.reservado_ate)
     .execute(b.pool())
     .await?;
     Ok(())

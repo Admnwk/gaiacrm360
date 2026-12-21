@@ -136,6 +136,25 @@ async fn teste_chega_assinado_e_a_assinatura_confere() {
     assert_eq!(corpo["type"], "teste");
 }
 
+/// Sem nenhum segredo que assine (o gravado nao se le), o aviso nao sai sem assinatura: o dado nao vai.
+#[tokio::test]
+async fn sem_segredo_que_assine_nada_sai() {
+    let (end, caixa) = recebedor().await;
+    let b = Banco::em_memoria().await.unwrap();
+    let (id, _) = destino(&b, end, "ok", false).await;
+    sqlx::query("UPDATE saida_destino SET segredo = '!!!' WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let (d, t) = testar(&b, &saida_local(), id).await.unwrap();
+    assert_eq!(
+        (d, t.resposta, t.codigo),
+        (Desfecho::Falhou, None, "saida.sem_segredo")
+    );
+    assert!(caixa.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn redirecionamento_nao_se_segue() {
     let (end, caixa) = recebedor().await;

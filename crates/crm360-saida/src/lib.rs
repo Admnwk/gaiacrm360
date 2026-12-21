@@ -101,6 +101,10 @@ impl Saida {
             .iter()
             .filter_map(|s| entrada::assinar(s, &p.msg_id, horario, &p.corpo))
             .collect();
+        if assinaturas.is_empty() {
+            // sem assinatura o outro sistema nao confere de onde veio: o dado nao sai
+            return fim(None, saida::codigo::SEM_SEGREDO);
+        }
         let c = if p.rede_interna {
             &self.interno
         } else {
@@ -163,8 +167,15 @@ pub async fn rodada(b: &Banco, s: &Arc<Saida>) -> Resultado<usize> {
         });
     }
     while let Some(r) = tarefas.join_next().await {
-        let Ok((p, t)) = r else { continue };
-        match saida::registrar(b, p.entrega_id, t, crm360_core::tempo::agora()).await {
+        let (p, t) = match r {
+            Ok(x) => x,
+            Err(e) => {
+                // a tarefa do envio caiu: a entrega volta quando a reserva vencer, gastando a tentativa
+                tracing::error!(erro = %e, "envio de aviso caiu no meio");
+                continue;
+            }
+        };
+        match saida::registrar(b, &p, t, crm360_core::tempo::agora()).await {
             Ok(Desfecho::Entregue) => {}
             Ok(d) => {
                 tracing::warn!(destino = p.destino_id, codigo = t.codigo, desfecho = ?d, "aviso nao entregue")
@@ -183,7 +194,7 @@ pub async fn rodada(b: &Banco, s: &Arc<Saida>) -> Resultado<usize> {
 pub async fn testar(b: &Banco, s: &Saida, destino_id: i64) -> Resultado<(Desfecho, Tentou)> {
     let p = saida::teste(b, destino_id, crm360_core::tempo::agora()).await?;
     let t = s.enviar(&p, crm360_core::tempo::agora()).await;
-    let d = saida::registrar(b, p.entrega_id, t, crm360_core::tempo::agora()).await?;
+    let d = saida::registrar(b, &p, t, crm360_core::tempo::agora()).await?;
     Ok((d, t))
 }
 

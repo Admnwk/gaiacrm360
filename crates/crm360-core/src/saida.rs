@@ -92,6 +92,16 @@ pub mod tipo {
     pub const DESLIGADO: Codigo = "saida.desligado";
 }
 
+/// Codigos de resultado que o nucleo e a borda usam (o texto esta no catalogo).
+pub mod codigo {
+    use crate::mensagens::Codigo;
+
+    /// A reserva venceu sem o resultado gravado (a rodada caiu, ou entregou e nao gravou): conta como tentativa.
+    pub const SEM_RESULTADO: Codigo = "saida.sem_resultado";
+    /// Nenhum segredo do destino assina: o aviso nao sai sem assinatura.
+    pub const SEM_SEGREDO: Codigo = "saida.sem_segredo";
+}
+
 /// O resultado de uma tentativa, do jeito que a borda viu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tentou {
@@ -122,6 +132,9 @@ pub struct Pacote {
     pub tentativa: i64,
     /// O corpo, montado agora.
     pub corpo: Vec<u8>,
+    /// O prazo desta reserva: a marca de quem reservou. So' quem tem a marca grava o resultado (a rodada que demorou
+    /// alem do prazo perdeu a entrega para a seguinte).
+    pub reservada_ate: String,
 }
 
 /// O que [`registrar`] fez com a entrega.
@@ -537,9 +550,16 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
     let mut criadas = 0;
     for d in destinos {
         let id: i64 = d.get(0);
-        let assinados: Vec<String> =
-            serde_json::from_str(&d.get::<String, _>(1)).unwrap_or_default();
         let cursor: i64 = d.get(2);
+        let Ok(assinados) = serde_json::from_str::<Vec<String>>(&d.get::<String, _>(1)) else {
+            // o cursor fica onde esta': os eventos esperam a lista ser arrumada (salvar o destino de novo), em vez de
+            // passarem sem sair
+            tracing::error!(
+                destino = id,
+                "lista de eventos do destino ilegivel; nada sai dele ate' arrumar"
+            );
+            continue;
+        };
         // o evento de ficha, negocio ou tarefa de exemplo nao sai (o cursor anda por cima dele igual)
         let eventos = sqlx::query(
             "SELECT e.id, e.tipo,
@@ -621,14 +641,48 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> Resultad
     let em = tempo::texto(agora);
     let ate = tempo::texto(agora + RESERVA);
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "UPDATE saida_entrega SET estado = 'pendente', reservada_ate = NULL
+    // a reserva que venceu sem resultado (a rodada caiu, ou entregou e nao gravou) gasta a tentativa: o aviso pode ter
+    // saido. Fica no registro do destino; na ultima, a entrega desiste em vez de sair sem fim.
+    let vencidas: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, destino_id, tentativas FROM saida_entrega
          WHERE estado = 'enviando' AND reservada_ate <= ? AND tipo <> ?",
     )
     .bind(&em)
     .bind(TESTE)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for (id, destino_id, tentativas) in vencidas {
+        let feitas = tentativas + 1;
+        sqlx::query(
+            "INSERT INTO saida_tentativa (destino_id, entrega_id, numero, em, resposta, codigo, duracao_ms)
+             VALUES (?, ?, ?, ?, NULL, ?, 0)",
+        )
+        .bind(destino_id)
+        .bind(id)
+        .bind(feitas)
+        .bind(&em)
+        .bind(codigo::SEM_RESULTADO)
+        .execute(&mut *tx)
+        .await?;
+        let estado = if feitas >= TENTATIVAS_MAX {
+            "falhou"
+        } else {
+            "pendente"
+        };
+        sqlx::query(
+            "UPDATE saida_entrega SET estado = ?1, tentativas = ?2, reservada_ate = NULL, ultimo_codigo = ?3,
+                    encerrada_em = CASE WHEN ?1 = 'falhou' THEN ?4 ELSE NULL END
+             WHERE id = ?5",
+        )
+        .bind(estado)
+        .bind(feitas)
+        .bind(codigo::SEM_RESULTADO)
+        .bind(&em)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        expurgar(&mut tx, destino_id).await?;
+    }
     // o teste que caiu no meio nao volta: desiste
     sqlx::query(
         "UPDATE saida_entrega SET estado = 'falhou', ultimo_codigo = 'saida.sem_resposta', encerrada_em = ?,
@@ -673,7 +727,7 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> Resultad
 async fn pacote(c: &mut SqliteConnection, entrega_id: i64, em: &str) -> Resultado<Option<Pacote>> {
     let r = sqlx::query(
         "SELECT e.destino_id, e.evento_id, e.tipo, e.msg_id, e.tentativas, d.url, d.rede_interna, d.segredo,
-                d.segredo_anterior, d.segredo_anterior_ate, d.com_contato
+                d.segredo_anterior, d.segredo_anterior_ate, d.com_contato, e.reservada_ate
          FROM saida_entrega e JOIN saida_destino d ON d.id = e.destino_id WHERE e.id = ?",
     )
     .bind(entrega_id)
@@ -717,7 +771,8 @@ async fn pacote(c: &mut SqliteConnection, entrega_id: i64, em: &str) -> Resultad
         segredos,
         msg_id: r.get(3),
         tentativa: r.get::<i64, _>(4) + 1,
-        corpo: serde_json::to_vec(&corpo).unwrap_or_default(),
+        corpo: serde_json::to_vec(&corpo)?,
+        reservada_ate: r.get::<Option<String>, _>(11).unwrap_or_default(),
     }))
 }
 
@@ -886,20 +941,24 @@ pub fn espera(feitas: i64) -> Option<Duration> {
 /// desliga. O teste tem uma tentativa so' e nunca desliga o destino.
 pub async fn registrar(
     b: &Banco,
-    entrega_id: i64,
+    p: &Pacote,
     r: Tentou,
     agora: OffsetDateTime,
 ) -> Resultado<Desfecho> {
     let em = tempo::texto(agora);
+    let entrega_id = p.entrega_id;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    // so' na reserva de quem enviou: a que venceu e foi pega por outra rodada nao e' mais desta
     let Some(e) = sqlx::query(
-        "SELECT destino_id, tipo, tentativas FROM saida_entrega WHERE id = ? AND estado = 'enviando'",
+        "SELECT destino_id, tipo, tentativas FROM saida_entrega
+         WHERE id = ? AND estado = 'enviando' AND reservada_ate = ?",
     )
     .bind(entrega_id)
+    .bind(&p.reservada_ate)
     .fetch_optional(&mut *tx)
     .await?
     else {
-        // ja' registrada, cancelada no meio ou devolvida a fila: o resultado chegou tarde
+        // ja' registrada, cancelada no meio, devolvida a fila ou reservada por outra rodada: o resultado chegou tarde
         return Err(Erro::Conflito("saida.entrega_encerrada"));
     };
     let destino_id: i64 = e.get(0);
