@@ -393,9 +393,11 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Re
     .fetch_all(b.pool())
     .await?;
     let ate = tempo::texto(agora + RESERVA);
+    // tipo, usuario, chave, desde, desde_id
+    type Reservado = (String, i64, String, Option<String>, Option<i64>);
     let mut v = Vec::new();
     for id in candidatos {
-        let r: Option<(String, i64, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        let r: Option<Reservado> = sqlx::query_as(
             "UPDATE aviso_email SET tentativas = tentativas + (estado = 'enviando'), estado = 'enviando',
                  reservado_ate = ?1, atualizado_em = ?2
              WHERE id = ?3
