@@ -617,6 +617,51 @@ mod rotina {
         assert_eq!(rec.lock().unwrap().rcpt.len(), 1);
     }
 
+    /// Um aviso que nao monta (aqui, um resumo com o dia ilegivel na frente da fila) nao segura os outros da rodada.
+    #[tokio::test]
+    async fn aviso_que_nao_monta_nao_segura_os_outros() {
+        let c = certificados();
+        let (end, rec) = subir(Modo::Starttls, false, &c).await;
+        let b = banco_com(end.port(), SENHA).await;
+        let antes = tempo::texto(MADRUGADA - time::Duration::hours(1));
+        sqlx::query(
+            "INSERT INTO aviso_email (tipo, usuario_id, chave, proxima_em, criado_em, atualizado_em)
+             VALUES ('resumo', (SELECT id FROM usuario WHERE login = 'ana'), 'ilegivel', ?1, ?1, ?1)",
+        )
+        .bind(&antes)
+        .execute(b.pool())
+        .await
+        .unwrap();
+        entrada_em(&b, MADRUGADA - time::Duration::minutes(1)).await;
+        let n = avisos::rodada(&b, &email(&c), MADRUGADA).await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(rec.lock().unwrap().rcpt, ["<ana@exemplo.com.br>"]);
+        let estados: Vec<(String, String)> =
+            sqlx::query_as("SELECT tipo, estado FROM aviso_email ORDER BY id")
+                .fetch_all(b.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            estados,
+            [
+                ("resumo".to_string(), "enviando".to_string()),
+                ("lead".to_string(), "enviado".to_string())
+            ]
+        );
+    }
+
+    /// A reserva cobre a rodada inteira: cada envio pode levar ate' o tempo maximo, um depois do outro, e sobra folga
+    /// para o banco. Reserva menor que isso vence no meio e outra rodada manda o mesmo aviso de novo.
+    #[test]
+    fn a_reserva_cobre_a_rodada_inteira() {
+        let por_rodada = u32::try_from(avisos::POR_RODADA).unwrap();
+        let rodada = crm360_saida::email::TEMPO * por_rodada + std::time::Duration::from_secs(60);
+        let reserva = std::time::Duration::from_secs(
+            u64::try_from(crm360_core::aviso_email::RESERVA.whole_seconds()).unwrap(),
+        );
+        assert!(rodada < reserva, "{rodada:?} >= {reserva:?}");
+    }
+
     #[tokio::test]
     async fn login_recusado_fica_pendente_sem_gastar_tentativa() {
         let c = certificados();

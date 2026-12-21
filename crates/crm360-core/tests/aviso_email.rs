@@ -263,7 +263,7 @@ async fn o_de_entradas_agrupa_em_rajada_e_conta_so_as_novas_desde_o_anterior() {
         }
         outro => panic!("{outro:?}"),
     }
-    aviso::registrar(&b, r[0].id, &ok("<a@exemplo.com.br>"), enviar_em)
+    aviso::registrar(&b, &r[0], &ok("<a@exemplo.com.br>"), enviar_em)
         .await
         .unwrap();
     // nova entrada 5 min depois: espera a rajada (10 min do anterior)
@@ -285,6 +285,52 @@ async fn o_de_entradas_agrupa_em_rajada_e_conta_so_as_novas_desde_o_anterior() {
     }
 }
 
+/// A entrada que chega no mesmo segundo do envio, depois da contagem, entra no aviso seguinte (antes, a janela
+/// comecava depois daquele segundo e ela nunca virava aviso).
+#[tokio::test]
+async fn entrada_no_mesmo_segundo_do_envio_anterior_vira_aviso() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t0 = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
+    aviso::enfileirar(&b, t0).await.unwrap();
+    let r = aviso::reservar(&b, t0, 10).await.unwrap();
+    assert!(matches!(
+        aviso::montar(&b, &r[0], t0).await.unwrap(),
+        Montagem::Enviar { .. }
+    ));
+    entrada(&b, "Cliente Dois", t0).await;
+    aviso::registrar(&b, &r[0], &ok("<a@exemplo.com.br>"), t0)
+        .await
+        .unwrap();
+    let depois = t0 + aviso::RAJADA + Duration::minutes(1);
+    assert_eq!(aviso::enfileirar(&b, depois).await.unwrap(), 1);
+    let r = aviso::reservar(&b, depois, 10).await.unwrap();
+    match aviso::montar(&b, &r[0], depois).await.unwrap() {
+        Montagem::Enviar { mensagem, .. } => {
+            assert!(mensagem.assunto.starts_with('1'), "{}", mensagem.assunto)
+        }
+        outro => panic!("{outro:?}"),
+    }
+}
+
+/// Duas rodadas ao mesmo tempo (dois processos no mesmo banco) criam um aviso de entradas so'.
+#[tokio::test]
+async fn duas_rodadas_juntas_criam_um_aviso_de_entradas_so() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t0 = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
+    let (x, y) = tokio::join!(
+        aviso::enfileirar(&b, t0),
+        aviso::enfileirar(&b, t0 + Duration::seconds(1))
+    );
+    assert_eq!(x.unwrap() + y.unwrap(), 1);
+    assert_eq!(avisos(&b).await, de(&[("lead", "ana", "pendente")]));
+}
+
 #[tokio::test]
 async fn aviso_preso_por_erro_de_configuracao_nao_ganha_um_segundo_na_fila() {
     let b = banco().await;
@@ -294,7 +340,7 @@ async fn aviso_preso_por_erro_de_configuracao_nao_ganha_um_segundo_na_fila() {
     entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
     aviso::enfileirar(&b, t0).await.unwrap();
     let r = aviso::reservar(&b, t0, 10).await.unwrap();
-    aviso::registrar(&b, r[0].id, &falha(cod_email::AUTH, Some(535)), t0)
+    aviso::registrar(&b, &r[0], &falha(cod_email::AUTH, Some(535)), t0)
         .await
         .unwrap();
     // passou da rajada, chegou outra entrada, e o primeiro segue pendente: ele mesmo vai contar as duas
@@ -328,9 +374,7 @@ async fn entrada_triada_antes_do_envio_cancela_o_aviso_vazio() {
         aviso::montar(&b, &r[0], t0).await.unwrap(),
         Montagem::Cancelar(codigo::VAZIO)
     );
-    aviso::cancelar(&b, r[0].id, codigo::VAZIO, t0)
-        .await
-        .unwrap();
+    aviso::cancelar(&b, &r[0], codigo::VAZIO, t0).await.unwrap();
     assert_eq!(avisos(&b).await, de(&[("lead", "ana", "cancelado")]));
 }
 
@@ -366,7 +410,7 @@ async fn resumo_so_na_janela_da_manha_uma_vez_por_dia_e_nao_sai_vazio() {
         aviso::montar(&b, &r[0], SETE).await.unwrap(),
         Montagem::Cancelar(codigo::VAZIO)
     );
-    aviso::cancelar(&b, r[0].id, codigo::VAZIO, SETE)
+    aviso::cancelar(&b, &r[0], codigo::VAZIO, SETE)
         .await
         .unwrap();
     // outro dia, com tarefa de hoje e atrasada (datas a partir do dia real: a tarefa nao nasce no passado)
@@ -452,6 +496,63 @@ async fn a_reserva_nao_entrega_o_mesmo_aviso_duas_vezes_e_volta_se_a_rodada_morr
     assert_eq!(aviso::reservar(&b, depois, 10).await.unwrap().len(), 1);
 }
 
+/// A rodada que caiu (ou enviou e nao conseguiu gravar) deixa o aviso reservado: quando a reserva vence, ele volta, mas
+/// a volta gasta uma tentativa (o e-mail pode ter saido) e na quinta desiste, em vez de reenviar sem fim.
+#[tokio::test]
+async fn reserva_vencida_sem_resultado_gasta_tentativa_e_desiste_na_quinta() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let mut t = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t - Duration::minutes(1)).await;
+    aviso::enfileirar(&b, t).await.unwrap();
+    for n in 0..5 {
+        assert_eq!(
+            aviso::reservar(&b, t, 10).await.unwrap().len(),
+            1,
+            "reserva {n}"
+        );
+        t += aviso::RESERVA + Duration::seconds(1);
+    }
+    assert!(aviso::reservar(&b, t, 10).await.unwrap().is_empty());
+    let l = aviso::listar(&b, 10).await.unwrap();
+    assert_eq!(
+        (l[0].estado, l[0].tentativas, l[0].codigo.as_str()),
+        (EstadoAviso::Falhou, 5, codigo::SEM_RESULTADO)
+    );
+}
+
+/// A rodada que demorou alem do prazo perdeu o aviso para a seguinte: o resultado dela (ou o cancelamento) nao cai na
+/// reserva da outra.
+#[tokio::test]
+async fn so_a_dona_da_reserva_grava_o_resultado() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t = SETE - Duration::hours(3);
+    entrada(&b, "Cliente Um", t - Duration::minutes(1)).await;
+    aviso::enfileirar(&b, t).await.unwrap();
+    let lenta = aviso::reservar(&b, t, 10).await.unwrap().remove(0);
+    let depois = t + aviso::RESERVA + Duration::seconds(1);
+    let nova = aviso::reservar(&b, depois, 10).await.unwrap().remove(0);
+    assert_eq!(lenta.id, nova.id);
+    assert!(
+        aviso::registrar(&b, &lenta, &ok("<lenta@exemplo.com.br>"), depois)
+            .await
+            .is_err()
+    );
+    aviso::cancelar(&b, &lenta, codigo::VAZIO, depois)
+        .await
+        .unwrap();
+    assert_eq!(avisos(&b).await, de(&[("lead", "ana", "enviando")]));
+    assert_eq!(
+        aviso::registrar(&b, &nova, &ok("<nova@exemplo.com.br>"), depois)
+            .await
+            .unwrap(),
+        EstadoAviso::Enviado
+    );
+}
+
 #[tokio::test]
 async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_nao_conta() {
     let b = banco().await;
@@ -462,7 +563,7 @@ async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_
     aviso::enfileirar(&b, t).await.unwrap();
     // erro de configuracao: volta em 5 min sem gastar tentativa
     let r = aviso::reservar(&b, t, 10).await.unwrap();
-    let e = aviso::registrar(&b, r[0].id, &falha(cod_email::AUTH, Some(535)), t)
+    let e = aviso::registrar(&b, &r[0], &falha(cod_email::AUTH, Some(535)), t)
         .await
         .unwrap();
     assert_eq!(e, EstadoAviso::Pendente);
@@ -475,7 +576,7 @@ async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_
     for (n, espera) in [1i64, 5, 30, 120].into_iter().enumerate() {
         let r = aviso::reservar(&b, t, 10).await.unwrap();
         assert_eq!(r.len(), 1, "tentativa {}", n + 1);
-        let e = aviso::registrar(&b, r[0].id, &falha(cod_email::TEMPORARIO, Some(451)), t)
+        let e = aviso::registrar(&b, &r[0], &falha(cod_email::TEMPORARIO, Some(451)), t)
             .await
             .unwrap();
         assert_eq!(e, EstadoAviso::Pendente);
@@ -492,7 +593,7 @@ async fn falha_espera_1_5_30_120_min_e_desiste_na_quinta_e_erro_de_configuracao_
         t += Duration::minutes(espera);
     }
     let r = aviso::reservar(&b, t, 10).await.unwrap();
-    let e = aviso::registrar(&b, r[0].id, &falha(cod_email::CONEXAO, None), t)
+    let e = aviso::registrar(&b, &r[0], &falha(cod_email::CONEXAO, None), t)
         .await
         .unwrap();
     assert_eq!(e, EstadoAviso::Falhou);
@@ -509,7 +610,7 @@ async fn recusa_permanente_do_servidor_desiste_na_hora_sem_retentar() {
     aviso::enfileirar(&b, t).await.unwrap();
     let r = aviso::reservar(&b, t, 10).await.unwrap();
     // 550: a caixa nao existe; tentar de novo daqui a 1 minuto da' a mesma resposta
-    let e = aviso::registrar(&b, r[0].id, &falha(cod_email::RECUSADO, Some(550)), t)
+    let e = aviso::registrar(&b, &r[0], &falha(cod_email::RECUSADO, Some(550)), t)
         .await
         .unwrap();
     assert_eq!(e, EstadoAviso::Falhou);
@@ -537,7 +638,7 @@ async fn enviado_guarda_o_message_id_e_o_registro_atrasado_nao_mexe() {
     aviso::enfileirar(&b, t).await.unwrap();
     let r = aviso::reservar(&b, t, 10).await.unwrap();
     assert_eq!(
-        aviso::registrar(&b, r[0].id, &ok("<x@exemplo.com.br>"), t)
+        aviso::registrar(&b, &r[0], &ok("<x@exemplo.com.br>"), t)
             .await
             .unwrap(),
         EstadoAviso::Enviado
@@ -549,7 +650,7 @@ async fn enviado_guarda_o_message_id_e_o_registro_atrasado_nao_mexe() {
     assert_eq!(id.as_deref(), Some("<x@exemplo.com.br>"));
     // um segundo registro (rodada que achou que era dela) nao muda o enviado
     assert!(
-        aviso::registrar(&b, r[0].id, &falha(cod_email::CONEXAO, None), t)
+        aviso::registrar(&b, &r[0], &falha(cod_email::CONEXAO, None), t)
             .await
             .is_err()
     );
@@ -602,7 +703,7 @@ async fn expurgo_apaga_o_encerrado_com_mais_de_90_dias_e_deixa_o_pendente() {
     entrada(&b, "Cliente Um", t - Duration::minutes(1)).await;
     aviso::enfileirar(&b, t).await.unwrap();
     let r = aviso::reservar(&b, t, 1).await.unwrap();
-    aviso::registrar(&b, r[0].id, &ok("<x@exemplo.com.br>"), t)
+    aviso::registrar(&b, &r[0], &ok("<x@exemplo.com.br>"), t)
         .await
         .unwrap();
     assert_eq!(
@@ -627,6 +728,7 @@ fn todo_codigo_de_cancelamento_tem_texto() {
         codigo::FORA_DA_JANELA,
         codigo::SEM_DESTINO,
         codigo::DESLIGADO,
+        codigo::SEM_RESULTADO,
     ] {
         assert_ne!(texto(c, Idioma::PtBr), c, "{c}");
     }

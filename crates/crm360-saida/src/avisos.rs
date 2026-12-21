@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crm360_core::aviso_email::{self as aviso, Montagem, Resultado as Envio};
+use crm360_core::aviso_email::{self as aviso, Montagem, Reserva, Resultado as Envio};
 use crm360_core::banco::Banco;
 use crm360_core::email;
 use crm360_core::erro::Resultado;
@@ -22,48 +22,65 @@ pub const INTERVALO: Duration = Duration::from_secs(30);
 pub const POR_RODADA: i64 = 10;
 
 /// Uma volta: cria o que chegou a vez, envia o reservado e registra cada resultado. Devolve quantos tentou enviar.
+/// O aviso que da' erro (montar, ler o servidor, gravar) fica no registro de erros e na reserva, que vence e gasta a
+/// tentativa dele; os outros da rodada seguem.
 pub async fn rodada(b: &Banco, e: &Email, agora: OffsetDateTime) -> Resultado<usize> {
     aviso::expurgar(b, agora).await?;
     aviso::enfileirar(b, agora).await?;
     let reservados = aviso::reservar(b, agora, POR_RODADA).await?;
     let mut enviados = 0;
     for r in reservados {
-        match aviso::montar(b, &r, agora).await? {
-            Montagem::Cancelar(motivo) => aviso::cancelar(b, r.id, motivo, agora).await?,
-            Montagem::Enviar {
-                para,
-                mensagem,
-                message_id,
-            } => {
-                let servidor = email::servidor(b).await?;
-                let t = e
-                    .enviar_com_id(&servidor, &para, &mensagem, message_id.clone())
-                    .await;
-                enviados += 1;
-                let codigo = email::codigo::RESULTADOS
-                    .iter()
-                    .copied()
-                    .find(|c| *c == t.codigo)
-                    .unwrap_or(email::codigo::PROTOCOLO);
-                let envio = Envio {
-                    ok: t.ok,
-                    codigo,
-                    resposta: t.resposta,
-                    message_id,
-                };
-                if let Err(err) = aviso::registrar(b, r.id, &envio, agora).await {
-                    tracing::error!(
-                        aviso = r.id,
-                        codigo = err.codigo(),
-                        "resultado do aviso por e-mail nao gravado"
-                    );
-                } else if !t.ok {
-                    tracing::warn!(aviso = r.id, codigo = t.codigo, "aviso por e-mail nao saiu");
-                }
-            }
+        match um(b, e, &r, agora).await {
+            Ok(tentou) => enviados += usize::from(tentou),
+            Err(err) => tracing::error!(
+                aviso = r.id,
+                codigo = err.codigo(),
+                "aviso por e-mail com erro; volta quando a reserva vencer"
+            ),
         }
     }
     Ok(enviados)
+}
+
+/// Um aviso reservado: monta, envia e registra. `true` = tentou enviar.
+async fn um(b: &Banco, e: &Email, r: &Reserva, agora: OffsetDateTime) -> Resultado<bool> {
+    let (para, mensagem, message_id) = match aviso::montar(b, r, agora).await? {
+        Montagem::Cancelar(motivo) => {
+            aviso::cancelar(b, r, motivo, agora).await?;
+            return Ok(false);
+        }
+        Montagem::Enviar {
+            para,
+            mensagem,
+            message_id,
+        } => (para, mensagem, message_id),
+    };
+    let servidor = email::servidor(b).await?;
+    let t = e
+        .enviar_com_id(&servidor, &para, &mensagem, message_id.clone())
+        .await;
+    let codigo = email::codigo::RESULTADOS
+        .iter()
+        .copied()
+        .find(|c| *c == t.codigo)
+        .unwrap_or(email::codigo::PROTOCOLO);
+    let envio = Envio {
+        ok: t.ok,
+        codigo,
+        resposta: t.resposta,
+        message_id,
+    };
+    if let Err(err) = aviso::registrar(b, r, &envio, agora).await {
+        // o e-mail pode ter saido: a reserva vence, o aviso volta gastando a tentativa e desiste na ultima
+        tracing::error!(
+            aviso = r.id,
+            codigo = err.codigo(),
+            "resultado do aviso por e-mail nao gravado"
+        );
+    } else if !t.ok {
+        tracing::warn!(aviso = r.id, codigo = t.codigo, "aviso por e-mail nao saiu");
+    }
+    Ok(true)
 }
 
 /// A rotina: uma [`rodada`] a cada [`INTERVALO`], ate' o programa sair.

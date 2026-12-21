@@ -472,6 +472,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("email.sem_destino", "Não saiu: o usuário está inativo, sem e-mail ou desligou esse aviso."),
     ("email.desligado", "Não saiu: o envio de e-mail foi desligado."),
     ("email.lead_sem_triagem", "Esse aviso é só para quem atende a fila de entradas."),
+    ("email.sem_resultado", "Desistiu: o resultado do envio não foi gravado em nenhuma das tentativas (o e-mail pode ter saído)."),
     ("email.lead_assunto", "{n} entrada(s) nova(s) na fila"),
     ("email.lead_texto", "Olá, {nome}.\n\nChegaram {n} entrada(s) nova(s) na fila. Ao todo, {total} esperam alguém decidir.\n\n{link}\n\nVocê recebe este aviso porque ele está ligado nas suas preferências do gaiacrm360."),
     ("email.resumo_assunto", "Seu dia no gaiacrm360"),
