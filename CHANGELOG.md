@@ -4,6 +4,32 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.6.3 - 2026-12-21
+
+Correções nas filas de aviso (e-mail para a equipe e avisos para outros sistemas) e na rotação do backup. O banco da
+0.6.2 abre nesta versão sem passo extra: a fila de avisos por e-mail ganha duas colunas na primeira abertura. Antes de
+trocar o executável, faça um backup ("Atualizar para uma versão nova" no guia de instalação): é ele que permite voltar
+para a 0.6.2.
+
+### Corrigido
+
+* Avisos por e-mail e avisos para outros sistemas: a rodada que demorou além do prazo da reserva não grava mais o
+  resultado na reserva da rodada seguinte; só quem reservou registra o envio.
+* Avisos por e-mail e avisos para outros sistemas: o aviso que ficou sem resultado gravado (o programa caiu no meio,
+  ou enviou e não conseguiu gravar) volta gastando uma tentativa e desiste na última, em vez de ser reenviado sem fim.
+  No registro do destino a tentativa aparece como "resultado não gravado".
+* Avisos por e-mail: um aviso com erro não segura mais os outros da mesma rodada.
+* Avisos por e-mail: a reserva de cada rodada passa a 5 minutos e cobre a rodada inteira (antes, com o servidor de
+  e-mail lento, ela podia vencer no meio e o mesmo aviso sair duas vezes).
+* Avisos por e-mail: o aviso de entradas conta pelo número da entrada, não pelo horário: a entrada que chega no mesmo
+  segundo do envio anterior nem fica sem aviso nem conta duas vezes.
+* Avisos por e-mail: duas rodadas ao mesmo tempo (dois programas no mesmo banco) criam um aviso de entradas só.
+* Avisos para outros sistemas: sem nenhum segredo que assine, o aviso não sai (antes saía sem assinatura).
+* Avisos para outros sistemas: a lista de eventos do destino que não se lê não faz mais os eventos passarem sem sair;
+  eles esperam a lista ser arrumada.
+* Backup: com dois backups no mesmo segundo, a rotação guarda o mais novo (antes guardava o mais velho e apagava o
+  novo).
+
 ## 0.6.2 - 2026-12-16
 
 Correções de segurança na entrada, na sessão e no backup. O banco da 0.6.1 abre nesta versão sem passo extra; antes de
