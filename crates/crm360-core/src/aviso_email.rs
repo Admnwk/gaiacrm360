@@ -202,13 +202,30 @@ fn dia_da_janela(agora: OffsetDateTime, hora: u8, b: &Banco) -> Option<time::Dat
     })
 }
 
-/// Quantas entradas novas chegaram a partir de `desde`. O segundo de `desde` entra: a entrada que chegou no mesmo
-/// segundo do envio anterior, depois da contagem dele, conta aqui (no pior caso conta duas vezes; nunca some).
-async fn novas_desde(c: &mut SqliteConnection, desde: &str) -> R<i64> {
-    Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM entrada WHERE estado = 'nova' AND recebida_em >= ?",
+/// Onde comeca a contagem de um aviso de entradas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Janela {
+    /// O horario (o primeiro aviso, e os de antes do numero): conta as recebidas a partir dele.
+    desde: Option<String>,
+    /// O numero da ultima entrada que o aviso anterior viu: conta as que vieram depois dela. Tem a vez sobre o horario.
+    desde_id: Option<i64>,
+}
+
+/// Quantas entradas novas a janela tem e o numero da ultima entrada agora, na mesma leitura (a que chegar depois
+/// tem numero maior e cai no aviso seguinte). Pelo numero, a entrada do mesmo segundo do envio anterior nem some
+/// nem conta duas vezes; pelo horario (janela sem numero), o segundo de `desde` entra.
+async fn contar(c: &mut SqliteConnection, j: &Janela) -> R<(i64, i64)> {
+    if j.desde.is_none() && j.desde_id.is_none() {
+        // sem comeco nao ha' o que contar: contar tudo mandaria "N novas" com o total da fila
+        return Err(Erro::NaoEncontrado);
+    }
+    Ok(sqlx::query_as(
+        "SELECT (SELECT count(*) FROM entrada
+                 WHERE estado = 'nova' AND (CASE WHEN ?2 IS NULL THEN recebida_em >= ?1 ELSE id > ?2 END)),
+                (SELECT coalesce(max(id), 0) FROM entrada)",
     )
-    .bind(desde)
+    .bind(&j.desde)
+    .bind(j.desde_id)
     .fetch_one(&mut *c)
     .await?)
 }
@@ -218,38 +235,52 @@ async fn inserir(
     tipo: TipoAviso,
     usuario_id: i64,
     chave: &str,
-    desde: Option<&str>,
+    janela: Option<&Janela>,
     em: &str,
 ) -> R<bool> {
     let r = sqlx::query(
-        "INSERT OR IGNORE INTO aviso_email (tipo, usuario_id, chave, desde, proxima_em, criado_em, atualizado_em)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?5)",
+        "INSERT OR IGNORE INTO aviso_email (tipo, usuario_id, chave, desde, desde_id, proxima_em, criado_em,
+                                            atualizado_em)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
     )
     .bind(tipo.codigo())
     .bind(usuario_id)
     .bind(chave)
-    .bind(desde)
+    .bind(janela.and_then(|j| j.desde.as_deref()))
+    .bind(janela.and_then(|j| j.desde_id))
     .bind(em)
     .execute(&mut *c)
     .await?;
     Ok(r.rows_affected() == 1)
 }
 
-/// O aviso de entradas do usuario: (desde, ha' um pendente) a partir do ultimo.
+/// A janela do proximo aviso de entradas do usuario, a partir do ultimo; `None` = ainda nao (ha' um pendente, ou a
+/// rajada nao passou).
 async fn lead_de(
     c: &mut SqliteConnection,
     usuario_id: i64,
     agora: OffsetDateTime,
-) -> R<Option<String>> {
-    let ultimo: Option<(String, Option<String>, String, String)> = sqlx::query_as(
-        "SELECT estado, desde, criado_em, atualizado_em FROM aviso_email
+) -> R<Option<Janela>> {
+    type Ultimo = (
+        String,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+    );
+    let ultimo: Option<Ultimo> = sqlx::query_as(
+        "SELECT estado, desde, desde_id, ate_entrada, criado_em, atualizado_em FROM aviso_email
          WHERE tipo = 'lead' AND usuario_id = ? ORDER BY id DESC LIMIT 1",
     )
     .bind(usuario_id)
     .fetch_optional(&mut *c)
     .await?;
-    let Some((estado, desde, criado_em, atualizado_em)) = ultimo else {
-        return Ok(Some(tempo::texto(agora - RAJADA)));
+    let Some((estado, desde, desde_id, ate_entrada, criado_em, atualizado_em)) = ultimo else {
+        return Ok(Some(Janela {
+            desde: Some(tempo::texto(agora - RAJADA)),
+            desde_id: None,
+        }));
     };
     // um pendente absorve as que chegarem ate' o envio
     if estado == "pendente" || estado == "enviando" {
@@ -258,11 +289,18 @@ async fn lead_de(
     if tempo::ler(&criado_em).is_some_and(|c| agora - c < RAJADA) {
         return Ok(None);
     }
-    // o que saiu (ou foi cancelado vazio) cobriu ate' o envio; o que falhou cobre de novo o mesmo intervalo
+    // o que saiu (ou foi cancelado vazio) cobriu ate' a ultima entrada que contou (o de antes do numero: ate' o
+    // envio); o que falhou cobre de novo a mesma janela
     Ok(Some(if estado == "falhou" {
-        desde.unwrap_or(criado_em)
+        Janela {
+            desde: Some(desde.unwrap_or(criado_em)),
+            desde_id,
+        }
     } else {
-        atualizado_em
+        Janela {
+            desde: Some(atualizado_em),
+            desde_id: ate_entrada,
+        }
     }))
 }
 
@@ -285,9 +323,9 @@ pub async fn enfileirar(b: &Banco, agora: OffsetDateTime) -> R<u64> {
             // olhar o ultimo e criar o novo na mesma transacao: duas rodadas juntas (dois processos no mesmo banco)
             // nao criam dois avisos com chaves (instantes) diferentes
             let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-            if let Some(desde) = lead_de(&mut tx, m.id, agora).await? {
-                if novas_desde(&mut tx, &desde).await? > 0
-                    && inserir(&mut tx, TipoAviso::Lead, m.id, &em, Some(&desde), &em).await?
+            if let Some(janela) = lead_de(&mut tx, m.id, agora).await? {
+                if contar(&mut tx, &janela).await?.0 > 0
+                    && inserir(&mut tx, TipoAviso::Lead, m.id, &em, Some(&janela), &em).await?
                 {
                     n += 1;
                 }
@@ -325,8 +363,10 @@ pub struct Reserva {
     pub usuario_id: i64,
     /// O dia (resumo) ou o instante de criacao (entradas).
     pub chave: String,
-    /// Entradas: conta as recebidas depois disto.
+    /// Entradas: conta as recebidas a partir disto (quando nao ha' [`Reserva::desde_id`]).
     pub desde: Option<String>,
+    /// Entradas: conta as que vieram depois desta entrada (o numero; tem a vez sobre o horario).
+    pub desde_id: Option<i64>,
     /// O prazo desta reserva: a marca de quem reservou. So' quem tem a marca grava o resultado ou cancela (a rodada
     /// que demorou alem do prazo perdeu o aviso para a seguinte).
     pub reservado_ate: String,
@@ -357,27 +397,30 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Re
     .fetch_all(b.pool())
     .await?;
     let ate = tempo::texto(agora + RESERVA);
+    // tipo, usuario, chave, desde, desde_id
+    type Reservado = (String, i64, String, Option<String>, Option<i64>);
     let mut v = Vec::new();
     for id in candidatos {
-        let r: Option<(String, i64, String, Option<String>)> = sqlx::query_as(
+        let r: Option<Reservado> = sqlx::query_as(
             "UPDATE aviso_email SET tentativas = tentativas + (estado = 'enviando'), estado = 'enviando',
                  reservado_ate = ?1, atualizado_em = ?2
              WHERE id = ?3
                AND ((estado = 'pendente' AND proxima_em <= ?2) OR (estado = 'enviando' AND reservado_ate <= ?2))
-             RETURNING tipo, usuario_id, chave, desde",
+             RETURNING tipo, usuario_id, chave, desde, desde_id",
         )
         .bind(&ate)
         .bind(&em)
         .bind(id)
         .fetch_optional(b.pool())
         .await?;
-        if let Some((tipo, usuario_id, chave, desde)) = r {
+        if let Some((tipo, usuario_id, chave, desde, desde_id)) = r {
             v.push(Reserva {
                 id,
                 tipo: TipoAviso::do_codigo(&tipo).unwrap_or(TipoAviso::Lead),
                 usuario_id,
                 chave,
                 desde,
+                desde_id,
                 reservado_ate: ate.clone(),
             });
         }
@@ -427,11 +470,22 @@ pub async fn montar(b: &Banco, r: &Reserva, agora: OffsetDateTime) -> R<Montagem
     let primeiro_nome = m.nome.split_whitespace().next().unwrap_or("").to_string();
     let mensagem = match r.tipo {
         TipoAviso::Lead => {
-            let n = novas_desde(
-                &mut *b.pool().acquire().await?,
-                r.desde.as_deref().unwrap_or(""),
+            let janela = Janela {
+                desde: r.desde.clone(),
+                desde_id: r.desde_id,
+            };
+            let mut c = b.pool().acquire().await?;
+            let (n, ultima) = contar(&mut c, &janela).await?;
+            // a ultima entrada que esta contagem viu: o aviso seguinte comeca depois dela (so' na reserva de quem monta)
+            sqlx::query(
+                "UPDATE aviso_email SET ate_entrada = ? WHERE id = ? AND estado = 'enviando' AND reservado_ate = ?",
             )
+            .bind(ultima)
+            .bind(r.id)
+            .bind(&r.reservado_ate)
+            .execute(&mut *c)
             .await?;
+            drop(c);
             if n == 0 {
                 return Ok(Montagem::Cancelar(codigo::VAZIO));
             }
