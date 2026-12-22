@@ -460,29 +460,34 @@ pub const RECENTES: time::Duration = time::Duration::hours(24);
 
 /// Apaga os backups que a politica nao guarda (com o cofre de cada um) e devolve os nomes apagados. Ficam o mais
 /// novo, todos os das 24 horas antes dele ([`RECENTES`]) e o mais novo de cada dia, semana e mes da regra, contados
-/// no fuso da organizacao. A copia sem cofre nao abre: nao toma a vez de uma boa, e fica para a pessoa ver.
+/// no fuso da organizacao. A copia sem cofre nao abre sozinha: tem as vagas dela e nunca toma a de uma boa. A vazia (o
+/// programa morreu no comeco da copia) sai passadas as 24 horas.
 pub fn expurgar(pasta: &Path, politica: &Politica, fuso: UtcOffset) -> R<Vec<String>> {
-    let mut itens = listar(pasta)?;
-    itens.retain(|i| i.com_cofre);
+    let itens = listar(pasta)?;
     let mut fica: HashSet<String> = HashSet::new();
-    if let Some(primeiro) = itens.first() {
+    if let Some(primeiro) = itens.iter().find(|i| i.com_cofre).or(itens.first()) {
         let referencia = primeiro.em;
         for i in itens.iter().filter(|i| referencia - i.em < RECENTES) {
             fica.insert(i.nome.clone());
         }
     }
     let mut guardar = |limite: u32, chave: &dyn Fn(&OffsetDateTime) -> (i32, u32)| {
-        let mut vistos: HashSet<(i32, u32)> = HashSet::new();
-        for i in &itens {
-            let k = chave(&i.em.to_offset(fuso));
-            if vistos.contains(&k) {
-                continue;
+        for com_cofre in [true, false] {
+            let mut vistos: HashSet<(i32, u32)> = HashSet::new();
+            for i in itens
+                .iter()
+                .filter(|i| i.com_cofre == com_cofre && i.bytes > 0)
+            {
+                let k = chave(&i.em.to_offset(fuso));
+                if vistos.contains(&k) {
+                    continue;
+                }
+                if vistos.len() >= limite as usize {
+                    break;
+                }
+                vistos.insert(k);
+                fica.insert(i.nome.clone());
             }
-            if vistos.len() >= limite as usize {
-                break;
-            }
-            vistos.insert(k);
-            fica.insert(i.nome.clone());
         }
     };
     guardar(politica.diarios, &|d| (d.year(), u32::from(d.ordinal())));

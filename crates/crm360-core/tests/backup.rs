@@ -959,14 +959,19 @@ async fn a_rodada_largada_no_meio_nao_trava_as_seguintes() {
 #[test]
 fn copia_sem_cofre_nao_conta_como_backup() {
     let p = Pasta::nova("sem-cofre");
-    let sem_cofre = |em: OffsetDateTime| {
+    let sem_cofre = |em: OffsetDateTime, conteudo: &[u8]| {
         let nome = backup::nome_do_arquivo(em);
-        std::fs::write(p.arq(&nome), b"pela metade").unwrap();
+        std::fs::write(p.arq(&nome), conteudo).unwrap();
         nome
     };
     let antes = AGORA - Duration::days(3);
     let boa = criar_falso(&p.0, antes);
-    let metade = sem_cofre(antes + Duration::hours(1));
+    let metade = sem_cofre(antes + Duration::hours(1), b"pela metade");
+    // as sem cofre tem as vagas delas (2 dias): a terceira sai, e a vazia sai sempre que passa das 24 horas
+    let metade_2 = sem_cofre(antes - Duration::days(1), b"pela metade");
+    let metade_3 = sem_cofre(antes - Duration::days(2), b"pela metade");
+    let vazia = sem_cofre(antes + Duration::hours(2), b"");
+    let vazia_de_hoje = sem_cofre(AGORA - Duration::hours(1), b"");
     let hoje = criar_falso(&p.0, AGORA);
     let politica = Politica {
         diarios: 2,
@@ -974,15 +979,15 @@ fn copia_sem_cofre_nao_conta_como_backup() {
         mensais: 0,
     };
     let removidos = backup::expurgar(&p.0, &politica, time::UtcOffset::UTC).unwrap();
-    assert_eq!(removidos, Vec::<String>::new());
+    assert_eq!(removidos, [vazia, metade_3]);
     let ficaram: Vec<String> = backup::listar(&p.0)
         .unwrap()
         .into_iter()
         .map(|i| i.nome)
         .collect();
-    assert_eq!(ficaram, [hoje, metade, boa]);
+    assert_eq!(ficaram, [hoje, vazia_de_hoje, metade, boa, metade_2]);
 
-    sem_cofre(AGORA + Duration::hours(20));
+    sem_cofre(AGORA + Duration::hours(20), b"pela metade");
     let agenda = backup::Agenda::nova(p.0.clone(), None);
     assert!(agenda.vencida(AGORA + Duration::hours(24), Duration::hours(24)));
 }
