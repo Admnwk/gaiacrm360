@@ -276,6 +276,7 @@ fn hora_do_certificado(b: &[u8]) -> Option<(OffsetDateTime, usize)> {
         (0x18, 15) => (t.get(..4)?.parse().ok()?, t.get(4..)?),
         _ => return None,
     };
+    // CALADO-OK: `None` = validade nao lida; `certificados` avisa no registro e segue com a autoridade gravada
     let par = |i: usize| resto.get(i..i + 2)?.parse::<u8>().ok();
     let dia = Date::from_calendar_date(ano, Month::try_from(par(0)?).ok()?, par(2)?).ok()?;
     let em = dia.with_hms(par(4)?, par(6)?, par(8)?).ok()?.assume_utc();
@@ -306,11 +307,20 @@ pub async fn certificados(
 ) -> Resultado<Certificados> {
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let mut g = match guardados(&mut tx).await? {
-        Some(g) if vale_ate(&de64(&g.autoridade)?).is_some_and(|ate| agora >= ate) => {
-            tracing::warn!("uso pela rede: a autoridade venceu; a nova precisa ser instalada nos computadores da equipe");
-            nova_autoridade(agora)?
-        }
-        Some(g) => g,
+        Some(g) => match vale_ate(&de64(&g.autoridade)?) {
+            Some(ate) if agora >= ate => {
+                tracing::warn!("uso pela rede: a autoridade venceu; a nova precisa ser instalada nos computadores da equipe");
+                nova_autoridade(agora)?
+            }
+            Some(_) => g,
+            // a que nao se le nao se troca: a nova teria de ser instalada em todos os computadores
+            None => {
+                tracing::error!(
+                    "uso pela rede: a validade da autoridade nao se le; ela continua em uso"
+                );
+                g
+            }
+        },
         None => nova_autoridade(agora)?,
     };
     let mut nomes = vec!["localhost".to_string(), "127.0.0.1".to_string()];

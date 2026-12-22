@@ -153,6 +153,10 @@ impl Default for Gravada {
 }
 
 impl Gravada {
+    fn padrao() -> Self {
+        Self::default()
+    }
+
     fn para_tela(&self) -> ConfigEmail {
         ConfigEmail {
             ligado: self.ligado,
@@ -229,7 +233,7 @@ impl ServidorEmail {
 async fn gravada(c: &mut SqliteConnection) -> Resultado<Gravada> {
     Ok(configuracao::ler(c, CHAVE_CONFIG)
         .await?
-        .unwrap_or_default())
+        .unwrap_or_else(Gravada::padrao))
 }
 
 /// A configuracao como a tela mostra (a padrao, desligada, se ninguem mudou).
@@ -371,7 +375,7 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let antes = match gravada(&mut tx).await {
         // a gravada nao se le, mas a senha veio de novo: gravar por cima e' o conserto
-        Err(Erro::Conflito(configuracao::ILEGIVEL)) if s.senha.is_some() => Gravada::default(),
+        Err(Erro::Conflito(configuracao::ILEGIVEL)) if s.senha.is_some() => Gravada::padrao(),
         outro => outro?,
     };
     let senha = match s.senha.as_deref() {
