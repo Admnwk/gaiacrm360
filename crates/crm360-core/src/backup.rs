@@ -920,7 +920,7 @@ pub async fn restaurar(
             return Err(e);
         }
         return Err(ErroBackup::Disco(format!(
-            "{e}; tire do arquivo o que o backup acrescentou no fim, antes de abrir o programa: {}",
+            "{e}; tire do arquivo o que o backup acrescentou no fim (ou apague o que nao existia), antes de abrir o programa: {}",
             sobra.join("; ")
         )));
     }
@@ -963,8 +963,8 @@ fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) -> Vec<String> {
         };
         if let Err(e) = r {
             tracing::error!(arquivo = ?p.file_name(), causa = %e, "restauracao desfeita: o arquivo ao lado nao voltou");
-            let n = antes.unwrap_or(0);
-            sobra.push(format!("{} (tinha {n} bytes)", p.display()));
+            let tinha = antes.map_or("nao existia".to_string(), |n| format!("tinha {n} bytes"));
+            sobra.push(format!("{} ({tinha})", p.display()));
         }
     }
     sobra
@@ -978,8 +978,7 @@ pub fn conferir_no_lugar(banco: &Path) -> R<()> {
     if banco.try_exists()? {
         let cofre_novo = cofre::caminho_do_cofre(&restaurando);
         if cofre_novo.try_exists()? && !cofre::caminho_do_cofre(banco).try_exists()? {
-            let nome = cofre_novo.file_name().unwrap_or_default();
-            return Err(ErroBackup::Interrompida(nome.to_string_lossy().to_string()));
+            return Err(ErroBackup::Interrompida(cofre_novo.display().to_string()));
         }
         return Ok(());
     }
@@ -1190,12 +1189,14 @@ mod testes {
         let sobra = encolher(&[
             (cresceu.clone(), Some(5)),
             (nasceu.clone(), None),
-            (preso, Some(3)),
+            (preso.clone(), Some(3)),
+            (preso, None),
         ]);
         assert_eq!(std::fs::read(&cresceu).unwrap(), b"antes");
         assert!(!nasceu.exists());
-        assert_eq!(sobra.len(), 1);
+        assert_eq!(sobra.len(), 2);
         assert!(sobra[0].ends_with("c (tinha 3 bytes)"), "{sobra:?}");
+        assert!(sobra[1].ends_with("c (nao existia)"), "{sobra:?}");
         std::fs::remove_dir_all(&pasta).unwrap();
     }
 
