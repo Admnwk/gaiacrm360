@@ -127,6 +127,8 @@ pub struct Copia {
     pub linhas: i64,
     /// A versao do banco (a ultima migracao aplicada).
     pub versao: i64,
+    /// `false` = a copia vale, mas a trilha nao gravou o registro dela.
+    pub registrada: bool,
 }
 
 /// O resultado da conferencia de uma copia.
@@ -314,16 +316,18 @@ pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &A
     let mut metade = PelaMetade(Some(&destino));
     let laudo = copiar_e_conferir(banco, caminho, chave, &destino).await?;
     metade.0 = None;
-    let copia = Copia {
+    let mut copia = Copia {
         nome,
         bytes: std::fs::metadata(&destino)?.len(),
         tabelas: laudo.tabelas,
         linhas: laudo.linhas,
         versao: laudo.versao,
+        registrada: true,
     };
     // a copia ja' esta conferida: sem o registro na trilha ela continua valendo (e indo para o espelho)
     if let Err(e) = anotar_feito(banco, &copia, agora, autor).await {
         tracing::error!(causa = %e, arquivo = copia.nome, "backup feito sem registro na trilha");
+        copia.registrada = false;
     }
     Ok(copia)
 }
@@ -772,6 +776,7 @@ impl Agenda {
     async fn rodar_uma(&self, banco: &Banco, agora: OffsetDateTime, autor: &Autor) -> R<Rodada> {
         let copia = fazer(banco, &self.pasta, agora, autor).await?;
         let mut aviso = None;
+        let sem_registro = (!copia.registrada).then_some("backup.sem_registro");
         let mut removidos = 0;
         let mut pastas = vec![&self.pasta];
         if let Some(espelho) = &self.espelho {
@@ -809,7 +814,7 @@ impl Agenda {
             em: agora,
             copia: Some(copia),
             erro: None,
-            aviso,
+            aviso: aviso.or(sem_registro),
             removidos,
         })
     }

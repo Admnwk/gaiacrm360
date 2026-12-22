@@ -789,6 +789,9 @@ async fn comando_backup(o: Opcoes) -> Result<(), String> {
         "Backup {} conferido: {} tabelas, {} linhas, {} bytes, com o cofre ao lado.",
         c.nome, c.tabelas, c.linhas, c.bytes
     );
+    if !c.registrada {
+        eprintln!("{}", mensagens::texto("backup.sem_registro", Idioma::PtBr));
+    }
     Ok(())
 }
 

@@ -966,7 +966,11 @@ async fn a_rodada_largada_no_meio_nao_trava_as_seguintes() {
         r = agenda.rodar(&b, AGORA, &autor) => panic!("terminou antes de ser largada: {r:?}"),
         () = std::future::ready(()) => {}
     }
-    let r = agenda.rodar(&b, AGORA, &autor).await.unwrap();
+    // no segundo seguinte: o SQLite termina a copia largada na linha dele, e o nome dela ainda e' dele
+    let r = agenda
+        .rodar(&b, AGORA + Duration::seconds(1), &autor)
+        .await
+        .unwrap();
     assert!(r.copia.is_some());
     b.fechar().await;
 }
@@ -1051,6 +1055,7 @@ async fn copia_conferida_vale_mesmo_sem_o_registro_na_trilha() {
     let agenda = backup::Agenda::nova(p.arq("backup"), Some(espelho.clone()));
     let r = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
     assert!(r.copia.is_some() && r.erro.is_none());
+    assert_eq!(r.aviso, Some("backup.sem_registro"));
     assert_eq!(backup::listar(&espelho).unwrap().len(), 1);
     b.fechar().await;
 }
