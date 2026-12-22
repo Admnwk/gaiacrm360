@@ -4,6 +4,13 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.7.0 - 2026-12-22
+
+Backup e restauração que não perdem dado quando algo falha no meio, e alterações que não apagam mais o que não foi
+enviado. O banco da 0.6.3 abre nesta versão sem passo extra. Atualize o computador e o aplicativo do celular juntos: o
+aplicativo 0.6.3 não reordena os campos personalizados com este servidor. Antes de trocar o executável, faça um backup
+("Atualizar para uma versão nova" no guia de instalação).
+
 ### Mudou
 
 * API: toda alteração (`PUT`) leva o corpo inteiro. O campo que falta volta em 422, `geral.obrigatorio`, com o nome
@@ -12,6 +19,7 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   de propósito se diz (`""`, `[]`, `null`). Podem faltar, e mantêm o gravado: `campos`, a senha do servidor de e-mail
   e o e-mail do usuário.
 * API: `PUT /campos/ordem` leva também `antes`, a ordem que a tela carregou.
+* API: `GET /backups` traz `politica_ilegivel`: a regra gravada não pôde ser lida, e nenhuma cópia antiga é apagada.
 
 ### Corrigido
 
