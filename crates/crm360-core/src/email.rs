@@ -23,6 +23,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 
 use crate::banco::Banco;
+use crate::configuracao;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{self, Idioma};
@@ -152,10 +153,6 @@ impl Default for Gravada {
 }
 
 impl Gravada {
-    fn padrao() -> Self {
-        Self::default()
-    }
-
     fn para_tela(&self) -> ConfigEmail {
         ConfigEmail {
             ligado: self.ligado,
@@ -230,14 +227,9 @@ impl ServidorEmail {
 }
 
 async fn gravada(c: &mut SqliteConnection) -> Resultado<Gravada> {
-    let valor: Option<String> =
-        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
-            .bind(CHAVE_CONFIG)
-            .fetch_optional(c)
-            .await?;
-    Ok(valor
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_else(Gravada::padrao))
+    Ok(configuracao::ler(c, CHAVE_CONFIG)
+        .await?
+        .unwrap_or_default())
 }
 
 /// A configuracao como a tela mostra (a padrao, desligada, se ninguem mudou).
@@ -377,7 +369,11 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
 
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let antes = gravada(&mut tx).await?;
+    let antes = match gravada(&mut tx).await {
+        // a gravada nao se le, mas a senha veio de novo: gravar por cima e' o conserto
+        Err(Erro::Conflito(configuracao::ILEGIVEL)) if s.senha.is_some() => Gravada::default(),
+        outro => outro?,
+    };
     let senha = match s.senha.as_deref() {
         Some(nova) => nova.to_string(),
         None => antes.senha.clone(),

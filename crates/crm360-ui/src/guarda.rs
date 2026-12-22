@@ -10,7 +10,7 @@
 //! nunca metade. Arquivo que nao se le (apagado, estragado) vale como "nada guardado".
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD;
@@ -129,7 +129,11 @@ impl Guarda {
     fn gravar(&self, nome: &str, texto: &str) -> io::Result<()> {
         fs::create_dir_all(&self.pasta)?;
         let temporario = self.pasta.join(format!("{nome}.novo"));
-        fs::write(&temporario, texto)?;
+        // ate' o disco antes da troca: sem isto, a queda de energia deixa o nome certo com o conteudo vazio
+        let mut f = fs::File::create(&temporario)?;
+        f.write_all(texto.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
         fs::rename(&temporario, self.pasta.join(nome))
     }
 }

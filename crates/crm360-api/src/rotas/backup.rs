@@ -9,6 +9,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::backup::{self, Copia, ErroBackup, Item, Politica, Rodada};
+use crm360_core::configuracao;
 use crm360_core::erro::Erro;
 use crm360_core::tempo;
 use crm360_tipos::acesso::Permissao;
@@ -76,7 +77,11 @@ async fn situacao_do_backup(
         .backup
         .as_ref()
         .ok_or(Erro::Conflito("backup.sem_pasta"))?;
-    let p = backup::politica(&e.banco).await?;
+    let (p, politica_ilegivel) = match backup::politica(&e.banco).await {
+        Ok(p) => (p, false),
+        Err(Erro::Conflito(configuracao::ILEGIVEL)) => (Politica::default(), true),
+        Err(outro) => return Err(outro.into()),
+    };
     Ok(Json(SituacaoBackup {
         itens: agenda.listar().map_err(erro)?.iter().map(item).collect(),
         ultima: agenda.ultima().as_ref().map(rodada),
@@ -87,10 +92,12 @@ async fn situacao_do_backup(
             semanais: p.semanais,
             mensais: p.mensais,
         },
+        politica_ilegivel,
     }))
 }
 
-/// Faz um backup agora: copia conferida, espelho e rotacao. Outro backup em andamento = 409.
+/// Faz um backup agora: copia conferida, espelho e rotacao. Outro backup em andamento = 409. O backup vai ate' o fim
+/// mesmo que quem pediu feche a tela.
 #[utoipa::path(post, path = "/backups", tag = "backup",
     security(("cookie" = []), ("token" = [])),
     responses((status = 201, body = RodadaBackup), (status = 409, body = Envelope),
@@ -100,13 +107,12 @@ async fn fazer_backup(
     Logado(s): Logado,
 ) -> Res<(StatusCode, Json<RodadaBackup>)> {
     s.exigir(Permissao::BackupGerir)?;
-    let agenda = e
-        .backup
-        .as_ref()
-        .ok_or(Erro::Conflito("backup.sem_pasta"))?;
-    let r = agenda
-        .rodar(&e.banco, tempo::agora(), &s.autor())
+    let agenda = e.backup.clone().ok_or(Erro::Conflito("backup.sem_pasta"))?;
+    // numa tarefa propria: o servidor larga o pedido quando a conexao fecha, e o backup pararia no meio
+    let (banco, autor) = (e.banco.clone(), s.autor());
+    let r = tokio::spawn(async move { agenda.rodar(&banco, tempo::agora(), &autor).await })
         .await
+        .map_err(|e| Erro::Interno(format!("backup: {e}")))?
         .map_err(erro)?;
     Ok((StatusCode::CREATED, Json(rodada(&r))))
 }

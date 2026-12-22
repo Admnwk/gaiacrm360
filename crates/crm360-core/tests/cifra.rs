@@ -487,3 +487,45 @@ fn o_cofre_e_gravado_sem_deixar_arquivo_temporario() {
         .collect();
     assert!(nomes.iter().all(|n| !n.ends_with(".tmp")), "{nomes:?}");
 }
+
+/// Trocar o segredo e gerar frase nova ao mesmo tempo (duas janelas da linha de comando): as duas mudancas ficam.
+#[test]
+fn trocar_o_segredo_e_a_frase_ao_mesmo_tempo_guarda_os_dois() {
+    let p = Pasta::nova("ao-mesmo-tempo");
+    let db = p.arq("crm.db");
+    let atual = segredo(&p, "atual");
+    let (chave, _) = cofre::criar(&db, &atual).unwrap();
+    let novo = segredo(&p, "novo");
+    let frase = std::thread::scope(|e| {
+        let troca = e.spawn(|| cofre::trocar_segredo(&db, &atual, &novo));
+        let frase = e.spawn(|| cofre::nova_frase(&db, &atual));
+        troca.join().unwrap().unwrap();
+        frase.join().unwrap()
+    });
+    // quem chegou depois da troca ja' nao abre com o segredo antigo: ai' a frase nao muda e o erro diz
+    cofre::abrir(&db, &novo).expect("a troca do segredo se perdeu");
+    match frase {
+        Ok(f) => {
+            let outro = segredo(&p, "outro");
+            cofre::recuperar(&db, &f, &outro).expect("a frase nova se perdeu");
+            cofre::abrir(&db, &outro).unwrap();
+        }
+        Err(e) => assert!(matches!(e, ErroCofre::SegredoInvalido), "{e:?}"),
+    }
+    drop(chave);
+}
+
+/// Dois `criar` ao mesmo tempo no mesmo banco: um cria, o outro e' recusado, e a chave devolvida e' a do cofre.
+#[test]
+fn criar_ao_mesmo_tempo_deixa_um_cofre_so() {
+    let p = Pasta::nova("criar-dois");
+    let db = p.arq("crm.db");
+    let s = segredo(&p, "s");
+    let r: Vec<_> = std::thread::scope(|e| {
+        let v: Vec<_> = (0..2).map(|_| e.spawn(|| cofre::criar(&db, &s))).collect();
+        v.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let feitos: Vec<_> = r.iter().filter_map(|x| x.as_ref().ok()).collect();
+    assert_eq!(feitos.len(), 1);
+    assert!(r.iter().any(|x| matches!(x, Err(ErroCofre::JaExiste))));
+}

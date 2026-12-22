@@ -562,21 +562,34 @@ async fn uso_pela_rede(
     banco: &Banco,
     estado: Estado,
 ) -> Result<(Estado, Option<tokio::task::JoinHandle<()>>), String> {
-    let cfg = crm360_core::rede::config(banco)
-        .await
-        .map_err(|e| e.to_string())?;
+    let cfg = match crm360_core::rede::config(banco).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(codigo = e.codigo(), "uso pela rede: configuracao nao saiu");
+            eprintln!(
+                "Uso pela rede: {} O programa segue so' neste computador.",
+                mensagens::texto(e.codigo(), Idioma::PtBr)
+            );
+            return Ok((estado, None));
+        }
+    };
     if !cfg.ligado {
         return Ok((estado, None));
     }
     let ip = rede::ip_da_rede();
-    let certificados =
-        match crm360_core::rede::certificados(banco, ip, crm360_core::tempo::agora()).await {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!(codigo = e.codigo(), "uso pela rede: certificado nao saiu");
-                return Ok((estado, None));
-            }
-        };
+    let certificados = match crm360_core::rede::certificados(banco, ip, crm360_core::tempo::agora())
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(codigo = e.codigo(), causa = %e, "uso pela rede: certificado nao saiu");
+            eprintln!(
+                "Uso pela rede: {} O programa segue so' neste computador.",
+                mensagens::texto(e.codigo(), Idioma::PtBr)
+            );
+            return Ok((estado, None));
+        }
+    };
     let endereco = SocketAddr::from(([0, 0, 0, 0], cfg.porta));
     let ouvinte = match rede::ouvinte(endereco, &certificados).await {
         Ok(o) => o,

@@ -7720,7 +7720,7 @@
         "type": "object"
       },
       "PoliticaBackup": {
-        "description": "Quantos backups guardar: o mais novo de cada um dos ultimos N dias, N semanas e N meses.",
+        "description": "Quantos backups guardar: o mais novo de cada um dos ultimos N dias, N semanas e N meses em que houve backup.",
         "properties": {
           "diarios": {
             "description": "Dias (0 a 90).",
@@ -8973,6 +8973,10 @@
             "$ref": "#/components/schemas/PoliticaBackup",
             "description": "A regra de rotacao."
           },
+          "politica_ilegivel": {
+            "description": "A regra gravada nao se le: `politica` e' a padrao, so' para a tela, e nenhuma copia e' apagada ate' alguem\nsalvar a regra de novo.",
+            "type": "boolean"
+          },
           "ultima": {
             "oneOf": [
               {
@@ -10205,7 +10209,7 @@
             "token": []
           }
         ],
-        "summary": "Faz um backup agora: copia conferida, espelho e rotacao. Outro backup em andamento = 409.",
+        "summary": "Faz um backup agora: copia conferida, espelho e rotacao. Outro backup em andamento = 409. O backup vai ate' o fim\nmesmo que quem pediu feche a tela.",
         "tags": [
           "backup"
         ]

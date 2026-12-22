@@ -25,6 +25,7 @@ pub mod banco;
 pub mod busca;
 pub mod campo;
 pub mod cofre;
+pub mod configuracao;
 pub mod consentimento;
 pub mod consulta;
 pub mod documento;

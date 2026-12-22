@@ -8,7 +8,8 @@
 //!
 //! Regras:
 //! * nasce DESLIGADO; quem liga e' o administrador; vale ao abrir o programa de novo;
-//! * a autoridade e' gerada uma vez, guardada no banco (cifrado inteiro) e vale 10 anos. Ela so' pode assinar para
+//! * a autoridade e' gerada uma vez, guardada no banco (cifrado inteiro) e vale 10 anos; vencida, sai uma nova, que a
+//!   equipe instala. A gravada que nao se le e' erro, nunca uma nova por cima. Ela so' pode assinar para
 //!   IP privado e `localhost` (restricao de nomes): instalada como raiz nos computadores da equipe, nao serve para se
 //!   passar por site nenhum da internet, nem se a chave vazar;
 //! * o certificado do servidor vale 1 ano para `localhost`, `127.0.0.1` e o IP da maquina na rede (so' se for
@@ -26,9 +27,11 @@ use rcgen::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use time::{Duration, OffsetDateTime};
+use sqlx::SqliteConnection;
+use time::{Date, Duration, Month, OffsetDateTime};
 
 use crate::banco::Banco;
+use crate::configuracao;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::tempo;
@@ -61,13 +64,9 @@ pub const RENOVAR_ANTES: Duration = Duration::days(30);
 
 /// A configuracao (a padrao, desligada, se ninguem mudou).
 pub async fn config(b: &Banco) -> Resultado<ConfigRede> {
-    let valor: Option<String> =
-        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
-            .bind(CHAVE_CONFIG)
-            .fetch_optional(b.pool())
-            .await?;
-    Ok(valor
-        .and_then(|v| serde_json::from_str(&v).ok())
+    let mut c = b.pool().acquire().await?;
+    Ok(configuracao::ler(&mut c, CHAVE_CONFIG)
+        .await?
         .unwrap_or_default())
 }
 
@@ -239,16 +238,18 @@ fn assinar(
     Ok((cert.der().to_vec(), chave.serialize_der()))
 }
 
-async fn guardados(b: &Banco) -> Resultado<Option<Guardados>> {
-    let valor: Option<String> =
-        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
-            .bind(CHAVE_TLS)
-            .fetch_optional(b.pool())
-            .await?;
-    Ok(valor.and_then(|v| serde_json::from_str(&v).ok()))
+/// O que esta gravado; `None` = o uso pela rede nunca foi ligado. Gravado sem autoridade tambem nao se le: ela nasce
+/// junto com a linha.
+async fn guardados(c: &mut SqliteConnection) -> Resultado<Option<Guardados>> {
+    match configuracao::ler::<Guardados>(c, CHAVE_TLS).await? {
+        Some(g) if g.autoridade.is_empty() || g.autoridade_chave.is_empty() => {
+            Err(configuracao::ilegivel(CHAVE_TLS, "sem autoridade"))
+        }
+        outro => Ok(outro),
+    }
 }
 
-async fn guardar(b: &Banco, g: &Guardados) -> Resultado<()> {
+async fn guardar(c: &mut SqliteConnection, g: &Guardados) -> Resultado<()> {
     sqlx::query(
         "INSERT INTO configuracao (chave, valor, atualizado_em) VALUES (?, ?, ?)
          ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em",
@@ -256,22 +257,61 @@ async fn guardar(b: &Banco, g: &Guardados) -> Resultado<()> {
     .bind(CHAVE_TLS)
     .bind(serde_json::to_string(g)?)
     .bind(tempo::agora_texto())
-    .execute(b.pool())
+    .execute(c)
     .await?;
     Ok(())
 }
 
-/// Os certificados para cifrar a conexao: cria a autoridade na 1a vez e refaz o do servidor quando os nomes mudaram
-/// (o IP da maquina na rede) ou ele esta perto de vencer. `ip` = o IP da maquina na rede (fica de fora se nao for
-/// privado).
+/// Um `Time` do X.509 (`UTCTime` ou `GeneralizedTime`, em UTC) no comeco de `b`, e quantos bytes ele ocupa.
+fn hora_do_certificado(b: &[u8]) -> Option<(OffsetDateTime, usize)> {
+    let (tag, n) = (*b.first()?, usize::from(*b.get(1)?));
+    let t = std::str::from_utf8(b.get(2..2 + n)?)
+        .ok()?
+        .strip_suffix('Z')?;
+    let (ano, resto) = match (tag, n) {
+        (0x17, 13) => {
+            let a: i32 = t.get(..2)?.parse().ok()?;
+            (if a < 50 { 2000 + a } else { 1900 + a }, t.get(2..)?)
+        }
+        (0x18, 15) => (t.get(..4)?.parse().ok()?, t.get(4..)?),
+        _ => return None,
+    };
+    let par = |i: usize| resto.get(i..i + 2)?.parse::<u8>().ok();
+    let dia = Date::from_calendar_date(ano, Month::try_from(par(0)?).ok()?, par(2)?).ok()?;
+    let em = dia.with_hms(par(4)?, par(6)?, par(8)?).ok()?.assume_utc();
+    Some((em, 2 + n))
+}
+
+/// Ate' quando vale o certificado (DER): o fim do `Validity`, a sequencia de duas horas. `None` = nao achou.
+fn vale_ate(der: &[u8]) -> Option<OffsetDateTime> {
+    (0..der.len()).find_map(|i| {
+        if der[i] != 0x30 {
+            return None;
+        }
+        let corpo = der.get(i + 2..)?;
+        let (_, n) = hora_do_certificado(corpo)?;
+        let (ate, m) = hora_do_certificado(corpo.get(n..)?)?;
+        (usize::from(der[i + 1]) == n + m).then_some(ate)
+    })
+}
+
+/// Os certificados para cifrar a conexao: cria a autoridade na 1a vez (e de novo quando ela vence: nenhum computador
+/// confia mais na vencida) e refaz o do servidor quando os nomes mudaram (o IP da maquina na rede) ou ele esta perto
+/// de vencer. `ip` = o IP da maquina na rede (fica de fora se nao for privado). Le e grava na mesma transacao: dois
+/// ao mesmo tempo saem com a mesma autoridade.
 pub async fn certificados(
     b: &Banco,
     ip: Option<IpAddr>,
     agora: OffsetDateTime,
 ) -> Resultado<Certificados> {
-    let mut g = match guardados(b).await? {
-        Some(g) if !g.autoridade.is_empty() => g,
-        _ => nova_autoridade(agora)?,
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let mut g = match guardados(&mut tx).await? {
+        Some(g) if vale_ate(&de64(&g.autoridade)?).is_some_and(|ate| agora >= ate) => {
+            tracing::warn!("uso pela rede: a autoridade venceu; a nova precisa ser instalada nos computadores da equipe");
+            nova_autoridade(agora)?
+        }
+        Some(g) => g,
+        None => nova_autoridade(agora)?,
     };
     let mut nomes = vec!["localhost".to_string(), "127.0.0.1".to_string()];
     if let Some(ip) = ip.filter(|i| ip_permitido(*i) && !i.is_loopback()) {
@@ -287,8 +327,9 @@ pub async fn certificados(
         g.folha_chave = STANDARD.encode(chave);
         g.folha_nomes = nomes;
         g.folha_ate = tempo::texto(agora + VALIDADE_FOLHA);
-        guardar(b, &g).await?;
+        guardar(&mut tx, &g).await?;
     }
+    tx.commit().await?;
     Ok(Certificados {
         autoridade: de64(&g.autoridade)?,
         folha: de64(&g.folha)?,
@@ -299,16 +340,18 @@ pub async fn certificados(
 /// So' para teste: um certificado assinado pela autoridade guardada para um nome qualquer (a restricao de nomes tem
 /// de recusar o de fora).
 pub async fn emitir_para_teste(b: &Banco, nome: &str, agora: OffsetDateTime) -> Resultado<Vec<u8>> {
-    let g = guardados(b).await?.ok_or(Erro::NaoEncontrado)?;
+    let g = guardados(&mut *b.pool().acquire().await?)
+        .await?
+        .ok_or(Erro::NaoEncontrado)?;
     Ok(assinar(&g, &[nome.to_string()], agora)?.0)
 }
 
 /// A autoridade desta instalacao (DER), se ja' existe.
 pub async fn autoridade(b: &Banco) -> Resultado<Option<Vec<u8>>> {
-    match guardados(b).await? {
-        Some(g) if !g.autoridade.is_empty() => Ok(Some(de64(&g.autoridade)?)),
-        _ => Ok(None),
-    }
+    guardados(&mut *b.pool().acquire().await?)
+        .await?
+        .map(|g| de64(&g.autoridade))
+        .transpose()
 }
 
 /// A impressao digital SHA-256 (`AA:BB:...`), para conferir no outro computador.

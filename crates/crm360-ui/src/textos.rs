@@ -1527,6 +1527,10 @@ const PT_BR: &[(&str, &str)] = &[
         "backup.regra_explica",
         "As cópias das últimas 24 horas ficam todas. Das mais velhas, fica a mais nova de cada um dos últimos dias, semanas e meses.",
     ),
+    (
+        "backup.regra_ilegivel",
+        "A regra gravada não pôde ser lida: nenhuma cópia antiga é apagada até você salvar a regra de novo. Os números abaixo são os padrões.",
+    ),
     ("backup.dias", "Dias"),
     ("backup.semanas", "Semanas"),
     ("backup.meses", "Meses"),

@@ -183,12 +183,12 @@ fn Painel(s: SituacaoBackup, recarga: Signal<Recarga>) -> Element {
             }
             p { class: "legenda", {t("backup.restaurar")} }
         }
-        Regra { p: s.politica, recarga }
+        Regra { p: s.politica, ilegivel: s.politica_ilegivel, recarga }
     }
 }
 
 #[component]
-fn Regra(p: PoliticaBackup, recarga: Signal<Recarga>) -> Element {
+fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element {
     let api = use_api();
     let mut dias = use_signal(|| p.diarios.to_string());
     let mut semanas = use_signal(|| p.semanais.to_string());
@@ -230,11 +230,12 @@ fn Regra(p: PoliticaBackup, recarga: Signal<Recarga>) -> Element {
     let do_campo = e
         .as_ref()
         .and_then(|x| x.do_campo("politica").map(str::to_string));
-    let mudou = lidos() != Some(p);
+    let mudou = ilegivel || lidos() != Some(p);
     rsx! {
         div { class: "cartao", id: "regra-backup",
             h2 { {t("backup.regra")} }
             p { class: "legenda", {t("backup.regra_explica")} }
+            if ilegivel { div { class: "aviso", id: "regra-ilegivel", role: "alert", {t("backup.regra_ilegivel")} } }
             div { class: "linha-campo",
                 label { class: "campo",
                     span { {t("backup.dias")} }

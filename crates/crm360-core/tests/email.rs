@@ -403,3 +403,28 @@ fn toda_classe_de_resultado_tem_codigo_do_catalogo() {
         assert_ne!(texto(c, Idioma::PtBr), *c, "sem texto: {c}");
     }
 }
+
+/// Configuracao gravada que nao se le nao vira "desligado" nem perde a senha calada: da erro com nome. So' conserta
+/// quem manda a senha de novo (a gravada nao se sabe qual e').
+#[tokio::test]
+async fn configuracao_ilegivel_da_erro_e_so_a_senha_nova_conserta() {
+    let b = banco().await;
+    email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    sqlx::query(
+        "UPDATE configuracao SET valor = '{\"seguranca\":\"outra\"}' WHERE chave = 'email_saida'",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let ilegivel = "configuracao.ilegivel";
+    assert_eq!(email::config(&b).await.unwrap_err().codigo(), ilegivel);
+    assert_eq!(email::servidor(&b).await.unwrap_err().codigo(), ilegivel);
+    let sem_senha = SalvaEmail {
+        senha: None,
+        ..bom()
+    };
+    let e = email::salvar_config(&b, &sem_senha, &eu()).await;
+    assert_eq!(e.unwrap_err().codigo(), ilegivel);
+    email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    assert!(email::config(&b).await.unwrap().ligado);
+}

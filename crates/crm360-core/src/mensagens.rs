@@ -272,6 +272,8 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("cofre.origem_nao_em_claro", "A origem não é um banco em claro: ela já está cifrada ou não é um banco."),
     ("cofre.copia_diferente", "A cópia cifrada não bateu com a origem e foi apagada; a origem não mudou."),
     ("cofre.disco", "Erro ao ler ou gravar no disco."),
+    // configuracao
+    ("configuracao.ilegivel", "A configuração gravada não pôde ser lida, e o sistema não a trocou pela padrão. Restaure um backup ou peça ajuda a quem cuida da instalação."),
     // backup
     ("backup.sem_arquivo", "Este banco não é um arquivo: não há o que copiar."),
     ("backup.invalido", "A cópia não passou na conferência e foi descartada."),
@@ -283,6 +285,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("backup.em_andamento", "Já há um backup sendo feito agora. Espere ele terminar."),
     ("backup.espelho_falhou", "O backup saiu, mas a cópia para a pasta espelho falhou: confira o disco ou a pasta de rede."),
     ("backup.rotacao_falhou", "O backup saiu, mas os backups antigos não puderam ser apagados."),
+    ("backup.regra_ilegivel", "O backup saiu, mas nenhuma cópia antiga foi apagada: a regra de quantas guardar não pôde ser lida. Salve a regra de novo."),
     ("backup.sem_pasta", "Este servidor não tem pasta de backup configurada."),
     // finalidades e consentimento
     ("finalidade.nome_repetido", "Já existe uma finalidade ativa com este nome."),
