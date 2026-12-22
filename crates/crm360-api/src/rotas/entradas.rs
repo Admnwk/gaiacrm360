@@ -27,7 +27,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, IpCliente};
-use crate::erro::{Corpo, ErroHttp, Res};
+use crate::erro::{Corpo, CorpoInteiro, ErroHttp, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -220,7 +220,7 @@ async fn alterar_canal(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraOrigem>,
+    CorpoInteiro(a): CorpoInteiro<AlteraOrigem>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::EntradaConfigurar)?;
     Ok(Json(

@@ -22,7 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -107,7 +107,7 @@ async fn alterar_funil(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(f): Corpo<AlteraFunil>,
+    CorpoInteiro(f): CorpoInteiro<AlteraFunil>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
     funil::alterar_funil(&e.banco, id, &f, &s.autor()).await?;
@@ -158,7 +158,7 @@ async fn ordenar_etapas(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(o): Corpo<OrdemEtapas>,
+    CorpoInteiro(o): CorpoInteiro<OrdemEtapas>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
     funil::ordenar_etapas(&e.banco, id, &o, &s.autor()).await?;
@@ -175,7 +175,7 @@ async fn alterar_etapa(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraEtapa>,
+    CorpoInteiro(a): CorpoInteiro<AlteraEtapa>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
     funil::alterar_etapa(&e.banco, id, &a, &s.autor()).await?;
@@ -249,7 +249,7 @@ async fn alterar_motivo(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(m): Corpo<MotivoEntrada>,
+    CorpoInteiro(m): CorpoInteiro<MotivoEntrada>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
     funil::alterar_motivo(&e.banco, id, &m, &s.autor()).await?;
@@ -315,7 +315,7 @@ async fn alterar_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraNegocio>,
+    CorpoInteiro(a): CorpoInteiro<AlteraNegocio>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
     Ok(Json(negocio::alterar(&e.banco, id, &a, &s.autor()).await?))

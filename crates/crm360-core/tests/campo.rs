@@ -515,6 +515,7 @@ async fn ordenar_pede_cada_ativo_uma_vez() {
     let c = criar(&b, novo("C", TipoCampo::Texto)).await;
     let ordem = |campos: Vec<i64>| OrdemCampos {
         alvo: AlvoCampo::Pessoa,
+        antes: vec![a, c],
         campos,
     };
     assert_eq!(

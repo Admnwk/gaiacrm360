@@ -165,24 +165,50 @@ fn EditorMeusAvisos(p: PreferenciaAvisos) -> Element {
     let mut resumo = use_signal(|| p.resumo);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut gravado = use_signal(|| false);
-    let gravar = move |novo_lead: bool, novo_resumo: bool| async move {
+    let mut no_servidor = use_signal(|| (p.lead, p.resumo));
+    let mut enviando = use_signal(|| false);
+    // a caixa muda na hora e vai um pedido de cada vez: o clique feito com um pedido no ar segue no proximo, entao a
+    // resposta velha nunca fica por cima da nova
+    let mut gravar = move |novo_lead: bool, novo_resumo: bool| {
+        lead.set(novo_lead);
+        resumo.set(novo_resumo);
         erro.set(None);
         gravado.set(false);
-        let pedido = SalvaPreferenciaAvisos {
-            lead: novo_lead,
-            resumo: novo_resumo,
-        };
-        match api
-            .enviar::<PreferenciaAvisos, _>(Metodo::Put, "/eu/avisos", &pedido)
-            .await
-        {
-            Ok(g) => {
-                lead.set(g.lead);
-                resumo.set(g.resumo);
-                gravado.set(true);
-            }
-            Err(e) => erro.set(Some(e)),
+        if enviando() {
+            return;
         }
+        enviando.set(true);
+        spawn(async move {
+            loop {
+                let pedido = SalvaPreferenciaAvisos {
+                    lead: lead(),
+                    resumo: resumo(),
+                };
+                match api
+                    .enviar::<PreferenciaAvisos, _>(Metodo::Put, "/eu/avisos", &pedido)
+                    .await
+                {
+                    Ok(g) => {
+                        no_servidor.set((g.lead, g.resumo));
+                        if (lead(), resumo()) != (pedido.lead, pedido.resumo) {
+                            continue;
+                        }
+                        lead.set(g.lead);
+                        resumo.set(g.resumo);
+                        gravado.set(true);
+                    }
+                    Err(e) => {
+                        // o que nao gravou nao fica marcado na tela
+                        let (l, r) = no_servidor();
+                        lead.set(l);
+                        resumo.set(r);
+                        erro.set(Some(e));
+                    }
+                }
+                break;
+            }
+            enviando.set(false);
+        });
     };
     let hora = format!("{:02}:00", p.hora_resumo);
     rsx! {

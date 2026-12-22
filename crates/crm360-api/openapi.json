@@ -6067,7 +6067,7 @@
         "properties": {
           "ativa": {
             "default": false,
-            "description": "`false` = arquivada.",
+            "description": "`false` = arquivada; ausente = ativa.",
             "type": "boolean"
           },
           "chave": {
@@ -6090,6 +6090,15 @@
             "$ref": "#/components/schemas/AlvoCampo",
             "default": "pessoa",
             "description": "Onde aparecem."
+          },
+          "antes": {
+            "default": [],
+            "description": "Os ids dos ativos na ordem que a tela carregou: se outra pessoa reordenou no meio, a gravacao e' recusada.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
           },
           "campos": {
             "default": [],
@@ -9963,7 +9972,7 @@
     "contact": {
       "name": "Os autores do gaiacrm360"
     },
-    "description": "API do gaiacrm360. Todo erro vem como {\"erro\": {\"codigo\", \"mensagem\", \"id\"}}; o id e' o mesmo do cabecalho x-request-id.",
+    "description": "API do gaiacrm360. Todo erro vem como {\"erro\": {\"codigo\", \"mensagem\", \"id\"}}; o id e' o mesmo do cabecalho x-request-id. O PUT leva o corpo inteiro: o campo que falta volta em geral.obrigatorio com o nome dele, em vez de apagar o gravado.",
     "license": {
       "identifier": "MPL-2.0",
       "name": "MPL-2.0"
@@ -10478,7 +10487,7 @@
                 }
               }
             },
-            "description": "campo.ordem_invalida"
+            "description": "campo.ordem_invalida; geral.conflito (a ordem mudou no meio)"
           }
         },
         "security": [

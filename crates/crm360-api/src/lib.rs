@@ -181,7 +181,8 @@ impl Estado {
     info(
         title = "gaiacrm360",
         description = "API do gaiacrm360. Todo erro vem como {\"erro\": {\"codigo\", \"mensagem\", \"id\"}}; o \
-                       id e' o mesmo do cabecalho x-request-id.",
+                       id e' o mesmo do cabecalho x-request-id. O PUT leva o corpo inteiro: o campo que falta volta em \
+                       geral.obrigatorio com o nome dele, em vez de apagar o gravado.",
         license(name = "MPL-2.0", identifier = "MPL-2.0")
     ),
     servers((url = "/api/v1")),

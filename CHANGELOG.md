@@ -4,6 +4,25 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Mudou
+
+* API: toda alteração (`PUT`) leva o corpo inteiro. O campo que falta volta em 422, `geral.obrigatorio`, com o nome
+  dele. Antes ele virava o valor padrão e apagava o gravado: um negócio alterado só com o título ficava com valor
+  zero, uma ficha só com o nome perdia os contatos, e a configuração de e-mail pela metade desligava os avisos. Vazio
+  de propósito se diz (`""`, `[]`, `null`). Podem faltar, e mantêm o gravado: `campos`, a senha do servidor de e-mail
+  e o e-mail do usuário.
+* API: `PUT /campos/ordem` leva também `antes`, a ordem que a tela carregou.
+
+### Corrigido
+
+* Campos: reordenar com a lista aberta há tempo não desfaz mais a ordem que outra pessoa acabou de mudar; a tela avisa
+  e mostra a ordem nova.
+* API: a opção de um campo enviada sem `ativa` continua ativa (antes era arquivada).
+* Clicar duas vezes em Reenviar (avisos para outros sistemas), em "Marquei como enviada" (WhatsApp) ou nas setas da
+  ordem dos campos manda um pedido só; antes o segundo mostrava um erro depois de ter dado certo.
+* Minhas preferências: marcar dois avisos por e-mail em seguida grava os dois (um deles se perdia), e a gravação que
+  falha volta a caixa ao que está gravado.
+
 ## 0.6.3 - 2026-12-21
 
 Correções nas filas de aviso (e-mail para a equipe e avisos para outros sistemas) e na rotação do backup. O banco da

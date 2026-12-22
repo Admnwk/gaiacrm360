@@ -18,7 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -64,7 +64,7 @@ async fn alterar_modelo(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraModelo>,
+    CorpoInteiro(a): CorpoInteiro<AlteraModelo>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::ModeloGerir)?;
     mensagem::alterar_modelo(&e.banco, id, &a, &s.autor()).await?;

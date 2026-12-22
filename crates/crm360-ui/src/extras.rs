@@ -314,6 +314,7 @@ fn Configuracao(alvo: AlvoCampo) -> Element {
     let api = use_api();
     let mut recarga = use_signal(|| 0_u32);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
         let _ = recarga();
         api.ler::<Campos>(&format!("/campos?alvo={}", alvo.codigo()))
@@ -331,17 +332,31 @@ fn Configuracao(alvo: AlvoCampo) -> Element {
     };
     let ativos: Vec<i64> = v.itens.iter().filter(|c| c.ativo).map(|c| c.id).collect();
     let n_ativos = ativos.len() as i64;
+    let vista = ativos.clone();
     let mover = move |ordem: Vec<i64>| {
+        // a ordem sai da lista na tela: com um pedido no ar, ou com a lista recarregando, ela ja' e' a velha
+        if enviando() || !lista.finished() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        let pedido = OrdemCampos {
+            alvo,
+            antes: vista.clone(),
+            campos: ordem,
+        };
         spawn(async move {
-            erro.set(None);
-            let pedido = OrdemCampos {
-                alvo,
-                campos: ordem,
-            };
             match api.fazer(Metodo::Put, "/campos/ordem", Some(&pedido)).await {
                 Ok(()) => recarga += 1,
-                Err(e) => erro.set(Some(e)),
+                Err(e) => {
+                    // a lista desta tela e' a velha: a nova aparece junto com o motivo
+                    if matches!(e.codigo.as_str(), "geral.conflito" | "campo.ordem_invalida") {
+                        recarga += 1;
+                    }
+                    erro.set(Some(e));
+                }
             }
+            enviando.set(false);
         });
     };
     rsx! {
@@ -369,7 +384,7 @@ fn Configuracao(alvo: AlvoCampo) -> Element {
                         c: c.clone(),
                         acima: trocar(&ativos, c.id, true),
                         abaixo: trocar(&ativos, c.id, false),
-                        mover,
+                        mover: mover.clone(),
                         mudou,
                     }
                 }

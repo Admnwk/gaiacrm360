@@ -16,7 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::IpCliente;
-use crate::erro::{Corpo, Recusa, Res, ResLimitada};
+use crate::erro::{Corpo, CorpoInteiro, Recusa, Res, ResLimitada};
 use crate::logado::{cookie, token, Logado};
 use crate::Estado;
 
@@ -91,7 +91,7 @@ async fn eu(Logado(s): Logado) -> Json<Eu> {
 async fn trocar_senha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(troca): Corpo<TrocaSenha>,
+    CorpoInteiro(troca): CorpoInteiro<TrocaSenha>,
 ) -> Res<StatusCode> {
     usuario::trocar_senha(&e.banco, &s, &troca).await?;
     Ok(StatusCode::NO_CONTENT)

@@ -619,7 +619,9 @@ async fn cadastro_duplicidade_ficha_nota_e_exclusao_pela_api() {
             "PUT",
             &format!("/api/v1/pessoas/{id}"),
             Some(&t),
-            json!({"nome": "Helena Souza", "rev": rev + 5}),
+            json!({"tipo": "pf", "nome": "Helena Souza", "fantasia": "", "documento": "", "nascimento": "",
+                   "estagio": "interessado", "origem": "", "responsavel_id": null, "observacao": "", "contatos": [],
+                   "enderecos": [], "tags": [], "vinculos": [], "rev": rev + 5}),
         )
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
@@ -1651,7 +1653,7 @@ async fn canal_ligado(api: &Api) -> (String, String, String) {
             "PUT",
             &format!("/api/v1/canais/{id}"),
             Some(&t),
-            json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "rev": rev}),
+            json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "sites": [], "rev": rev}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -1748,7 +1750,7 @@ async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404
         "PUT",
         &format!("/api/v1/canais/{id}"),
         Some(&t),
-        json!({"nome": "Loja", "ativo": false, "pede_marketing": false, "rev": rev}),
+        json!({"nome": "Loja", "ativo": false, "pede_marketing": false, "sites": [], "rev": rev}),
     )
     .await;
     let r = api
@@ -1773,7 +1775,7 @@ async fn envio_sem_assinatura_certa_e_401_e_canal_desligado_ou_inexistente_e_404
         "PUT",
         &format!("/api/v1/canais/{fid}"),
         Some(&t),
-        json!({"nome": "Site", "ativo": true, "pede_marketing": false, "rev": frev}),
+        json!({"nome": "Site", "ativo": true, "pede_marketing": false, "sites": [], "rev": frev}),
     )
     .await;
     let r = api
@@ -3253,7 +3255,7 @@ async fn semear_segredos(api: &Api, quem: &str, admin: &str) -> Semeado {
         "PUT",
         &format!("/api/v1/canais/{canal}"),
         Some(admin),
-        json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "rev": rev}),
+        json!({"nome": "Loja", "ativo": true, "pede_marketing": false, "sites": [], "rev": rev}),
     )
     .await;
     let corpo =
@@ -3645,7 +3647,8 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
                 "PUT",
                 "/api/v1/controlador",
                 Some(quem),
-                json!({"controlador": "x"}),
+                json!({"controlador": "x", "documento": "", "pequeno_porte": false, "encarregado": "",
+                       "contato_encarregado": "", "feriados": []}),
             )
             .await;
         assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -3701,7 +3704,7 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
             "PUT",
             "/api/v1/controlador",
             Some(&gestor),
-            json!({"controlador": "Loja Exemplo Ltda", "documento": "11.222.333/0001-81",
+            json!({"controlador": "Loja Exemplo Ltda", "documento": "11.222.333/0001-81", "pequeno_porte": false,
                    "encarregado": "Maria", "contato_encarregado": "privacidade@exemplo.com.br",
                    "feriados": ["2026-01-20"]}),
         )
@@ -4071,7 +4074,11 @@ async fn consulta_quem_cadastra_e_so_o_administrador_liga_e_testa() {
         );
     }
     for (metodo, uri, corpo) in [
-        ("PUT", "/api/v1/consulta/config", json!({"ativa": true})),
+        (
+            "PUT",
+            "/api/v1/consulta/config",
+            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+        ),
         ("POST", "/api/v1/consulta/testar", json!({})),
     ] {
         let r = api.enviar(metodo, uri, Some(&vendedor), corpo).await;
@@ -4201,7 +4208,7 @@ async fn muitas_consultas_do_mesmo_usuario_esperam_e_outro_usuario_segue() {
         "PUT",
         "/api/v1/consulta/config",
         Some(&admin),
-        json!({"ativa": true}),
+        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
     )
     .await;
     for i in 0..crm360_api::CONSULTAS_POR_MINUTO {
@@ -4249,7 +4256,7 @@ async fn servidor_sem_a_consulta_nao_oferece_o_botao_nem_consulta() {
         "PUT",
         "/api/v1/consulta/config",
         Some(&admin),
-        json!({"ativa": true}),
+        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
     )
     .await;
     let r = api.get("/api/v1/consulta", Some(&admin)).await;
@@ -4299,7 +4306,9 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
         ("POST", "/api/v1/email/testar"),
         ("POST", "/api/v1/email/teste"),
     ] {
-        let r = api.enviar(metodo, uri, Some(&gestor), json!({})).await;
+        let corpo = json!({"ligado": false, "servidor": "", "porta": 465, "seguranca": "tls", "usuario": "",
+            "remetente": "", "nome_remetente": "", "hora_resumo": 7, "endereco": ""});
+        let r = api.enviar(metodo, uri, Some(&gestor), corpo).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{metodo} {uri}");
     }
     let r = api.get("/api/v1/email/config", Some(&admin)).await;
@@ -4319,7 +4328,8 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
             "/api/v1/email/config",
             Some(&admin),
             json!({"ligado": true, "servidor": "https://smtp.exemplo.com.br", "porta": 465,
-                   "seguranca": "tls", "usuario": "", "remetente": "avisos@exemplo.com.br"}),
+                   "seguranca": "tls", "usuario": "", "remetente": "avisos@exemplo.com.br", "nome_remetente": "",
+                   "hora_resumo": 7, "endereco": ""}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -4345,7 +4355,8 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
             Some(&admin),
             json!({"ligado": false, "servidor": "127.0.0.1", "porta": porta, "seguranca": "starttls",
                    "usuario": "avisos", "senha": "senha do servidor",
-                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja"}),
+                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja", "hora_resumo": 7,
+                   "endereco": ""}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4395,7 +4406,8 @@ async fn servidor_sem_o_envio_de_email_grava_a_configuracao_e_nao_testa() {
             "PUT",
             "/api/v1/email/config",
             Some(&admin),
-            json!({"servidor": "smtp.exemplo.com.br", "porta": 465, "remetente": "avisos@exemplo.com.br"}),
+            json!({"ligado": false, "servidor": "smtp.exemplo.com.br", "porta": 465, "seguranca": "tls", "usuario": "",
+                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "", "hora_resumo": 7, "endereco": ""}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -5005,7 +5017,7 @@ async fn campo_customizado_so_o_administrador_configura_e_o_valor_vai_com_a_fich
             "PUT",
             "/api/v1/campos/ordem",
             Some(&adm),
-            json!({"alvo": "pessoa", "campos": [renda]}),
+            json!({"alvo": "pessoa", "antes": [renda], "campos": [renda]}),
         )
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
@@ -5016,7 +5028,8 @@ async fn campo_customizado_so_o_administrador_configura_e_o_valor_vai_com_a_fich
             "PUT",
             &format!("/api/v1/campos/{renda}"),
             Some(&adm),
-            json!({"rotulo": "Renda", "tipo": "moeda", "sensivel": true, "ativo": false, "rev": rev}),
+            json!({"rotulo": "Renda", "tipo": "moeda", "ajuda": "", "obrigatorio": false, "sensivel": true, "ativo": false,
+                   "opcoes": [], "rev": rev}),
         )
         .await;
     assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
@@ -5404,7 +5417,8 @@ async fn campo_customizado_do_negocio_grava_com_o_negocio_e_a_consulta_nao_ve_o_
             "PUT",
             &format!("/api/v1/negocios/{n}"),
             Some(&g),
-            json!({"titulo": "Kit", "rev": 1, "campos": {"concorrente": ""}}),
+            json!({"titulo": "Kit", "valor_centavos": 0, "previsao": "", "responsavel_id": null, "rev": 1,
+                   "campos": {"concorrente": ""}}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -6166,4 +6180,236 @@ async fn busca_global_agrupa_respeita_o_perfil_e_nao_repete_o_documento() {
     // sem sessao, 401
     let r = api.get("/api/v1/busca?q=helena", None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{:?}", r.corpo);
+}
+
+// ------------------------------------------------------------------ alteracao com o corpo inteiro
+
+/// Os campos que o 422 apontou como obrigatorios.
+fn obrigatorios(r: &Resp) -> Vec<&str> {
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+    r.corpo["erro"]["campos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            assert_eq!(c["codigo"], "geral.obrigatorio", "{:?}", r.corpo);
+            c["campo"].as_str().unwrap()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn alterar_com_o_corpo_pela_metade_e_recusado_e_nada_muda() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+
+    // a pessoa: sem as listas, os contatos sairiam da ficha
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&adm),
+            json!({"nome": "Helena", "contatos": [{"tipo": "email", "valor": "helena@exemplo.com.br"}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let p = format!("/api/v1/pessoas/{}", r.corpo["id"]);
+    let antes = api.get(&p, Some(&adm)).await.corpo;
+    let r = api
+        .enviar(
+            "PUT",
+            &p,
+            Some(&adm),
+            json!({"nome": "Helena S.", "rev": 1}),
+        )
+        .await;
+    let faltam = obrigatorios(&r);
+    assert!(faltam.contains(&"contatos"), "{faltam:?}");
+    assert!(faltam.contains(&"responsavel_id"), "{faltam:?}");
+    // estes dois podem faltar: `campos` so' muda o que vem, e a confirmacao so' vai depois do aviso
+    assert!(!faltam.contains(&"campos"), "{faltam:?}");
+    assert!(!faltam.contains(&"ignorar_parecidas"), "{faltam:?}");
+    assert_eq!(api.get(&p, Some(&adm)).await.corpo, antes);
+
+    // o negocio: sem o valor, a venda iria a zero no painel
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/negocios",
+            Some(&adm),
+            json!({"pessoa_id": antes["pessoa"]["id"], "titulo": "Kit", "valor_centavos": 150_000, "previsao": "2027-01-10"}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let n = format!("/api/v1/negocios/{}", r.corpo["id"]);
+    let antes = api.get(&n, Some(&adm)).await.corpo;
+    let r = api
+        .enviar(
+            "PUT",
+            &n,
+            Some(&adm),
+            json!({"titulo": "Kit solar", "rev": 1}),
+        )
+        .await;
+    assert_eq!(
+        obrigatorios(&r),
+        ["previsao", "responsavel_id", "valor_centavos"]
+    );
+    assert_eq!(api.get(&n, Some(&adm)).await.corpo, antes);
+    // inteiro, com o vazio dito, grava
+    let r = api
+        .enviar(
+            "PUT",
+            &n,
+            Some(&adm),
+            json!({"titulo": "Kit solar", "valor_centavos": 150_000, "previsao": "", "responsavel_id": null, "rev": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+
+    // o servidor de e-mail: so' o nome do servidor desligaria os avisos e trocaria porta e cifra
+    let inteiro = json!({"ligado": true, "servidor": "smtp.exemplo.com.br", "porta": 587, "seguranca": "starttls",
+        "usuario": "", "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja", "hora_resumo": 9,
+        "endereco": ""});
+    let r = api
+        .enviar("PUT", "/api/v1/email/config", Some(&adm), inteiro)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let antes = r.corpo;
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/email/config",
+            Some(&adm),
+            json!({"servidor": "smtp2.exemplo.com.br"}),
+        )
+        .await;
+    let faltam = obrigatorios(&r);
+    assert!(
+        faltam.contains(&"ligado") && faltam.contains(&"porta"),
+        "{faltam:?}"
+    );
+    assert!(
+        !faltam.contains(&"senha"),
+        "sem senha mantem a gravada: {faltam:?}"
+    );
+    assert_eq!(
+        api.get("/api/v1/email/config", Some(&adm)).await.corpo,
+        antes
+    );
+
+    // uma lista no lugar do objeto nao escapa da conferencia
+    let r = api
+        .enviar("PUT", "/api/v1/eu/avisos", Some(&adm), json!([true, false]))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.corpo);
+}
+
+#[tokio::test]
+async fn opcao_sem_dizer_se_esta_ativa_nao_se_arquiva() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/campos",
+            Some(&adm),
+            json!({"rotulo": "Plano", "tipo": "opcao", "opcoes": ["Ouro", "Prata"]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.corpo);
+    let r = api
+        .enviar(
+            "PUT",
+            &format!("/api/v1/campos/{}", r.corpo["id"]),
+            Some(&adm),
+            json!({"rotulo": "Plano", "tipo": "opcao", "ajuda": "", "obrigatorio": false, "sensivel": false,
+                   "ativo": true, "rev": 1,
+                   "opcoes": [{"chave": "ouro", "rotulo": "Ouro"}, {"chave": "prata", "rotulo": "Prata", "ativa": false}]}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let l = api.get("/api/v1/campos?alvo=pessoa", Some(&adm)).await;
+    let opcoes = &l.corpo["itens"][0]["opcoes"];
+    assert_eq!(opcoes[0]["ativa"], true, "{opcoes:?}");
+    assert_eq!(opcoes[1]["ativa"], false, "{opcoes:?}");
+}
+
+#[tokio::test]
+async fn ordenar_campos_com_a_lista_velha_e_conflito() {
+    let api = Api::nova().await;
+    let adm = api.logado("ada", Perfil::Administrador).await;
+    let mut ids = Vec::new();
+    for rotulo in ["A", "B", "C"] {
+        let r = api
+            .enviar(
+                "POST",
+                "/api/v1/campos",
+                Some(&adm),
+                json!({"rotulo": rotulo, "tipo": "texto"}),
+            )
+            .await;
+        ids.push(r.corpo["id"].as_i64().unwrap());
+    }
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let ordenar = |antes: Vec<i64>, campos: Vec<i64>| {
+        api.enviar(
+            "PUT",
+            "/api/v1/campos/ordem",
+            Some(&adm),
+            json!({"alvo": "pessoa", "antes": antes, "campos": campos}),
+        )
+    };
+    // as duas telas abertas viram A, B, C; a primeira sobe o C
+    let r = ordenar(vec![a, b, c], vec![a, c, b]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    // a segunda sobe o B a partir da lista velha: nao desfaz a primeira sem avisar
+    let r = ordenar(vec![a, b, c], vec![b, a, c]).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.corpo);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.conflito");
+    let l = api.get("/api/v1/campos?alvo=pessoa", Some(&adm)).await;
+    let ficou: Vec<i64> = l.corpo["itens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ficou, [a, c, b]);
+    // o mesmo pedido de novo (a resposta se perdeu): ja' esta' assim, nao e' conflito
+    let r = ordenar(vec![a, b, c], vec![a, c, b]).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    // sem dizer a ordem que viu: 422, com o nome do campo
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/campos/ordem",
+            Some(&adm),
+            json!({"alvo": "pessoa", "campos": [c, b, a]}),
+        )
+        .await;
+    assert_eq!(obrigatorios(&r), ["antes"]);
+}
+
+#[test]
+fn toda_rota_put_exige_o_corpo_inteiro() {
+    let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/rotas");
+    let mut vistas = 0;
+    for arquivo in std::fs::read_dir(pasta).unwrap() {
+        let caminho = arquivo.unwrap().path();
+        let fonte = std::fs::read_to_string(&caminho).unwrap();
+        for trecho in fonte.split("#[utoipa::path(").skip(1) {
+            if !trecho.starts_with("put,") {
+                continue;
+            }
+            vistas += 1;
+            let assinatura = trecho.split(") -> ").next().unwrap();
+            assert!(
+                assinatura.contains(": CorpoInteiro<"),
+                "{}: {}",
+                caminho.display(),
+                assinatura.lines().next().unwrap()
+            );
+        }
+    }
+    assert!(vistas >= 20, "a varredura achou so' {vistas} rotas put");
 }

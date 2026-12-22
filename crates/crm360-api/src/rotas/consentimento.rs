@@ -18,7 +18,7 @@ use crm360_tipos::pessoa::Gravado;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -67,7 +67,7 @@ async fn alterar_finalidade(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraFinalidade>,
+    CorpoInteiro(a): CorpoInteiro<AlteraFinalidade>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::FinalidadeGerir)?;
     Ok(Json(

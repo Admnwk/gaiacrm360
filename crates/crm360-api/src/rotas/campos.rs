@@ -17,7 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -58,12 +58,12 @@ async fn criar_campo(
 /// A ordem nova dos campos ativos (todos, cada um uma vez).
 #[utoipa::path(put, path = "/campos/ordem", tag = "pessoas", request_body = OrdemCampos,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 204), (status = 409, body = Envelope, description = "campo.ordem_invalida"),
+    responses((status = 204), (status = 409, body = Envelope, description = "campo.ordem_invalida; geral.conflito (a ordem mudou no meio)"),
         (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn ordenar_campos(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(o): Corpo<OrdemCampos>,
+    CorpoInteiro(o): CorpoInteiro<OrdemCampos>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::CampoConfigurar)?;
     campo::ordenar(&e.banco, &o, &s.autor()).await?;
@@ -81,7 +81,7 @@ async fn alterar_campo(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraCampo>,
+    CorpoInteiro(a): CorpoInteiro<AlteraCampo>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::CampoConfigurar)?;
     campo::alterar(&e.banco, id, &a, &s.autor()).await?;

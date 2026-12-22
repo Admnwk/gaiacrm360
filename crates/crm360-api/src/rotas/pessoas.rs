@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -167,7 +167,7 @@ async fn alterar_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(entrada): Corpo<PessoaEntrada>,
+    CorpoInteiro(entrada): CorpoInteiro<PessoaEntrada>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::PessoaEscrever)?;
     Ok(Json(

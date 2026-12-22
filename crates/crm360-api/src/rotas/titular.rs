@@ -19,7 +19,7 @@ use crm360_tipos::titular::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::rotas::Consulta;
 use crate::Estado;
@@ -67,7 +67,7 @@ async fn ler_prazo(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Prazo
 async fn salvar_prazo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(p): Corpo<PrazoTitular>,
+    CorpoInteiro(p): CorpoInteiro<PrazoTitular>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::TitularAtender)?;
     titular::salvar_prazo(&e.banco, p, &s.autor()).await?;

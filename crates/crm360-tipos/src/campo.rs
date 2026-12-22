@@ -142,8 +142,13 @@ pub struct OpcaoEntrada {
     pub chave: String,
     /// O rotulo.
     pub rotulo: String,
-    /// `false` = arquivada.
+    /// `false` = arquivada; ausente = ativa.
+    #[serde(default = "verdadeiro")]
     pub ativa: bool,
+}
+
+fn verdadeiro() -> bool {
+    true
 }
 
 /// A alteracao de um campo. A chave e o alvo nao mudam; o tipo so' muda sem valor gravado. A lista de opcoes que
@@ -178,6 +183,8 @@ pub struct AlteraCampo {
 pub struct OrdemCampos {
     /// Onde aparecem.
     pub alvo: AlvoCampo,
+    /// Os ids dos ativos na ordem que a tela carregou: se outra pessoa reordenou no meio, a gravacao e' recusada.
+    pub antes: Vec<i64>,
     /// Os ids, na ordem nova.
     pub campos: Vec<i64>,
 }

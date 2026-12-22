@@ -98,7 +98,11 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         enviando.set(false);
     };
     let marcar = move |_| async move {
+        if enviando() {
+            return;
+        }
         let Some(a) = aberta() else { return };
+        enviando.set(true);
         erro.set(None);
         match api
             .enviar::<Value, _>(
@@ -114,6 +118,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             }
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let sair = move |_| {
         let abriu = aberta().is_some();
@@ -156,7 +161,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
                     p { class: "legenda", {t("wa.aberta_explica")} }
                     if let Some(g) = geral.clone() { Falha { erro: g } }
                     div { class: "acoes",
-                        button { class: "botao cheio", id: "wa-enviada", onclick: marcar, {t("wa.enviada")} }
+                        button { class: "botao cheio", id: "wa-enviada", disabled: enviando(), onclick: marcar, {t("wa.enviada")} }
                         button { class: "botao", id: "wa-nao-enviei", onclick: sair, {t("wa.nao_enviei")} }
                     }
                 }

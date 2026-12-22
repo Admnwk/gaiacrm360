@@ -18,7 +18,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -61,7 +61,7 @@ async fn config_do_email(State(e): State<Estado>, Logado(s): Logado) -> Res<Json
 async fn salvar_config_do_email(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(c): Corpo<SalvaEmail>,
+    CorpoInteiro(c): CorpoInteiro<SalvaEmail>,
 ) -> Res<Json<ConfigEmail>> {
     s.exigir(Permissao::IntegracaoGerir)?;
     Ok(Json(email::salvar_config(&e.banco, &c, &s.autor()).await?))
@@ -132,7 +132,7 @@ async fn meus_avisos(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Pre
 async fn salvar_meus_avisos(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(p): Corpo<SalvaPreferenciaAvisos>,
+    CorpoInteiro(p): CorpoInteiro<SalvaPreferenciaAvisos>,
 ) -> Res<Json<PreferenciaAvisos>> {
     Ok(Json(
         aviso_email::salvar_preferencia(&e.banco, eu_id(&s)?, &p).await?,
