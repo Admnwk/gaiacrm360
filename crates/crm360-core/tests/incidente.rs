@@ -870,3 +870,28 @@ async fn arquivo_que_faltava_e_refeito_ao_abrir_e_linha_estranha_e_ignorada() {
         "as 2 estranhas ficam e o registro volta: {linhas}"
     );
 }
+
+/// Calendario gravado que nao se le nao vira "sem feriado" (o prazo sairia errado calado): da erro com nome.
+#[tokio::test]
+async fn configuracao_ilegivel_da_erro_em_vez_de_zerar_os_feriados() {
+    let b = banco().await;
+    let c = ConfigIncidente {
+        feriados: vec!["2026-12-08".into()],
+        ..Default::default()
+    };
+    incidente::salvar_config(&b, &c, &Autor::sistema())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE configuracao SET valor = '{\"feriados\":\"nenhum\"}' WHERE chave = 'controlador'",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let e = incidente::config(&b).await.unwrap_err();
+    assert_eq!(e.codigo(), "configuracao.ilegivel");
+    incidente::salvar_config(&b, &c, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(incidente::config(&b).await.unwrap(), c);
+}

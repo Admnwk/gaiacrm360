@@ -352,6 +352,7 @@ async fn abrir(
         std::fs::create_dir_all(pasta)
             .map_err(|e| format!("nao consegui criar a pasta do banco: {e}"))?;
     }
+    backup::conferir_no_lugar(&caminho).map_err(|e| texto_do_backup(&e))?;
     let seg = caminho_do_segredo(segredo, &caminho);
     let erro = |e: ErroCofre| texto_do_erro(&e);
     if cofre::esta_em_claro(&caminho).map_err(erro)? {
@@ -379,7 +380,7 @@ async fn abrir(
 fn texto_do_backup(e: &ErroBackup) -> String {
     match e {
         ErroBackup::Cofre(c) => texto_do_erro(c),
-        ErroBackup::Invalido(d) | ErroBackup::Disco(d) => {
+        ErroBackup::Invalido(d) | ErroBackup::Disco(d) | ErroBackup::Interrompida(d) => {
             format!("{} ({d})", mensagens::texto(e.codigo(), Idioma::PtBr))
         }
         ErroBackup::VersaoMaisNova { backup, programa } => format!(
@@ -399,7 +400,7 @@ fn pasta_de_backup(opcao: Option<PathBuf>, banco: &Path) -> PathBuf {
 }
 
 /// A rotina automatica: confere a cada 10 minutos se o backup mais novo passou do intervalo. O registro leva so' o
-/// nome do arquivo (nunca a pasta).
+/// nome do arquivo (nunca a pasta); na falha, tambem a causa que o sistema deu.
 fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
     if horas == 0 {
         return;
@@ -421,7 +422,9 @@ fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
                     aviso = r.aviso.unwrap_or(""),
                     "backup automatico feito"
                 ),
-                Err(e) => tracing::error!(codigo = e.codigo(), "backup automatico falhou"),
+                Err(e) => {
+                    tracing::error!(codigo = e.codigo(), causa = %e, "backup automatico falhou");
+                }
             }
         }
     });
@@ -562,21 +565,34 @@ async fn uso_pela_rede(
     banco: &Banco,
     estado: Estado,
 ) -> Result<(Estado, Option<tokio::task::JoinHandle<()>>), String> {
-    let cfg = crm360_core::rede::config(banco)
-        .await
-        .map_err(|e| e.to_string())?;
+    let cfg = match crm360_core::rede::config(banco).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(codigo = e.codigo(), "uso pela rede: configuracao nao saiu");
+            eprintln!(
+                "Uso pela rede: {} O programa segue so' neste computador.",
+                mensagens::texto(e.codigo(), Idioma::PtBr)
+            );
+            return Ok((estado, None));
+        }
+    };
     if !cfg.ligado {
         return Ok((estado, None));
     }
     let ip = rede::ip_da_rede();
-    let certificados =
-        match crm360_core::rede::certificados(banco, ip, crm360_core::tempo::agora()).await {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!(codigo = e.codigo(), "uso pela rede: certificado nao saiu");
-                return Ok((estado, None));
-            }
-        };
+    let certificados = match crm360_core::rede::certificados(banco, ip, crm360_core::tempo::agora())
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!(codigo = e.codigo(), causa = %e, "uso pela rede: certificado nao saiu");
+            eprintln!(
+                "Uso pela rede: {} O programa segue so' neste computador.",
+                mensagens::texto(e.codigo(), Idioma::PtBr)
+            );
+            return Ok((estado, None));
+        }
+    };
     let endereco = SocketAddr::from(([0, 0, 0, 0], cfg.porta));
     let ouvinte = match rede::ouvinte(endereco, &certificados).await {
         Ok(o) => o,
@@ -773,6 +789,9 @@ async fn comando_backup(o: Opcoes) -> Result<(), String> {
         "Backup {} conferido: {} tabelas, {} linhas, {} bytes, com o cofre ao lado.",
         c.nome, c.tabelas, c.linhas, c.bytes
     );
+    if !c.registrada {
+        eprintln!("{}", mensagens::texto("backup.sem_registro", Idioma::PtBr));
+    }
     Ok(())
 }
 
@@ -863,6 +882,52 @@ mod testes {
             .read_to_end(&mut s)
             .unwrap();
         s
+    }
+
+    /// A energia caiu no meio da restauracao: o banco esta na pasta guardada e nao no lugar. Abrir nao pode criar um
+    /// banco vazio por cima disso, com ou sem o cofre no lugar.
+    #[tokio::test]
+    async fn restauracao_interrompida_nao_vira_banco_vazio() {
+        for (resto, com_cofre) in [
+            ("antes_da_restauracao_20261127-150000Z", true),
+            ("antes_da_restauracao_20261127-150000Z", false),
+            ("crm.db.restaurando", true),
+        ] {
+            let pasta = std::env::temp_dir().join(format!("crm360-meio-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&pasta);
+            std::fs::create_dir_all(pasta.join(resto)).unwrap();
+            let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
+            let s = Segredo::novo_em_arquivo(&seg).unwrap();
+            if com_cofre {
+                cofre::criar(&db, &s).unwrap();
+            }
+            let Err(e) = abrir(Some(db.clone()), Some(seg.clone()), true).await else {
+                panic!("abriu um banco vazio");
+            };
+            assert!(e.contains(resto), "{e}");
+            assert!(!db.exists());
+            // tirado o resto, a primeira partida segue
+            std::fs::remove_dir_all(pasta.join(resto)).unwrap();
+            let b = abrir(Some(db), Some(seg), true).await.unwrap();
+            b.fechar().await;
+            std::fs::remove_dir_all(&pasta).unwrap();
+        }
+    }
+
+    /// A energia caiu entre o banco restaurado entrar e o cofre dele entrar.
+    #[tokio::test]
+    async fn restauracao_sem_o_cofre_no_lugar_e_reconhecida() {
+        let pasta = std::env::temp_dir().join(format!("crm360-sem-cofre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        std::fs::create_dir_all(&pasta).unwrap();
+        let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
+        std::fs::write(&db, b"restaurado").unwrap();
+        std::fs::write(pasta.join("crm.db.restaurando.cofre"), b"{}").unwrap();
+        let Err(e) = abrir(Some(db), Some(seg), true).await else {
+            panic!("abriu sem o cofre");
+        };
+        assert!(e.contains("crm.db.restaurando.cofre"), "{e}");
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     #[test]

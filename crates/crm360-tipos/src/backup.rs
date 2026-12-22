@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Quantos backups guardar: o mais novo de cada um dos ultimos N dias, N semanas e N meses.
+/// Quantos backups guardar: o mais novo de cada um dos ultimos N dias, N semanas e N meses em que houve backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct PoliticaBackup {
@@ -77,4 +77,8 @@ pub struct SituacaoBackup {
     pub intervalo_horas: u32,
     /// A regra de rotacao.
     pub politica: PoliticaBackup,
+    /// A regra gravada nao se le: `politica` e' a padrao, so' para a tela, e nenhuma copia e' apagada ate' alguem
+    /// salvar a regra de novo.
+    #[serde(default)]
+    pub politica_ilegivel: bool,
 }

@@ -279,6 +279,7 @@ fn criar_falso_n(pasta: &Path, em: OffsetDateTime, n: u32) -> String {
     let base = backup::nome_do_arquivo(em);
     let nome = format!("{}-{n}.db", base.trim_end_matches(".db"));
     std::fs::write(pasta.join(&nome), b"x").unwrap();
+    std::fs::write(pasta.join(format!("{nome}.cofre")), b"{}").unwrap();
     nome
 }
 
@@ -874,4 +875,254 @@ async fn copia_com_referencia_quebrada_nao_passa_na_conferencia() {
     copia.fechar().await;
     let erro = backup::conferir(&arquivo, &chave).await.unwrap_err();
     assert!(matches!(erro, ErroBackup::Invalido(_)), "{erro:?}");
+}
+
+// ------------------------------------------------------------------ falha no meio
+
+/// A restauracao que falha depois de por o backup no lugar (aqui, o registro na trilha) devolve o banco de antes.
+#[tokio::test]
+async fn restauracao_que_falha_depois_da_troca_devolve_o_banco_de_antes() {
+    let p = Pasta::nova("restaurar-volta");
+    let (b, db, s) = banco_novo(&p).await;
+    // o backup leva um gatilho que recusa o registro da restauracao
+    sqlx::query(
+        "CREATE TRIGGER recusa BEFORE INSERT ON evento WHEN NEW.tipo = 'backup.restaurado'
+         BEGIN SELECT RAISE(ABORT, 'recusado'); END",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    for sql in [
+        "INSERT INTO supressao (marca, em, pessoas) VALUES ('marca', '2026-11-20T10:00:00Z', '[]')",
+        "INSERT INTO incidente (marca, titulo, conhecido_em, pequeno_porte, guardar_ate, registrado_em)
+         VALUES ('marca', 'Notebook', '2026-11-19', 0, '2031-11-19', '2026-11-20T10:00:00Z')",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(b.pool())
+            .await
+            .unwrap();
+    }
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    marcar(&b, "depois do backup").await;
+    b.fechar().await;
+    // os arquivos ao lado do banco: abrir o restaurado acrescenta neles o que o backup tem (aqui, a eliminacao)
+    let supressao = crm360_core::titular::caminho_da_supressao(&db);
+    let incidentes = crm360_core::incidente::caminho_dos_incidentes(&db);
+    std::fs::write(&supressao, b"linha de antes\n").unwrap();
+    assert!(!incidentes.exists());
+
+    backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap_err();
+    assert_eq!(std::fs::read(&supressao).unwrap(), b"linha de antes\n");
+    assert!(!incidentes.exists());
+    let chave = cofre::abrir(&db, &s).unwrap();
+    let banco = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(marcas(&banco).await, ["depois do backup"]);
+    banco.fechar().await;
+    let sobra: Vec<String> = nomes(db.parent().unwrap())
+        .into_iter()
+        .filter(|n| n.contains("restaura"))
+        .collect();
+    assert_eq!(sobra, Vec::<String>::new());
+}
+
+/// O `-journal` do banco de antes sai junto com ele (ao lado do banco restaurado, o SQLite o aplicaria nele), e o
+/// resto de uma restauracao interrompida nao se mistura com a copia nova.
+#[tokio::test]
+async fn restaurar_leva_o_diario_de_antes_e_limpa_a_restauracao_interrompida() {
+    let p = Pasta::nova("restaurar-diario");
+    let (b, db, s) = banco_novo(&p).await;
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let dados = db.parent().unwrap();
+    std::fs::write(dados.join("crm.db-journal"), b"diario de antes").unwrap();
+    std::fs::write(dados.join("crm.db.restaurando-wal"), b"resto").unwrap();
+    let r = backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(r.guardado_em.join("crm.db-journal")).unwrap(),
+        b"diario de antes"
+    );
+    assert!(!dados.join("crm.db-journal").exists());
+    assert!(!dados.join("crm.db.restaurando-wal").exists());
+}
+
+/// Quem pediu o backup desistiu no meio (a aba fechou e o servidor larga o pedido): a rotina nao fica presa em "ja'
+/// ha um backup sendo feito".
+#[tokio::test]
+async fn a_rodada_largada_no_meio_nao_trava_as_seguintes() {
+    let p = Pasta::nova("largada");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let agenda = backup::Agenda::nova(p.arq("backup"), None);
+    let autor = Autor::sistema();
+    tokio::select! {
+        biased;
+        r = agenda.rodar(&b, AGORA, &autor) => panic!("terminou antes de ser largada: {r:?}"),
+        () = std::future::ready(()) => {}
+    }
+    // no segundo seguinte: o SQLite termina a copia largada na linha dele, e o nome dela ainda e' dele
+    let r = agenda
+        .rodar(&b, AGORA + Duration::seconds(1), &autor)
+        .await
+        .unwrap();
+    assert!(r.copia.is_some());
+    b.fechar().await;
+}
+
+/// Copia sem o cofre (o programa morreu no meio dela) nao abre: nao conta como backup em dia nem toma o lugar de uma
+/// boa na rotacao.
+#[test]
+fn copia_sem_cofre_nao_conta_como_backup() {
+    let p = Pasta::nova("sem-cofre");
+    let sem_cofre = |em: OffsetDateTime, conteudo: &[u8]| {
+        let nome = backup::nome_do_arquivo(em);
+        std::fs::write(p.arq(&nome), conteudo).unwrap();
+        nome
+    };
+    let antes = AGORA - Duration::days(3);
+    let boa = criar_falso(&p.0, antes);
+    let metade = sem_cofre(antes + Duration::hours(1), b"pela metade");
+    // as sem cofre tem as vagas delas (2 dias): a terceira sai, e a vazia sai sempre que passa das 24 horas
+    let metade_2 = sem_cofre(antes - Duration::days(1), b"pela metade");
+    let metade_3 = sem_cofre(antes - Duration::days(2), b"pela metade");
+    let vazia = sem_cofre(antes + Duration::hours(2), b"");
+    let vazia_de_hoje = sem_cofre(AGORA - Duration::hours(1), b"");
+    let hoje = criar_falso(&p.0, AGORA);
+    let politica = Politica {
+        diarios: 2,
+        semanais: 0,
+        mensais: 0,
+    };
+    let removidos = backup::expurgar(&p.0, &politica, time::UtcOffset::UTC).unwrap();
+    assert_eq!(removidos, [vazia, metade_3]);
+    let ficaram: Vec<String> = backup::listar(&p.0)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.nome)
+        .collect();
+    assert_eq!(ficaram, [hoje, vazia_de_hoje, metade, boa, metade_2]);
+
+    sem_cofre(AGORA + Duration::hours(20), b"pela metade");
+    let agenda = backup::Agenda::nova(p.0.clone(), None);
+    assert!(agenda.vencida(AGORA + Duration::hours(24), Duration::hours(24)));
+}
+
+/// A copia para o espelho que o programa encerrado deixou pela metade (`.tmp`) sai na rotacao, passadas as 24 horas.
+#[test]
+fn a_rotacao_tira_o_resto_da_copia_para_o_espelho() {
+    let p = Pasta::nova("resto-tmp");
+    let nome = |em: OffsetDateTime| backup::nome_do_arquivo(em);
+    let (velho, novo) = (AGORA - Duration::days(2), AGORA - Duration::hours(1));
+    for n in [
+        format!("{}.tmp", nome(velho)),
+        format!("{}.cofre.tmp", nome(velho)),
+        format!("{}.tmp", nome(novo)),
+        "outro.tmp".to_string(),
+    ] {
+        std::fs::write(p.arq(&n), b"x").unwrap();
+    }
+    let hoje = criar_falso(&p.0, AGORA);
+    backup::expurgar(&p.0, &Politica::default(), time::UtcOffset::UTC).unwrap();
+    let mut esperado = vec![
+        format!("{}.tmp", nome(novo)),
+        hoje.clone(),
+        format!("{hoje}.cofre"),
+        "outro.tmp".to_string(),
+    ];
+    esperado.sort();
+    assert_eq!(nomes(&p.0), esperado);
+}
+
+/// A trilha que nao grava nao joga fora a copia ja' conferida: a rodada segue para o espelho.
+#[tokio::test]
+async fn copia_conferida_vale_mesmo_sem_o_registro_na_trilha() {
+    let p = Pasta::nova("sem-trilha");
+    let (b, _db, _s) = banco_novo(&p).await;
+    sqlx::query(
+        "CREATE TRIGGER recusa BEFORE INSERT ON evento WHEN NEW.tipo = 'backup.feito'
+         BEGIN SELECT RAISE(ABORT, 'recusado'); END",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let espelho = p.arq("espelho");
+    let agenda = backup::Agenda::nova(p.arq("backup"), Some(espelho.clone()));
+    let r = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
+    assert!(r.copia.is_some() && r.erro.is_none());
+    assert_eq!(r.aviso, Some("backup.sem_registro"));
+    assert_eq!(backup::listar(&espelho).unwrap().len(), 1);
+    b.fechar().await;
+}
+
+/// Regra gravada que nao se le (ou fora da faixa) nao vira a padrao, que apagaria o que a pessoa mandou guardar: o
+/// backup sai, nada e' apagado e a rodada avisa. Gravar de novo conserta.
+#[tokio::test]
+async fn regra_ilegivel_faz_o_backup_e_nao_apaga_nada() {
+    for estragada in [
+        r#"{"diarios":"sete"}"#,
+        r#"{"diarios":0,"semanais":0,"mensais":0}"#,
+    ] {
+        let p = Pasta::nova("regra-ilegivel");
+        let (b, _db, _s) = banco_novo(&p).await;
+        let admin = b.criar_usuario_para_teste("ana", true).await.unwrap();
+        let guarda_90 = Politica {
+            diarios: 90,
+            semanais: 0,
+            mensais: 0,
+        };
+        backup::salvar_politica(&b, &guarda_90, admin)
+            .await
+            .unwrap();
+        let (pasta, espelho) = (p.arq("backup"), p.arq("espelho"));
+        for lugar in [&pasta, &espelho] {
+            std::fs::create_dir_all(lugar).unwrap();
+            for d in 1..=60 {
+                criar_falso(lugar, AGORA - Duration::days(d));
+            }
+        }
+        sqlx::query("UPDATE configuracao SET valor = ? WHERE chave = 'backup.politica'")
+            .bind(estragada)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        assert_eq!(
+            backup::politica(&b).await.unwrap_err().codigo(),
+            "configuracao.ilegivel"
+        );
+        let agenda = backup::Agenda::nova(pasta.clone(), Some(espelho.clone()));
+        let r = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
+        assert!(r.copia.is_some());
+        assert_eq!((r.aviso, r.removidos), (Some("backup.regra_ilegivel"), 0));
+        assert_eq!(backup::listar(&pasta).unwrap().len(), 61);
+        assert_eq!(backup::listar(&espelho).unwrap().len(), 61);
+
+        backup::salvar_politica(&b, &guarda_90, admin)
+            .await
+            .unwrap();
+        assert_eq!(backup::politica(&b).await.unwrap(), guarda_90);
+        b.fechar().await;
+    }
+}
+
+/// O cofre do espelho que nao se grava nao deixa la' uma copia do banco sem cofre.
+#[tokio::test]
+async fn espelho_sem_o_cofre_nao_fica_com_o_banco_sozinho() {
+    let p = Pasta::nova("espelho-meio");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    let c = backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let espelho = p.arq("espelho");
+    // no lugar do cofre ha uma pasta com conteudo: a troca falha
+    std::fs::create_dir_all(espelho.join(format!("{}.cofre", c.nome)).join("x")).unwrap();
+    backup::espelhar(&pasta.join(&c.nome), &espelho).unwrap_err();
+    assert_eq!(nomes(&espelho), [format!("{}.cofre", c.nome)]);
 }

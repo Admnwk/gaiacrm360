@@ -44,6 +44,7 @@ use sqlx::SqliteConnection;
 use time::{Date, Month, OffsetDateTime, Weekday};
 
 use crate::banco::Banco;
+use crate::configuracao;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{texto as msg, Idioma};
@@ -158,13 +159,8 @@ pub async fn config(b: &Banco) -> Resultado<ConfigIncidente> {
 }
 
 async fn config_em(c: &mut SqliteConnection) -> Resultado<ConfigIncidente> {
-    let valor: Option<String> =
-        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
-            .bind(CHAVE_CONFIG)
-            .fetch_optional(c)
-            .await?;
-    Ok(valor
-        .and_then(|v| serde_json::from_str(&v).ok())
+    Ok(configuracao::ler(c, CHAVE_CONFIG)
+        .await?
         .unwrap_or_default())
 }
 

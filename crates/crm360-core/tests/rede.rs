@@ -206,3 +206,103 @@ fn impressao_digital_e_pem() {
     assert!(p.ends_with("-----END CERTIFICATE-----\n"), "{p}");
     assert!(p.lines().all(|l| l.len() <= 64), "{p}");
 }
+
+// ------------------------------------------------------------------ gravado que nao se le e dois ao mesmo tempo
+
+async fn gravar_cru(b: &Banco, chave: &str, valor: &str) {
+    sqlx::query(
+        "INSERT INTO configuracao (chave, valor, atualizado_em) VALUES (?, ?, '2026-12-02T12:00:00Z')
+         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+    )
+    .bind(chave)
+    .bind(valor)
+    .execute(b.pool())
+    .await
+    .unwrap();
+}
+
+async fn cru(b: &Banco, chave: &str) -> String {
+    sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
+        .bind(chave)
+        .fetch_one(b.pool())
+        .await
+        .unwrap()
+}
+
+/// Autoridade gravada que nao se le nao vira uma nova por cima: todo computador da equipe perderia a confianca sem
+/// ninguem saber por que.
+#[tokio::test]
+async fn autoridade_ilegivel_da_erro_e_fica_como_esta() {
+    let b = banco().await;
+    rede::certificados(&b, None, AGORA).await.unwrap();
+    for estragada in [r#"{"folha_nomes":"x"}"#, "{}"] {
+        gravar_cru(&b, "rede_certificados", estragada).await;
+        let e = rede::certificados(&b, None, AGORA).await.unwrap_err();
+        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        let e = rede::autoridade(&b).await.unwrap_err();
+        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        assert_eq!(cru(&b, "rede_certificados").await, estragada);
+    }
+}
+
+#[tokio::test]
+async fn configuracao_da_rede_ilegivel_da_erro_e_gravar_de_novo_conserta() {
+    let b = banco().await;
+    gravar_cru(&b, "rede", r#"{"ligado":"sim"}"#).await;
+    let e = rede::config(&b).await.unwrap_err();
+    assert_eq!(e.codigo(), "configuracao.ilegivel");
+    let c = ConfigRede {
+        ligado: true,
+        porta: 8443,
+    };
+    rede::salvar_config(&b, &c, &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(rede::config(&b).await.unwrap(), c);
+}
+
+/// Dois pedidos ao mesmo tempo na 1a vez saem com a mesma autoridade.
+#[tokio::test]
+async fn dois_ao_mesmo_tempo_criam_uma_autoridade_so() {
+    let pasta = std::env::temp_dir().join(format!("crm360-rede-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let s = crm360_core::cofre::Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = crm360_core::cofre::criar(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    // as conexoes ja' abertas: a segunda chamada nao espera a primeira so' por abrir a dela
+    let abertas = (
+        b.pool().acquire().await.unwrap(),
+        b.pool().acquire().await.unwrap(),
+    );
+    drop(abertas);
+    tokio::task::yield_now().await;
+    let (x, y) = tokio::join!(
+        rede::certificados(&b, None, AGORA),
+        rede::certificados(&b, None, AGORA)
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_eq!(
+        rede::impressao(&x.autoridade),
+        rede::impressao(&y.autoridade)
+    );
+    b.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+}
+
+/// A autoridade vale 10 anos; vencida, nenhum computador confia mais nela, e sai uma nova (a do fim da validade ainda
+/// fica).
+#[tokio::test]
+async fn autoridade_vencida_e_trocada_por_uma_nova() {
+    let b = banco().await;
+    let velha = rede::certificados(&b, None, AGORA).await.unwrap();
+    let fim = AGORA + rede::VALIDADE_AUTORIDADE;
+    let ainda = rede::certificados(&b, None, fim - Duration::days(1))
+        .await
+        .unwrap();
+    assert!(ainda.autoridade == velha.autoridade);
+    let nova = rede::certificados(&b, None, fim).await.unwrap();
+    assert!(nova.autoridade != velha.autoridade);
+    confere(&nova.autoridade, &nova.folha, "localhost", fim).unwrap();
+}

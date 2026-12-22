@@ -2714,6 +2714,31 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
+    // regra gravada que nao se le: a tela continua mostrando as copias, avisa, e gravar de novo conserta
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.corpo["politica_ilegivel"], false);
+    sqlx::query(
+        "UPDATE configuracao SET valor = '{\"diarios\":\"x\"}' WHERE chave = 'backup.politica'",
+    )
+    .execute(banco.pool())
+    .await
+    .unwrap();
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["politica_ilegivel"], true);
+    assert_eq!(r.corpo["itens"][0]["nome"], nome.as_str());
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/backups/politica",
+            Some(&admin),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
+    assert_eq!(r.corpo["politica_ilegivel"], false);
+
     banco.fechar().await;
     let _ = std::fs::remove_dir_all(&pasta);
 }

@@ -22,6 +22,20 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   ordem dos campos manda um pedido só; antes o segundo mostrava um erro depois de ter dado certo.
 * Minhas preferências: marcar dois avisos por e-mail em seguida grava os dois (um deles se perdia), e a gravação que
   falha volta a caixa ao que está gravado.
+* Restaurar: a restauração que falha em qualquer passo, até o banco restaurado abrir, devolve o banco de antes ao
+  lugar. Antes, uma falha no fim deixava o restaurado pela metade no lugar dele.
+* Restaurar interrompido (a energia caiu no meio da troca): o programa não abre mais um banco vazio no lugar; ele diz
+  que a restauração parou e onde está o banco de antes.
+* Backup: fechar a tela no meio de "Fazer backup agora" não interrompe mais o backup nem trava os seguintes (até
+  reiniciar o programa, todos respondiam "já há um backup sendo feito").
+* Backup: a cópia interrompida pela metade (sem o cofre) não conta mais como backup em dia, não toma o lugar de uma
+  boa na rotação e não fica sozinha na pasta espelho.
+* Configuração gravada que o programa não consegue ler não vira mais a padrão em silêncio: com a regra do backup
+  ilegível nenhuma cópia antiga é apagada e a tela avisa; consulta de CNPJ e CEP, e-mail, uso pela rede e livro de
+  incidentes mostram o erro.
+* Uso pela rede: a autoridade gravada que não se lê não é mais trocada por uma nova (todos os computadores da equipe
+  perderiam a confiança), e a que vence, depois de 10 anos, é renovada.
+* Cofre: trocar o segredo e gerar frase nova ao mesmo tempo, em duas janelas, guarda as duas mudanças.
 
 ## 0.6.3 - 2026-12-21
 

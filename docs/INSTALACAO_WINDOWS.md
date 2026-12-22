@@ -68,8 +68,10 @@ Restaurar é com o programa fechado. Abra um PowerShell na pasta do programa:
 .\gaiacrm360.exe restaurar --de dados\backup\gaiacrm360_AAAAMMDD-HHMMSSZ.db
 ```
 
-O banco de antes fica guardado em `dados\antes_da_restauracao_<data>`. O segredo que vale é o que abria o banco
-quando o backup foi feito.
+O banco de antes fica guardado em `dados\antes_da_restauracao_<data>`; se a restauração falhar, ele volta ao lugar. O
+segredo que vale é o que abria o banco quando o backup foi feito.
+
+Se o computador desligar no meio da restauração, o programa avisa ao abrir: rode o mesmo comando de novo.
 
 ## 6. Abrir com opções (atalho)
 

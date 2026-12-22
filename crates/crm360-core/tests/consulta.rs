@@ -888,3 +888,26 @@ async fn anonimizar_o_empresario_individual_apaga_a_memoria_do_cnpj_dele() {
         .unwrap();
     assert_eq!(ficou, vec!["cep".to_string()], "o CEP nao e' de ninguem");
 }
+
+/// Configuracao gravada que nao se le nao vira "desligada": da erro com nome, e gravar de novo conserta.
+#[tokio::test]
+async fn configuracao_ilegivel_da_erro_em_vez_de_desligar() {
+    let b = banco().await;
+    ligar(&b).await;
+    sqlx::query(
+        "UPDATE configuracao SET valor = '{\"ativa\":\"sim\"}' WHERE chave = 'consulta_externa'",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        conflito(consulta::config(&b).await),
+        "configuracao.ilegivel"
+    );
+    assert_eq!(
+        conflito(consulta::estado(&b).await),
+        "configuracao.ilegivel"
+    );
+    ligar(&b).await;
+    assert!(consulta::estado(&b).await.unwrap().ativa);
+}

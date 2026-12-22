@@ -407,15 +407,44 @@ fn gravar(banco: &Path, a: &Arquivo) -> R<()> {
 
 // ------------------------------------------------------------------ operacoes
 
-/// Cria o cofre de um banco que ainda nao existe: sorteia a chave e a frase de recuperacao. A frase volta uma vez
-/// so', para ser mostrada e anotada; ela nao fica em lugar nenhum.
-pub fn criar(banco: &Path, segredo: &Segredo) -> R<(Chave, String)> {
+/// A vez de mudar o cofre: ler, mudar e gravar e' de um de cada vez, senao a mudanca de um some na gravacao do outro
+/// (duas janelas da linha de comando). E' uma trava do sistema operacional sobre `<cofre>.trava`, solta quando o
+/// arquivo fecha. Quem so' abre o cofre nao precisa dela: a troca do arquivo e' de uma vez.
+fn vez(banco: &Path) -> R<std::fs::File> {
+    let mut p = caminho_do_cofre(banco).into_os_string();
+    p.push(".trava");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(p)?;
+    f.lock()?;
+    Ok(f)
+}
+
+/// O cofre para mudar, com a vez tomada. Sem cofre, o erro sai antes de criar a trava.
+fn ler_para_mudar(banco: &Path) -> R<(Arquivo, std::fs::File)> {
+    ler(banco)?;
+    let v = vez(banco)?;
+    Ok((ler(banco)?, v))
+}
+
+fn conferir_vago(banco: &Path) -> R<()> {
     if caminho_do_cofre(banco).exists() {
         return Err(ErroCofre::JaExiste);
     }
     if banco.exists() {
         return Err(ErroCofre::BancoSemCofre);
     }
+    Ok(())
+}
+
+/// Cria o cofre de um banco que ainda nao existe: sorteia a chave e a frase de recuperacao. A frase volta uma vez
+/// so', para ser mostrada e anotada; ela nao fica em lugar nenhum.
+pub fn criar(banco: &Path, segredo: &Segredo) -> R<(Chave, String)> {
+    conferir_vago(banco)?;
+    let _vez = vez(banco)?;
+    conferir_vago(banco)?;
     let chave = Chave::nova()?;
     let frase = sortear_frase()?;
     let a = Arquivo {
@@ -440,7 +469,7 @@ pub fn abrir(banco: &Path, segredo: &Segredo) -> R<Chave> {
 
 /// Troca o segredo: a mesma chave, embrulhada pelo novo. A frase continua valendo.
 pub fn trocar_segredo(banco: &Path, atual: &Segredo, novo: &Segredo) -> R<()> {
-    let mut a = ler(banco)?;
+    let (mut a, _vez) = ler_para_mudar(banco)?;
     let chave = desembrulhar(&a.principal, &atual.0, Lugar::Principal)?
         .ok_or(ErroCofre::SegredoInvalido)?;
     a.principal = embrulhar(&chave, &novo.0, Lugar::Principal)?;
@@ -450,7 +479,7 @@ pub fn trocar_segredo(banco: &Path, atual: &Segredo, novo: &Segredo) -> R<()> {
 
 /// Gera uma frase de recuperacao nova (a anterior deixa de valer).
 pub fn nova_frase(banco: &Path, segredo: &Segredo) -> R<String> {
-    let mut a = ler(banco)?;
+    let (mut a, _vez) = ler_para_mudar(banco)?;
     let chave = desembrulhar(&a.principal, &segredo.0, Lugar::Principal)?
         .ok_or(ErroCofre::SegredoInvalido)?;
     let frase = sortear_frase()?;
@@ -466,7 +495,7 @@ pub fn nova_frase(banco: &Path, segredo: &Segredo) -> R<String> {
 
 /// Perdeu o segredo: a frase abre e a chave passa a ser embrulhada pelo segredo novo. A frase continua valendo.
 pub fn recuperar(banco: &Path, frase: &str, novo: &Segredo) -> R<()> {
-    let mut a = ler(banco)?;
+    let (mut a, _vez) = ler_para_mudar(banco)?;
     let normal = frase_normal(frase);
     if normal.len() != GRUPOS * POR_GRUPO {
         return Err(ErroCofre::FraseInvalida);
