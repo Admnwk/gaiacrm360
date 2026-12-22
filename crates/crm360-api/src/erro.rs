@@ -4,15 +4,18 @@
 
 //! Erro do nucleo -> resposta HTTP no formato unico, e o leitor de corpo JSON que nao ecoa o valor recebido.
 
+use std::collections::BTreeMap;
+
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use crm360_core::erro::Erro;
+use crm360_core::erro::{Erro, Problema};
 use crm360_core::mensagens::{texto, Idioma};
 use crm360_tipos::erro::{CorpoErro, Envelope, ErroCampo};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::Serialize;
 
 use crate::borda::id_do_pedido;
 
@@ -125,34 +128,78 @@ where
     type Rejection = ErroHttp;
 
     async fn from_request(req: Request, estado: &S) -> Result<Self, Self::Rejection> {
-        let tipo_ok = req
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("application/json"));
-        if !tipo_ok {
-            return Err(ErroHttp(Erro::campo("", "geral.requisicao_invalida")));
+        Ok(Corpo(ler(&bytes_do_json(req, estado).await?)?))
+    }
+}
+
+/// Corpo de uma alteracao (`PUT`): alem do que [`Corpo`] confere, todo campo do primeiro nivel tem de vir. O que
+/// falta volta em `geral.obrigatorio`, com o nome, em vez de virar o valor padrao e apagar o gravado (valor zero,
+/// lista vazia, aviso desligado). Vazio de proposito se diz: `""`, `[]`, `null`.
+///
+/// O campo que pode faltar e' o que o tipo nao escreve quando esta' no padrao (`skip_serializing_if`): ausente, ele
+/// mantem o gravado.
+pub(crate) struct CorpoInteiro<T>(pub(crate) T);
+
+impl<T, S> FromRequest<S> for CorpoInteiro<T>
+where
+    T: DeserializeOwned + Serialize,
+    S: Send + Sync,
+{
+    type Rejection = ErroHttp;
+
+    async fn from_request(req: Request, estado: &S) -> Result<Self, Self::Rejection> {
+        let bytes = bytes_do_json(req, estado).await?;
+        let corpo: T = ler(&bytes)?;
+        let vieram: BTreeMap<String, IgnoredAny> = ler(&bytes)?;
+        let todos = serde_json::to_value(&corpo).map_err(Erro::from)?;
+        let faltam: Vec<Problema> = todos
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.keys())
+            .filter(|k| !vieram.contains_key(*k))
+            .map(|k| Problema::novo(k.clone(), "geral.obrigatorio"))
+            .collect();
+        if faltam.is_empty() {
+            Ok(CorpoInteiro(corpo))
+        } else {
+            Err(ErroHttp(Erro::Campos(faltam)))
         }
-        let bytes = Bytes::from_request(req, estado).await.map_err(|r| {
-            // acima do teto da rota: 413 no formato unico, com o motivo certo
-            if r.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                ErroHttp(Erro::Conflito("geral.corpo_grande"))
+    }
+}
+
+/// Os bytes do corpo, com o tipo de conteudo conferido.
+async fn bytes_do_json<S: Send + Sync>(req: Request, estado: &S) -> Result<Bytes, ErroHttp> {
+    let tipo_ok = req
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if !tipo_ok {
+        return Err(ErroHttp(Erro::campo("", "geral.requisicao_invalida")));
+    }
+    Bytes::from_request(req, estado).await.map_err(|r| {
+        // acima do teto da rota: 413 no formato unico, com o motivo certo
+        if r.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ErroHttp(Erro::Conflito("geral.corpo_grande"))
+        } else {
+            ErroHttp(Erro::campo("", "geral.requisicao_invalida"))
+        }
+    })
+}
+
+/// O JSON no tipo pedido; o erro leva o caminho do campo, nunca o valor.
+fn ler<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ErroHttp> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    match serde_path_to_error::deserialize(&mut de) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let caminho = e.path().to_string();
+            let caminho = if caminho == "." {
+                String::new()
             } else {
-                ErroHttp(Erro::campo("", "geral.requisicao_invalida"))
-            }
-        })?;
-        let mut de = serde_json::Deserializer::from_slice(&bytes);
-        match serde_path_to_error::deserialize(&mut de) {
-            Ok(v) => Ok(Corpo(v)),
-            Err(e) => {
-                let caminho = e.path().to_string();
-                let caminho = if caminho == "." {
-                    String::new()
-                } else {
-                    caminho
-                };
-                Err(ErroHttp(Erro::campo(caminho, "geral.requisicao_invalida")))
-            }
+                caminho
+            };
+            Err(ErroHttp(Erro::campo(caminho, "geral.requisicao_invalida")))
         }
     }
 }

@@ -18,7 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::Consulta;
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -128,7 +128,7 @@ async fn alterar_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraTarefa>,
+    CorpoInteiro(a): CorpoInteiro<AlteraTarefa>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::TarefaEscrever)?;
     Ok(Json(

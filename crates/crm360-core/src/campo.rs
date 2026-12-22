@@ -771,7 +771,8 @@ pub async fn apagar(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<()
     Ok(())
 }
 
-/// A ordem nova dos campos ativos do alvo: cada um uma vez, e so' eles.
+/// A ordem nova dos campos ativos do alvo: cada um uma vez, e so' eles. A ordem que a tela carregou tem de ser ainda a
+/// gravada ([`Erro::Conflito`]), salvo se a gravada ja' for a pedida (o mesmo pedido de novo).
 pub async fn ordenar(b: &Banco, o: &OrdemCampos, autor: &Autor) -> Resultado<()> {
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
@@ -794,6 +795,9 @@ pub async fn ordenar(b: &Banco, o: &OrdemCampos, autor: &Autor) -> Resultado<()>
     .await?;
     if atual == o.campos {
         return Ok(());
+    }
+    if atual != o.antes {
+        return Err(Erro::Conflito("geral.conflito"));
     }
     for (i, id) in o.campos.iter().enumerate() {
         sqlx::query("UPDATE campo_def SET posicao = ?, atualizado_em = ? WHERE id = ?")

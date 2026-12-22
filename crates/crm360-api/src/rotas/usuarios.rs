@@ -15,7 +15,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -91,7 +91,7 @@ async fn alterar_usuario(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(alt): Corpo<AlteraUsuario>,
+    CorpoInteiro(alt): CorpoInteiro<AlteraUsuario>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::UsuarioGerir)?;
     usuario::alterar(&e.banco, id, alt, &s.autor()).await?;

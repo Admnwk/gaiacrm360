@@ -18,7 +18,7 @@ use crm360_tipos::rede::{ConfigRede, EstadoRede};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -65,7 +65,7 @@ async fn estado_da_rede(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<
 async fn salvar_rede(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(c): Corpo<ConfigRede>,
+    CorpoInteiro(c): CorpoInteiro<ConfigRede>,
 ) -> Res<Json<EstadoRede>> {
     s.exigir(Permissao::UsuarioGerir)?;
     rede::salvar_config(&e.banco, &c, &s.autor()).await?;

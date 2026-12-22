@@ -17,7 +17,7 @@ use crm360_tipos::incidente::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -124,7 +124,7 @@ async fn ler_controlador(State(e): State<Estado>, Logado(s): Logado) -> Res<Json
 async fn salvar_controlador(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(c): Corpo<ConfigIncidente>,
+    CorpoInteiro(c): CorpoInteiro<ConfigIncidente>,
 ) -> Res<Json<ConfigIncidente>> {
     s.exigir(Permissao::IncidenteGerir)?;
     Ok(Json(

@@ -426,6 +426,7 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
     let catalogo = use_context::<Signal<Catalogo>>();
     let mut volta = use_signal(|| 0u32);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
         let _ = volta();
         api.ler::<Vec<Tentativa>>(&format!("/saidas/{id}/tentativas"))
@@ -455,7 +456,14 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
                                     button {
                                         class: "botao pequeno",
                                         "data-reenviar": "{x.entrega_id}",
+                                        disabled: enviando(),
                                         onclick: move |_| async move {
+                                            // com a lista recarregando, este botao ainda e' o da entrega ja' reenviada
+                                            if enviando() || !lista.finished() {
+                                                return;
+                                            }
+                                            enviando.set(true);
+                                            erro.set(None);
                                             match api.fazer::<()>(Metodo::Post, &format!("/saidas/entregas/{}/reenviar", x.entrega_id), None).await {
                                                 Ok(()) => {
                                                     volta += 1;
@@ -463,6 +471,7 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
                                                 }
                                                 Err(e) => erro.set(Some(e)),
                                             }
+                                            enviando.set(false);
                                         },
                                         {t("avisos.reenviar")}
                                     }

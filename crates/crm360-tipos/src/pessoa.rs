@@ -235,13 +235,13 @@ pub struct PessoaEntrada {
     pub vinculos: Vec<VinculoEntrada>,
     /// Os campos customizados, pela chave, com o valor na forma de editar. Ao contrario das listas, so' muda o que
     /// vem: chave ausente mantem o valor gravado; chave com texto vazio limpa.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub campos: std::collections::BTreeMap<String, String>,
     /// Na edicao, a revisao que a tela carregou: se outra pessoa gravou no meio, a gravacao e' recusada.
     #[serde(default)]
     pub rev: i64,
     /// `true` grava mesmo com outra ficha de mesmo telefone ou e-mail (a pessoa viu o aviso e confirmou).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignorar_parecidas: bool,
 }
 

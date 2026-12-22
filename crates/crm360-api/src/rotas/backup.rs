@@ -17,7 +17,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Res};
+use crate::erro::{CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -119,7 +119,7 @@ async fn fazer_backup(
 async fn mudar_politica_do_backup(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(p): Corpo<PoliticaBackup>,
+    CorpoInteiro(p): CorpoInteiro<PoliticaBackup>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::BackupGerir)?;
     let p = Politica {

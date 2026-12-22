@@ -18,7 +18,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::erro::{Corpo, Recusa, Res, ResLimitada};
+use crate::erro::{Corpo, CorpoInteiro, Recusa, Res, ResLimitada};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -113,7 +113,7 @@ async fn config_da_consulta(
 async fn salvar_config_da_consulta(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Corpo(c): Corpo<ConfigConsulta>,
+    CorpoInteiro(c): CorpoInteiro<ConfigConsulta>,
 ) -> Res<Json<ConfigConsulta>> {
     s.exigir(Permissao::IntegracaoGerir)?;
     Ok(Json(

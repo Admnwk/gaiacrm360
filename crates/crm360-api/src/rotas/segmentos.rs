@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
-use crate::erro::{Corpo, Res};
+use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -85,7 +85,7 @@ async fn alterar_segmento(
     State(e): State<Estado>,
     Logado(s): Logado,
     Path(id): Path<i64>,
-    Corpo(a): Corpo<AlteraSegmento>,
+    CorpoInteiro(a): CorpoInteiro<AlteraSegmento>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::PessoaLer)?;
     segmento::alterar(&e.banco, id, &a, &s.quem(), &s.autor()).await?;

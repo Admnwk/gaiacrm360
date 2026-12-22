@@ -197,7 +197,7 @@ pub struct AlteraNegocio {
     #[serde(default)]
     pub responsavel_id: Option<i64>,
     /// Os campos customizados: chave ausente mantem o valor, chave com texto vazio limpa.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub campos: std::collections::BTreeMap<String, String>,
     /// A revisao que a tela carregou.
     pub rev: i64,
