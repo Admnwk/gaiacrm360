@@ -892,15 +892,32 @@ async fn restauracao_que_falha_depois_da_troca_devolve_o_banco_de_antes() {
     .execute(b.pool())
     .await
     .unwrap();
+    for sql in [
+        "INSERT INTO supressao (marca, em, pessoas) VALUES ('marca', '2026-11-20T10:00:00Z', '[]')",
+        "INSERT INTO incidente (marca, titulo, conhecido_em, pequeno_porte, guardar_ate, registrado_em)
+         VALUES ('marca', 'Notebook', '2026-11-19', 0, '2031-11-19', '2026-11-20T10:00:00Z')",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(b.pool())
+            .await
+            .unwrap();
+    }
     let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
         .await
         .unwrap();
     marcar(&b, "depois do backup").await;
     b.fechar().await;
+    // os arquivos ao lado do banco: abrir o restaurado acrescenta neles o que o backup tem (aqui, a eliminacao)
+    let supressao = crm360_core::titular::caminho_da_supressao(&db);
+    let incidentes = crm360_core::incidente::caminho_dos_incidentes(&db);
+    std::fs::write(&supressao, b"linha de antes\n").unwrap();
+    assert!(!incidentes.exists());
 
     backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
         .await
         .unwrap_err();
+    assert_eq!(std::fs::read(&supressao).unwrap(), b"linha de antes\n");
+    assert!(!incidentes.exists());
     let chave = cofre::abrir(&db, &s).unwrap();
     let banco = Banco::abrir_cifrado(&db, &chave).await.unwrap();
     assert_eq!(marcas(&banco).await, ["depois do backup"]);
@@ -990,6 +1007,52 @@ fn copia_sem_cofre_nao_conta_como_backup() {
     sem_cofre(AGORA + Duration::hours(20), b"pela metade");
     let agenda = backup::Agenda::nova(p.0.clone(), None);
     assert!(agenda.vencida(AGORA + Duration::hours(24), Duration::hours(24)));
+}
+
+/// A copia para o espelho que o programa encerrado deixou pela metade (`.tmp`) sai na rotacao, passadas as 24 horas.
+#[test]
+fn a_rotacao_tira_o_resto_da_copia_para_o_espelho() {
+    let p = Pasta::nova("resto-tmp");
+    let nome = |em: OffsetDateTime| backup::nome_do_arquivo(em);
+    let (velho, novo) = (AGORA - Duration::days(2), AGORA - Duration::hours(1));
+    for n in [
+        format!("{}.tmp", nome(velho)),
+        format!("{}.cofre.tmp", nome(velho)),
+        format!("{}.tmp", nome(novo)),
+        "outro.tmp".to_string(),
+    ] {
+        std::fs::write(p.arq(&n), b"x").unwrap();
+    }
+    let hoje = criar_falso(&p.0, AGORA);
+    backup::expurgar(&p.0, &Politica::default(), time::UtcOffset::UTC).unwrap();
+    let mut esperado = vec![
+        format!("{}.tmp", nome(novo)),
+        hoje.clone(),
+        format!("{hoje}.cofre"),
+        "outro.tmp".to_string(),
+    ];
+    esperado.sort();
+    assert_eq!(nomes(&p.0), esperado);
+}
+
+/// A trilha que nao grava nao joga fora a copia ja' conferida: a rodada segue para o espelho.
+#[tokio::test]
+async fn copia_conferida_vale_mesmo_sem_o_registro_na_trilha() {
+    let p = Pasta::nova("sem-trilha");
+    let (b, _db, _s) = banco_novo(&p).await;
+    sqlx::query(
+        "CREATE TRIGGER recusa BEFORE INSERT ON evento WHEN NEW.tipo = 'backup.feito'
+         BEGIN SELECT RAISE(ABORT, 'recusado'); END",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let espelho = p.arq("espelho");
+    let agenda = backup::Agenda::nova(p.arq("backup"), Some(espelho.clone()));
+    let r = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
+    assert!(r.copia.is_some() && r.erro.is_none());
+    assert_eq!(backup::listar(&espelho).unwrap().len(), 1);
+    b.fechar().await;
 }
 
 /// Regra gravada que nao se le (ou fora da faixa) nao vira a padrao, que apagaria o que a pessoa mandou guardar: o

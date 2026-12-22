@@ -44,6 +44,8 @@ pub mod tipo {
 
 const PREFIXO: &str = "gaiacrm360_";
 const SUFIXO: &str = ".db";
+/// A pasta em que a restauracao guarda o banco de antes.
+const PREFIXO_GUARDADO: &str = "antes_da_restauracao_";
 
 /// O que pode dar errado no backup e na restauracao.
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +77,9 @@ pub enum ErroBackup {
     /// Outro backup esta sendo feito agora.
     #[error("backup em andamento")]
     EmAndamento,
+    /// Uma restauracao parou no meio da troca: o banco nao esta no lugar e o resto dela (o nome) esta ao lado.
+    #[error("restauracao interrompida: {0}")]
+    Interrompida(String),
     /// O cofre.
     #[error("cofre: {0}")]
     Cofre(#[from] ErroCofre),
@@ -94,6 +99,7 @@ impl ErroBackup {
             ErroBackup::EmUso => "backup.em_uso",
             ErroBackup::PoliticaInvalida => "backup.politica_invalida",
             ErroBackup::EmAndamento => "backup.em_andamento",
+            ErroBackup::Interrompida(_) => "backup.interrompida",
             ErroBackup::Cofre(e) => e.codigo(),
             ErroBackup::Disco(_) => "backup.disco",
         }
@@ -315,7 +321,20 @@ pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &A
         linhas: laudo.linhas,
         versao: laudo.versao,
     };
-    let mut c = banco.pool().acquire().await.map_err(disco)?;
+    // a copia ja' esta conferida: sem o registro na trilha ela continua valendo (e indo para o espelho)
+    if let Err(e) = anotar_feito(banco, &copia, agora, autor).await {
+        tracing::error!(causa = %e, arquivo = copia.nome, "backup feito sem registro na trilha");
+    }
+    Ok(copia)
+}
+
+async fn anotar_feito(
+    banco: &Banco,
+    copia: &Copia,
+    agora: OffsetDateTime,
+    autor: &Autor,
+) -> Resultado<()> {
+    let mut c = banco.pool().acquire().await?;
     evento::registrar(
         &mut c,
         autor,
@@ -333,13 +352,8 @@ pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &A
             }),
         },
     )
-    .await
-    .map_err(|e| ErroBackup::Disco(e.to_string()))?;
-    Ok(copia)
-}
-
-fn disco(e: sqlx::Error) -> ErroBackup {
-    ErroBackup::Disco(e.to_string())
+    .await?;
+    Ok(())
 }
 
 async fn copiar_e_conferir(
@@ -465,8 +479,12 @@ pub const RECENTES: time::Duration = time::Duration::hours(24);
 pub fn expurgar(pasta: &Path, politica: &Politica, fuso: UtcOffset) -> R<Vec<String>> {
     let itens = listar(pasta)?;
     let mut fica: HashSet<String> = HashSet::new();
-    if let Some(primeiro) = itens.iter().find(|i| i.com_cofre).or(itens.first()) {
-        let referencia = primeiro.em;
+    let referencia = itens
+        .iter()
+        .find(|i| i.com_cofre)
+        .or(itens.first())
+        .map(|i| i.em);
+    if let Some(referencia) = referencia {
         for i in itens.iter().filter(|i| referencia - i.em < RECENTES) {
             fica.insert(i.nome.clone());
         }
@@ -505,7 +523,28 @@ pub fn expurgar(pasta: &Path, politica: &Politica, fuso: UtcOffset) -> R<Vec<Str
         let _ = std::fs::remove_file(com_sufixo(&arquivo, ".cofre"));
         removidos.push(i.nome);
     }
+    if let Some(em) = referencia {
+        tirar_restos(pasta, em)?;
+    }
     Ok(removidos)
+}
+
+/// O resto da copia para o espelho que parou no meio (`<backup>.tmp` e `<backup>.cofre.tmp`): o nome nao se repete, e
+/// ninguem mais o usaria. O das ultimas 24 horas pode estar em uso.
+fn tirar_restos(pasta: &Path, referencia: OffsetDateTime) -> R<()> {
+    for e in std::fs::read_dir(pasta)? {
+        let e = e?;
+        let nome = e.file_name().to_string_lossy().to_string();
+        let velho = nome
+            .strip_suffix(".tmp")
+            .map(|n| n.strip_suffix(".cofre").unwrap_or(n))
+            .and_then(momento_e_numero)
+            .is_some_and(|(em, _)| referencia - em >= RECENTES);
+        if velho {
+            std::fs::remove_file(e.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Os dois arquivos tem o mesmo conteudo (lidos aos pedacos: o banco pode ser maior que a memoria livre).
@@ -757,8 +796,14 @@ impl Agenda {
                     }
                 }
             }
-            // sem a regra nada se apaga; o motivo ja' foi para o registro
-            Err(_) => aviso = aviso.or(Some("backup.regra_ilegivel")),
+            // sem a regra nada se apaga
+            Err(Erro::Conflito(configuracao::ILEGIVEL)) => {
+                aviso = aviso.or(Some("backup.regra_ilegivel"));
+            }
+            Err(e) => {
+                tracing::error!(causa = %e, "backup: a regra de rotacao nao saiu do banco");
+                aviso = aviso.or(Some("backup.rotacao_falhou"));
+            }
         }
         Ok(Rodada {
             em: agora,
@@ -832,6 +877,8 @@ pub async fn restaurar(
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
 
+    let ao_lado = tamanhos_ao_lado(banco)?;
+
     // a copia nova vem primeiro, ao lado: se faltar disco, nada do que existe mudou. O resto de uma restauracao que
     // caiu no meio sai antes: um `-wal` velho seria aplicado na copia nova
     let novo = com_sufixo(banco, ".restaurando");
@@ -846,10 +893,10 @@ pub async fn restaurar(
         .trim_start_matches(PREFIXO)
         .trim_end_matches(SUFIXO)
         .to_string();
-    let mut guardado = pasta_do_banco.join(format!("antes_da_restauracao_{carimbo}"));
+    let mut guardado = pasta_do_banco.join(format!("{PREFIXO_GUARDADO}{carimbo}"));
     let mut n = 2;
     while guardado.exists() {
-        guardado = pasta_do_banco.join(format!("antes_da_restauracao_{carimbo}_{n}"));
+        guardado = pasta_do_banco.join(format!("{PREFIXO_GUARDADO}{carimbo}_{n}"));
         n += 1;
     }
     let movidos = match trocar(banco, &novo, &guardado) {
@@ -862,12 +909,75 @@ pub async fn restaurar(
     if let Err(e) = abrir_restaurado(backup, banco, &chave, &guardado, laudo.versao, agora).await {
         // o banco de antes ja' saiu inteiro: o que esta no lugar dele e' so' o restaurado
         apagar_copia(banco);
+        encolher(&ao_lado);
         return Err(voltar(&movidos, &guardado, e));
     }
     Ok(Restauracao {
         guardado_em: guardado,
         versao: laudo.versao,
     })
+}
+
+/// Os arquivos ao lado do banco que so' crescem (a lista de eliminacoes e o livro de incidentes) e o tamanho de cada
+/// um; `None` = nao existe.
+fn tamanhos_ao_lado(banco: &Path) -> std::io::Result<Vec<(PathBuf, Option<u64>)>> {
+    [
+        crate::titular::caminho_da_supressao(banco),
+        crate::incidente::caminho_dos_incidentes(banco),
+    ]
+    .into_iter()
+    .map(|p| match std::fs::metadata(&p) {
+        Ok(m) => Ok((p, Some(m.len()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((p, None)),
+        Err(e) => Err(e),
+    })
+    .collect()
+}
+
+/// Tira desses arquivos o que a abertura do banco restaurado acrescentou: no banco de antes, seria aplicado na abertura
+/// seguinte.
+fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) {
+    for (p, antes) in ao_lado {
+        let r = match antes {
+            Some(n) => std::fs::OpenOptions::new()
+                .write(true)
+                .open(p)
+                .and_then(|f| f.set_len(*n).and_then(|()| f.sync_all())),
+            None => match std::fs::remove_file(p) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                outro => outro,
+            },
+        };
+        if let Err(e) = r {
+            tracing::error!(arquivo = ?p.file_name(), causa = %e, "restauracao desfeita: o arquivo ao lado nao voltou");
+        }
+    }
+}
+
+/// Confere se o banco falta porque uma restauracao parou no meio da troca (a energia caiu): quem abre criaria um banco
+/// vazio, e a equipe comecaria a digitar nele com os dados na pasta ao lado.
+pub fn conferir_no_lugar(banco: &Path) -> R<()> {
+    if banco.try_exists()? {
+        return Ok(());
+    }
+    let restaurando = com_sufixo(banco, ".restaurando");
+    let pasta = banco
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let entradas = match std::fs::read_dir(pasta) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    for e in entradas {
+        let e = e?;
+        let nome = e.file_name().to_string_lossy().to_string();
+        if nome.starts_with(PREFIXO_GUARDADO) || Some(&*e.file_name()) == restaurando.file_name() {
+            return Err(ErroBackup::Interrompida(nome));
+        }
+    }
+    Ok(())
 }
 
 /// Copia o backup e o cofre dele para `novo`, ate' o disco.

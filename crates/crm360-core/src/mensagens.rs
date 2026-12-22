@@ -285,6 +285,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("backup.em_andamento", "Já há um backup sendo feito agora. Espere ele terminar."),
     ("backup.espelho_falhou", "O backup saiu, mas a cópia para a pasta espelho falhou: confira o disco ou a pasta de rede."),
     ("backup.rotacao_falhou", "O backup saiu, mas os backups antigos não puderam ser apagados."),
+    ("backup.interrompida", "Uma restauração parou no meio e o banco não está no lugar. Rode o comando restaurar de novo; o banco de antes está guardado ao lado. Para começar com um banco vazio, tire daqui o que está entre parênteses."),
     ("backup.regra_ilegivel", "O backup saiu, mas nenhuma cópia antiga foi apagada: a regra de quantas guardar não pôde ser lida. Salve a regra de novo."),
     ("backup.sem_pasta", "Este servidor não tem pasta de backup configurada."),
     // finalidades e consentimento

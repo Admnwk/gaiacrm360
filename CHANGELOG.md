@@ -24,6 +24,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   falha volta a caixa ao que está gravado.
 * Restaurar: a restauração que falha em qualquer passo, até o banco restaurado abrir, devolve o banco de antes ao
   lugar. Antes, uma falha no fim deixava o restaurado pela metade no lugar dele.
+* Restaurar interrompido (a energia caiu no meio da troca): o programa não abre mais um banco vazio no lugar; ele diz
+  que a restauração parou e onde está o banco de antes.
 * Backup: fechar a tela no meio de "Fazer backup agora" não interrompe mais o backup nem trava os seguintes (até
   reiniciar o programa, todos respondiam "já há um backup sendo feito").
 * Backup: a cópia interrompida pela metade (sem o cofre) não conta mais como backup em dia, não toma o lugar de uma
