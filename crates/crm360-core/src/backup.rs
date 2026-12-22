@@ -909,8 +909,15 @@ pub async fn restaurar(
     if let Err(e) = abrir_restaurado(backup, banco, &chave, &guardado, laudo.versao, agora).await {
         // o banco de antes ja' saiu inteiro: o que esta no lugar dele e' so' o restaurado
         apagar_copia(banco);
-        encolher(&ao_lado);
-        return Err(voltar(&movidos, &guardado, e));
+        let sobra = encolher(&ao_lado);
+        let e = voltar(&movidos, &guardado, e);
+        if sobra.is_empty() {
+            return Err(e);
+        }
+        return Err(ErroBackup::Disco(format!(
+            "{e}; tire do arquivo o que o backup acrescentou no fim, antes de abrir o programa: {}",
+            sobra.join("; ")
+        )));
     }
     Ok(Restauracao {
         guardado_em: guardado,
@@ -935,8 +942,9 @@ fn tamanhos_ao_lado(banco: &Path) -> std::io::Result<Vec<(PathBuf, Option<u64>)>
 }
 
 /// Tira desses arquivos o que a abertura do banco restaurado acrescentou: no banco de antes, seria aplicado na abertura
-/// seguinte.
-fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) {
+/// seguinte. Devolve os que nao voltaram, com o tamanho que tinham.
+fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) -> Vec<String> {
+    let mut sobra = Vec::new();
     for (p, antes) in ao_lado {
         let r = match antes {
             Some(n) => std::fs::OpenOptions::new()
@@ -950,17 +958,26 @@ fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) {
         };
         if let Err(e) = r {
             tracing::error!(arquivo = ?p.file_name(), causa = %e, "restauracao desfeita: o arquivo ao lado nao voltou");
+            let n = antes.unwrap_or(0);
+            sobra.push(format!("{} (tinha {n} bytes)", p.display()));
         }
     }
+    sobra
 }
 
 /// Confere se o banco falta porque uma restauracao parou no meio da troca (a energia caiu): quem abre criaria um banco
-/// vazio, e a equipe comecaria a digitar nele com os dados na pasta ao lado.
+/// vazio, e a equipe comecaria a digitar nele com os dados na pasta ao lado. O banco restaurado que entrou sem o cofre
+/// dele tambem parou no meio.
 pub fn conferir_no_lugar(banco: &Path) -> R<()> {
+    let restaurando = com_sufixo(banco, ".restaurando");
     if banco.try_exists()? {
+        let cofre_novo = cofre::caminho_do_cofre(&restaurando);
+        if cofre_novo.try_exists()? && !cofre::caminho_do_cofre(banco).try_exists()? {
+            let nome = cofre_novo.file_name().unwrap_or_default();
+            return Err(ErroBackup::Interrompida(nome.to_string_lossy().to_string()));
+        }
         return Ok(());
     }
-    let restaurando = com_sufixo(banco, ".restaurando");
     let pasta = banco
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1154,6 +1171,27 @@ mod testes {
             assert!(!guardado.exists());
             std::fs::remove_dir_all(&pasta).unwrap();
         }
+    }
+
+    #[test]
+    fn encolher_diz_o_que_nao_voltou() {
+        let pasta = std::env::temp_dir().join(format!("crm360-encolher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        let (cresceu, nasceu, preso) = (pasta.join("a"), pasta.join("b"), pasta.join("c"));
+        // no lugar do terceiro ha uma pasta: nao se abre nem se apaga como arquivo
+        std::fs::create_dir_all(&preso).unwrap();
+        std::fs::write(&cresceu, b"antes e depois").unwrap();
+        std::fs::write(&nasceu, b"depois").unwrap();
+        let sobra = encolher(&[
+            (cresceu.clone(), Some(5)),
+            (nasceu.clone(), None),
+            (preso, Some(3)),
+        ]);
+        assert_eq!(std::fs::read(&cresceu).unwrap(), b"antes");
+        assert!(!nasceu.exists());
+        assert_eq!(sobra.len(), 1);
+        assert!(sobra[0].ends_with("c (tinha 3 bytes)"), "{sobra:?}");
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     #[test]

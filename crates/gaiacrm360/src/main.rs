@@ -898,10 +898,9 @@ mod testes {
             if com_cofre {
                 cofre::criar(&db, &s).unwrap();
             }
-            let e = abrir(Some(db.clone()), Some(seg.clone()), true)
-                .await
-                .err()
-                .expect("abriu um banco vazio");
+            let Err(e) = abrir(Some(db.clone()), Some(seg.clone()), true).await else {
+                panic!("abriu um banco vazio");
+            };
             assert!(e.contains(resto), "{e}");
             assert!(!db.exists());
             // tirado o resto, a primeira partida segue
@@ -910,6 +909,22 @@ mod testes {
             b.fechar().await;
             std::fs::remove_dir_all(&pasta).unwrap();
         }
+    }
+
+    /// A energia caiu entre o banco restaurado entrar e o cofre dele entrar.
+    #[tokio::test]
+    async fn restauracao_sem_o_cofre_no_lugar_e_reconhecida() {
+        let pasta = std::env::temp_dir().join(format!("crm360-sem-cofre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pasta);
+        std::fs::create_dir_all(&pasta).unwrap();
+        let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
+        std::fs::write(&db, b"restaurado").unwrap();
+        std::fs::write(pasta.join("crm.db.restaurando.cofre"), b"{}").unwrap();
+        let Err(e) = abrir(Some(db), Some(seg), true).await else {
+            panic!("abriu sem o cofre");
+        };
+        assert!(e.contains("crm.db.restaurando.cofre"), "{e}");
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     #[test]
