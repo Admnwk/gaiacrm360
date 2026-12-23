@@ -285,12 +285,13 @@ fn a_excecao_so_libera_o_trecho_dela() {
 
 /// Os rodapes de coautoria do projeto: as unicas linhas de mensagem de commit que podem citar esses nomes (o do
 /// modelo com o par e o do modelo sozinho). Montados em pedacos para este arquivo nao casar com a propria lista.
-fn rodapes_de_autoria() -> [String; 2] {
-    let comeco = ["Co-Authored-B", "y: Clau", "de Opus 5.5"].concat();
+fn rodapes_de_autoria() -> [String; 3] {
+    let comeco = ["Co-Authored-B", "y: Clau", "de Opus"].concat();
     let fim = ["<noreply@anthrop", "ic.com>"].concat();
     [
-        format!("{comeco}, Fable 5.2 {fim}"),
-        format!("{comeco} {fim}"),
+        format!("{comeco} 5.5, Fable 5.2 {fim}"),
+        format!("{comeco} 5.5 {fim}"),
+        format!("{comeco} 5.6 {fim}"),
     ]
 }
 
@@ -317,7 +318,8 @@ fn so_o_rodape_exato_de_autoria_passa() {
         assert!(achados(&sem_o_rodape_de_autoria(&mensagem), "commit", &t).is_empty());
         // qualquer variacao continua reprovada: outro nome, texto antes ou depois, outro endereco
         for variacao in [
-            rodape.replace("Opus 5.5", "Outro Nome"),
+            rodape.replace("Opus 5.", "Outro Nome 5."),
+            rodape.replace("Opus 5.", "Opus 4."),
             format!("{rodape} e mais alguem"),
             format!("Revisado por {rodape}"),
             rodape.replace("noreply", "contato"),
