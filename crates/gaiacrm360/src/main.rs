@@ -428,9 +428,9 @@ async fn backup_se_vencido(banco: &Banco, agenda: &Agenda, intervalo: time::Dura
     }
     match agenda.rodar(banco, agora, &Autor::sistema()).await {
         Ok(r) => tracing::info!(
-            arquivo = r.copia.as_ref().map_or("", |c| c.nome.as_str()),
+            arquivo = r.copia.as_ref().map(|c| c.nome.as_str()),
             removidos = r.removidos,
-            aviso = r.aviso.unwrap_or(""),
+            aviso = r.aviso,
             "backup automatico feito"
         ),
         Err(e) => {

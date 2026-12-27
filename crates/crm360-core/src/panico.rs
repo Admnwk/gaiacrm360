@@ -33,7 +33,7 @@ impl<F: Future> Future for SemPanico<F> {
                     .downcast_ref::<&str>()
                     .map(|s| (*s).to_string())
                     .or_else(|| p.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| "panico sem texto".to_string());
                 Poll::Ready(Err(texto))
             }
         }
@@ -75,6 +75,8 @@ mod testes {
     async fn o_texto_do_panico_volta_no_erro() {
         let r = SemPanico::novo(async { panic!("na volta {}", 7) }).await;
         assert_eq!(r, Err::<(), _>("na volta 7".to_string()));
+        let r = SemPanico::novo(async { std::panic::panic_any(7_u8) }).await;
+        assert_eq!(r, Err::<(), _>("panico sem texto".to_string()));
         assert_eq!(SemPanico::novo(async { 5 }).await, Ok(5));
     }
 }
