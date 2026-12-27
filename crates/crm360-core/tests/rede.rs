@@ -34,10 +34,10 @@ fn ip(s: &str) -> IpAddr {
 /// Confere `folha` contra a `raiz` para o `nome`, no instante `em`.
 fn confere(raiz: &[u8], folha: &[u8], nome: &str, em: OffsetDateTime) -> Result<(), rustls::Error> {
     // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let provedor = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut raizes = RootCertStore::empty();
     raizes.add(CertificateDer::from(raiz.to_vec())).unwrap();
-    let v = WebPkiServerVerifier::builder(Arc::new(raizes))
+    let v = WebPkiServerVerifier::builder_with_provider(Arc::new(raizes), provedor)
         .build()
         .unwrap();
     let quando = UnixTime::since_unix_epoch(std::time::Duration::from_secs(
