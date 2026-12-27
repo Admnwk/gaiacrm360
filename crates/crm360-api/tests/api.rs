@@ -46,6 +46,7 @@ impl Api {
             Config {
                 cookie_seguro,
                 entradas_por_minuto: 10,
+                ..Config::default()
             },
         ));
         Self { app, banco }
@@ -2694,6 +2695,7 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             Config {
                 cookie_seguro: true,
                 entradas_por_minuto: 10,
+                ..Config::default()
             },
         )
         .com_backup(agenda, 24),

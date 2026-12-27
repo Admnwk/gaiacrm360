@@ -8,12 +8,13 @@ use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderName};
 use crm360_core::erro::Erro;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::erro::ErroHttp;
+use crate::Estado;
 
 pub(crate) mod anexos;
 pub(crate) mod backup;
@@ -87,18 +88,29 @@ pub(crate) struct IpCliente(pub(crate) Option<IpAddr>);
 
 /// Os cabecalhos em que um proxy diz de onde veio o pedido, na ordem em que valem. O `X-Forwarded-For` vem antes porque
 /// o proxy ACRESCENTA nele o endereco que viu; o `CF-Connecting-IP` o nginx repassa como o cliente escreveu, entao so'
-/// vale sozinho (o tunel da Cloudflare manda o mesmo endereco nos dois).
-const DO_PROXY: [&str; 3] = ["x-forwarded-for", "x-real-ip", "cf-connecting-ip"];
+/// vale sozinho (o tunel da Cloudflare manda o mesmo endereco nos dois). E' a regra de quem nao configurou nada: o
+/// servidor nao sabe quais deles o proxy escreve. Quem sabe diz em [`crate::Config::cabecalho_do_proxy`].
+static DO_PROXY: [HeaderName; 3] = [
+    HeaderName::from_static("x-forwarded-for"),
+    HeaderName::from_static("x-real-ip"),
+    HeaderName::from_static("cf-connecting-ip"),
+];
 
 /// `par` e' quem abriu a conexao. Do cabecalho vale o ULTIMO endereco que nao e' o proprio computador: o comeco da
 /// lista e' o que o cliente quiser. Veio por proxy e o endereco nao se le: `None` (o limite conta todos juntos e
-/// ninguem passa por "proprio computador"), nunca o par.
-pub(crate) fn ip_do_cliente(par: Option<IpAddr>, h: &HeaderMap) -> Option<IpAddr> {
-    let par = par?;
-    if !par.to_canonical().is_loopback() {
+/// ninguem passa por "proprio computador"), nunca o par. Com `so`, os outros cabecalhos nao dizem o endereco.
+pub(crate) fn ip_do_cliente(
+    par: Option<IpAddr>,
+    h: &HeaderMap,
+    so: Option<&HeaderName>,
+) -> Option<IpAddr> {
+    // o ouvinte nas duas familias entrega o IPv4 escrito como IPv6
+    let par = par?.to_canonical();
+    if !par.is_loopback() {
         return Some(par);
     }
-    for nome in DO_PROXY {
+    let nomes = so.map_or(DO_PROXY.as_slice(), std::slice::from_ref);
+    for nome in nomes {
         // o cabecalho repetido vale como um so'; o byte estranho fica no texto e reprova a leitura do endereco
         let valores: Vec<_> = h
             .get_all(nome)
@@ -121,7 +133,13 @@ pub(crate) fn ip_do_cliente(par: Option<IpAddr>, h: &HeaderMap) -> Option<IpAddr
             return None;
         }
     }
-    Some(par)
+    // o proxy se mostrou por um cabecalho que nao diz o endereco: nao e' o proprio computador
+    let por_proxy = h.contains_key("forwarded") || (so.is_some() && tem_algum(h, &DO_PROXY));
+    (!por_proxy).then_some(par)
+}
+
+fn tem_algum(h: &HeaderMap, nomes: &[HeaderName]) -> bool {
+    nomes.iter().any(|n| h.contains_key(n))
 }
 
 /// `1.2.3.4`, `1.2.3.4:5123`, `2001:db8::1` ou `[2001:db8::1]:443` (ha' proxy que manda a porta junto).
@@ -132,12 +150,13 @@ fn endereco(t: &str) -> Option<IpAddr> {
         .map(|ip| ip.to_canonical())
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for IpCliente {
+impl FromRequestParts<Estado> for IpCliente {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request_parts(parts: &mut Parts, s: &S) -> Result<Self, Self::Rejection> {
-        let Ok(Ip(par)) = Ip::from_request_parts(parts, s).await;
-        Ok(IpCliente(ip_do_cliente(par, &parts.headers)))
+    async fn from_request_parts(parts: &mut Parts, e: &Estado) -> Result<Self, Self::Rejection> {
+        let Ok(Ip(par)) = Ip::from_request_parts(parts, e).await;
+        let so = e.config.cabecalho_do_proxy.as_ref();
+        Ok(IpCliente(ip_do_cliente(par, &parts.headers, so)))
     }
 }
 
@@ -156,13 +175,18 @@ mod testes {
 
     use super::ip_do_cliente;
 
-    fn cliente(par: &str, cabecalhos: &[(&'static str, &str)]) -> Option<String> {
+    fn cliente(
+        par: &str,
+        cabecalhos: &[(&'static str, &str)],
+        so: Option<&'static str>,
+    ) -> Option<String> {
         let mut h = HeaderMap::new();
         for (n, v) in cabecalhos {
             let v = HeaderValue::from_bytes(v.as_bytes()).unwrap();
             h.append(HeaderName::from_static(n), v);
         }
-        ip_do_cliente(Some(par.parse::<IpAddr>().unwrap()), &h).map(|i| i.to_string())
+        let so = so.map(HeaderName::from_static);
+        ip_do_cliente(Some(par.parse::<IpAddr>().unwrap()), &h, so.as_ref()).map(|i| i.to_string())
     }
 
     #[test]
@@ -229,6 +253,10 @@ mod testes {
             ("127.0.0.1", &[(XFF, "127.0.0.1"), (CF, "9.9.9.9")], None),
             ("127.0.0.1", &[(XFF, "200.1.2.3\u{e9}")], None),
             ("127.0.0.1", &[(CF, "127.0.0.1")], None),
+            // o proxy que so' manda o `Forwarded` tambem se mostra
+            ("127.0.0.1", &[("forwarded", "for=200.1.2.3")], None),
+            // o ouvinte nas duas familias: o proprio computador chega como IPv6
+            ("::ffff:127.0.0.1", &[], de("127.0.0.1")),
             // cabecalho vazio e' como nao vir
             (
                 "127.0.0.1",
@@ -237,7 +265,11 @@ mod testes {
             ),
         ];
         for (par, cabecalhos, esperado) in casos {
-            assert_eq!(cliente(par, cabecalhos), *esperado, "{par} {cabecalhos:?}");
+            assert_eq!(
+                cliente(par, cabecalhos, None),
+                *esperado,
+                "{par} {cabecalhos:?}"
+            );
         }
     }
 
@@ -245,6 +277,26 @@ mod testes {
     fn sem_o_par_nao_se_sabe_o_endereco() {
         let mut h = HeaderMap::new();
         h.insert("cf-connecting-ip", HeaderValue::from_static("200.1.2.3"));
-        assert_eq!(ip_do_cliente(None, &h), None);
+        assert_eq!(ip_do_cliente(None, &h, None), None);
+    }
+
+    #[test]
+    fn com_o_cabecalho_do_proxy_configurado_so_ele_diz_o_endereco() {
+        const CF: &str = "cf-connecting-ip";
+        const XFF: &str = "x-forwarded-for";
+        const REAL: &str = "x-real-ip";
+        let de = |ip: &str| Some(ip.to_string());
+        // Cloudflare e depois nginx: o fim da lista e' a borda da Cloudflare, a mesma para muitos clientes
+        let dois = [(CF, "200.1.2.3"), (XFF, "200.1.2.3, 172.68.0.9")];
+        assert_eq!(cliente("127.0.0.1", &dois, Some(CF)), de("200.1.2.3"));
+        // nginx que so' escreve o X-Real-IP: a lista e' do cliente
+        let so_real = [(REAL, "200.1.2.3"), (XFF, "8.8.8.8")];
+        assert_eq!(cliente("127.0.0.1", &so_real, Some(REAL)), de("200.1.2.3"));
+        // o proxy nao mandou o cabecalho combinado: nao se sabe quem e'
+        assert_eq!(cliente("127.0.0.1", &so_real, Some(CF)), None);
+        // sem proxy, no proprio computador
+        assert_eq!(cliente("127.0.0.1", &[], Some(CF)), de("127.0.0.1"));
+        // da rede, direto: o cabecalho segue ignorado
+        assert_eq!(cliente("192.168.0.9", &dois, Some(CF)), de("192.168.0.9"));
     }
 }

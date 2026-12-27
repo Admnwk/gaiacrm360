@@ -12,6 +12,7 @@ use crm360_core::aviso_email::{self as aviso, Montagem, Reserva, Resultado as En
 use crm360_core::banco::Banco;
 use crm360_core::email;
 use crm360_core::erro::Resultado;
+use crm360_core::panico::SemPanico;
 use time::OffsetDateTime;
 
 use crate::email::Email;
@@ -30,16 +31,24 @@ pub async fn rodada(b: &Banco, e: &Email, agora: OffsetDateTime) -> Resultado<us
     let reservados = aviso::reservar(b, agora, POR_RODADA).await?;
     let mut enviados = 0;
     for r in reservados {
-        match um(b, e, &r, agora).await {
-            Ok(tentou) => enviados += usize::from(tentou),
-            Err(err) => tracing::error!(
-                aviso = r.id,
-                codigo = err.codigo(),
-                "aviso por e-mail com erro; volta quando a reserva vencer"
-            ),
-        }
+        enviados += usize::from(isolado(r.id, um(b, e, &r, agora)).await);
     }
     Ok(enviados)
+}
+
+/// O erro e o panico de um aviso ficam nele: os outros ja' reservados na rodada seguem.
+async fn isolado(aviso: i64, um: impl std::future::Future<Output = Resultado<bool>>) -> bool {
+    let codigo = match SemPanico::novo(um).await {
+        Ok(Ok(tentou)) => return tentou,
+        Ok(Err(err)) => err.codigo().to_string(),
+        Err(texto) => format!("panico: {texto}"),
+    };
+    tracing::error!(
+        aviso,
+        codigo,
+        "aviso por e-mail com erro; volta quando a reserva vencer"
+    );
+    false
 }
 
 /// Um aviso reservado: monta, envia e registra. `true` = tentou enviar.
@@ -98,4 +107,22 @@ pub fn iniciar(b: Banco, e: Arc<Email>) -> tokio::task::JoinHandle<()> {
             .await;
         }
     })
+}
+
+#[cfg(test)]
+mod testes {
+    use super::isolado;
+
+    #[tokio::test]
+    async fn o_panico_de_um_aviso_nao_para_os_outros() {
+        let mut enviados = 0;
+        for id in 1..=3 {
+            let um = async move {
+                assert!(id != 1, "conta estourou");
+                Ok(true)
+            };
+            enviados += usize::from(isolado(id, um).await);
+        }
+        assert_eq!(enviados, 2);
+    }
 }

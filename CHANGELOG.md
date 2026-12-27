@@ -11,6 +11,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Atrás de um proxy no mesmo computador (nginx, por exemplo), o limite de tentativas de entrada, do formulário e do
   webhook conta pelo endereço que o proxy viu. Antes, quem mandasse o próprio `CF-Connecting-IP` escolhia o endereço
   contado, e a tela de entrar tratava quem vinha de fora como se estivesse no computador do servidor.
+* Opção `--cabecalho-do-proxy NOME` do `servir`: diz em qual cabeçalho o seu proxy escreve o endereço do cliente. Use com
+  a Cloudflare na frente de um nginx (`CF-Connecting-IP`; sem a opção, os clientes que chegam pela mesma borda dela dividem
+  o limite) ou com o nginx que só escreve o `X-Real-IP`.
 
 ### Corrigido
 

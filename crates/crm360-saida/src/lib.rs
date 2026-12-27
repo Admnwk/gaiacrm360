@@ -175,7 +175,16 @@ pub async fn rodada(b: &Banco, s: &Arc<Saida>) -> Resultado<usize> {
                 continue;
             }
         };
-        match saida::registrar(b, &p, t, crm360_core::tempo::agora()).await {
+        // o panico ao gravar um resultado nao pode largar os envios que ainda estao no ar
+        let gravado = crm360_core::panico::SemPanico::novo(saida::registrar(
+            b,
+            &p,
+            t,
+            crm360_core::tempo::agora(),
+        ))
+        .await
+        .unwrap_or_else(|texto| Err(crm360_core::erro::Erro::Interno(texto)));
+        match gravado {
             Ok(Desfecho::Entregue) => {}
             Ok(d) => {
                 tracing::warn!(destino = p.destino_id, codigo = t.codigo, desfecho = ?d, "aviso nao entregue")

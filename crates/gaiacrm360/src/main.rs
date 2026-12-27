@@ -52,6 +52,7 @@ mod rede;
 const AJUDA: &str = "uso:
   gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
   gaiacrm360 servir [--banco ARQUIVO] [--segredo ARQUIVO] [--endereco IP:PORTA] [--cookie-seguro | --sem-cookie-seguro]
+                    [--cabecalho-do-proxy NOME]
   gaiacrm360 redefinir-senha LOGIN [--banco ARQUIVO] [--segredo ARQUIVO]
   gaiacrm360 cofre frase [--banco ARQUIVO] [--segredo ARQUIVO]
   gaiacrm360 cofre trocar-segredo --novo ARQUIVO [--banco ARQUIVO] [--segredo ARQUIVO]
@@ -77,6 +78,11 @@ servir, backup automatico: [--backup-pasta PASTA] [--backup-espelho PASTA] [--ba
 O endereco padrao e' 127.0.0.1:8360. O cookie da sessao sai com Secure, menos quando o endereco e' local
 (127.0.0.1 ou ::1) e nenhuma das duas opcoes foi dada.
 
+Atras de um proxy neste computador, o limite de tentativas conta pelo endereco que o proxy informa. Sem opcao serve o
+tunel da Cloudflare e o nginx que acrescenta ao X-Forwarded-For. Nos outros casos diga o cabecalho que o SEU proxy
+sempre escreve: --cabecalho-do-proxy X-Real-IP, ou CF-Connecting-IP quando a Cloudflare chega a um nginx que so' aceita
+conexao dela.
+
 O banco e' cifrado. O SEGREDO abre o cofre da chave (<banco>.cofre). Sem --segredo vale a variavel
 GAIACRM360_SEGREDO e, sem ela, <pasta do banco>/<nome>.segredo. Guarde uma copia do segredo e a frase de
 recuperacao FORA deste computador: sem um dos dois o banco nao abre. Para o banco valer contra roubo do disco,
@@ -96,6 +102,7 @@ struct Opcoes {
     de: Option<PathBuf>,
     endereco: SocketAddr,
     cookie_seguro: Option<bool>,
+    cabecalho_do_proxy: Option<axum::http::HeaderName>,
     backup_pasta: Option<PathBuf>,
     backup_espelho: Option<PathBuf>,
     backup_horas: u32,
@@ -222,6 +229,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         de: None,
         endereco: SocketAddr::from(([127, 0, 0, 1], 8360)),
         cookie_seguro: None,
+        cabecalho_do_proxy: None,
         backup_pasta: None,
         backup_espelho: None,
         backup_horas: 24,
@@ -274,6 +282,13 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
                 o.endereco = valor(i)?
                     .parse()
                     .map_err(|_| "endereco invalido (use IP:PORTA)".to_string())?;
+                i += 1;
+            }
+            "--cabecalho-do-proxy" => {
+                o.cabecalho_do_proxy =
+                    Some(valor(i)?.parse().map_err(|_| {
+                        "--cabecalho-do-proxy: nome de cabecalho invalido".to_string()
+                    })?);
                 i += 1;
             }
             "--cookie-seguro" => o.cookie_seguro = Some(true),
@@ -380,7 +395,10 @@ async fn abrir(
 fn texto_do_backup(e: &ErroBackup) -> String {
     match e {
         ErroBackup::Cofre(c) => texto_do_erro(c),
-        ErroBackup::Invalido(d) | ErroBackup::Disco(d) | ErroBackup::Interrompida(d) => {
+        ErroBackup::Invalido(d)
+        | ErroBackup::Disco(d)
+        | ErroBackup::Interrompida(d)
+        | ErroBackup::Interno(d) => {
             format!("{} ({d})", mensagens::texto(e.codigo(), Idioma::PtBr))
         }
         ErroBackup::VersaoMaisNova { backup, programa } => format!(
@@ -529,6 +547,7 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         banco.clone(),
         Config {
             cookie_seguro,
+            cabecalho_do_proxy: o.cabecalho_do_proxy,
             ..Config::default()
         },
     )
@@ -1010,6 +1029,13 @@ mod testes {
         let o = ler_opcoes(&[]).unwrap();
         assert_eq!(o.comando, "servir");
         assert!(o.duplo_clique);
+        let com =
+            |nome: &str| ler_opcoes(&["servir", "--cabecalho-do-proxy", nome].map(String::from));
+        assert_eq!(
+            com("X-Real-IP").unwrap().cabecalho_do_proxy.unwrap(),
+            "x-real-ip"
+        );
+        assert!(com("com espaco").is_err());
         let o = ler_opcoes(&["servir".to_string()]).unwrap();
         assert!(
             !o.duplo_clique,
