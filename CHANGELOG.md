@@ -4,6 +4,12 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.7.1 - 2026-12-27
+
+Segurança: a cifra do banco passa para o OpenSSL 4, e o limite de tentativas não se dribla mais atrás de um proxy. O
+banco da 0.7.0 abre nesta versão sem passo extra, e a 0.7.0 abre o banco depois dela. O aplicativo 0.7.0 do celular
+continua funcionando com este servidor.
+
 ### Segurança
 
 * OpenSSL 4.0.4 na cifra do banco (a série 3.6 saiu de suporte). O banco e os backups da versão anterior abrem sem passo
