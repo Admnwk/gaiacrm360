@@ -7,16 +7,12 @@
 //! O id e' sempre gerado aqui (16 bytes aleatorios): o `x-request-id` que o cliente manda e' ignorado, para
 //! ninguem escolher o que aparece no registro do servidor.
 
-use std::future::Future;
-use std::panic::AssertUnwindSafe;
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
 use axum::extract::Request;
 use axum::http::{header, HeaderValue, Method, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use crm360_core::erro::Erro;
+use crm360_core::panico::SemPanico;
 
 use crate::erro::ErroHttp;
 
@@ -49,33 +45,10 @@ fn novo_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// O futuro do pedido com o panico capturado. Sem isto, um panico na rota fecha a conexao sem resposta: o cliente
-/// nao recebe o 500 no formato unico nem o id para achar o registro.
-struct SemPanico<F>(Pin<Box<F>>);
-
-impl<F: Future> Future for SemPanico<F> {
-    type Output = Result<F::Output, String>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let f = &mut self.get_mut().0;
-        match std::panic::catch_unwind(AssertUnwindSafe(|| f.as_mut().poll(cx))) {
-            Ok(Poll::Ready(v)) => Poll::Ready(Ok(v)),
-            Ok(Poll::Pending) => Poll::Pending,
-            Err(p) => {
-                let texto = p
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_string())
-                    .or_else(|| p.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                Poll::Ready(Err(texto))
-            }
-        }
-    }
-}
-
 pub(crate) async fn borda(req: Request, next: Next) -> Response {
     let id = novo_id();
-    let pedido = SemPanico(Box::pin(ID_DO_PEDIDO.scope(id.clone(), next.run(req))));
+    // sem a captura, o panico na rota fecha a conexao sem resposta: o cliente nao recebe o 500 no formato unico nem o id
+    let pedido = SemPanico::novo(ID_DO_PEDIDO.scope(id.clone(), next.run(req)));
     let mut resp = match pedido.await {
         Ok(r) => r,
         // o texto do panico vai so' para o registro do servidor (`ErroHttp` registra o erro interno com o id)

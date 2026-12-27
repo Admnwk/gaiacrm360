@@ -71,6 +71,11 @@ opt-level = 3
 [profile.release.package.miniz_oxide]
 opt-level = 3
 
+# Conta de inteiro que estoura vira erro (o pedido responde 500 e vai para o log), em vez de dar a volta calada e gravar
+# um numero errado.
+[profile.release]
+overflow-checks = true
+
 # Perfil da interface web: o que pesa e' o tamanho do arquivo que o navegador baixa, nao a velocidade de pico.
 [profile.web]
 inherits = "release"
@@ -78,6 +83,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+# aqui o estouro derrubaria a tela inteira: o servidor e' quem confere
+overflow-checks = false
 # sem `strip`: o wasm-bindgen le do arquivo a secao que o `strip` apaga; a limpeza fica com o wasm-opt
 
 [workspace.lints.rust]

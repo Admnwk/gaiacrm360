@@ -411,23 +411,32 @@ fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
         relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             relogio.tick().await;
-            let agora = crm360_core::tempo::agora();
-            if !agenda.vencida(agora, intervalo) {
-                continue;
-            }
-            match agenda.rodar(&banco, agora, &Autor::sistema()).await {
-                Ok(r) => tracing::info!(
-                    arquivo = r.copia.as_ref().map_or("", |c| c.nome.as_str()),
-                    removidos = r.removidos,
-                    aviso = r.aviso.unwrap_or(""),
-                    "backup automatico feito"
-                ),
-                Err(e) => {
-                    tracing::error!(codigo = e.codigo(), causa = %e, "backup automatico falhou");
-                }
-            }
+            crm360_core::panico::volta(
+                "backup automatico",
+                backup_se_vencido(&banco, &agenda, intervalo),
+            )
+            .await;
         }
     });
+}
+
+/// Uma volta da rotina de backup.
+async fn backup_se_vencido(banco: &Banco, agenda: &Agenda, intervalo: time::Duration) {
+    let agora = crm360_core::tempo::agora();
+    if !agenda.vencida(agora, intervalo) {
+        return;
+    }
+    match agenda.rodar(banco, agora, &Autor::sistema()).await {
+        Ok(r) => tracing::info!(
+            arquivo = r.copia.as_ref().map_or("", |c| c.nome.as_str()),
+            removidos = r.removidos,
+            aviso = r.aviso.unwrap_or(""),
+            "backup automatico feito"
+        ),
+        Err(e) => {
+            tracing::error!(codigo = e.codigo(), causa = %e, "backup automatico falhou");
+        }
+    }
 }
 
 /// A foto do funil: ao subir e a cada 10 minutos, refaz a foto do dia que corre (a ultima do dia fica). O dia em que o
@@ -439,11 +448,14 @@ fn rotina_do_painel(banco: Banco) {
         relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             relogio.tick().await;
-            if let Err(e) =
-                crm360_core::painel::fotografar(&banco, crm360_core::tempo::agora()).await
-            {
-                tracing::error!(codigo = e.codigo(), "foto do funil falhou");
-            }
+            crm360_core::panico::volta("foto do funil", async {
+                if let Err(e) =
+                    crm360_core::painel::fotografar(&banco, crm360_core::tempo::agora()).await
+                {
+                    tracing::error!(codigo = e.codigo(), "foto do funil falhou");
+                }
+            })
+            .await;
         }
     });
 }

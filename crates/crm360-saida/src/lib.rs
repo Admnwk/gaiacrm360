@@ -205,9 +205,12 @@ pub fn iniciar(b: Banco, s: Arc<Saida>) -> tokio::task::JoinHandle<()> {
         relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             relogio.tick().await;
-            if let Err(e) = rodada(&b, &s).await {
-                tracing::error!(codigo = e.codigo(), "fila de avisos falhou");
-            }
+            crm360_core::panico::volta("fila de avisos", async {
+                if let Err(e) = rodada(&b, &s).await {
+                    tracing::error!(codigo = e.codigo(), "fila de avisos falhou");
+                }
+            })
+            .await;
         }
     })
 }

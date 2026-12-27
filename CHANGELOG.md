@@ -4,6 +4,20 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+### Segurança
+
+* OpenSSL 4.0.4 na cifra do banco (a série 3.6 saiu de suporte). O banco e os backups da versão anterior abrem sem passo
+  extra.
+* Atrás de um proxy no mesmo computador (nginx, por exemplo), o limite de tentativas de entrada, do formulário e do
+  webhook conta pelo endereço que o proxy viu. Antes, quem mandasse o próprio `CF-Connecting-IP` escolhia o endereço
+  contado, e a tela de entrar tratava quem vinha de fora como se estivesse no computador do servidor.
+
+### Corrigido
+
+* Uma conta que passa do maior número inteiro responde erro, em vez de gravar um valor errado.
+* A falha inesperada em uma rotina de fundo (backup automático, foto do funil, avisos) vai para o registro, e a rotina
+  tenta de novo na volta seguinte. Antes ela parava até o programa abrir de novo.
+
 ## 0.7.0 - 2026-12-22
 
 Backup e restauração que não perdem dado quando algo falha no meio, e alterações que não apagam mais o que não foi

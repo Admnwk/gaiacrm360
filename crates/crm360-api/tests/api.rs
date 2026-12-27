@@ -410,6 +410,72 @@ async fn atras_do_tunel_o_limite_de_entrada_e_por_cliente() {
 }
 
 #[tokio::test]
+async fn atras_de_outro_proxy_o_cliente_nao_escolhe_o_endereco_do_limite() {
+    // O nginx acrescenta o endereco de quem pediu ao fim do `X-Forwarded-For` e repassa o `CF-Connecting-IP` como o
+    // cliente escreveu: trocar esse valor a cada pedido nao pode fugir do limite.
+    let api = Api::nova().await;
+    let par: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    let pedido = |i: usize, cf: String, xff: &str| {
+        let mut req = Request::post("/api/v1/sessao")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("cf-connecting-ip", cf)
+            .header("x-forwarded-for", xff)
+            .body(Body::from(
+                json!({"login": format!("u{i}"), "senha": "errada errada errada"}).to_string(),
+            ))
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(par));
+        req
+    };
+    for i in 0..10 {
+        let r = api
+            .pedir(pedido(
+                i,
+                format!("203.0.113.{i}"),
+                "10.9.9.9, 198.51.100.1",
+            ))
+            .await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "tentativa {i}");
+    }
+    let r = api
+        .pedir(pedido(10, "203.0.113.10".into(), "10.8.8.8, 198.51.100.1"))
+        .await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    let r = api
+        .pedir(pedido(11, "198.51.100.1".into(), "198.51.100.2"))
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::UNAUTHORIZED,
+        "o outro cliente nao espera"
+    );
+}
+
+#[tokio::test]
+async fn aviso_do_login_nao_sai_para_quem_chega_por_proxy() {
+    let api = Api::nova().await;
+    usuario::semear_administrador(&api.banco).await.unwrap();
+    for (nome, valor) in [
+        ("x-forwarded-for", "200.1.2.3"),
+        ("x-real-ip", "200.1.2.3"),
+        // o que o cliente escreve para parecer o proprio computador
+        ("x-forwarded-for", "127.0.0.1"),
+        ("cf-connecting-ip", "127.0.0.1"),
+        ("cf-connecting-ip", "nada"),
+    ] {
+        let mut req = Request::get("/api/v1/sessao/aviso")
+            .header(nome, valor)
+            .body(Body::empty())
+            .unwrap();
+        let par: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        req.extensions_mut().insert(ConnectInfo(par));
+        let r = api.pedir(req).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+        assert_eq!(r.corpo["senha_na_janela"], false, "{nome}: {valor}");
+    }
+}
+
+#[tokio::test]
 async fn aviso_do_login_so_na_propria_maquina_com_senha_provisoria() {
     let api = Api::nova().await;
     let provisoria = usuario::semear_administrador(&api.banco)

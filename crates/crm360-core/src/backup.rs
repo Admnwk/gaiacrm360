@@ -722,7 +722,10 @@ impl Agenda {
 
     /// A ultima rodada desde que o servidor subiu.
     pub fn ultima(&self) -> Option<Rodada> {
-        self.ultima.lock().map(|u| u.clone()).unwrap_or(None)
+        self.ultima
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Os backups da pasta.
@@ -767,9 +770,7 @@ impl Agenda {
                 removidos: 0,
             },
         };
-        if let Ok(mut u) = self.ultima.lock() {
-            *u = Some(rodada);
-        }
+        *self.ultima.lock().unwrap_or_else(|e| e.into_inner()) = Some(rodada);
         r
     }
 
