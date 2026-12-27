@@ -85,6 +85,9 @@ pub struct Config {
     pub cookie_seguro: bool,
     /// Tentativas de entrada por endereco IP por minuto (alem do bloqueio da conta).
     pub entradas_por_minuto: usize,
+    /// O cabecalho em que o proxy deste computador escreve o endereco do cliente. `None` = a regra automatica, que
+    /// serve ao tunel da Cloudflare e ao nginx com `X-Forwarded-For`.
+    pub cabecalho_do_proxy: Option<axum::http::HeaderName>,
 }
 
 impl Default for Config {
@@ -92,6 +95,7 @@ impl Default for Config {
         Self {
             cookie_seguro: true,
             entradas_por_minuto: 10,
+            cabecalho_do_proxy: None,
         }
     }
 }

@@ -4,6 +4,29 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+## 0.7.1 - 2026-12-27
+
+Segurança: a cifra do banco passa para o OpenSSL 4, e o limite de tentativas não se dribla mais atrás de um proxy. O
+banco da 0.7.0 abre nesta versão sem passo extra, e a 0.7.0 abre o banco depois dela. O aplicativo 0.7.0 do celular
+continua funcionando com este servidor.
+
+### Segurança
+
+* OpenSSL 4.0.4 na cifra do banco (a série 3.6 saiu de suporte). O banco e os backups da versão anterior abrem sem passo
+  extra.
+* Atrás de um proxy no mesmo computador (nginx, por exemplo), o limite de tentativas de entrada, do formulário e do
+  webhook conta pelo endereço que o proxy viu. Antes, quem mandasse o próprio `CF-Connecting-IP` escolhia o endereço
+  contado, e a tela de entrar tratava quem vinha de fora como se estivesse no computador do servidor.
+* Opção `--cabecalho-do-proxy NOME` do `servir`: diz em qual cabeçalho o seu proxy escreve o endereço do cliente. Use com
+  a Cloudflare na frente de um nginx (`CF-Connecting-IP`; sem a opção, os clientes que chegam pela mesma borda dela dividem
+  o limite) ou com o nginx que só escreve o `X-Real-IP`.
+
+### Corrigido
+
+* Uma conta que passa do maior número inteiro responde erro, em vez de gravar um valor errado.
+* A falha inesperada em uma rotina de fundo (backup automático, foto do funil, avisos) vai para o registro, e a rotina
+  tenta de novo na volta seguinte. Antes ela parava até o programa abrir de novo.
+
 ## 0.7.0 - 2026-12-22
 
 Backup e restauração que não perdem dado quando algo falha no meio, e alterações que não apagam mais o que não foi

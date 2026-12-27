@@ -32,7 +32,8 @@ struct Certificados {
 
 fn certificados() -> Certificados {
     // aws-lc-rs: inclui a troca de chaves pos-quantica (X25519MLKEM768)
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let provedor = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let _ = provedor.as_ref().clone().install_default();
     let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate().unwrap()).unwrap();
@@ -41,7 +42,9 @@ fn certificados() -> Certificados {
         .unwrap()
         .signed_by(&chave, &ca)
         .unwrap();
-    let config = ServerConfig::builder()
+    let config = ServerConfig::builder_with_provider(provedor)
+        .with_safe_default_protocol_versions()
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![folha.der().clone(), ca.der().clone()],

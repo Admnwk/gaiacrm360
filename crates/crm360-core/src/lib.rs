@@ -45,6 +45,7 @@ pub mod mescla;
 pub mod negocio;
 pub mod painel;
 pub mod pais;
+pub mod panico;
 pub mod passos;
 pub mod pessoa;
 pub mod rede;

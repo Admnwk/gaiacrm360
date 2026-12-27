@@ -86,6 +86,9 @@ pub enum ErroBackup {
     /// Disco.
     #[error("disco: {0}")]
     Disco(String),
+    /// Falha inesperada (panico) no meio do backup.
+    #[error("interno: {0}")]
+    Interno(String),
 }
 
 impl ErroBackup {
@@ -102,6 +105,7 @@ impl ErroBackup {
             ErroBackup::Interrompida(_) => "backup.interrompida",
             ErroBackup::Cofre(e) => e.codigo(),
             ErroBackup::Disco(_) => "backup.disco",
+            ErroBackup::Interno(_) => "geral.interno",
         }
     }
 }
@@ -722,7 +726,10 @@ impl Agenda {
 
     /// A ultima rodada desde que o servidor subiu.
     pub fn ultima(&self) -> Option<Rodada> {
-        self.ultima.lock().map(|u| u.clone()).unwrap_or(None)
+        self.ultima
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Os backups da pasta.
@@ -744,6 +751,17 @@ impl Agenda {
     /// Uma rodada: backup conferido, espelho e rotacao das duas pastas. A falha do espelho ou da rotacao nao desfaz
     /// o backup: vira aviso.
     pub async fn rodar(&self, banco: &Banco, agora: OffsetDateTime, autor: &Autor) -> R<Rodada> {
+        self.registrar(agora, self.rodar_uma(banco, agora, autor))
+            .await
+    }
+
+    /// Uma rodada por vez, com o resultado guardado para a tela, inclusive o do panico: sem isso a tela seguiria
+    /// mostrando a ultima rodada boa.
+    async fn registrar(
+        &self,
+        agora: OffsetDateTime,
+        rodada: impl std::future::Future<Output = R<Rodada>>,
+    ) -> R<Rodada> {
         use std::sync::atomic::Ordering;
         if self.correndo.swap(true, Ordering::AcqRel) {
             return Err(ErroBackup::EmAndamento);
@@ -756,7 +774,9 @@ impl Agenda {
             }
         }
         let _solta = Solta(&self.correndo);
-        let r = self.rodar_uma(banco, agora, autor).await;
+        let r = crate::panico::SemPanico::novo(rodada)
+            .await
+            .unwrap_or_else(|texto| Err(ErroBackup::Interno(texto)));
         let rodada = match &r {
             Ok(rodada) => rodada.clone(),
             Err(e) => Rodada {
@@ -767,9 +787,7 @@ impl Agenda {
                 removidos: 0,
             },
         };
-        if let Ok(mut u) = self.ultima.lock() {
-            *u = Some(rodada);
-        }
+        *self.ultima.lock().unwrap_or_else(|e| e.into_inner()) = Some(rodada);
         r
     }
 
@@ -1129,6 +1147,24 @@ fn devolver(movidos: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
 mod testes {
     use super::*;
     use time::macros::datetime;
+
+    #[tokio::test]
+    async fn o_panico_no_backup_aparece_como_a_ultima_rodada_e_solta_a_vez() {
+        let agenda = super::Agenda::nova(std::path::PathBuf::from("nao-usada"), None);
+        let agora = time::OffsetDateTime::UNIX_EPOCH;
+        let r = agenda
+            .registrar(agora, async { panic!("conta estourou") })
+            .await;
+        assert_eq!(r.unwrap_err().codigo(), "geral.interno");
+        let ultima = agenda.ultima().unwrap();
+        assert_eq!(ultima.erro, Some("geral.interno"));
+        assert!(ultima.copia.is_none());
+        // a vez foi solta: a proxima rodada nao responde "em andamento"
+        let r = agenda
+            .registrar(agora, async { Err(super::ErroBackup::SemArquivo) })
+            .await;
+        assert_eq!(r.unwrap_err().codigo(), "backup.sem_arquivo");
+    }
 
     #[test]
     fn devolver_diz_o_que_nao_voltou() {
