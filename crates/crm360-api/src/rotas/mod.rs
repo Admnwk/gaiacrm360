@@ -202,7 +202,9 @@ mod testes {
         const CF: &str = "cf-connecting-ip";
         const XFF: &str = "x-forwarded-for";
         let de = |ip: &str| Some(ip.to_string());
-        let casos: &[(&str, &[(&'static str, &str)], Option<String>)] = &[
+        // quem abriu a conexao, os cabecalhos e o endereco esperado
+        type Caso<'a> = (&'a str, &'a [(&'static str, &'a str)], Option<String>);
+        let casos: &[Caso] = &[
             // direto: o proprio computador, ou o par da rede, que nao escolhe o endereco
             ("127.0.0.1", &[], de("127.0.0.1")),
             (
