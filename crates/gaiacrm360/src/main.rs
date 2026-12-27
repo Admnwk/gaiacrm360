@@ -285,10 +285,10 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
                 i += 1;
             }
             "--cabecalho-do-proxy" => {
-                o.cabecalho_do_proxy =
-                    Some(valor(i)?.parse().map_err(|_| {
-                        "--cabecalho-do-proxy: nome de cabecalho invalido".to_string()
-                    })?);
+                let nome: Option<axum::http::HeaderName> = valor(i)?.parse().ok();
+                o.cabecalho_do_proxy = Some(nome.filter(|n| n != "forwarded").ok_or(
+                    "--cabecalho-do-proxy: use o nome de um cabecalho que traga so' o endereco, como X-Real-IP",
+                )?);
                 i += 1;
             }
             "--cookie-seguro" => o.cookie_seguro = Some(true),
@@ -1036,6 +1036,8 @@ mod testes {
             "x-real-ip"
         );
         assert!(com("com espaco").is_err());
+        // o `Forwarded` tem outro formato (`for=...`): aceito aqui, ele deixaria todos sem endereco
+        assert!(com("Forwarded").is_err());
         let o = ler_opcoes(&["servir".to_string()]).unwrap();
         assert!(
             !o.duplo_clique,

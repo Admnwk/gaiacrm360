@@ -98,7 +98,8 @@ static DO_PROXY: [HeaderName; 3] = [
 
 /// `par` e' quem abriu a conexao. Do cabecalho vale o ULTIMO endereco que nao e' o proprio computador: o comeco da
 /// lista e' o que o cliente quiser. Veio por proxy e o endereco nao se le: `None` (o limite conta todos juntos e
-/// ninguem passa por "proprio computador"), nunca o par. Com `so`, os outros cabecalhos nao dizem o endereco.
+/// ninguem passa por "proprio computador"), nunca o par. Com `so`, os outros cabecalhos
+/// nao dizem o endereco, e o pedido sem ele tambem nao se sabe de onde veio (nome digitado errado, por exemplo).
 pub(crate) fn ip_do_cliente(
     par: Option<IpAddr>,
     h: &HeaderMap,
@@ -134,12 +135,8 @@ pub(crate) fn ip_do_cliente(
         }
     }
     // o proxy se mostrou por um cabecalho que nao diz o endereco: nao e' o proprio computador
-    let por_proxy = h.contains_key("forwarded") || (so.is_some() && tem_algum(h, &DO_PROXY));
+    let por_proxy = so.is_some() || h.contains_key("forwarded");
     (!por_proxy).then_some(par)
-}
-
-fn tem_algum(h: &HeaderMap, nomes: &[HeaderName]) -> bool {
-    nomes.iter().any(|n| h.contains_key(n))
 }
 
 /// `1.2.3.4`, `1.2.3.4:5123`, `2001:db8::1` ou `[2001:db8::1]:443` (ha' proxy que manda a porta junto).
@@ -156,7 +153,18 @@ impl FromRequestParts<Estado> for IpCliente {
     async fn from_request_parts(parts: &mut Parts, e: &Estado) -> Result<Self, Self::Rejection> {
         let Ok(Ip(par)) = Ip::from_request_parts(parts, e).await;
         let so = e.config.cabecalho_do_proxy.as_ref();
-        Ok(IpCliente(ip_do_cliente(par, &parts.headers, so)))
+        let ip = ip_do_cliente(par, &parts.headers, so);
+        if let (Some(nome), Some(_), None) = (so, par, ip) {
+            // uma vez por partida: o registro nao cresce com quem repete o pedido
+            static AVISO: std::sync::Once = std::sync::Once::new();
+            AVISO.call_once(|| {
+                tracing::warn!(
+                    cabecalho = nome.as_str(),
+                    "chegou pedido deste computador sem endereco no cabecalho do proxy: confira o nome em --cabecalho-do-proxy"
+                );
+            });
+        }
+        Ok(IpCliente(ip))
     }
 }
 
@@ -294,8 +302,12 @@ mod testes {
         assert_eq!(cliente("127.0.0.1", &so_real, Some(REAL)), de("200.1.2.3"));
         // o proxy nao mandou o cabecalho combinado: nao se sabe quem e'
         assert_eq!(cliente("127.0.0.1", &so_real, Some(CF)), None);
-        // sem proxy, no proprio computador
-        assert_eq!(cliente("127.0.0.1", &[], Some(CF)), de("127.0.0.1"));
+        // sem cabecalho nenhum pode ser o nome errado na opcao: ninguem passa por proprio computador
+        assert_eq!(cliente("127.0.0.1", &[], Some(CF)), None);
+        assert_eq!(
+            cliente("127.0.0.1", &[("true-client-ip", "200.1.2.3")], Some(CF)),
+            None
+        );
         // da rede, direto: o cabecalho segue ignorado
         assert_eq!(cliente("192.168.0.9", &dois, Some(CF)), de("192.168.0.9"));
     }

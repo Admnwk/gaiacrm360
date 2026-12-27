@@ -192,6 +192,7 @@ pub async fn rodada(b: &Banco, s: &Arc<Saida>) -> Resultado<usize> {
             Err(e) => tracing::error!(
                 destino = p.destino_id,
                 codigo = e.codigo(),
+                causa = %e,
                 "resultado do aviso nao gravado"
             ),
         }
