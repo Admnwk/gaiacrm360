@@ -103,12 +103,12 @@ nav a.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suave)}
 .barra-progresso{height:8px;border-radius:999px;background:var(--superficie-variante);overflow:hidden;margin:4px 0 12px}
 .barra-feita{height:100%;background:var(--primaria);border-radius:999px}
 .lista-passos{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:10px}
-.passo{display:flex;gap:12px;align-items:flex-start}
+.passo-inicial{display:flex;gap:12px;align-items:flex-start}
 .marca-passo{flex:none;width:28px;height:28px;border-radius:999px;border:2px solid var(--contorno);display:grid;
   place-items:center;font-weight:700;color:var(--sobre-primaria)}
-.passo.feito .marca-passo{background:var(--primaria);border-color:var(--primaria)}
-.passo.feito .rotulo{color:var(--texto-suave);text-decoration:line-through}
-.passo .legenda a{color:var(--primaria);font-weight:600}
+.passo-inicial.feito .marca-passo{background:var(--primaria);border-color:var(--primaria)}
+.passo-inicial.feito .rotulo{color:var(--texto-suave);text-decoration:line-through}
+.passo-inicial .legenda a{color:var(--primaria);font-weight:600}
 .linha.linha-usuario{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
 .linha.linha-usuario .acoes{grid-column:1/-1}
 @media (min-width:720px){.linha.linha-usuario{grid-template-columns:minmax(0,1fr) auto auto}.linha.linha-usuario .acoes{grid-column:auto}}
@@ -371,7 +371,6 @@ button.item{width:100%;text-align:left}
 /* hoje e tarefas */
 .g4{grid-template-columns:repeat(2,1fr)}
 @media (min-width:900px){.g4{grid-template-columns:repeat(4,1fr)}}
-.numero-do-dia{text-align:left;cursor:pointer;width:100%}
 .numero-do-dia:focus-visible{outline:2px solid var(--primaria);outline-offset:2px}
 nav a{position:relative}
 nav a .contador{position:absolute;top:4px;left:calc(50% + 6px)}
@@ -397,8 +396,7 @@ nav a .contador{position:absolute;top:4px;left:calc(50% + 6px)}
 .texto-tarefa:disabled{cursor:default;opacity:1}
 .linha.feita .texto-tarefa b{text-decoration:line-through;color:var(--texto-suave)}
 .resultado{white-space:normal !important}
-.concluindo{padding:4px 0 12px 40px}
-.concluindo{scroll-margin-top:84px}
+.concluindo{padding:4px 0 12px 40px;scroll-margin-top:84px}
 .concluindo textarea{width:100%;scroll-margin-top:120px}
 .folha .chips{flex-wrap:wrap;overflow-x:visible}
 .mais-no-bloco{padding:4px 0 0 40px}
@@ -610,7 +608,8 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
   .topo .marca{display:none}
 }
 /* numeros do Hoje: ladrilho cheio com o icone e filete na cor do papel */
-.numero-do-dia{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px}
+.numero-do-dia{position:relative;overflow:hidden;display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+  cursor:pointer}
 .numero-do-dia::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--papel)}
 .ladrilho{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;
   background:var(--papel);color:var(--superficie)}

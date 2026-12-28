@@ -68,6 +68,7 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
 * Tela: quem salva uma configuração que outra pessoa mudou vê o valor atual e pode salvar de novo.
 * O assunto de e-mail comprido termina em reticências.
 * A consulta de CNPJ e CEP sem resposta diz o motivo no registro do servidor.
+* Hoje: o texto dos primeiros passos fica ao lado do marcador, em vez de encostado na outra ponta do cartão.
 * O trecho para colar o formulário num site escapa `&`, aspas e quebra de linha do nome.
 
 ## 0.7.1 - 2026-12-27
