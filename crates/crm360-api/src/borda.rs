@@ -171,10 +171,12 @@ mod testes {
             )
             .layer(axum::middleware::from_fn(borda));
         let sem_fim = || Body::from_stream(Aberto);
-        let r = app
+        let sem_login = app
             .clone()
-            .oneshot(Request::post("/f/ab12").body(sem_fim()).unwrap())
+            .oneshot(Request::post("/f/ab12").body(sem_fim()).unwrap());
+        let r = tokio::time::timeout(super::PRAZO_SEM_LOGIN * 20, sem_login)
             .await
+            .expect("a rota sem login espera o corpo para sempre")
             .unwrap();
         assert_eq!(r.status(), StatusCode::REQUEST_TIMEOUT);
         assert!(r.headers().contains_key(CABECALHO_ID));
