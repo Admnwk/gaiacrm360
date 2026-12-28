@@ -20,7 +20,7 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
-use crate::atendimento::PorEndereco;
+use crate::atendimento::{PorEndereco, UmPorMinuto};
 
 /// Quanto o aperto de mao do TLS pode levar.
 pub(crate) const PRAZO_DO_APERTO: Duration = Duration::from_secs(10);
@@ -83,6 +83,7 @@ pub(crate) async fn ouvinte(endereco: SocketAddr, c: &Certificados) -> Result<Ou
     let apertos = Arc::new(Semaphore::new(APERTOS));
     let por_endereco = PorEndereco::novo(APERTOS / 4);
     tokio::spawn(async move {
+        let mut demais = UmPorMinuto::default();
         loop {
             let vez = apertos.clone().acquire_owned().await;
             let (conexao, de) = match tcp.accept().await {
@@ -95,7 +96,9 @@ pub(crate) async fn ouvinte(endereco: SocketAddr, c: &Certificados) -> Result<Ou
             };
             // um endereco so' nao segura todos os apertos
             let Some(do_endereco) = por_endereco.entrar(de.ip()) else {
-                tracing::debug!(de = %de, "apertos de mao demais do mesmo endereco");
+                if demais.agora() {
+                    tracing::warn!(de = %de.ip(), "apertos de mao demais do mesmo endereco: recusado");
+                }
                 continue;
             };
             let aceitador = aceitador.clone();

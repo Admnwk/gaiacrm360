@@ -23,7 +23,7 @@ use time::Date;
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{classe_da_categoria, dias_na_etapa, iniciais, ler_dia, reais};
-use crate::negocio::{FolhaNegocio, FolhaPerda, RecargaNegocios};
+use crate::negocio::{FimDaFolha, FolhaNegocio, FolhaPerda, RecargaNegocios};
 use crate::plataforma;
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -850,10 +850,10 @@ fn Vista(
                 id: n.id,
                 rev: n.rev,
                 titulo: n.titulo.clone(),
-                ao_terminar: move |gravou: bool| {
+                ao_terminar: move |fim: FimDaFolha| {
                     perda.set(None);
-                    if gravou {
-                        if tirar_do_quadro(&mut vista.write(), n.id).is_some() {
+                    if fim.rele() {
+                        if fim == FimDaFolha::Gravou && tirar_do_quadro(&mut vista.write(), n.id).is_some() {
                             anuncio.set(t("funil.perdido").replace("{titulo}", &n.titulo));
                         }
                         recarga.write().0 += 1;

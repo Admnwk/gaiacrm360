@@ -127,9 +127,9 @@ pub(crate) fn Livro() -> Element {
                 h1 { {t("incidente.titulo")} }
                 p { class: "suave", {t("incidente.explica")} }
             }
-            div { class: "acoes",
-                button { class: "botao pequeno", id: "novo-incidente", disabled: enviando(), onclick: move |_| abrindo.set(Some("novo")), {t("incidente.registrar")} }
-                button { class: "botao contorno pequeno", id: "abrir-controlador", disabled: enviando(), onclick: move |_| abrindo.set(Some("controlador")), {t("incidente.controlador")} }
+            div { class: "acoes", "inert": enviando().then_some(""),
+                button { class: "botao pequeno", id: "novo-incidente", onclick: move |_| abrindo.set(Some("novo")), {t("incidente.registrar")} }
+                button { class: "botao contorno pequeno", id: "abrir-controlador", onclick: move |_| abrindo.set(Some("controlador")), {t("incidente.controlador")} }
                 Link { class: "botao contorno pequeno", id: "ir-finalidades-incidentes", to: Rota::Finalidades {}, {t("casca.finalidades")} }
             }
         }
@@ -142,7 +142,7 @@ pub(crate) fn Livro() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(d)) => rsx! {
-                div { class: "cartao", style: "margin-top:12px", id: "incidentes",
+                div { class: "cartao", style: "margin-top:12px", id: "incidentes", "inert": enviando().then_some(""),
                     if d.itens.is_empty() {
                         p { class: "suave", id: "sem-incidentes", {t("incidente.nenhum")} }
                     }
