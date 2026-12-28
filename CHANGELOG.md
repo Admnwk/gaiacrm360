@@ -2,7 +2,7 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não lançado
+## 0.8.0 - 2026-12-28
 
 O banco da 0.7.1 abre nesta versão sem passo extra, e a 0.7.1 abre o banco depois dela. Atualize o computador e o
 aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com este servidor.
