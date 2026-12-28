@@ -15,7 +15,7 @@ use crm360_tipos::pessoa::Evento;
 use serde_json::Value;
 use sqlx::SqliteConnection;
 
-use crate::erro::Resultado;
+use crate::erro::{Erro, Resultado};
 use crate::mensagens::Codigo;
 
 /// Quem fez.
@@ -274,11 +274,13 @@ pub mod tipo {
         crate::titular::tipo::EXPORTADO,
         crate::titular::tipo::ANONIMIZADA,
         crate::titular::tipo::REAPLICADA,
+        crate::titular::tipo::SUPRESSAO_ILEGIVEL,
         crate::titular::tipo::PRAZO,
         crate::incidente::tipo::REGISTRADO,
         crate::incidente::tipo::PASSO,
         crate::incidente::tipo::CONFIGURADO,
         crate::incidente::tipo::DEVOLVIDO,
+        crate::incidente::tipo::ILEGIVEL,
         crate::saida::tipo::DESTINO,
         crate::saida::tipo::DESLIGADO,
         crate::consulta::tipo::CONFIGURADA,
@@ -470,4 +472,53 @@ pub async fn do_alvo(
 /// O texto de catalogo de um tipo de evento.
 pub fn codigo_do_texto(tipo: &str) -> String {
     format!("evento.{tipo}")
+}
+
+// ------------------------------------------------------------------ o mesmo pedido de criar, de novo
+
+/// Tamanho maximo da chave do pedido.
+const CHAVE_PEDIDO_MAX: usize = 64;
+/// Ate' quantos eventos para tras se procura a chave: a repeticao vem em segundos ou minutos, e a tabela so' cresce.
+const EVENTOS_ATRAS: i64 = 20_000;
+
+/// A chave que a tela sorteia para cada pedido de criar, conferida. Vazia = quem pede nao se protege da repeticao.
+pub(crate) fn chave_do_pedido(chave: &str) -> Resultado<&str> {
+    let chave = chave.trim();
+    if chave.len() > CHAVE_PEDIDO_MAX {
+        return Err(Erro::campo("chave_pedido", "geral.muito_longo"));
+    }
+    Ok(chave)
+}
+
+/// O registro que este mesmo pedido (a mesma chave, do mesmo autor) ja' criou. A resposta que se perdeu no caminho
+/// faz a pessoa tentar de novo: sem isto, o que ela pediu uma vez nasceria duas. Dentro da transacao de quem cria.
+pub(crate) async fn ja_criado(
+    c: &mut SqliteConnection,
+    tipo: Codigo,
+    autor: &Autor,
+    chave: &str,
+) -> Resultado<Option<i64>> {
+    if chave.is_empty() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT CASE WHEN alvo_id IS NULL THEN id ELSE alvo_id END FROM evento
+         WHERE id > (SELECT COALESCE(MAX(id), 0) FROM evento) - ? AND tipo = ? AND usuario_id IS ?
+               AND json_extract(dados, '$.chave_pedido') = ?
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(EVENTOS_ATRAS)
+    .bind(tipo)
+    .bind(autor.usuario_id)
+    .bind(chave)
+    .fetch_optional(c)
+    .await?)
+}
+
+/// Os dados do evento de criacao, com a chave do pedido quando ha' uma.
+pub(crate) fn com_chave(mut dados: Value, chave: &str) -> Value {
+    if !chave.is_empty() {
+        dados["chave_pedido"] = Value::from(chave);
+    }
+    dados
 }

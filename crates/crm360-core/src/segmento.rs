@@ -180,12 +180,7 @@ impl Relogio {
     }
 
     fn hora_texto(&self) -> String {
-        format!(
-            "{:02}:{:02}:{:02}",
-            self.hora.hour(),
-            self.hora.minute(),
-            self.hora.second()
-        )
+        format!("{:02}:{:02}", self.hora.hour(), self.hora.minute())
     }
 }
 
@@ -322,7 +317,7 @@ async fn condicao(
             (
                 "EXISTS (SELECT 1 FROM tarefa t WHERE t.pessoa_id = p.id AND t.estado = 'aberta'
                          AND t.excluido_em IS NULL
-                         AND (t.dia < ? OR (t.dia = ? AND t.hora <> '' AND t.hora || ':00' < ?)))"
+                         AND (t.dia < ? OR (t.dia = ? AND t.hora <> '' AND t.hora < ?)))"
                     .into(),
                 vec![
                     Filtro::Texto(hoje.clone()),

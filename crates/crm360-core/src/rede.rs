@@ -65,9 +65,11 @@ pub const RENOVAR_ANTES: Duration = Duration::days(30);
 /// A configuracao (a padrao, desligada, se ninguem mudou).
 pub async fn config(b: &Banco) -> Resultado<ConfigRede> {
     let mut c = b.pool().acquire().await?;
-    Ok(configuracao::ler(&mut c, CHAVE_CONFIG)
-        .await?
-        .unwrap_or_default())
+    let (gravada, rev) = configuracao::ler_com_rev::<ConfigRede>(b, &mut c, CHAVE_CONFIG).await?;
+    Ok(ConfigRede {
+        rev,
+        ..gravada.unwrap_or_default()
+    })
 }
 
 /// Grava a configuracao, com o registro na trilha.
@@ -80,17 +82,8 @@ pub async fn salvar_config(b: &Banco, c: &ConfigRede, autor: &Autor) -> Resultad
     }
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
-    )
-    .bind(CHAVE_CONFIG)
-    .bind(serde_json::to_string(c)?)
-    .bind(&em)
-    .bind(autor.usuario_id)
-    .execute(&mut *tx)
-    .await?;
+    configuracao::conferir_rev::<ConfigRede>(b, &mut tx, CHAVE_CONFIG, c.rev, |_| true).await?;
+    let rev = configuracao::gravar(b, &mut tx, CHAVE_CONFIG, c, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,
@@ -105,7 +98,7 @@ pub async fn salvar_config(b: &Banco, c: &ConfigRede, autor: &Autor) -> Resultad
     )
     .await?;
     tx.commit().await?;
-    Ok(*c)
+    Ok(ConfigRede { rev, ..*c })
 }
 
 // ------------------------------------------------------------------ certificados

@@ -56,7 +56,7 @@ async fn config_do_email(State(e): State<Estado>, Logado(s): Logado) -> Res<Json
 /// Grava a configuracao. `senha` ausente mantem a gravada; vazia apaga.
 #[utoipa::path(put, path = "/email/config", tag = "email", request_body = SalvaEmail,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = ConfigEmail), (status = 422, body = Envelope), (status = 401, body = Envelope),
+    responses((status = 200, body = ConfigEmail), (status = 409, body = Envelope), (status = 422, body = Envelope), (status = 401, body = Envelope),
         (status = 403, body = Envelope)))]
 async fn salvar_config_do_email(
     State(e): State<Estado>,

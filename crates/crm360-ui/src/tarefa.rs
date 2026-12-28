@@ -126,6 +126,8 @@ impl RascunhoTarefa {
             },
             negocio_id,
             responsavel_id: Some(self.responsavel.unwrap_or(eu)),
+            // quem poe e' `Api::criar`
+            chave_pedido: String::new(),
         })
     }
 
@@ -385,6 +387,7 @@ pub(crate) fn Folha() -> Element {
         }
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let achadas = use_resource(move || async move {
@@ -398,6 +401,7 @@ pub(crate) fn Folha() -> Element {
             codificar(busca.trim())
         ))
         .await
+        .map_err(|e| api.faltou(e))
         .map(|p| p.itens)
         .unwrap_or_default()
     });
@@ -427,7 +431,7 @@ pub(crate) fn Folha() -> Element {
                 Ok(p) => {
                     locais.set(Vec::new());
                     enviando.set(true);
-                    api.enviar::<Gravado, _>(Metodo::Post, "/tarefas", &p).await
+                    api.criar::<Gravado, _>("/tarefas", &p).await
                 }
                 Err(v) => {
                     locais.set(v);

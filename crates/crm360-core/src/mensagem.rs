@@ -510,8 +510,10 @@ pub async fn abrir(
     pedido: &AbrirConversa,
     autor: &Autor,
 ) -> Resultado<ConversaAberta> {
-    let mut c = b.pool().acquire().await?;
-    let f = ficha(b, &mut c, pessoa_id, autor).await?;
+    let em = tempo::agora_texto();
+    // conferir e gravar com a mesma trava: a revogacao que chega no meio espera, ou ja' e' vista aqui
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let f = ficha(b, &mut tx, pessoa_id, autor).await?;
     let mut problemas = Vec::new();
     let numero = f
         .numeros
@@ -524,7 +526,7 @@ pub async fn abrir(
     let texto = texto_ok(&mut problemas, "texto", &pedido.texto, TEXTO_MAX);
     let modelo = match pedido.modelo_id {
         None => None,
-        Some(id) => match linha_modelo(&mut c, id).await? {
+        Some(id) => match linha_modelo(&mut tx, id).await? {
             Some(m) if m.ativo && m.finalidade_ativa => Some(m),
             _ => {
                 problemas.push(Problema::novo("modelo_id", "mensagem.modelo_indisponivel"));
@@ -532,13 +534,12 @@ pub async fn abrir(
             }
         },
     };
-    drop(c);
     falhar_se(problemas)?;
     let numero = numero.unwrap_or_default();
     let (modelo_id, modelo_nome, finalidade) = match &modelo {
         Some(m) => {
             if m.pede_consentimento()
-                && !consentimento::estado(b, pessoa_id, m.finalidade_id)
+                && !consentimento::estado_em(&mut tx, pessoa_id, m.finalidade_id)
                     .await?
                     .autoriza()
             {
@@ -547,21 +548,14 @@ pub async fn abrir(
             (Some(m.id), m.nome.clone(), m.finalidade_nome.clone())
         }
         None => {
-            let at = consentimento::da_instalacao(b, "atendimento").await?;
-            let nome = consentimento::finalidade(b, at).await?.nome;
+            let nome: String =
+                sqlx::query_scalar("SELECT nome FROM finalidade WHERE sistema = 'atendimento'")
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or(Erro::NaoEncontrado)?;
             (None, String::new(), nome)
         }
     };
-    let em = tempo::agora_texto();
-    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    // a ficha pode ter sido excluida entre a conferencia e a gravacao
-    let viva: Option<i64> = sqlx::query_scalar(
-        "SELECT id FROM pessoa WHERE id = ? AND excluido_em IS NULL AND anonimizada_em IS NULL",
-    )
-    .bind(pessoa_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    viva.ok_or(Erro::NaoEncontrado)?;
     let evento_id = evento::registrar(
         &mut tx,
         autor,

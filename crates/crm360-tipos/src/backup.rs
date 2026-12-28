@@ -17,6 +17,8 @@ pub struct PoliticaBackup {
     pub semanais: u32,
     /// Meses (0 a 120).
     pub mensais: u32,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 /// Um backup na pasta do servidor. So' o nome do arquivo: a pasta nao sai do servidor.

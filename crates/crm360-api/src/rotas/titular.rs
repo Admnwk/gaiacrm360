@@ -62,7 +62,7 @@ async fn ler_prazo(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Prazo
 /// Muda o prazo (1 a 30 dias). Vale para os pedidos registrados depois; os abertos guardam o prazo deles.
 #[utoipa::path(put, path = "/titular/prazo", tag = "titular", request_body = PrazoTitular,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 204), (status = 422, body = Envelope), (status = 401, body = Envelope),
+    responses((status = 204), (status = 409, body = Envelope), (status = 422, body = Envelope), (status = 401, body = Envelope),
         (status = 403, body = Envelope)))]
 async fn salvar_prazo(
     State(e): State<Estado>,

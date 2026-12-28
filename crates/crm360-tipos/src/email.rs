@@ -61,6 +61,8 @@ pub struct ConfigEmail {
     /// O endereco do sistema como a equipe abre no navegador (`http://192.168.0.10:8530`), para o link dos avisos.
     /// Vazio = o aviso sai sem link.
     pub endereco: String,
+    /// A revisao do gravado (0 = nunca foi gravado), que quem salva devolve.
+    pub rev: i64,
 }
 
 /// A hora padrao do resumo da manha.
@@ -79,6 +81,7 @@ impl Default for ConfigEmail {
             nome_remetente: String::new(),
             hora_resumo: HORA_RESUMO_PADRAO,
             endereco: String::new(),
+            rev: 0,
         }
     }
 }
@@ -109,6 +112,8 @@ pub struct SalvaEmail {
     pub hora_resumo: u8,
     /// O endereco do sistema para o link dos avisos (vazio = sem link).
     pub endereco: String,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 impl Default for SalvaEmail {
@@ -125,6 +130,7 @@ impl Default for SalvaEmail {
             nome_remetente: c.nome_remetente,
             hora_resumo: c.hora_resumo,
             endereco: c.endereco,
+            rev: c.rev,
         }
     }
 }

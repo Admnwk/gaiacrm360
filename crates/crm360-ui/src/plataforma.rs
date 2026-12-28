@@ -13,10 +13,94 @@
 //!
 //! Fora deste arquivo a interface nao usa `web_sys`/`js_sys` (o teste `so_a_plataforma_toca_a_pagina` confere).
 
-use time::OffsetDateTime;
+use std::sync::atomic::{AtomicI64, Ordering};
 
-/// O instante agora (UTC).
+use time::format_description::well_known::Rfc2822;
+use time::{Duration, OffsetDateTime};
+
+/// Quanto o relogio do servidor esta' na frente do deste aparelho, em segundos.
+static DIFERENCA: AtomicI64 = AtomicI64::new(0);
+
+/// O instante agora (UTC), pelo relogio do SERVIDOR: "hoje", "venceu" e "atrasada" sao os dele. O relogio do aparelho
+/// adiantado ou atrasado diria outra coisa que a lista ao lado.
 pub(crate) fn agora() -> OffsetDateTime {
+    do_aparelho() + Duration::seconds(DIFERENCA.load(Ordering::Relaxed))
+}
+
+/// A diferenca entre o cabecalho `Date` da resposta e o relogio do aparelho. Ate' 2 segundos e' o tempo da resposta e o
+/// arredondamento do cabecalho, nao diferenca.
+fn diferenca(data: &str, aparelho: OffsetDateTime) -> Option<i64> {
+    let servidor = OffsetDateTime::parse(data, &Rfc2822).ok()?;
+    let d = (servidor - aparelho).whole_seconds();
+    Some(if d.abs() <= 2 { 0 } else { d })
+}
+
+/// Acerta a hora da tela pelo cabecalho `Date` de uma resposta do servidor.
+pub(crate) fn acertar_relogio(data: Option<&str>) {
+    if let Some(d) = data.and_then(|d| diferenca(d, do_aparelho())) {
+        DIFERENCA.store(d, Ordering::Relaxed);
+    }
+}
+
+/// O prazo de um pedido no navegador, que por si espera para sempre: ao passar, larga o pedido. Solto antes, desarma.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Prazo {
+    controle: web_sys::AbortController,
+    passou: std::rc::Rc<std::cell::Cell<bool>>,
+    _relogio: gloo_timers::callback::Timeout,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Prazo {
+    pub(crate) fn novo(prazo: std::time::Duration) -> Option<Self> {
+        let controle = web_sys::AbortController::new().ok()?;
+        let passou = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ms = u32::try_from(prazo.as_millis()).unwrap_or(u32::MAX);
+        let relogio = {
+            let (controle, passou) = (controle.clone(), passou.clone());
+            gloo_timers::callback::Timeout::new(ms, move || {
+                passou.set(true);
+                controle.abort();
+            })
+        };
+        Some(Self {
+            controle,
+            passou,
+            _relogio: relogio,
+        })
+    }
+
+    pub(crate) fn sinal(&self) -> web_sys::AbortSignal {
+        self.controle.signal()
+    }
+
+    pub(crate) fn passou(&self) -> bool {
+        self.passou.get()
+    }
+}
+
+/// Um texto que nao se repete (a chave de um pedido de criar; nao e' segredo).
+pub(crate) fn sorteio() -> String {
+    #[cfg(target_arch = "wasm32")]
+    let (a, b) = {
+        let n = || (js_sys::Math::random() * 4_294_967_296.0) as u64;
+        ((n() << 32) | n(), (n() << 32) | n())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (a, b) = {
+        use std::hash::{BuildHasher, Hasher};
+        // cada `RandomState` nasce com uma semente do sistema
+        let n = || {
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        };
+        (n(), n())
+    };
+    format!("{a:016x}{b:016x}")
+}
+
+fn do_aparelho() -> OffsetDateTime {
     #[cfg(target_arch = "wasm32")]
     {
         let segundos = (js_sys::Date::now() / 1000.0) as i64;
@@ -1089,6 +1173,23 @@ mod testes {
         let a = agora();
         let depois = OffsetDateTime::now_utc();
         assert!(antes <= a && a <= depois);
+    }
+
+    #[test]
+    fn a_diferenca_sai_do_cabecalho_date_da_resposta() {
+        let aparelho = time::macros::datetime!(2026-12-27 23:59:58 UTC);
+        let d = |s: &str| diferenca(s, aparelho);
+        assert_eq!(d("Mon, 28 Dec 2026 00:04:58 GMT"), Some(300));
+        assert_eq!(d("Sat, 26 Dec 2026 23:59:58 GMT"), Some(-86_400));
+        assert_eq!(d("Sun, 27 Dec 2026 23:59:59 GMT"), Some(0));
+        assert_eq!(d("ontem"), None);
+    }
+
+    #[test]
+    fn o_sorteio_nao_se_repete_e_cabe_na_chave_do_pedido() {
+        let v: std::collections::BTreeSet<String> = (0..1000).map(|_| sorteio()).collect();
+        assert_eq!(v.len(), 1000);
+        assert!(v.iter().all(|s| s.len() == 32));
     }
 
     #[test]

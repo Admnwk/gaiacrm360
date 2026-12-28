@@ -74,6 +74,7 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
     let pedido = move || ConfigRede {
         ligado: ligado(),
         porta: porta(),
+        rev: e.config.rev,
     };
     let mudou = pedido() != e.config;
     let salvar = move |_| async move {

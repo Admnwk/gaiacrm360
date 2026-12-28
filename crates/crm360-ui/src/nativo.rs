@@ -175,13 +175,16 @@ impl Cliente {
             Metodo::Put => self.http.put(url),
             Metodo::Delete => self.http.delete(url),
         };
+        let prazo = super::prazo_do_pedido(caminho, corpo.as_ref().map_or(0, String::len));
+        let pedido = pedido.timeout(prazo);
         let pedido = match corpo {
             Some(c) => pedido.header("content-type", "application/json").body(c),
             None => pedido,
         };
-        let r = pedido.send().await.map_err(|_| ErroApi::rede())?;
+        let r = pedido.send().await.map_err(|e| erro_da_conexao(&e))?;
         let status = r.status().as_u16();
-        let texto = r.text().await.map_err(|_| ErroApi::rede())?;
+        crate::plataforma::acertar_relogio(r.headers().get("date").and_then(|v| v.to_str().ok()));
+        let texto = r.text().await.map_err(|e| erro_da_conexao(&e))?;
         Ok((status, texto))
     }
 }
@@ -193,6 +196,35 @@ fn eh_o_proprio_aparelho(url: &reqwest::Url) -> bool {
         Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
         Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
         None => false,
+    }
+}
+
+/// O que impediu a conversa: o certificado do servidor nao e' o da instalacao pareada (tentar de novo nao resolve), o
+/// prazo que passou depois de conectar (pode ter sido feito), ou falta de conexao.
+fn erro_da_conexao(e: &reqwest::Error) -> ErroApi {
+    let mut causa: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(c) = causa {
+        if matches!(
+            c.downcast_ref::<rustls::Error>(),
+            Some(rustls::Error::InvalidCertificate(_))
+        ) {
+            return ErroApi {
+                codigo: "app.certificado".into(),
+                mensagem: t("app.certificado_nao_confere").into(),
+                ..Default::default()
+            };
+        }
+        // o rustls chega dentro de erros de entrada e saida, um dentro do outro, que `source` pula
+        let dentro = c
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref)
+            .map(|x| x as &(dyn std::error::Error + 'static));
+        causa = dentro.or_else(|| c.source());
+    }
+    if e.is_timeout() && !e.is_connect() {
+        ErroApi::demorou()
+    } else {
+        ErroApi::rede()
     }
 }
 
@@ -452,7 +484,9 @@ pub(super) async fn pedir(
 
 #[cfg(test)]
 mod testes {
+    use super::erro_da_conexao;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -696,7 +730,8 @@ mod testes {
             .pedir(Metodo::Get, "/api/v1/saude", None)
             .await
             .unwrap_err();
-        assert_eq!(e.codigo, "rede");
+        // nao e' "sem conexao": tentar de novo nao resolve, e pode ser outra rede
+        assert_eq!(e.codigo, "app.certificado");
         assert!(
             pedidos.lock().unwrap().is_empty(),
             "o pedido nao pode sair sem a cadeia fechar"
@@ -717,6 +752,32 @@ mod testes {
             "rede"
         );
     }
+
+    #[tokio::test]
+    async fn servidor_que_atende_e_nao_responde_a_tempo_diz_que_pode_ter_sido_feito() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let porta = l.local_addr().unwrap().port();
+        // aceita a conexao e fica quieto
+        let quieto = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(s);
+        });
+        let e = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("http://127.0.0.1:{porta}/"))
+            .timeout(Duration::from_millis(300))
+            .send()
+            .await
+            .unwrap_err();
+        let e = erro_da_conexao(&e);
+        assert_eq!(e.codigo, "rede.demorou");
+        assert!(e.incerto());
+        quieto.abort();
+    }
+
     /// O `.crt` como o servidor entrega (PEM em linhas de 64).
     fn pem(der: &[u8]) -> String {
         let b64 = STANDARD.encode(der);
@@ -930,7 +991,7 @@ mod testes {
         let e = parear(&format!("127.0.0.1:{porta}"), &codigo)
             .await
             .unwrap_err();
-        assert_eq!(e.codigo, "rede");
+        assert_eq!(e.codigo, "app.certificado");
     }
 
     #[tokio::test]

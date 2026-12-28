@@ -28,6 +28,16 @@ const AGORA: OffsetDateTime = datetime!(2026-11-28 15:00:00 UTC);
 /// CNPJ alfanumerico do exemplo da Receita: o formato vale e a empresa nao existe.
 const ALFA: &str = "12ABC34501DE35";
 
+/// Grava com a revisao de agora (os testes de revisao velha estao em `configuracao.rs`).
+async fn salvar_config(
+    b: &Banco,
+    c: &ConfigConsulta,
+    autor: &Autor,
+) -> Result<ConfigConsulta, Erro> {
+    let rev = consulta::config(b).await.map_or(0, |g| g.rev);
+    consulta::salvar_config(b, &ConfigConsulta { rev, ..c.clone() }, autor).await
+}
+
 async fn banco() -> Banco {
     Banco::em_memoria().await.expect("banco em memoria")
 }
@@ -41,7 +51,7 @@ async fn ligar(b: &Banco) {
         ativa: true,
         ..Default::default()
     };
-    consulta::salvar_config(b, &c, &eu()).await.unwrap();
+    salvar_config(b, &c, &eu()).await.unwrap();
 }
 
 fn resposta(status: u16, corpo: Value) -> Resposta {
@@ -230,8 +240,9 @@ async fn ligada_pergunta_aos_servicos_na_ordem_da_configuracao() {
         ativa: true,
         cnpj: vec!["opencnpj".into(), "brasilapi".into(), "opencnpj".into()],
         cep: vec!["brasilapi".into()],
+        rev: 0,
     };
-    let gravada = consulta::salvar_config(&b, &c, &eu()).await.unwrap();
+    let gravada = salvar_config(&b, &c, &eu()).await.unwrap();
     assert_eq!(gravada.cnpj, vec!["opencnpj", "brasilapi"], "sem repetir");
     let Preparo::Perguntar(p) = consulta::preparar_cnpj(&b, "00.000.000/0001-91", AGORA)
         .await
@@ -289,18 +300,20 @@ async fn servico_desconhecido_e_ligada_sem_servico_sao_recusados_e_a_mudanca_vai
         ativa: false,
         cnpj: vec!["receitaws".into()],
         cep: vec!["viacep".into()],
+        rev: 0,
     };
     assert_eq!(
-        campo(consulta::salvar_config(&b, &c, &eu()).await),
+        campo(salvar_config(&b, &c, &eu()).await),
         ("cnpj".into(), "consulta.provedor_desconhecido")
     );
     let c = ConfigConsulta {
         ativa: true,
         cnpj: vec!["brasilapi".into()],
         cep: vec![],
+        rev: 0,
     };
     assert_eq!(
-        campo(consulta::salvar_config(&b, &c, &eu()).await),
+        campo(salvar_config(&b, &c, &eu()).await),
         ("cep".into(), "consulta.sem_provedor")
     );
     // desligada pode ficar sem servico
@@ -308,13 +321,16 @@ async fn servico_desconhecido_e_ligada_sem_servico_sao_recusados_e_a_mudanca_vai
         ativa: false,
         cnpj: vec![],
         cep: vec![],
+        rev: 0,
     };
-    consulta::salvar_config(&b, &c, &eu()).await.unwrap();
+    salvar_config(&b, &c, &eu()).await.unwrap();
     ligar(&b).await;
+    let g = consulta::config(&b).await.unwrap();
     assert_eq!(
-        consulta::config(&b).await.unwrap(),
+        g,
         ConfigConsulta {
             ativa: true,
+            rev: g.rev,
             ..Default::default()
         }
     );
@@ -346,8 +362,9 @@ async fn o_testar_usa_o_cnpj_e_o_cep_publicos_mesmo_desligada() {
         ativa: false,
         cnpj: vec![],
         cep: vec!["viacep".into()],
+        rev: 0,
     };
-    consulta::salvar_config(&b, &c, &eu()).await.unwrap();
+    salvar_config(&b, &c, &eu()).await.unwrap();
     assert_eq!(
         conflito(consulta::perguntas_do_teste(&b).await),
         "consulta.sem_provedor"

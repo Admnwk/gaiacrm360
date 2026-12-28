@@ -185,6 +185,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                     busca,
                     acao,
                     total: 0,
+                    chave_pedido: String::new(),
                 },
             )
             .await
@@ -193,11 +194,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let aplicar = move |total: i64| {
@@ -212,11 +215,9 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                 busca,
                 acao: r.peek().acao(),
                 total,
+                chave_pedido: String::new(),
             };
-            match api
-                .enviar::<LoteFeito, _>(Metodo::Post, "/pessoas/lote", &p)
-                .await
-            {
+            match api.criar::<LoteFeito, _>("/pessoas/lote", &p).await {
                 Ok(f) => {
                     resultado.set(Some(f));
                     feito.call(());

@@ -268,14 +268,20 @@ pub(crate) fn Negocios() -> Element {
     let mut erro_mais = use_signal(|| None::<ErroApi>);
     let nomes = use_resource(move || async move {
         Nomes {
-            funis: api.ler::<Vec<Funil>>("/funis").await.unwrap_or_default(),
+            funis: api
+                .ler::<Vec<Funil>>("/funis")
+                .await
+                .map_err(|e| api.faltou(e))
+                .unwrap_or_default(),
             motivos: api
                 .ler::<Vec<MotivoPerda>>("/motivos-perda")
                 .await
+                .map_err(|e| api.faltou(e))
                 .unwrap_or_default(),
             responsaveis: api
                 .ler::<Vec<Responsavel>>("/responsaveis")
                 .await
+                .map_err(|e| api.faltou(e))
                 .unwrap_or_default(),
         }
     });

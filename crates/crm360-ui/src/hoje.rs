@@ -170,7 +170,10 @@ fn PrimeirosPassos() -> Element {
         if !pode || dispensado() {
             return None;
         }
-        api.ler::<Passos>("/primeiros-passos").await.ok()
+        api.ler::<Passos>("/primeiros-passos")
+            .await
+            .map_err(|e| api.faltou(e))
+            .ok()
     });
     let Some(Some(p)) = *passos.read() else {
         return rsx! {};

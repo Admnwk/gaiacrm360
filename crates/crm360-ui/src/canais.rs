@@ -95,6 +95,7 @@ pub(crate) fn Canais() -> Element {
         let _ = recarga();
         api.ler::<Vec<crm360_tipos::consentimento::Finalidade>>("/finalidades")
             .await
+            .map_err(|e| api.faltou(e))
     });
     let marketing = finalidades
         .read()

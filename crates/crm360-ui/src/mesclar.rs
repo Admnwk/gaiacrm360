@@ -121,6 +121,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         };
         api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let achadas = use_resource(move || async move {
@@ -131,6 +132,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         esperar(300).await;
         api.ler::<Pagina<PessoaResumo>>(&format!("/pessoas?texto={}&limite=8", codificar(b.trim())))
             .await
+            .map_err(|e| api.faltou(e))
             .map(|p| p.itens.into_iter().filter(|x| x.id != id).collect())
             .unwrap_or_default()
     });
@@ -175,9 +177,10 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         }
         enviando.set(false);
     };
-    let nome = match &*ficha.read() {
-        Some(Ok(f)) => f.pessoa.nome.clone(),
-        _ => String::new(),
+    let (nome, sem_ficha) = match &*ficha.read() {
+        Some(Ok(f)) => (f.pessoa.nome.clone(), None),
+        Some(Err(e)) => (String::new(), Some(e.clone())),
+        None => (String::new(), None),
     };
     let lista_sugeridas = sugeridas.read().clone().unwrap_or_default();
     let lista_achadas = achadas.read().clone().unwrap_or_default();
@@ -190,6 +193,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
             }
             Link { class: "botao contorno pequeno", id: "voltar-ficha", to: Rota::Ficha { id }, {t("mesclar.voltar")} }
         }
+        if let Some(e) = sem_ficha { Falha { erro: e } }
         div { class: "cartao", style: "margin-bottom:12px", id: "escolher-outra",
             h2 { {t("mesclar.qual")} }
             if !lista_sugeridas.is_empty() {
@@ -305,6 +309,7 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
         let _ = recarga();
         api.ler::<Vec<Mescla>>(&format!("/pessoas/{id}/mesclas"))
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let mut erro = use_signal(|| None::<ErroApi>);

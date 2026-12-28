@@ -83,7 +83,7 @@ pub(crate) fn Folha() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
-    // aviso enquanto digita: espera parar de digitar e so' pergunta com contato de cara completa
+    // aviso enquanto digita (sem resposta, nada aparece: o servidor confere de novo ao salvar): espera parar de digitar e so' pergunta com contato de cara completa
     let parecidas = use_resource(move || async move {
         let contato = rascunho().contato;
         if !contato_para_conferir(&contato) {
@@ -111,6 +111,7 @@ pub(crate) fn Folha() -> Element {
     let obrigatorios = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=pessoa")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| {
                 c.itens
                     .iter()

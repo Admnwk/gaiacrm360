@@ -261,7 +261,7 @@ fn chave_nao_abre(e: sqlx::Error) -> ErroCofre {
     }
 }
 
-fn aspas(nome: &str) -> String {
+pub(crate) fn aspas(nome: &str) -> String {
     format!("\"{}\"", nome.replace('"', "\"\""))
 }
 

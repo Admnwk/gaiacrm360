@@ -206,6 +206,9 @@ pub(crate) fn Importar() -> Element {
         let (Some((nome, conteudo)), Some(s)) = (arquivo(), simulacao()) else {
             return;
         };
+        if ocupado() {
+            return;
+        }
         ocupado.set(true);
         erro.set(None);
         let p = PedidoImportacao {
@@ -276,6 +279,7 @@ fn Conferir(
     let definidos = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=pessoa")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| c.itens.into_iter().filter(|d| d.ativo).collect::<Vec<_>>())
             .unwrap_or_default()
     });

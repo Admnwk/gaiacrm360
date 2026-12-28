@@ -23,7 +23,6 @@
 //!   antes refaz a anonimizacao (a lista tambem fica no arquivo `<banco>.supressao`, que a restauracao nao troca).
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use crm360_tipos::titular::{
@@ -36,11 +35,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
 use time::{Date, Duration, OffsetDateTime};
 
-use crate::banco::Banco;
+use crate::banco::{aspas, Banco};
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{texto as msg, Idioma};
-use crate::{acaso, importacao, tempo};
+use crate::{acaso, arquivo_ao_lado, configuracao, importacao, tempo};
 
 /// Tipos de evento.
 pub mod tipo {
@@ -58,6 +57,8 @@ pub mod tipo {
     pub const ANONIMIZADA: Codigo = "titular.anonimizada";
     /// A ficha voltou com um backup de antes da eliminacao e foi anonimizada de novo; `dados`: `fichas`.
     pub const REAPLICADA: Codigo = "titular.reaplicada";
+    /// O arquivo da lista de supressao tem linhas que nao se leem (trilha); `dados.linhas`.
+    pub const SUPRESSAO_ILEGIVEL: Codigo = "titular.supressao_ilegivel";
     /// O prazo para responder mudou (trilha); `dados.dias`.
     pub const PRAZO: Codigo = "titular.prazo";
 }
@@ -168,38 +169,40 @@ pub async fn grupo(c: &mut SqliteConnection, id: i64) -> Resultado<Grupo> {
 
 // ------------------------------------------------------------------ prazo
 
-/// Os dias para responder (15 se ninguem mudou).
-pub async fn prazo(b: &Banco) -> Resultado<PrazoTitular> {
-    let valor: Option<String> =
-        sqlx::query_scalar("SELECT valor FROM configuracao WHERE chave = ?")
-            .bind(CHAVE_PRAZO)
-            .fetch_optional(b.pool())
-            .await?;
-    Ok(valor
-        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
-        .and_then(|v| v["dias"].as_i64())
-        .filter(|d| (1..=30).contains(d))
-        .map_or_else(PrazoTitular::default, |dias| PrazoTitular { dias }))
+const PRAZO_FAIXA: std::ops::RangeInclusive<i64> = 1..=30;
+
+/// O que fica gravado do prazo.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PrazoGravado {
+    dias: i64,
 }
 
-/// Muda os dias para responder (1 a 30), com o registro na trilha.
+/// Os dias para responder (15 se ninguem mudou). O gravado que nao se le, ou fora da faixa, e' erro: o prazo e' da
+/// lei, e a organizacao escolheu outro.
+pub async fn prazo(b: &Banco) -> Resultado<PrazoTitular> {
+    let mut c = b.pool().acquire().await?;
+    let (gravado, rev) = configuracao::ler_com_rev::<PrazoGravado>(b, &mut c, CHAVE_PRAZO).await?;
+    let dias = match gravado {
+        None => PrazoTitular::default().dias,
+        Some(g) if PRAZO_FAIXA.contains(&g.dias) => g.dias,
+        Some(_) => return Err(configuracao::ilegivel(CHAVE_PRAZO, "fora da faixa")),
+    };
+    Ok(PrazoTitular { dias, rev })
+}
+
+/// Muda os dias para responder (1 a 30), com o registro na trilha. `rev` velha = conflito.
 pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultado<()> {
-    if !(1..=30).contains(&p.dias) {
+    if !PRAZO_FAIXA.contains(&p.dias) {
         return Err(Erro::campo("dias", "titular.prazo_invalido"));
     }
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
-    )
-    .bind(CHAVE_PRAZO)
-    .bind(json!({ "dias": p.dias }).to_string())
-    .bind(&em)
-    .bind(autor.usuario_id)
-    .execute(&mut *tx)
+    configuracao::conferir_rev::<PrazoGravado>(b, &mut tx, CHAVE_PRAZO, p.rev, |g| {
+        PRAZO_FAIXA.contains(&g.dias)
+    })
     .await?;
+    let novo = PrazoGravado { dias: p.dias };
+    configuracao::gravar(b, &mut tx, CHAVE_PRAZO, &novo, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,
@@ -313,7 +316,7 @@ async fn tudo_anonimizado(c: &mut SqliteConnection, g: &Grupo) -> Resultado<bool
 }
 
 /// Registra um pedido do titular na ficha (excluida tambem: o dado dela ainda esta' aqui). O prazo conta do dia em
-/// que o pedido chegou.
+/// que o pedido chegou. O mesmo tipo de pedido, ainda aberto, da mesma pessoa = conflito (`titular.pedido_repetido`).
 pub async fn abrir_pedido(
     b: &Banco,
     pessoa_id: i64,
@@ -339,6 +342,18 @@ pub async fn abrir_pedido(
     let g = grupo(&mut tx, pessoa_id).await?;
     if n.tipo == TipoPedido::Eliminacao && tudo_anonimizado(&mut tx, &g).await? {
         return Err(Erro::Conflito("titular.ja_anonimizada"));
+    }
+    // um prazo por assunto: o mesmo pedido registrado de novo (clique duplo, dois atendentes) teria outro prazo, mais
+    // longo que o da lei. O primeiro, ainda aberto, e' o que vale
+    let repetido: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM pedido_titular WHERE pessoa_id IN {} AND tipo = ? AND estado = 'aberto')",
+        lista(&g.pessoas)
+    )))
+    .bind(n.tipo.codigo())
+    .fetch_one(&mut *tx)
+    .await?;
+    if repetido {
+        return Err(Erro::Conflito("titular.pedido_repetido"));
     }
     let id = sqlx::query(
         "INSERT INTO pedido_titular (pessoa_id, tipo, canal, recebido_em, prazo, criado_em, criado_por)
@@ -476,23 +491,29 @@ pub async fn pedidos(b: &Banco, estado: EstadoPedido, agora: OffsetDateTime) -> 
     };
     let sql = format!("{SELECAO_PEDIDO} WHERE d.estado = ? ORDER BY {ordem} LIMIT 200");
     // antes de pegar a conexao: o prazo pede outra
-    let prazo_dias = prazo(b).await?.dias;
-    let mut c = b.pool().acquire().await?;
+    let p = prazo(b).await?;
+    // numa leitura so': a lista e as contas sao do mesmo instante
+    let mut c = b.pool().begin().await?;
     let linhas: Vec<LinhaPedido> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(estado.codigo())
         .fetch_all(&mut *c)
         .await?;
     let r = sqlx::query(
-        "SELECT count(*), COALESCE(sum(prazo < ?), 0) FROM pedido_titular WHERE estado = 'aberto'",
+        "SELECT COALESCE(sum(estado = 'aberto'), 0), COALESCE(sum(estado = 'aberto' AND prazo < ?1), 0),
+                COALESCE(sum(estado = ?2), 0)
+         FROM pedido_titular",
     )
     .bind(tempo::data_texto(hoje))
+    .bind(estado.codigo())
     .fetch_one(&mut *c)
     .await?;
     Ok(Pedidos {
         itens: linhas.into_iter().map(|l| l.pedido(hoje)).collect(),
         abertos: r.get(0),
         atrasados: r.get(1),
-        prazo_dias,
+        total: r.get(2),
+        prazo_dias: p.dias,
+        prazo_rev: p.rev,
     })
 }
 
@@ -523,7 +544,8 @@ pub async fn exportar(
     agora: OffsetDateTime,
 ) -> Resultado<String> {
     let em = tempo::texto(agora);
-    let mut c = b.pool().acquire().await?;
+    // a trava desde a primeira leitura: as tabelas saem todas do mesmo instante, e o evento entra junto
+    let mut c = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let g = grupo(&mut c, pessoa_id).await?;
     let mut tabelas = serde_json::Map::new();
     for t in MAPA {
@@ -567,6 +589,7 @@ pub async fn exportar(
         },
     )
     .await?;
+    c.commit().await?;
     Ok(saida)
 }
 
@@ -985,37 +1008,30 @@ async fn gravar_supressao(c: &mut SqliteConnection, r: &Supressao) -> Resultado<
     Ok(())
 }
 
+/// O nome do arquivo nas mensagens do registro do servidor.
+const NOME_ARQUIVO: &str = "lista de supressao";
+
 fn acrescentar_no_arquivo(arquivo: &Path, banco: &str, r: &Supressao) -> Resultado<()> {
     let linha = serde_json::to_string(&LinhaDoArquivo {
         v: 1,
         banco: banco.to_string(),
         registro: r.clone(),
     })?;
-    let disco = |e: std::io::Error| Erro::Interno(format!("lista de supressao: {e}"));
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(arquivo)
-        .map_err(disco)?;
-    f.write_all(format!("{linha}\n").as_bytes())
-        .map_err(disco)?;
-    f.sync_all().map_err(disco)?;
-    Ok(())
+    arquivo_ao_lado::acrescentar(arquivo, NOME_ARQUIVO, &[linha])
 }
 
-/// Os registros do arquivo que sao deste banco (linha ilegivel ou de outro banco fica de fora).
-fn ler_arquivo(arquivo: &Path, banco: &str) -> Resultado<Vec<Supressao>> {
-    let texto = match std::fs::read_to_string(arquivo) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(Erro::Interno(format!("lista de supressao: {e}"))),
-    };
-    Ok(texto
-        .lines()
-        .filter_map(|l| serde_json::from_str::<LinhaDoArquivo>(l).ok())
-        .filter(|l| l.v == 1 && l.banco == banco)
-        .map(|l| l.registro)
-        .collect())
+/// Os registros do arquivo que sao deste banco (o de outro banco fica de fora), e quantas linhas nao se leem.
+fn ler_arquivo(arquivo: &Path, banco: &str) -> Resultado<(Vec<Supressao>, usize)> {
+    let mut registros = Vec::new();
+    let mut ilegiveis = 0;
+    for l in arquivo_ao_lado::linhas(arquivo, NOME_ARQUIVO)? {
+        match serde_json::from_str::<LinhaDoArquivo>(&l) {
+            Ok(l) if l.banco != banco => {}
+            Ok(l) if l.v == 1 => registros.push(l.registro),
+            _ => ilegiveis += 1,
+        }
+    }
+    Ok((registros, ilegiveis))
 }
 
 async fn registros(c: &mut SqliteConnection) -> Resultado<Vec<Supressao>> {
@@ -1078,7 +1094,9 @@ pub async fn sincronizar(b: &Banco) -> Resultado<usize> {
     let marca_banco = impressao_do_banco(b);
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let no_banco = registros(&mut tx).await?;
-    let do_arquivo = ler_arquivo(&arquivo, &marca_banco)?;
+    let (do_arquivo, ilegiveis) = ler_arquivo(&arquivo, &marca_banco)?;
+    arquivo_ao_lado::avisar_ilegiveis(&mut tx, NOME_ARQUIVO, tipo::SUPRESSAO_ILEGIVEL, ilegiveis)
+        .await?;
     let marcas: BTreeSet<String> = do_arquivo.iter().map(|r| r.marca.clone()).collect();
     for r in no_banco.iter().filter(|r| !marcas.contains(&r.marca)) {
         acrescentar_no_arquivo(&arquivo, &marca_banco, r)?;
@@ -1146,7 +1164,11 @@ pub async fn varrer(b: &Banco, agulha: &str) -> Resultado<Vec<(String, String, i
     .await?;
     let mut achou = Vec::new();
     for (t, col) in colunas {
-        let sql = format!("SELECT count(*) FROM \"{t}\" WHERE instr(\"{col}\", ?) > 0");
+        let sql = format!(
+            "SELECT count(*) FROM {} WHERE instr({}, ?) > 0",
+            aspas(&t),
+            aspas(&col)
+        );
         let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(agulha)
             .fetch_one(&mut *c)

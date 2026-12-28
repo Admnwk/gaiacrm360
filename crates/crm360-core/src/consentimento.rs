@@ -617,9 +617,17 @@ pub async fn estado(
     pessoa_id: i64,
     finalidade_id: i64,
 ) -> Resultado<EstadoConsentimento> {
-    let mut c = b.pool().acquire().await?;
-    let u = ultimo(&mut c, pessoa_id, finalidade_id).await?;
-    estado_de(&mut c, finalidade_id, u.as_ref()).await
+    estado_em(&mut *b.pool().acquire().await?, pessoa_id, finalidade_id).await
+}
+
+/// O mesmo que [`estado`], na conexao (ou transacao) de quem chama.
+pub(crate) async fn estado_em(
+    c: &mut SqliteConnection,
+    pessoa_id: i64,
+    finalidade_id: i64,
+) -> Resultado<EstadoConsentimento> {
+    let u = ultimo(c, pessoa_id, finalidade_id).await?;
+    estado_de(c, finalidade_id, u.as_ref()).await
 }
 
 /// O id da finalidade da instalacao (`atendimento` ou `marketing`).

@@ -87,6 +87,8 @@ impl RascunhoNegocio {
                 .filter(|(_, v)| !v.trim().is_empty())
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            // quem poe e' `Api::criar`
+            chave_pedido: String::new(),
         })
     }
 }
@@ -138,6 +140,7 @@ pub(crate) fn Folha() -> Element {
     let extras = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=negocio")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| {
                 c.itens
                     .iter()
@@ -158,6 +161,7 @@ pub(crate) fn Folha() -> Element {
             codificar(busca.trim())
         ))
         .await
+        .map_err(|e| api.faltou(e))
         .map(|p| p.itens)
         .unwrap_or_default()
     });
@@ -177,10 +181,7 @@ pub(crate) fn Folha() -> Element {
         };
         locais.set(Vec::new());
         enviando.set(true);
-        match api
-            .enviar::<Gravado, _>(Metodo::Post, "/negocios", &pedido)
-            .await
-        {
+        match api.criar::<Gravado, _>("/negocios", &pedido).await {
             Ok(g) => {
                 rascunho.set(RascunhoNegocio::default());
                 folha.set(FolhaNegocio(false));

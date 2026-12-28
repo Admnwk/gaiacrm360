@@ -497,11 +497,13 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     // a consulta de CNPJ e CEP: so' aparece ligada (e nunca para quem ve o documento mascarado)

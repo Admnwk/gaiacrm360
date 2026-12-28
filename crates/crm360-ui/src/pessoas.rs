@@ -452,6 +452,7 @@ pub(crate) fn Pessoas() -> Element {
     let mut etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let mut limpar = move || {
@@ -465,6 +466,7 @@ pub(crate) fn Pessoas() -> Element {
         api.ler::<Campos>("/campos?alvo=pessoa")
             .await
             .map(|c| c.itens.into_iter().filter(|d| d.ativo).collect::<Vec<_>>())
+            .map_err(|e| api.faltou(e))
             .ok()
     });
     let mut guardadas = use_signal(|| {
@@ -513,12 +515,14 @@ pub(crate) fn Pessoas() -> Element {
         }
         api.ler::<ContagemPessoas>(&caminho_da_contagem(&f))
             .await
+            .map_err(|e| api.faltou(e))
             .ok()
             .map(|c| c.pessoas)
     });
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
 

@@ -139,6 +139,9 @@ fn atrasada_pelo_dia_e_pela_hora_quando_tem_hora() {
     assert!(atrasada("2026-11-26", "14:29", hoje, agora));
     // na hora marcada ainda nao atrasou
     assert!(!atrasada("2026-11-26", "14:30", hoje, agora));
+    // o minuto marcado inteiro ainda e' a hora dela, com os segundos correndo
+    assert!(!atrasada("2026-11-26", "14:30", hoje, hora!(14:30:59)));
+    assert!(atrasada("2026-11-26", "14:30", hoje, hora!(14:31)));
     assert!(!atrasada("2026-11-27", "08:00", hoje, agora));
 }
 
@@ -765,9 +768,9 @@ async fn hoje_separa_atrasadas_de_hoje_e_proximas_na_ordem_certa() {
     )
     .await
     .unwrap();
-    let h = tarefa::hoje(&b, &BuscaHoje::default(), agora())
-        .await
-        .unwrap();
+    // as 7h de hoje: nenhuma hora marcada passou, seja qual for a hora em que o teste roda
+    let as_7 = agora().to_offset(b.fuso()).replace_time(hora!(7:00));
+    let h = tarefa::hoje(&b, &BuscaHoje::default(), as_7).await.unwrap();
     assert_eq!(h.dia, dia(&b, 0));
     // a mais atrasada primeiro: e' a que mais precisa de atencao
     assert_eq!(ids(&h.atrasadas.itens), [antiga, ontem]);
@@ -802,7 +805,7 @@ async fn hoje_e_o_dia_do_fuso_da_organizacao_nao_o_de_utc() {
 }
 
 #[tokio::test]
-async fn hoje_marca_atrasada_a_tarefa_de_hoje_cuja_hora_passou() {
+async fn hoje_menu_e_ficha_dizem_a_mesma_coisa_da_tarefa_de_hoje_cuja_hora_passou() {
     let b = banco().await;
     let u = usuario(&b, "ana").await;
     let mut n = nova("Ligar", &dia(&b, 0));
@@ -810,15 +813,24 @@ async fn hoje_marca_atrasada_a_tarefa_de_hoje_cuja_hora_passou() {
     let id = criar(&b, n, &de(u)).await;
     mudar_dia(&b, id, "2026-11-26").await;
     // 13:30 UTC = 10:30 em Brasilia
-    let h = tarefa::hoje(&b, &BuscaHoje::default(), datetime!(2026-11-26 13:30 UTC))
-        .await
-        .unwrap();
-    assert_eq!(ids(&h.para_hoje.itens), [id]);
-    assert!(h.para_hoje.itens[0].atrasada);
-    let h = tarefa::hoje(&b, &BuscaHoje::default(), datetime!(2026-11-26 12:30 UTC))
-        .await
-        .unwrap();
-    assert!(!h.para_hoje.itens[0].atrasada);
+    for (quando, atrasadas, hoje) in [
+        (datetime!(2026-11-26 13:30 UTC), 1, 0),
+        (datetime!(2026-11-26 13:00:59 UTC), 0, 1),
+        (datetime!(2026-11-26 12:30 UTC), 0, 1),
+    ] {
+        let h = tarefa::hoje(&b, &BuscaHoje::default(), quando)
+            .await
+            .unwrap();
+        assert_eq!(
+            (h.atrasadas.total, h.para_hoje.total),
+            (atrasadas, hoje),
+            "{quando}"
+        );
+        let c = tarefa::contagem(&b, u, quando).await.unwrap();
+        assert_eq!((c.atrasadas, c.hoje), (atrasadas, hoje), "{quando}");
+        let t = tarefa::por_id(&b, id, quando).await.unwrap();
+        assert_eq!(t.atrasada, atrasadas == 1, "{quando}");
+    }
 }
 
 #[tokio::test]

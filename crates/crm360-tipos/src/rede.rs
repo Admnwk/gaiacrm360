@@ -18,6 +18,8 @@ pub struct ConfigRede {
     pub ligado: bool,
     /// A porta para os outros computadores.
     pub porta: u16,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 impl Default for ConfigRede {
@@ -25,6 +27,7 @@ impl Default for ConfigRede {
         Self {
             ligado: false,
             porta: PORTA_REDE_PADRAO,
+            rev: 0,
         }
     }
 }

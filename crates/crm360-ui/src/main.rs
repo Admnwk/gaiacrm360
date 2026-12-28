@@ -253,6 +253,7 @@ estado_do_usuario! {
     so_minhas: hoje::SoMinhas,
     recarga_entradas: entradas::RecargaEntradas,
     eliminada: titular::Eliminada,
+    pendentes: api::Pendentes,
 }
 
 impl DoUsuario {
@@ -319,7 +320,8 @@ fn App() -> Element {
     });
     let mut catalogo = use_context_provider(|| Signal::new(Catalogo::default()));
     let do_usuario = DoUsuario::prover();
-    let api = use_context_provider(|| Api::nova(situacao, do_usuario));
+    let faltou = use_context_provider(|| Signal::new(api::Faltou::default()));
+    let api = use_context_provider(|| Api::nova(situacao, faltou, do_usuario));
     let mut escuro = use_context_provider(|| Signal::new(tema::inicial_escuro()));
     // sem escolha da pessoa, o tema do sistema (no aplicativo ele so' se sabe depois da primeira tela)
     use_hook(move || {
@@ -341,8 +343,13 @@ fn App() -> Element {
             return;
         }
         spawn(async move {
-            if let Ok(m) = api.ler::<BTreeMap<String, String>>("/mensagens").await {
-                catalogo.set(Catalogo(m));
+            // sem o catalogo a tela mostraria codigo no lugar de texto
+            match api.ler::<BTreeMap<String, String>>("/mensagens").await {
+                Ok(m) => catalogo.set(Catalogo(m)),
+                Err(e) => {
+                    situacao.set(Situacao::SemServidor(e));
+                    return;
+                }
             }
             // "Sair" sem conexao da ultima vez: encerra a sessao antiga antes; sem isso, nao entra
             if let Err(e) = api.refazer_saida().await {

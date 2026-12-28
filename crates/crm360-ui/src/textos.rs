@@ -33,6 +33,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("geral.tentar_de_novo", "Tentar de novo"),
     ("geral.cancelar", "Cancelar"),
     ("geral.fechar", "Fechar"),
+    (
+        "geral.refazer_config",
+        "Para refazer, preencha de novo e salve: o que está gravado será trocado.",
+    ),
     ("geral.nao_encontrada", "Página não encontrada"),
     (
         "geral.nao_encontrada_detalhe",
@@ -70,9 +74,30 @@ const PT_BR: &[(&str, &str)] = &[
         "O servidor respondeu de um jeito inesperado (código {n}). Tente de novo.",
     ),
     ("erro.sem_servidor", "O servidor não respondeu"),
+    (
+        "erro.demorou",
+        "O servidor demorou demais para responder. O que você pediu pode ter sido feito: confira antes de repetir.",
+    ),
+    (
+        "erro.feito_sem_resposta",
+        "O servidor recebeu o pedido, mas a resposta não pôde ser lida. Confira se foi feito antes de repetir.",
+    ),
+    (
+        "erro.resposta_ilegivel",
+        "A resposta do servidor não pôde ser lida. Recarregue a tela; se continuar, confira se o aplicativo e o servidor são da mesma versão.",
+    ),
+    (
+        "app.certificado_nao_confere",
+        "O certificado do servidor não é o da instalação pareada. Se o servidor mudou, pareie de novo; se não mudou, não continue: a rede pode não ser a da loja.",
+    ),
     ("erro.codigo", "código do erro: {id}"),
     // casca
     ("casca.pessoas", "Pessoas"),
+    (
+        "casca.faltou",
+        "Uma parte desta tela não carregou, e as listas podem estar incompletas. {erro}",
+    ),
+    ("casca.sem_contagem", "Não foi possível contar agora"),
     ("casca.novo", "Novo"),
     ("casca.sair", "Sair"),
     (
@@ -1752,6 +1777,8 @@ const PT_BR: &[(&str, &str)] = &[
     ("titular.abertos", "Em aberto"),
     ("titular.atrasados", "Atrasados"),
     ("titular.nenhum", "Nenhum pedido aqui."),
+    ("titular.cortados", "Mostrando {n} de {total} pedidos."),
+    ("titular.aviso_falhou", "Não foi possível conferir os pedidos do titular. {erro}"),
     ("titular.ficha_fechada", "Ficha anonimizada ou excluída"),
     ("titular.respondido_em", "respondido em {dia}"),
     ("titular.prazo", "Prazo para responder"),
@@ -1813,6 +1840,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("incidente.formulario_completo", "Todos os itens preenchidos."),
     ("incidente.formulario_falta", "Faltam itens: complete a avaliação ou os dados do controlador."),
     ("incidente.titulares_n", "{n} titulares"),
+    ("incidente.numero_invalido", "Digite só o número, sem ponto nem texto."),
     ("incidente.titulares_detalhe", "{n} ({c} crianças, {a} adolescentes, {i} idosos)"),
     ("incidente.pequeno_porte", "A organização é agente de tratamento de pequeno porte"),
     ("incidente.pequeno_porte_explica", "Os prazos de comunicar e de complementar contam em dobro. Vale para os incidentes registrados depois; quem declara é a organização."),

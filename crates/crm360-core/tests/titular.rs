@@ -4,6 +4,8 @@
 
 //! Direitos do titular: pedido com prazo, exportar tudo, anonimizar pelo mapa e a lista de supressao.
 
+mod apoio;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -132,6 +134,7 @@ async fn helena(b: &Banco) -> i64 {
                 responsavel_id: None,
                 etapa_id: None,
                 campos: Default::default(),
+                chave_pedido: String::new(),
             },
             &Autor::sistema(),
         )
@@ -521,12 +524,15 @@ async fn data_do_pedido_no_futuro_ou_ilegivel_e_recusada() {
 async fn o_prazo_e_parametro_de_1_a_30_dias() {
     let b = banco().await;
     let eu = usuario(&b, "ana").await;
-    assert_eq!(titular::prazo(&b).await.unwrap(), PrazoTitular { dias: 15 });
+    assert_eq!(
+        titular::prazo(&b).await.unwrap(),
+        PrazoTitular { dias: 15, rev: 0 }
+    );
     for ruim in [0, 31] {
-        let r = titular::salvar_prazo(&b, PrazoTitular { dias: ruim }, &eu).await;
+        let r = titular::salvar_prazo(&b, PrazoTitular { dias: ruim, rev: 0 }, &eu).await;
         assert_eq!(campo(r), ("dias".to_string(), "titular.prazo_invalido"));
     }
-    titular::salvar_prazo(&b, PrazoTitular { dias: 30 }, &eu)
+    titular::salvar_prazo(&b, PrazoTitular { dias: 30, rev: 0 }, &eu)
         .await
         .unwrap();
     let id = ficha(&b, "Caio").await;
@@ -972,8 +978,16 @@ async fn anonimizar_de_novo_ou_pedir_eliminacao_da_anonimizada_e_conflito() {
     let b = banco().await;
     let eu = usuario(&b, "admin").await;
     let id = helena(&b).await;
-    let sobra = eliminacao(&b, id, &eu).await;
-    anonimizar(&b, id, &eu).await;
+    // duas fichas da mesma pessoa, cada uma com o seu pedido, que depois viraram uma
+    let outra = ficha(&b, "Helena da Feira").await;
+    let pedido_id = eliminacao(&b, id, &eu).await;
+    let sobra = eliminacao(&b, outra, &eu).await;
+    mesclar(&b, id, outra).await;
+    let hash = titular::previa(&b, id).await.unwrap().hash;
+    let p = PedidoAnonimizacao { pedido_id, hash };
+    titular::anonimizar(&b, id, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
     let r = titular::abrir_pedido(&b, id, &novo(TipoPedido::Eliminacao), &eu, AGORA).await;
     assert_eq!(conflito(r), "titular.ja_anonimizada");
     let v = titular::previa(&b, id).await.unwrap();
@@ -1248,4 +1262,121 @@ async fn a_lista_no_arquivo_de_outro_banco_nao_vale_aqui() {
     );
     assert_eq!(contar(&b, "SELECT count(*) FROM supressao").await, 0);
     b.fechar().await;
+}
+
+/// Faltou luz no meio de uma linha da lista: o resto fica ilegivel e sem fim de linha. A eliminacao seguinte nao pode
+/// colar nele (viraria uma linha ilegivel so' e nao seria refeita depois de restaurar um backup de antes), e a linha
+/// que nao se le vai para a trilha, uma vez.
+#[tokio::test]
+async fn linha_cortada_na_lista_nao_engole_a_eliminacao_seguinte_e_aparece_na_trilha() {
+    let (p, b, chave) = apoio::em_arquivo("supressao-cortada").await;
+    let db = p.arq("crm.db");
+    let eu = usuario(&b, "admin").await;
+    let id = helena(&b).await;
+    let pasta = p.arq("backup");
+    let antes = backup::fazer(&b, &pasta, AGORA - Duration::hours(1), &Autor::sistema())
+        .await
+        .unwrap();
+    let arquivo = titular::caminho_da_supressao(&db);
+    std::fs::write(&arquivo, "{\"v\":1,\"banco\":\"ab").unwrap();
+    anonimizar(&b, id, &eu).await;
+    b.fechar().await;
+    let s = cofre::Segredo::de_arquivo(&p.arq("crm.segredo")).unwrap();
+    backup::restaurar(&pasta.join(&antes.nome), &db, &s, AGORA)
+        .await
+        .unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert!(titular::varrer(&b, CPF).await.unwrap().is_empty());
+    let ilegivel = "SELECT count(*) FROM evento WHERE tipo = 'titular.supressao_ilegivel'";
+    assert_eq!(contar(&b, ilegivel).await, 1);
+    b.fechar().await;
+    // abrir de novo nao repete o aviso
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(contar(&b, ilegivel).await, 1);
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn pedido_no_ultimo_dia_ainda_nao_esta_atrasado() {
+    let b = banco().await;
+    let eu = usuario(&b, "ana").await;
+    let id = ficha(&b, "Caio").await;
+    let n = NovoPedido {
+        tipo: TipoPedido::Acesso,
+        canal: CanalPedido::Carta,
+        recebido_em: "2026-11-12".into(),
+    };
+    let p = titular::abrir_pedido(&b, id, &n, &eu, AGORA).await.unwrap();
+    assert_eq!(
+        (p.prazo.as_str(), p.dias_restantes),
+        ("2026-11-27", Some(0))
+    );
+    let l = titular::pedidos(&b, EstadoPedido::Aberto, AGORA)
+        .await
+        .unwrap();
+    assert_eq!((l.abertos, l.atrasados), (1, 0));
+    let l = titular::pedidos(&b, EstadoPedido::Aberto, AGORA + Duration::days(1))
+        .await
+        .unwrap();
+    assert_eq!((l.abertos, l.atrasados), (1, 1));
+}
+
+/// O mesmo tipo de pedido, ainda aberto, da mesma pessoa (ou de uma ficha mesclada com ela): um prazo so'.
+#[tokio::test]
+async fn pedido_repetido_da_mesma_pessoa_recusa_enquanto_o_primeiro_esta_aberto() {
+    let b = banco().await;
+    let eu = usuario(&b, "ana").await;
+    let (id, outra) = (ficha(&b, "Caio").await, ficha(&b, "Caio Prado").await);
+    let mut m = PedidoMescla {
+        ficou_id: id,
+        saiu_id: outra,
+        ..Default::default()
+    };
+    m.hash = mescla::planejar(&b, &m).await.unwrap().hash;
+    mescla::mesclar(&b, &m, &eu, AGORA).await.unwrap();
+    let p = titular::abrir_pedido(&b, id, &novo(TipoPedido::Acesso), &eu, AGORA)
+        .await
+        .unwrap();
+    for ficha in [id, outra] {
+        let r = titular::abrir_pedido(&b, ficha, &novo(TipoPedido::Acesso), &eu, AGORA).await;
+        assert!(
+            matches!(r, Err(Erro::Conflito("titular.pedido_repetido"))),
+            "{r:?}"
+        );
+    }
+    // outro tipo entra, e o respondido nao segura o novo
+    titular::abrir_pedido(&b, id, &novo(TipoPedido::Correcao), &eu, AGORA)
+        .await
+        .unwrap();
+    let r = RespostaPedido {
+        acao: AcaoPedido::Atender,
+        motivo: None,
+        rev: p.rev,
+    };
+    titular::responder(&b, p.id, &r, &eu, AGORA).await.unwrap();
+    titular::abrir_pedido(&b, id, &novo(TipoPedido::Acesso), &eu, AGORA)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn prazo_gravado_que_nao_se_le_e_erro_e_nunca_vira_15_dias() {
+    let b = banco().await;
+    let eu = usuario(&b, "ana").await;
+    let id = ficha(&b, "Caio").await;
+    for valor in ["{\"dias\":\"dez\"}", "{\"dias\":90}", "[]"] {
+        sqlx::query(
+            "INSERT INTO configuracao (chave, valor, atualizado_em) VALUES ('titular.prazo', ?, '2026-11-27')
+             ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor",
+        )
+        .bind(valor)
+        .execute(b.pool())
+        .await
+        .unwrap();
+        let r = titular::abrir_pedido(&b, id, &novo(TipoPedido::Acesso), &eu, AGORA).await;
+        assert!(
+            matches!(r, Err(Erro::Conflito("configuracao.ilegivel"))),
+            "{valor}: {r:?}"
+        );
+    }
 }

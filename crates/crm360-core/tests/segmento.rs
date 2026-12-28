@@ -903,7 +903,7 @@ async fn tarefa_de_hoje_atrasa_depois_da_hora_como_na_regra() {
     )
     .await
     .unwrap();
-    // a hora marcada e' a de agora: no minuto cheio ainda nao atrasou; um segundo depois, atrasou
+    // a hora marcada e' a de agora: no minuto cheio ainda nao atrasou; no minuto seguinte, atrasou
     let hora = format!("{:02}:{:02}", local.hour(), local.minute());
     sqlx::query("UPDATE tarefa SET hora = ? WHERE pessoa_id = ?")
         .bind(&hora)
@@ -919,11 +919,11 @@ async fn tarefa_de_hoje_atrasa_depois_da_hora_como_na_regra() {
     let d = todas(vec![c(TipoCondicao::TarefaAtrasada)]);
     let n = |t: OffsetDateTime| segmento::contar(&b, &d, &q, t);
     let regra = |t: OffsetDateTime| tarefa::atrasada(&hoje.to_string(), &hora, hoje, t.time());
-    for t in [marcada, marcada + Duration::seconds(1)] {
+    for t in [marcada, marcada + Duration::seconds(59)] {
         assert_eq!(n(t).await.unwrap() == 1, regra(t), "em {t}");
     }
     assert_eq!(n(marcada).await.unwrap(), 0);
-    assert_eq!(n(marcada + Duration::seconds(1)).await.unwrap(), 1);
+    assert_eq!(n(marcada + Duration::seconds(60)).await.unwrap(), 1);
 }
 
 #[tokio::test]

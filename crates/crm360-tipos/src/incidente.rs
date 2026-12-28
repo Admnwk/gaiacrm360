@@ -223,6 +223,8 @@ pub struct ConfigIncidente {
     pub contato_encarregado: String,
     /// Feriados locais (AAAA-MM-DD), alem dos nacionais, que o calculo ja' conhece.
     pub feriados: Vec<String>,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 /// Registrar um incidente.
@@ -236,6 +238,9 @@ pub struct NovoIncidente {
     pub conhecido_em: String,
     /// O dia em que aconteceu, se ja' se sabe (AAAA-MM-DD; vazio = nao se sabe).
     pub ocorrido_em: String,
+    /// Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se
+    /// perdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.
+    pub chave_pedido: String,
 }
 
 /// A avaliacao do incidente e do risco (art. 6 par. 2 e art. 10 par. 1).

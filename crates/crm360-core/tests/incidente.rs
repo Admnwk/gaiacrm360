@@ -5,6 +5,8 @@
 //! Livro de incidentes: o calendario dos prazos, o registro so' de insercao, as regras de cada passo, os 12 itens do
 //! comunicado e o arquivo ao lado que devolve o livro ao banco restaurado.
 
+mod apoio;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -25,6 +27,16 @@ use time::OffsetDateTime;
 /// Sabado, 28/11/2026, 12h em Brasilia.
 const AGORA: OffsetDateTime = datetime!(2026-11-28 15:00:00 UTC);
 
+/// Grava com a revisao de agora (os testes de revisao velha estao em `configuracao.rs`).
+async fn salvar_config(
+    b: &Banco,
+    c: &ConfigIncidente,
+    autor: &Autor,
+) -> Result<ConfigIncidente, Erro> {
+    let rev = incidente::config(b).await.map_or(0, |g| g.rev);
+    incidente::salvar_config(b, &ConfigIncidente { rev, ..c.clone() }, autor).await
+}
+
 async fn banco() -> Banco {
     Banco::em_memoria().await.expect("banco em memoria")
 }
@@ -38,6 +50,7 @@ async fn registrar(b: &Banco, conhecido_em: &str) -> Incidente {
         titulo: "Notebook da recepcao furtado".into(),
         conhecido_em: conhecido_em.into(),
         ocorrido_em: String::new(),
+        chave_pedido: String::new(),
     };
     incidente::registrar(b, &n, &Autor::sistema(), AGORA)
         .await
@@ -174,6 +187,7 @@ async fn registro_confere_titulo_e_datas() {
         titulo: titulo.into(),
         conhecido_em: conhecido.into(),
         ocorrido_em: ocorrido.into(),
+        chave_pedido: String::new(),
     };
     let s = Autor::sistema();
     for (n, esperado) in [
@@ -218,9 +232,7 @@ async fn pequeno_porte_e_o_declarado_no_dia_do_registro_e_dobra_os_prazos() {
         pequeno_porte: true,
         ..Default::default()
     };
-    incidente::salvar_config(&b, &cfg, &Autor::sistema())
-        .await
-        .unwrap();
+    salvar_config(&b, &cfg, &Autor::sistema()).await.unwrap();
     let dobro = registrar(&b, "2026-11-19").await;
     assert!(dobro.pequeno_porte);
     assert_eq!(dobro.prazos.dias_uteis, 6);
@@ -229,7 +241,7 @@ async fn pequeno_porte_e_o_declarado_no_dia_do_registro_e_dobra_os_prazos() {
     // a declaracao nao dobra: 3 dias uteis depois do fim do prazo dos titulares
     assert_eq!(dobro.prazos.declaracao, "2026-12-03");
 
-    incidente::salvar_config(&b, &ConfigIncidente::default(), &Autor::sistema())
+    salvar_config(&b, &ConfigIncidente::default(), &Autor::sistema())
         .await
         .unwrap();
     let simples = registrar(&b, "2026-11-19").await;
@@ -247,9 +259,7 @@ async fn feriado_local_da_configuracao_entra_no_prazo() {
         feriados: vec!["2026-11-23".into(), " 2026-11-23 ".into(), String::new()],
         ..Default::default()
     };
-    let salvo = incidente::salvar_config(&b, &cfg, &Autor::sistema())
-        .await
-        .unwrap();
+    let salvo = salvar_config(&b, &cfg, &Autor::sistema()).await.unwrap();
     assert_eq!(salvo.feriados, ["2026-11-23"]);
     let i = registrar(&b, "2026-11-19").await;
     assert_eq!(i.prazos.anpd, "2026-11-26");
@@ -257,7 +267,7 @@ async fn feriado_local_da_configuracao_entra_no_prazo() {
         feriados: vec!["23/11".into()],
         ..Default::default()
     };
-    let e = incidente::salvar_config(&b, &ruim, &Autor::sistema())
+    let e = salvar_config(&b, &ruim, &Autor::sistema())
         .await
         .unwrap_err();
     assert_eq!(campo(&e), ("feriados".into(), "incidente.data_invalida"));
@@ -608,6 +618,7 @@ async fn trilha_registra_quem_registrou_e_cada_passo() {
         titulo: "E-mail enviado ao destinatario errado".into(),
         conhecido_em: "2026-11-27".into(),
         ocorrido_em: "2026-11-26".into(),
+        chave_pedido: String::new(),
     };
     let i = incidente::registrar(&b, &n, &ana, AGORA).await.unwrap();
     assert_eq!(i.registrado_por, "ana");
@@ -711,10 +722,9 @@ async fn formulario_monta_os_12_itens_e_diz_o_que_falta() {
         encarregado: "Maria Souza".into(),
         contato_encarregado: "privacidade@exemplo.com.br".into(),
         feriados: vec![],
+        rev: 0,
     };
-    incidente::salvar_config(&b, &cfg, &Autor::sistema())
-        .await
-        .unwrap();
+    salvar_config(&b, &cfg, &Autor::sistema()).await.unwrap();
     let i = passo(
         &b,
         &i,
@@ -792,6 +802,7 @@ async fn backup_de_antes_restaurado_recebe_o_livro_de_volta_e_cifrado_no_arquivo
         titulo: "Notebook da recepcao furtado".into(),
         conhecido_em: "2026-11-19".into(),
         ocorrido_em: String::new(),
+        chave_pedido: String::new(),
     };
     let depois = incidente::registrar(&b, &n, &bia, AGORA).await.unwrap();
     assert_eq!(depois.registrado_por, "bia");
@@ -879,9 +890,7 @@ async fn configuracao_ilegivel_da_erro_em_vez_de_zerar_os_feriados() {
         feriados: vec!["2026-12-08".into()],
         ..Default::default()
     };
-    incidente::salvar_config(&b, &c, &Autor::sistema())
-        .await
-        .unwrap();
+    salvar_config(&b, &c, &Autor::sistema()).await.unwrap();
     sqlx::query(
         "UPDATE configuracao SET valor = '{\"feriados\":\"nenhum\"}' WHERE chave = 'controlador'",
     )
@@ -890,8 +899,61 @@ async fn configuracao_ilegivel_da_erro_em_vez_de_zerar_os_feriados() {
     .unwrap();
     let e = incidente::config(&b).await.unwrap_err();
     assert_eq!(e.codigo(), "configuracao.ilegivel");
-    incidente::salvar_config(&b, &c, &Autor::sistema())
+    let g = salvar_config(&b, &c, &Autor::sistema()).await.unwrap();
+    assert_eq!(g.feriados, c.feriados);
+    assert_eq!(incidente::config(&b).await.unwrap(), g);
+}
+
+/// O passo gravado que nao se le nao some do livro (o registro e' de 5 anos): a leitura diz o que houve.
+#[tokio::test]
+async fn passo_que_nao_se_le_e_erro_e_nao_some_do_livro() {
+    let b = banco().await;
+    let i = registrar(&b, "2026-11-27").await;
+    sqlx::query(
+        "INSERT INTO incidente_passo (marca, incidente_id, tipo, dados, em)
+         VALUES ('m1', ?, 'avaliacao', '{\"categorias\":[\"inventada\"]}', '2026-11-27T12:00:00Z')",
+    )
+    .bind(i.id)
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let r = incidente::ler(&b, i.id).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("incidente.ilegivel"))),
+        "{r:?}"
+    );
+    let r = incidente::listar(&b, AGORA).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("incidente.ilegivel"))),
+        "{r:?}"
+    );
+}
+
+/// Faltou luz no meio de uma linha do livro: a linha seguinte nao cola no resto, e o que nao se le vai para a trilha.
+#[tokio::test]
+async fn linha_cortada_no_livro_nao_engole_a_seguinte_e_aparece_na_trilha() {
+    let (p, b, chave) = apoio::em_arquivo("livro-cortado").await;
+    let db = p.arq("crm.db");
+    let c = backup::fazer(&b, &p.arq("backup"), AGORA, &Autor::sistema())
         .await
         .unwrap();
-    assert_eq!(incidente::config(&b).await.unwrap(), c);
+    std::fs::write(
+        incidente::caminho_dos_incidentes(&db),
+        "{\"v\":1,\"n\":\"ab",
+    )
+    .unwrap();
+    registrar(&b, "2026-11-27").await;
+    b.fechar().await;
+    let s = Segredo::de_arquivo(&p.arq("crm.segredo")).unwrap();
+    backup::restaurar(&p.arq("backup").join(&c.nome), &db, &s, AGORA)
+        .await
+        .unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(incidente::listar(&b, AGORA).await.unwrap().itens.len(), 1);
+    let ilegivel = "SELECT count(*) FROM evento WHERE tipo = 'incidente.arquivo_ilegivel'";
+    assert_eq!(apoio::contar(&b, ilegivel).await, 1);
+    b.fechar().await;
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    assert_eq!(apoio::contar(&b, ilegivel).await, 1, "um aviso so'");
+    b.fechar().await;
 }

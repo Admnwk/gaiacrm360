@@ -174,6 +174,8 @@ pub(crate) fn Casca() -> Element {
         Some(Some(c)) => (c.atrasadas, c.hoje),
         _ => (0, 0),
     };
+    // nao deu para contar e' diferente de nenhuma
+    let sem_contagem = matches!(*contagem.read(), Some(None));
     let no_menu = atrasadas + para_hoje;
     // as entradas esperando decisao: relidas junto com o minuto e a cada decisao
     let triar = eu.perfil.pode(Permissao::EntradaTriar);
@@ -181,14 +183,21 @@ pub(crate) fn Casca() -> Element {
     let entradas_novas = use_resource(move || async move {
         let _ = (minuto(), recarga_entradas());
         if !triar {
-            return 0;
+            return Some(0);
         }
         api.ler::<crm360_tipos::entrada::ContagemEntradas>("/entradas/contagem")
             .await
             .map(|c| c.novas)
-            .unwrap_or(0)
+            .ok()
     });
-    let novas = entradas_novas.read().unwrap_or(0);
+    let novas = entradas_novas.read().flatten().unwrap_or(0);
+    let sem_contagem_entradas = matches!(*entradas_novas.read(), Some(None));
+    // o aviso do que faltou e' da tela de agora
+    let mut faltou = use_context::<Signal<api::Faltou>>();
+    use_effect(use_reactive!(|rota| {
+        let _ = rota;
+        faltou.set(api::Faltou::default());
+    }));
     let em_entradas = matches!(rota, Rota::Entradas {});
     let rotulo_menu = t("casca.hoje_contagem")
         .replace("{n}", &no_menu.to_string())
@@ -355,7 +364,16 @@ pub(crate) fn Casca() -> Element {
                     }
                 }
             }
-            main { Outlet::<Rota> {} }
+            main {
+                if let Some(e) = faltou().0 {
+                    div { class: "aviso", id: "faltou", role: "alert",
+                        {t("casca.faltou").replace("{erro}", &e.mensagem)}
+                        " "
+                        button { class: "botao pequeno", onclick: move |_| faltou.set(api::Faltou::default()), {t("geral.fechar")} }
+                    }
+                }
+                Outlet::<Rota> {}
+            }
             nav {
                 // na mesa a marca mora na barra; no celular fica no topo
                 Link { class: "marca-barra", to: Rota::Hoje {}, title: "gaiacrm360", "aria-label": "gaiacrm360",
@@ -377,6 +395,8 @@ pub(crate) fn Casca() -> Element {
                             "aria-hidden": "true",
                             "{no_menu}"
                         }
+                    } else if sem_contagem {
+                        span { class: "contador", id: "sem-contador-hoje", title: t("casca.sem_contagem"), "?" }
                     }
                 }
                 Link {
@@ -398,6 +418,8 @@ pub(crate) fn Casca() -> Element {
                         span { class: "texto-nav", {t("casca.entradas")} }
                         if novas > 0 {
                             span { class: "contador", id: "contador-entradas", "aria-hidden": "true", "{novas}" }
+                        } else if sem_contagem_entradas {
+                            span { class: "contador", id: "sem-contador-entradas", title: t("casca.sem_contagem"), "?" }
                         }
                     }
                 }

@@ -514,7 +514,34 @@ async fn o_envio_guarda_o_texto_que_o_formulario_mostrou_mesmo_se_saiu_outro_no_
         let x = receber(&b, o, e.clone()).await;
         assert!(!entrada::por_id(&b, x).await.unwrap().marketing, "{falso}");
         assert_eq!(termo_da_entrada(&b, x).await, None);
+        // quem decide sabe que a caixa veio marcada e por que nao valeu
+        let avisos = entrada::por_id(&b, x).await.unwrap().avisos;
+        assert!(
+            avisos.iter().any(|a| a == "entrada.marketing_sem_termo"),
+            "{avisos:?}"
+        );
     }
+    let certo = entrada::por_id(&b, visto).await.unwrap();
+    assert!(certo.avisos.is_empty(), "{:?}", certo.avisos);
+}
+
+/// O id do envio maior que o limite: dois diferentes com o mesmo comeco sao dois envios, e o mesmo repetido e' um.
+#[tokio::test]
+async fn id_do_envio_comprido_nao_se_confunde_com_outro_do_mesmo_comeco() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let base = "é".repeat(255);
+    let e = envio("Ana", "34999990000", "");
+    let mut ids = Vec::new();
+    for r in ["1", "2", "1"] {
+        let r = entrada::receber(&b, o, &format!("{base}{r}"), &e, agora())
+            .await
+            .unwrap();
+        ids.push((r.id, r.repetida));
+    }
+    assert!(!ids[0].1 && !ids[1].1 && ids[2].1, "{ids:?}");
+    assert_ne!(ids[0].0, ids[1].0);
+    assert_eq!(ids[0].0, ids[2].0);
 }
 
 #[tokio::test]

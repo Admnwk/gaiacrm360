@@ -641,6 +641,7 @@ async fn rodar(
 ) -> Resultado<(Vec<LinhaSimulada>, [i64; 3])> {
     let mut linhas = Vec::new();
     let mut contas = [0i64; 3];
+    let do_arquivo = fichas_do_arquivo(&mut *c, &hash_hex(&lido.bytes), lote).await?;
     // chave -> linha do arquivo que ja' virou ficha
     let mut vistos: HashMap<String, i64> = HashMap::new();
     for (n, celulas) in &lido.planilha.linhas {
@@ -695,6 +696,18 @@ async fn rodar(
             linhas.push(linha);
             continue;
         }
+        // sem documento nem contato, quem reconhece a linha e' o arquivo: a ficha que ele ja' criou
+        if minhas.is_empty() {
+            if let Some(id) = do_arquivo.get(&nome) {
+                linha.acao = AcaoLinha::Duplicada;
+                linha.motivo = "importacao.ja_veio_do_arquivo".into();
+                linha.ficha_id = Some(*id);
+                linha.ficha_nome = nome;
+                contas[1] += 1;
+                linhas.push(linha);
+                continue;
+            }
+        }
         // o obrigatorio vale na coluna mapeada; o campo que nao veio fica pendente na ficha importada
         match pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Enviados, autor).await {
             Ok(g) => {
@@ -739,6 +752,24 @@ fn origem_padrao(arquivo: &str) -> String {
     } else {
         format!("Planilha {nome}")
     }
+}
+
+/// Nome -> ficha das importacoes anteriores (nao desfeitas) do mesmo arquivo. Uma leitura so': linha a linha, um arquivo
+/// de 20 mil nomes leria as 20 mil fichas a cada uma.
+async fn fichas_do_arquivo(
+    c: &mut SqliteConnection,
+    hash: &str,
+    lote: Option<i64>,
+) -> Resultado<HashMap<String, i64>> {
+    let v: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT p.nome, p.id FROM importacao i JOIN pessoa p ON p.importacao_id = i.id
+         WHERE i.arquivo_hash = ? AND i.desfeita_em IS NULL AND i.id IS NOT ? AND p.excluido_em IS NULL",
+    )
+    .bind(hash)
+    .bind(lote)
+    .fetch_all(c)
+    .await?;
+    Ok(v.into_iter().collect())
 }
 
 async fn ja_importado(c: &mut SqliteConnection, hash: &str) -> Resultado<Option<String>> {

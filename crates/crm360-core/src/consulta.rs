@@ -25,7 +25,6 @@ use crm360_tipos::consulta::{
     EstadoConsulta, ProvedorConsulta, Situacao,
 };
 use serde_json::{json, Value};
-use sqlx::SqliteConnection;
 use time::{Duration, OffsetDateTime};
 
 use crate::banco::Banco;
@@ -230,13 +229,13 @@ impl Leitura {
 
 /// A configuracao (a padrao, desligada, se ninguem mudou).
 pub async fn config(b: &Banco) -> Resultado<ConfigConsulta> {
-    config_em(&mut *b.pool().acquire().await?).await
-}
-
-async fn config_em(c: &mut SqliteConnection) -> Resultado<ConfigConsulta> {
-    Ok(configuracao::ler(c, CHAVE_CONFIG)
-        .await?
-        .unwrap_or_default())
+    let mut c = b.pool().acquire().await?;
+    let (gravada, rev) =
+        configuracao::ler_com_rev::<ConfigConsulta>(b, &mut c, CHAVE_CONFIG).await?;
+    Ok(ConfigConsulta {
+        rev,
+        ..gravada.unwrap_or_default()
+    })
 }
 
 /// Se a consulta esta ligada (para a tela de cadastro).
@@ -280,7 +279,7 @@ pub async fn salvar_config(
     if !problemas.is_empty() {
         return Err(Erro::Campos(problemas));
     }
-    let limpo = ConfigConsulta {
+    let mut limpo = ConfigConsulta {
         ativa: c.ativa,
         cnpj: servicos(Assunto::Cnpj, &c.cnpj)
             .iter()
@@ -290,20 +289,13 @@ pub async fn salvar_config(
             .iter()
             .map(|p| p.codigo().to_string())
             .collect(),
+        rev: 0,
     };
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
-    )
-    .bind(CHAVE_CONFIG)
-    .bind(serde_json::to_string(&limpo)?)
-    .bind(&em)
-    .bind(autor.usuario_id)
-    .execute(&mut *tx)
-    .await?;
+    configuracao::conferir_rev::<ConfigConsulta>(b, &mut tx, CHAVE_CONFIG, c.rev, |_| true).await?;
+    limpo.rev =
+        configuracao::gravar(b, &mut tx, CHAVE_CONFIG, &limpo, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,

@@ -105,6 +105,7 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
         }
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let vistos = use_resource(move || async move {

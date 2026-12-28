@@ -88,7 +88,8 @@ impl Alcance {
 // ------------------------------------------------------------------ regras puras
 
 /// A tarefa aberta do dia `dia` (e hora `hora`, se tiver) ja' atrasou em `hoje` as `agora` (hora local). Sem hora,
-/// so' atrasa quando o dia passa; com hora, atrasa depois da hora marcada.
+/// so' atrasa quando o dia passa; com hora, atrasa depois do minuto marcado (as 14:30 ainda e' a hora dela). As listas
+/// e o menu usam a mesma regra em SQL ([`ATRASADA`]).
 pub fn atrasada(dia: &str, hora: &str, hoje: Date, agora: Time) -> bool {
     let Some(d) = tempo::ler_data(dia) else {
         return false;
@@ -96,8 +97,11 @@ pub fn atrasada(dia: &str, hora: &str, hoje: Date, agora: Time) -> bool {
     if d != hoje {
         return d < hoje;
     }
-    ler_hora(hora).is_some_and(|h| h < agora)
+    ler_hora(hora).is_some_and(|h| (h.hour(), h.minute()) < (agora.hour(), agora.minute()))
 }
+
+/// A regra de [`atrasada`] em SQL, para a tarefa `t` aberta: `?2` = hoje (`AAAA-MM-DD`), `?3` = agora (`HH:MM`).
+const ATRASADA: &str = "(t.dia < ?2 OR (t.dia = ?2 AND t.hora <> '' AND t.hora < ?3))";
 
 /// `HH:MM` (aceita `H:MM`), de 00:00 a 23:59.
 fn ler_hora(texto: &str) -> Option<Time> {
@@ -365,10 +369,12 @@ pub(crate) async fn conferir_responsavel(
     Ok(())
 }
 
-/// Agenda uma tarefa.
+/// Agenda uma tarefa. O mesmo pedido de novo (a mesma `chave_pedido`) devolve a que ja' foi criada.
 pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado> {
-    let em = tempo::agora_texto();
-    let (hoje, _) = local(tempo::agora(), b.fuso());
+    let agora = tempo::agora();
+    let em = tempo::texto(agora);
+    let (hoje, _) = local(agora, b.fuso());
+    let chave = evento::chave_do_pedido(&n.chave_pedido)?;
     let mut problemas = Vec::new();
     let titulo = conferir_titulo(&n.titulo, &mut problemas);
     let dia = conferir_dia(&n.dia, hoje, None, &mut problemas);
@@ -378,6 +384,13 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
         return Err(Erro::SemPermissao);
     }
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::TAREFA_CRIADA, &a.autor, chave).await? {
+        let rev = sqlx::query_scalar("SELECT rev FROM tarefa WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        return Ok(Gravado { id, rev });
+    }
     match responsavel {
         None => problemas.push(Problema::novo(
             "responsavel_id",
@@ -446,9 +459,12 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
         tipo::TAREFA_CRIADA,
         pessoa_id,
         id,
-        json!({
-            "titulo": titulo, "tipo": n.tipo.codigo(), "dia": dia, "hora": hora, "responsavel_id": responsavel,
-        }),
+        evento::com_chave(
+            json!({
+                "titulo": titulo, "tipo": n.tipo.codigo(), "dia": dia, "hora": hora, "responsavel_id": responsavel,
+            }),
+            chave,
+        ),
     )
     .await?;
     tx.commit().await?;
@@ -836,24 +852,26 @@ pub async fn hoje(b: &Banco, busca: &BuscaHoje, agora: OffsetDateTime) -> Result
     let hoje_txt = dia.to_string();
     let limite_proximos = (dia + Duration::days(PROXIMOS_DIAS)).to_string();
     let inicio_hoje = inicio_do_dia(dia, fuso);
+    let agora_txt = hora_texto(hora);
     let r = busca.responsavel_id;
-    let mut c = b.pool().acquire().await?;
+    // numa leitura so': os blocos sao do mesmo instante
+    let mut c = b.pool().begin().await?;
     let aberta = "t.estado = 'aberta'";
     let atrasadas = bloco_de_tarefas(
         &mut c,
-        &format!("{aberta} AND t.dia < ?2"),
+        &format!("{aberta} AND {ATRASADA}"),
         "t.dia, t.hora = '', t.hora, t.id",
         r,
-        (&hoje_txt, ""),
+        (&hoje_txt, &agora_txt),
         quando,
     )
     .await?;
     let para_hoje = bloco_de_tarefas(
         &mut c,
-        &format!("{aberta} AND t.dia = ?2"),
+        &format!("{aberta} AND t.dia = ?2 AND NOT {ATRASADA}"),
         "t.hora = '', t.hora, t.id",
         r,
-        (&hoje_txt, ""),
+        (&hoje_txt, &agora_txt),
         quando,
     )
     .await?;
@@ -950,17 +968,18 @@ async fn interessados_novos(
     })
 }
 
-/// O que o menu mostra para o usuario: as tarefas abertas dele de dias que passaram e de hoje.
+/// O que o menu e o resumo por e-mail mostram para o usuario: as tarefas abertas dele que atrasaram e as que faltam hoje.
 pub async fn contagem(b: &Banco, usuario_id: i64, agora: OffsetDateTime) -> Resultado<Contagem> {
-    let (dia, _) = local(agora, b.fuso());
+    let (dia, hora) = local(agora, b.fuso());
     let sql = format!(
-        "SELECT COALESCE(SUM(t.dia < ?2), 0), COALESCE(SUM(t.dia = ?2), 0)
+        "SELECT COALESCE(SUM({ATRASADA}), 0), COALESCE(SUM(NOT {ATRASADA}), 0)
          FROM tarefa t LEFT JOIN pessoa p ON p.id = t.pessoa_id
          WHERE {VIVA} AND t.estado = 'aberta' AND t.responsavel_id = ?1 AND t.dia <= ?2"
     );
     let (atrasadas, hoje): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(usuario_id)
         .bind(dia.to_string())
+        .bind(hora_texto(hora))
         .fetch_one(b.pool())
         .await?;
     Ok(Contagem { atrasadas, hoje })

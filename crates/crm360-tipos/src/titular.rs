@@ -219,6 +219,10 @@ pub struct Pedidos {
     pub atrasados: i64,
     /// Quantos dias a organizacao tem para responder.
     pub prazo_dias: i64,
+    /// A revisao do prazo, que quem muda o prazo devolve.
+    pub prazo_rev: i64,
+    /// Quantos pedidos ha' no estado pedido; `itens` traz os 200 primeiros.
+    pub total: i64,
 }
 
 /// O prazo para responder.
@@ -228,11 +232,13 @@ pub struct PrazoTitular {
     /// Dias corridos, de 1 a 30. A lei diz 15 (art. 19 II); 30 so' para agente de pequeno porte (Res. CD/ANPD
     /// 2/2022 art. 14).
     pub dias: i64,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 impl Default for PrazoTitular {
     fn default() -> Self {
-        Self { dias: 15 }
+        Self { dias: 15, rev: 0 }
     }
 }
 

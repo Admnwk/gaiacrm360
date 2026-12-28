@@ -201,6 +201,7 @@ fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element
             diarios: d,
             semanais: s,
             mensais: m,
+            rev: p.rev,
         }),
         _ => None,
     };

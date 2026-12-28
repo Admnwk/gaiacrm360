@@ -482,6 +482,41 @@ async fn o_mesmo_arquivo_de_novo_e_avisado_e_tudo_sai_duplicado() {
     assert_eq!((de_novo.criar, de_novo.duplicadas), (0, 2));
 }
 
+/// A linha so' com o nome nao tem documento nem contato para achar a ficha: quem a reconhece e' o proprio arquivo.
+#[tokio::test]
+async fn linha_so_com_nome_nao_nasce_de_novo_do_mesmo_arquivo() {
+    let b = banco().await;
+    let p = pedido("nomes.csv", "Nome\nMaria\nMaria\nJosé\n".as_bytes());
+    let eu = Autor::sistema();
+    let (lote, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.duplicadas), (3, 0), "no arquivo, sao tres");
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.duplicadas), (0, 3));
+    assert_eq!(s.linhas[0].motivo, "importacao.ja_veio_do_arquivo");
+    assert!(s.linhas[0].ficha_id.is_some());
+    // outro arquivo com o mesmo nome e' outra pessoa
+    let outro = pedido("outros.csv", "Nome\nMaria\n".as_bytes());
+    let s = importacao::simular(&b, &outro, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (1, 0));
+    // desfeita, o arquivo entra de novo
+    let rev: i64 = importacao::lotes(&b)
+        .await
+        .unwrap()
+        .iter()
+        .find(|l| l.id == lote)
+        .unwrap()
+        .rev;
+    importacao::desfazer(&b, lote, rev, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (3, 0));
+}
+
 #[tokio::test]
 async fn erro_de_banco_no_meio_desfaz_a_importacao_inteira() {
     let b = banco().await;

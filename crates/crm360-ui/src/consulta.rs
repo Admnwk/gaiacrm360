@@ -9,7 +9,7 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::consulta::{ConfigConsulta, ProvedorConsulta, Situacao, TesteConsulta};
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -92,6 +92,7 @@ pub(crate) fn ConsultaExterna() -> Element {
     let provedores = use_resource(move || async move {
         api.ler::<Vec<ProvedorConsulta>>("/consulta/provedores")
             .await
+            .map_err(|e| api.faltou(e))
     });
     if !eu.perfil.pode(Permissao::IntegracaoGerir) {
         return rsx! {
@@ -117,8 +118,12 @@ pub(crate) fn ConsultaExterna() -> Element {
         }
         match estado {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorConsulta { c: ConfigConsulta::default(), todos, refazer: true }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-            Some(Ok(c)) => rsx! { EditorConsulta { c, todos } },
+            Some(Ok(c)) => rsx! { EditorConsulta { c, todos, refazer: false } },
         }
     }
 }
@@ -171,8 +176,9 @@ fn Servicos(
 }
 
 #[component]
-fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
+fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>, refazer: bool) -> Element {
     let api = use_api();
+    let mut refazendo = use_signal(|| refazer);
     let mut ativa = use_signal(|| c.ativa);
     let cnpj = use_signal(|| c.cnpj.clone());
     let cep = use_signal(|| c.cep.clone());
@@ -185,8 +191,9 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
         ativa: ativa(),
         cnpj: cnpj(),
         cep: cep(),
+        rev: gravada().rev,
     };
-    let mudou = atual != gravada();
+    let mudou = refazendo() || atual != gravada();
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -198,6 +205,7 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
             ativa: ativa(),
             cnpj: cnpj(),
             cep: cep(),
+            rev: gravada().rev,
         };
         match api
             .enviar::<ConfigConsulta, _>(Metodo::Put, "/consulta/config", &pedido)
@@ -205,6 +213,7 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
         {
             Ok(g) => {
                 gravada.set(g);
+                refazendo.set(false);
                 ok.set(true);
             }
             Err(e) => erro.set(Some(e)),

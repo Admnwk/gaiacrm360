@@ -285,6 +285,7 @@ fn CartaoEntrada(
         esperar(300).await;
         api.ler::<Pagina<PessoaResumo>>(&format!("/pessoas?texto={}&limite=6", codificar(b.trim())))
             .await
+            .map_err(|e| api.faltou(e))
             .map(|p| p.itens)
             .unwrap_or_default()
     });

@@ -96,7 +96,18 @@ async fn aplicar(
     q: &Quem,
 ) -> Result<crm360_tipos::lote::LoteFeito, Erro> {
     let total = lote::previa(b, &busca, q, tempo::agora()).await?.total;
-    lote::aplicar(b, &PedidoLote { busca, acao, total }, q, tempo::agora()).await
+    lote::aplicar(
+        b,
+        &PedidoLote {
+            busca,
+            acao,
+            total,
+            chave_pedido: String::new(),
+        },
+        q,
+        tempo::agora(),
+    )
+    .await
 }
 
 async fn tags(b: &Banco, id: i64) -> Vec<String> {
@@ -448,6 +459,7 @@ async fn lista_que_mudou_desde_a_previa_nao_muda_nada() {
             busca: clientes(),
             acao: etiqueta(TipoAcaoLote::EtiquetaPor, "vip"),
             total: previa.total,
+            chave_pedido: String::new(),
         },
         &q,
         tempo::agora(),
@@ -614,6 +626,7 @@ async fn segmento_roda_como_quem_pede() {
             },
             acao: etiqueta(TipoAcaoLote::EtiquetaPor, "carteira"),
             total: 1,
+            chave_pedido: String::new(),
         },
         &como(u, false),
         tempo::agora(),

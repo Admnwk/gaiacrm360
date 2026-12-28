@@ -60,10 +60,11 @@ pub(crate) fn Avisos() -> Element {
         let _ = recarga();
         api.ler::<Vec<Destino>>("/saidas").await
     });
-    let eventos =
-        use_resource(
-            move || async move { api.ler::<Vec<EventoAssinavel>>("/saidas/eventos").await },
-        );
+    let eventos = use_resource(move || async move {
+        api.ler::<Vec<EventoAssinavel>>("/saidas/eventos")
+            .await
+            .map_err(|e| api.faltou(e))
+    });
     if !eu.perfil.pode(Permissao::IntegracaoGerir) {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",

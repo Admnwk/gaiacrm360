@@ -12,7 +12,7 @@ use crm360_tipos::email::{
 };
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
@@ -267,16 +267,21 @@ pub(crate) fn ServidorDeEmail() -> Element {
         }
         match estado {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorEmail { c: ConfigEmail::default(), refazer: true }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-            Some(Ok(c)) => rsx! { EditorEmail { c } },
+            Some(Ok(c)) => rsx! { EditorEmail { c, refazer: false } },
         }
         UltimosAvisos {}
     }
 }
 
 #[component]
-fn EditorEmail(c: ConfigEmail) -> Element {
+fn EditorEmail(c: ConfigEmail, refazer: bool) -> Element {
     let api = use_api();
+    let mut refazendo = use_signal(|| refazer);
     let catalogo = use_context::<Signal<Catalogo>>();
     let mut ligado = use_signal(|| c.ligado);
     let mut servidor = use_signal(|| c.servidor.clone());
@@ -305,8 +310,9 @@ fn EditorEmail(c: ConfigEmail) -> Element {
         nome_remetente: nome_remetente(),
         hora_resumo: hora_resumo(),
         endereco: endereco(),
+        rev: gravada().rev,
     };
-    let mudou_agora = mudou(&pedido(), &gravada());
+    let mudou_agora = refazendo() || mudou(&pedido(), &gravada());
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -328,6 +334,7 @@ fn EditorEmail(c: ConfigEmail) -> Element {
                 senha.set(String::new());
                 apagar.set(false);
                 gravada.set(g);
+                refazendo.set(false);
                 ok.set(true);
             }
             Err(e) => erro.set(Some(e)),

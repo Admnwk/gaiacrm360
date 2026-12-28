@@ -4,6 +4,36 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+O banco da 0.7.1 abre nesta versão sem passo extra, e a 0.7.1 abre o banco depois dela. Atualize o computador e o
+aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com este servidor.
+
+### Mudou
+
+* API: as configurações (controlador, prazo do titular, consulta de CNPJ, e-mail, uso pela rede e regra dos backups) têm
+  `rev`. O `PUT` leva a revisão lida; se outra pessoa salvou no meio, volta 409 e nada é gravado. Antes o último apagava
+  a mudança do outro sem aviso.
+* API: criar negócio, tarefa ou incidente e aplicar uma ação em lote aceitam `chave_pedido`. Repetir o pedido com a mesma
+  chave devolve o que já foi feito. A tela usa isso quando a resposta se perde e a pessoa tenta de novo.
+* A tarefa de hoje com a hora vencida conta como atrasada no Hoje, no menu, no e-mail e na ficha. Antes só a ficha dizia.
+  Ela atrasa depois do minuto marcado.
+* A tela usa a hora do servidor para "hoje", "venceu" e "atrasada", mesmo com o relógio do aparelho errado.
+
+### Corrigido
+
+* LGPD: linha ilegível no arquivo de eliminações ou de incidentes não esconde as outras, e fica na trilha. Passo ilegível
+  de um incidente aparece como erro, em vez de sumir do livro.
+* LGPD: a revogação que chega enquanto uma mensagem é aberta passa a valer, e a exportação do titular sai de um instante
+  só. A mesma pessoa não fica com dois pedidos iguais em aberto.
+* LGPD: o aceite de ofertas que chega com um texto desconhecido não vale, e quem decide a entrada fica sabendo.
+* Incidente: número de titulares que não se lê aponta o campo, em vez de virar 0.
+* Importação: a linha só com o nome não vira outra ficha quando o mesmo arquivo entra de novo.
+* Webhook: dois envios com identificadores compridos e o mesmo começo não são mais tratados como um.
+* Tela: a lista que não carregou avisa, em vez de aparecer vazia; os contadores do menu mostram "?" quando não dá para
+  contar; o aviso de pedidos do titular diz quando não pôde conferir.
+* Tela: pedido sem resposta não prende mais o botão. A mensagem separa falta de conexão, demora, resposta ilegível e
+  certificado que não é o da instalação.
+* Configuração gravada e ilegível (e-mail, consulta, controlador) pode ser refeita pela tela.
+
 ## 0.7.1 - 2026-12-27
 
 Segurança: a cifra do banco passa para o OpenSSL 4, e o limite de tentativas não se dribla mais atrás de um proxy. O

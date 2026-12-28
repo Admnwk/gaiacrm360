@@ -14,6 +14,12 @@ use crm360_tipos::acesso::{NovoUsuario, Perfil};
 use crm360_tipos::email::{ConfigEmail, SalvaEmail, Seguranca};
 use serde_json::Value;
 
+/// Grava com a revisao de agora (os testes de revisao velha estao em `configuracao.rs`).
+async fn salvar_config(b: &Banco, c: &SalvaEmail, autor: &Autor) -> Result<ConfigEmail, Erro> {
+    let rev = email::config(b).await.map_or(0, |g| g.rev);
+    email::salvar_config(b, &SalvaEmail { rev, ..c.clone() }, autor).await
+}
+
 async fn banco() -> Banco {
     Banco::em_memoria().await.expect("banco em memoria")
 }
@@ -72,7 +78,7 @@ async fn ligado_pede_servidor_e_remetente_e_desligado_grava_vazio() {
         ..bom()
     };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("servidor".into(), "geral.obrigatorio")
     );
     let s = SalvaEmail {
@@ -80,7 +86,7 @@ async fn ligado_pede_servidor_e_remetente_e_desligado_grava_vazio() {
         ..bom()
     };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("remetente".into(), "geral.obrigatorio")
     );
     // desligado: pode gravar pela metade (o administrador preenche aos poucos)
@@ -92,7 +98,7 @@ async fn ligado_pede_servidor_e_remetente_e_desligado_grava_vazio() {
         senha: None,
         ..bom()
     };
-    email::salvar_config(&b, &s, &eu()).await.unwrap();
+    salvar_config(&b, &s, &eu()).await.unwrap();
 }
 
 #[tokio::test]
@@ -114,14 +120,14 @@ async fn servidor_porta_e_remetente_invalidos_sao_recusados() {
             ..bom()
         };
         assert_eq!(
-            campo(email::salvar_config(&b, &s, &eu()).await),
+            campo(salvar_config(&b, &s, &eu()).await),
             ("servidor".into(), codigo::SERVIDOR_INVALIDO),
             "{ruim:?}"
         );
     }
     let s = SalvaEmail { porta: 0, ..bom() };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("porta".into(), codigo::PORTA_INVALIDA)
     );
     for ruim in ["avisos", "avisos@exemplo", "avisos@exemplo..com.br"] {
@@ -130,7 +136,7 @@ async fn servidor_porta_e_remetente_invalidos_sao_recusados() {
             ..bom()
         };
         assert_eq!(
-            campo(email::salvar_config(&b, &s, &eu()).await),
+            campo(salvar_config(&b, &s, &eu()).await),
             ("remetente".into(), codigo::REMETENTE_INVALIDO),
             "{ruim:?}"
         );
@@ -141,7 +147,7 @@ async fn servidor_porta_e_remetente_invalidos_sao_recusados() {
             servidor: ip.into(),
             ..bom()
         };
-        email::salvar_config(&b, &s, &eu())
+        salvar_config(&b, &s, &eu())
             .await
             .unwrap_or_else(|e| panic!("{ip}: {e:?}"));
     }
@@ -155,7 +161,7 @@ async fn usuario_e_senha_andam_juntos() {
         ..bom()
     };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("senha".into(), "geral.obrigatorio")
     );
     let s = SalvaEmail {
@@ -163,7 +169,7 @@ async fn usuario_e_senha_andam_juntos() {
         ..bom()
     };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("usuario".into(), "geral.obrigatorio")
     );
     // servidor que nao pede login: sem usuario e sem senha
@@ -172,13 +178,13 @@ async fn usuario_e_senha_andam_juntos() {
         senha: None,
         ..bom()
     };
-    email::salvar_config(&b, &s, &eu()).await.unwrap();
+    salvar_config(&b, &s, &eu()).await.unwrap();
 }
 
 #[tokio::test]
 async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
     let b = banco().await;
-    let c = email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    let c = salvar_config(&b, &bom(), &eu()).await.unwrap();
     assert!(c.senha_definida);
     assert_eq!(email::config(&b).await.unwrap(), c);
     let json = serde_json::to_string(&c).unwrap();
@@ -194,7 +200,7 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
         nome_remetente: "Outro nome".into(),
         ..bom()
     };
-    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    let c = salvar_config(&b, &s, &eu()).await.unwrap();
     assert!(c.senha_definida);
     assert_eq!(
         email::servidor(&b).await.unwrap().senha,
@@ -206,7 +212,7 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
         senha: Some("senha nova".into()),
         ..bom()
     };
-    email::salvar_config(&b, &s, &eu()).await.unwrap();
+    salvar_config(&b, &s, &eu()).await.unwrap();
     assert_eq!(email::servidor(&b).await.unwrap().senha, "senha nova");
 
     // vazia: apaga (junto com o usuario, que sem senha nao serve)
@@ -215,7 +221,7 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
         senha: Some(String::new()),
         ..bom()
     };
-    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    let c = salvar_config(&b, &s, &eu()).await.unwrap();
     assert!(!c.senha_definida);
     assert_eq!(email::servidor(&b).await.unwrap().senha, "");
 }
@@ -230,7 +236,7 @@ async fn grava_normalizado_e_o_nome_sem_quebra_de_linha() {
         usuario: " avisos@exemplo.com.br ".into(),
         ..bom()
     };
-    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    let c = salvar_config(&b, &s, &eu()).await.unwrap();
     assert_eq!(c.servidor, "smtp.exemplo.com.br");
     assert_eq!(c.remetente, "avisos@exemplo.com.br");
     assert_eq!(c.nome_remetente, "Loja Bcc: alguem@fora.com Exemplo");
@@ -239,26 +245,26 @@ async fn grava_normalizado_e_o_nome_sem_quebra_de_linha() {
         servidor: "[2001:DB8::25]".into(),
         ..bom()
     };
-    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    let c = salvar_config(&b, &s, &eu()).await.unwrap();
     assert_eq!(c.servidor, "2001:db8::25");
 }
 
 #[tokio::test]
 async fn a_trilha_diz_o_que_mudou_na_senha_sem_a_senha() {
     let b = banco().await;
-    email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    salvar_config(&b, &bom(), &eu()).await.unwrap();
     let s = SalvaEmail {
         senha: None,
         ..bom()
     };
-    email::salvar_config(&b, &s, &eu()).await.unwrap();
+    salvar_config(&b, &s, &eu()).await.unwrap();
     let s = SalvaEmail {
         usuario: String::new(),
         senha: Some(String::new()),
         ligado: false,
         ..bom()
     };
-    email::salvar_config(&b, &s, &eu()).await.unwrap();
+    salvar_config(&b, &s, &eu()).await.unwrap();
     let t = trilha(&b).await;
     assert_eq!(t.len(), 3);
     let senhas: Vec<&str> = t.iter().map(|d| d["senha"].as_str().unwrap()).collect();
@@ -288,7 +294,7 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
         ..bom()
     };
     assert_eq!(
-        campo(email::salvar_config(&b, &s, &eu()).await),
+        campo(salvar_config(&b, &s, &eu()).await),
         ("hora_resumo".into(), codigo::HORA_INVALIDA)
     );
     for ruim in [
@@ -303,7 +309,7 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
             ..bom()
         };
         assert_eq!(
-            campo(email::salvar_config(&b, &s, &eu()).await),
+            campo(salvar_config(&b, &s, &eu()).await),
             ("endereco".into(), codigo::ENDERECO_INVALIDO),
             "{ruim:?}"
         );
@@ -313,7 +319,7 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
         endereco: " https://crm.exemplo.com.br/ ".into(),
         ..bom()
     };
-    let c = email::salvar_config(&b, &s, &eu()).await.unwrap();
+    let c = salvar_config(&b, &s, &eu()).await.unwrap();
     assert_eq!(
         (c.hora_resumo, c.endereco.as_str()),
         (0, "https://crm.exemplo.com.br")
@@ -409,7 +415,7 @@ fn toda_classe_de_resultado_tem_codigo_do_catalogo() {
 #[tokio::test]
 async fn configuracao_ilegivel_da_erro_e_so_a_senha_nova_conserta() {
     let b = banco().await;
-    email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    salvar_config(&b, &bom(), &eu()).await.unwrap();
     sqlx::query(
         "UPDATE configuracao SET valor = '{\"seguranca\":\"outra\"}' WHERE chave = 'email_saida'",
     )
@@ -423,8 +429,8 @@ async fn configuracao_ilegivel_da_erro_e_so_a_senha_nova_conserta() {
         senha: None,
         ..bom()
     };
-    let e = email::salvar_config(&b, &sem_senha, &eu()).await;
+    let e = salvar_config(&b, &sem_senha, &eu()).await;
     assert_eq!(e.unwrap_err().codigo(), ilegivel);
-    email::salvar_config(&b, &bom(), &eu()).await.unwrap();
+    salvar_config(&b, &bom(), &eu()).await.unwrap();
     assert!(email::config(&b).await.unwrap().ligado);
 }
