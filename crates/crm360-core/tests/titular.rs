@@ -1344,6 +1344,16 @@ async fn pedido_repetido_da_mesma_pessoa_recusa_enquanto_o_primeiro_esta_aberto(
             "{r:?}"
         );
     }
+    // o que chegou antes do aberto tem prazo mais curto: a recusa diz como fazer valer a data dele
+    let antes = NovoPedido {
+        recebido_em: "2026-11-20".into(),
+        ..novo(TipoPedido::Acesso)
+    };
+    let r = titular::abrir_pedido(&b, id, &antes, &eu, AGORA).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("titular.pedido_mais_antigo"))),
+        "{r:?}"
+    );
     // outro tipo entra, e o respondido nao segura o novo
     titular::abrir_pedido(&b, id, &novo(TipoPedido::Correcao), &eu, AGORA)
         .await

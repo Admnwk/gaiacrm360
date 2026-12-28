@@ -409,6 +409,10 @@ fn Vista(
                             .await
                     }
                 };
+                // entrou outro usuario no meio: a fila foi zerada, e o que aconteceu nao e' da conta dele
+                if !fila.peek().0.contains_key(&id) {
+                    return;
+                }
                 match r {
                     Ok(g) => rev = g.rev,
                     Err(e) => {
@@ -497,7 +501,11 @@ fn Vista(
             while fila.peek().0.contains_key(&id) {
                 crate::api::esperar(100).await;
             }
-            se_na_tela(perda, |p| *p = Some(c));
+            // o movimento foi recusado (outra pessoa mexeu antes): a pessoa le o porque e decide de novo
+            let recusou = aviso.peek().0.as_ref().is_some_and(|a| a.erro);
+            if !recusou {
+                se_na_tela(perda, |p| *p = Some(c));
+            }
         });
     };
 

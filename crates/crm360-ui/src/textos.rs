@@ -1053,6 +1053,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("importar.repete_linha", "repete a linha {n}"),
     ("importar.ja_existe", "já existe: {nome} ({motivo})"),
     ("importar.abrir_ficha", "Abrir a ficha"),
+    ("importar.juntadas", "Linhas em que uma célula entre aspas juntou mais de uma linha do arquivo: {n}. Se não for um endereço ou uma observação de várias linhas, há aspas soltas: corrija a planilha antes de importar."),
     ("importar.amostra", "Viram ficha (amostra)"),
     (
         "importar.sem_consentimento",

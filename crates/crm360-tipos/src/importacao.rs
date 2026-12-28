@@ -173,6 +173,10 @@ pub struct Simulacao {
     pub campos: Vec<Option<String>>,
     /// Linhas com dado (sem o cabecalho e sem as vazias).
     pub total: i64,
+    /// Quantas dessas tem uma celula com quebra de linha e separador dentro das aspas: pode ser endereco em duas linhas, ou
+    /// aspas soltas que juntaram linhas do arquivo. Quem importa confere.
+    #[serde(default)]
+    pub juntadas: i64,
     /// Quantas viram ficha.
     pub criar: i64,
     /// Quantas ja' existem.

@@ -772,6 +772,25 @@ fn aspas_que_nao_fecham_sao_recusadas_em_vez_de_engolir_linhas() {
     assert_eq!(importacao::ler(bom.as_bytes()).unwrap().linhas.len(), 2);
 }
 
+/// A aspa solta que fecha certinho linhas abaixo (15 polegadas) nao se distingue de uma celula de duas linhas: a previa
+/// avisa, e quem importa confere.
+#[tokio::test]
+async fn celula_que_junta_linhas_do_arquivo_e_avisada_na_previa() {
+    let b = banco().await;
+    for (texto, juntadas) in [
+        (
+            "Nome;Origem;Observacao\n\"Ana;1;a\nBia;2;b\nTV 15\";3;c\n",
+            1,
+        ),
+        ("Nome;Origem;Observacao\nAna;1;\"uma\nduas\"\n", 0),
+    ] {
+        let s = importacao::simular(&b, &pedido("x.csv", texto.as_bytes()), &Autor::sistema())
+            .await
+            .unwrap();
+        assert_eq!(s.juntadas, juntadas, "{texto}");
+    }
+}
+
 #[test]
 fn a_linha_sep_vale_com_qualquer_quebra_de_linha() {
     for q in ["\n", "\r\n", "\r"] {

@@ -8974,6 +8974,11 @@
               "null"
             ]
           },
+          "juntadas": {
+            "description": "Quantas dessas tem uma celula com quebra de linha e separador dentro das aspas: pode ser endereco em duas linhas, ou\naspas soltas que juntaram linhas do arquivo. Quem importa confere.",
+            "format": "int64",
+            "type": "integer"
+          },
           "linhas": {
             "description": "As duplicadas e as com erro, todas; das que viram ficha, as 20 primeiras.",
             "items": {

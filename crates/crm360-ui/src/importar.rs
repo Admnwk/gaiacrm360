@@ -309,6 +309,9 @@ fn Conferir(
                     {t("importar.ja_importado").replace("{quando}", &format!("{} {}", data(&quando, eu.fuso_minutos), hora(&quando, eu.fuso_minutos)))}
                 }
             }
+            if s.juntadas > 0 {
+                div { class: "aviso", id: "linhas-juntadas", role: "status", {t("importar.juntadas").replace("{n}", &s.juntadas.to_string())} }
+            }
             div { class: "grade g4",
                 div { class: "cartao numero-do-dia", div { class: "legenda", {t("importar.total")} } div { class: "numero", id: "num-total", "{s.total}" } }
                 div { class: "cartao numero-do-dia", div { class: "legenda", {t("importar.criar")} } div { class: "numero", id: "num-criar", "{s.criar}" } }

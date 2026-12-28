@@ -747,13 +747,14 @@ fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
                 gravado.set(true);
                 // a revisao nova vem com a lista
                 lido.set((Some(d), rev_lida));
+                texto.set(caixa_do_prazo(Some(d)));
                 recarga += 1;
             }
             Err(e) => {
-                // outra pessoa mudou: a caixa volta ao que ela mostra agora
+                // outra pessoa mudou: a caixa passa ao que a lista trouxe, e a recarga traz o que houver de mais novo
                 if e.status == 409 {
-                    let antes = caixa_do_prazo(lido.peek().0);
-                    texto.set(antes);
+                    lido.set(atual);
+                    texto.set(caixa_do_prazo(atual.0));
                     recarga += 1;
                 }
                 erro.set(Some(e));

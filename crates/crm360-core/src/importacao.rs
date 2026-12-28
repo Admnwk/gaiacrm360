@@ -829,7 +829,10 @@ fn simulacao(
     ja: Option<String>,
 ) -> Simulacao {
     let planilha = lido.planilha;
+    let junta = |c: &String| c.contains(['\r', '\n']) && c.contains(planilha.separador);
+    let juntadas = planilha.linhas.iter().filter(|(_, l)| l.iter().any(junta));
     Simulacao {
+        juntadas: juntadas.count() as i64,
         arquivo: p.arquivo.clone(),
         codificacao: planilha.codificacao.into(),
         separador: match planilha.separador {

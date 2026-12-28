@@ -589,20 +589,25 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     if o.duplo_clique && !FACE.is_empty() {
         abrir_navegador(&url);
     }
-    atendimento::atender(ouvinte, app, Limites::default(), async {
-        if let Err(e) = tokio::signal::ctrl_c().await {
-            // sem o sinal, o Ctrl+C nao para com calma, mas o servidor nao pode cair por isso
-            tracing::warn!(erro = %e, "Ctrl+C nao sera' ouvido: para parar, feche a janela");
-            std::future::pending::<()>().await;
-        }
-    })
-    .await;
+    atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
+    // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
     if let Some(t) = da_rede {
-        t.abort();
+        if let Err(e) = t.await {
+            tracing::error!(erro = %e, "uso pela rede nao parou direito");
+        }
     }
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
     banco.fechar().await;
     Ok(())
+}
+
+/// Termina no Ctrl+C. Serve a varios ouvintes: cada um ouve o seu.
+async fn pedido_de_parar() {
+    if let Err(e) = tokio::signal::ctrl_c().await {
+        // sem o sinal, o Ctrl+C nao para com calma, mas o servidor nao pode cair por isso
+        tracing::warn!(erro = %e, "Ctrl+C nao sera' ouvido: para parar, feche a janela");
+        std::future::pending::<()>().await;
+    }
 }
 
 /// O uso pela rede, quando o administrador ligou: o certificado para o IP de agora, o ouvinte HTTPS e o roteador dele
@@ -656,7 +661,7 @@ async fn uso_pela_rede(
     });
     let app = roteador(estado.clone().com_cookie_seguro(true));
     let tarefa = tokio::spawn(async move {
-        atendimento::atender(ouvinte, app, Limites::default(), std::future::pending()).await;
+        atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
     });
     if enderecos.is_empty() {
         eprintln!(

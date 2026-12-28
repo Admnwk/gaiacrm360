@@ -345,15 +345,20 @@ pub async fn abrir_pedido(
     }
     // um prazo por assunto: o mesmo pedido registrado de novo (clique duplo, dois atendentes) teria outro prazo, mais
     // longo que o da lei. O primeiro, ainda aberto, e' o que vale
-    let repetido: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM pedido_titular WHERE pessoa_id IN {} AND tipo = ? AND estado = 'aberto')",
+    let aberto: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT min(recebido_em) FROM pedido_titular WHERE pessoa_id IN {} AND tipo = ? AND estado = 'aberto'",
         lista(&g.pessoas)
     )))
     .bind(n.tipo.codigo())
     .fetch_one(&mut *tx)
     .await?;
-    if repetido {
-        return Err(Erro::Conflito("titular.pedido_repetido"));
+    match aberto {
+        // o pedido registrado nao muda de data: quem atende troca o aberto por este, e o prazo conta do mais antigo
+        Some(d) if tempo::data_texto(recebido) < d => {
+            return Err(Erro::Conflito("titular.pedido_mais_antigo"));
+        }
+        Some(_) => return Err(Erro::Conflito("titular.pedido_repetido")),
+        None => {}
     }
     let id = sqlx::query(
         "INSERT INTO pedido_titular (pessoa_id, tipo, canal, recebido_em, prazo, criado_em, criado_por)

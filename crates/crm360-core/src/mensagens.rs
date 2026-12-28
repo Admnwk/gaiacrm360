@@ -314,6 +314,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("titular.data_invalida", "Data inválida."),
     ("titular.data_futura", "O pedido não pode ter chegado depois de hoje."),
     ("titular.ja_anonimizada", "Esta pessoa já foi anonimizada: não há mais dado dela para eliminar."),
+    ("titular.pedido_mais_antigo", "Esta pessoa já tem um pedido aberto deste tipo, com data mais nova que esta. O prazo conta do mais antigo: recuse o aberto com o motivo Outro e registre este."),
     ("titular.pedido_repetido", "Esta pessoa já tem um pedido aberto deste tipo. O prazo que vale é o do primeiro; responda por ele."),
     ("titular.pedido_respondido", "Este pedido já foi respondido."),
     ("titular.eliminacao_pela_anonimizacao", "O pedido de eliminação é atendido pela anonimização da ficha, não por aqui."),
