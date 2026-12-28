@@ -251,3 +251,43 @@ fn a_impressao_sai_com_as_cores_claras_em_qualquer_tema() {
         assert!(bloco.contains(&linha), "falta {linha} na impressao");
     }
 }
+
+/// Regras de classe simples (`.x{...}`) fora de `@media` e parecidos: nome e declaracoes.
+fn regras_de_classe(css: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
+    let (mut regras, mut abertas, mut inicio) = (Vec::new(), Vec::<(&str, usize)>::new(), 0);
+    for (i, c) in css.char_indices().filter(|(_, c)| matches!(c, '{' | '}')) {
+        if c == '{' {
+            // o comentario antes da regra nao faz parte do nome dela
+            let nome = css[inicio..i].rsplit("*/").next().unwrap_or_default();
+            abertas.push((nome.trim(), i + 1));
+        } else {
+            let (nome, corpo) = abertas.pop().expect("`}` sobrando no app.css");
+            if abertas.is_empty()
+                && nome.starts_with('.')
+                && !nome.contains([' ', ',', ':', '>', '\n'])
+            {
+                let d = css[corpo..i].split(';').filter_map(|d| d.split_once(':'));
+                regras.push((nome, d.map(|(p, v)| (p.trim(), v.trim())).collect()));
+            }
+        }
+        inicio = i + 1;
+    }
+    regras
+}
+
+#[test]
+fn uma_classe_nao_tem_duas_regras_que_discordam() {
+    let regras = regras_de_classe(CSS);
+    assert!(regras.len() > 100, "so' {} regras lidas", regras.len());
+    let mut brigas = Vec::new();
+    for (i, (nome, d)) in regras.iter().enumerate() {
+        for (_, outra) in regras[i + 1..].iter().filter(|(n, _)| n == nome) {
+            let difere = |(p, v): &&(&str, &str)| outra.iter().any(|(q, w)| p == q && v != w);
+            brigas.extend(d.iter().filter(difere).map(|(p, _)| format!("{nome}: {p}")));
+        }
+    }
+    assert!(
+        brigas.is_empty(),
+        "duas telas com a mesma classe, e a de baixo muda a de cima: {brigas:?}"
+    );
+}

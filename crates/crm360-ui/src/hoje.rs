@@ -276,7 +276,7 @@ fn PrimeirosPassos() -> Element {
 #[component]
 fn Passo(id: &'static str, feito: bool, texto: &'static str, children: Element) -> Element {
     rsx! {
-        li { class: if feito { "passo feito" } else { "passo" }, id, "data-feito": if feito { "1" } else { "0" },
+        li { class: if feito { "passo-inicial feito" } else { "passo-inicial" }, id, "data-feito": if feito { "1" } else { "0" },
             span { class: "marca-passo", "aria-hidden": "true", if feito { "✓" } }
             div {
                 div { class: "rotulo", {texto} }
