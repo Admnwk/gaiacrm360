@@ -252,42 +252,51 @@ fn a_impressao_sai_com_as_cores_claras_em_qualquer_tema() {
     }
 }
 
-/// Regras de classe simples (`.x{...}`) fora de `@media` e parecidos: nome e declaracoes.
-fn regras_de_classe(css: &str) -> Vec<(&str, Vec<(&str, &str)>)> {
-    let (mut regras, mut abertas, mut inicio) = (Vec::new(), Vec::<(&str, usize)>::new(), 0);
-    for (i, c) in css.char_indices().filter(|(_, c)| matches!(c, '{' | '}')) {
+/// As classes com mais de uma regra so' delas (`.x{...}`) fora de `@media` e parecidos. A lista (`.x,.y{...}`) fica de
+/// fora: e' o jeito de duas classes partilharem um pedaco do estilo.
+fn classes_repetidas(css: &str) -> (usize, Vec<String>) {
+    let mut limpo = String::new();
+    let mut resto = css;
+    while let Some((antes, depois)) = resto.split_once("/*") {
+        limpo.push_str(antes);
+        resto = depois.split_once("*/").map_or("", |(_, r)| r);
+    }
+    limpo.push_str(resto);
+    let (mut vistas, mut repetidas) = (std::collections::HashSet::new(), Vec::new());
+    let (mut fundo, mut inicio) = (0usize, 0);
+    for (i, c) in limpo.char_indices().filter(|(_, c)| matches!(c, '{' | '}')) {
         if c == '{' {
-            // o comentario antes da regra nao faz parte do nome dela
-            let nome = css[inicio..i].rsplit("*/").next().unwrap_or_default();
-            abertas.push((nome.trim(), i + 1));
-        } else {
-            let (nome, corpo) = abertas.pop().expect("`}` sobrando no app.css");
-            if abertas.is_empty()
-                && nome.starts_with('.')
-                && !nome.contains([' ', ',', ':', '>', '\n'])
-            {
-                let d = css[corpo..i].split(';').filter_map(|d| d.split_once(':'));
-                regras.push((nome, d.map(|(p, v)| (p.trim(), v.trim())).collect()));
+            let nome = limpo[inicio..i].trim();
+            let so_a_classe = nome.strip_prefix('.').is_some_and(|n| {
+                n.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            });
+            if fundo == 0 && so_a_classe && !vistas.insert(nome.to_owned()) {
+                repetidas.push(nome.to_owned());
             }
+            fundo += 1;
+        } else {
+            fundo = fundo.checked_sub(1).expect("`}` sobrando no app.css");
         }
         inicio = i + 1;
     }
-    regras
+    (vistas.len(), repetidas)
 }
 
 #[test]
-fn uma_classe_nao_tem_duas_regras_que_discordam() {
-    let regras = regras_de_classe(CSS);
-    assert!(regras.len() > 100, "so' {} regras lidas", regras.len());
-    let mut brigas = Vec::new();
-    for (i, (nome, d)) in regras.iter().enumerate() {
-        for (_, outra) in regras[i + 1..].iter().filter(|(n, _)| n == nome) {
-            let difere = |(p, v): &&(&str, &str)| outra.iter().any(|(q, w)| p == q && v != w);
-            brigas.extend(d.iter().filter(difere).map(|(p, _)| format!("{nome}: {p}")));
-        }
+fn uma_classe_tem_uma_regra_so() {
+    // a lista dos primeiros passos e o cartao do negocio usavam `.passo`, e a de baixo mudava a de cima
+    for (css, espera) in [
+        (".x{gap:1px}.y{gap:2px}", 0),
+        (".x{gap:1px}.x{gap:2px}", 1),
+        (".x{display:flex}.x{width:100%}", 1),
+        (".x{margin:0}/* outra { tela */\n.x{margin-bottom:4px}", 1),
+        (".x,.y{gap:1px}.x{color:red}", 0),
+        (".x{gap:1px}@media print{.x{gap:2px}}.z .x{gap:3px}", 0),
+    ] {
+        assert_eq!(classes_repetidas(css).1.len(), espera, "{css}");
     }
-    assert!(
-        brigas.is_empty(),
-        "duas telas com a mesma classe, e a de baixo muda a de cima: {brigas:?}"
-    );
+    let (lidas, repetidas) = classes_repetidas(CSS);
+    assert!(lidas > 100, "so' {lidas} classes lidas");
+    assert!(repetidas.is_empty(), "duas regras: {repetidas:?}");
 }
