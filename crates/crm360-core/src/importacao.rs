@@ -724,8 +724,9 @@ async fn rodar(
             linhas.push(linha);
             continue;
         }
-        // sem documento nem contato, quem reconhece a linha e' o arquivo: a ficha que ele ja' criou
-        if minhas.is_empty() {
+        // sem documento nem contato, quem reconhece a linha e' o arquivo: a ficha que ele ja' criou. O contato que veio e
+        // nao vale continua sendo erro da linha
+        if minhas.is_empty() && e.documento.trim().is_empty() && e.contatos.is_empty() {
             // uma ficha por linha: o homonimo que nao entrou da outra vez entra agora
             if let Some(id) = do_arquivo.get_mut(&nome).and_then(VecDeque::pop_front) {
                 linha.acao = AcaoLinha::Duplicada;

@@ -567,6 +567,25 @@ async fn homonimo_sem_contato_que_falhou_entra_quando_o_arquivo_volta() {
     );
 }
 
+/// A linha com contato que nao vale e' erro nas duas vezes: nao toma a ficha do homonimo sem contato.
+#[tokio::test]
+async fn contato_invalido_continua_erro_quando_o_arquivo_volta() {
+    let b = banco().await;
+    let eu = Autor::sistema();
+    let p = pedido("ana.csv", b"Nome;Email\nAna;ana.sem.arroba\nAna;\n");
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.erros), (1, 1), "{:?}", s.linhas);
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!(
+        (s.criar, s.duplicadas, s.erros),
+        (0, 1, 1),
+        "{:?}",
+        s.linhas
+    );
+}
+
 /// Uma ficha responde por uma linha so', e a que a planilha achou pelo telefone nao responde por mais ninguem.
 #[tokio::test]
 async fn cada_ficha_do_arquivo_responde_por_uma_linha() {

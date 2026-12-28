@@ -326,6 +326,17 @@ impl Api {
         caminho: &str,
         corpo: &C,
     ) -> Result<T, ErroApi> {
+        self.criar_e(caminho, corpo, |_| ()).await
+    }
+
+    /// Como [`Self::criar`], e chama `gravou` com o que foi criado mesmo que a tela ja' tenha saido. O rascunho que
+    /// sobrevive a folha se limpa ali: reabrir e salvar de novo criaria outro. So' mexa em sinal da raiz.
+    pub(crate) async fn criar_e<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        caminho: &str,
+        corpo: &C,
+        gravou: impl FnOnce(&T) + 'static,
+    ) -> Result<T, ErroApi> {
         let mut pendentes = self.do_usuario.pendentes;
         let mut v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
         let chave = pendentes.write().chave(
@@ -341,6 +352,9 @@ impl Api {
         dioxus::core::spawn_forever(async move {
             let r = self.enviar::<T, _>(Metodo::Post, &caminho, &v).await;
             pendentes.write().respondido(&chave, r.as_ref().err());
+            if let Ok(g) = &r {
+                gravou(g);
+            }
             let acorda = {
                 let mut e = entrega.borrow_mut();
                 e.0 = Some(r);

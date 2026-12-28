@@ -656,13 +656,13 @@ pub async fn politica_com_rev(banco: &Banco) -> Resultado<(Politica, i64)> {
 }
 
 /// Muda a regra de rotacao: confere a faixa, grava e anota na trilha, numa transacao. `rev` velha = outra pessoa mudou
-/// no meio (conflito); a gravada que nao se le, ou fora da faixa, se troca com qualquer uma.
+/// no meio (conflito); a gravada que nao se le, ou fora da faixa, se troca com qualquer uma. Devolve a revisao nova.
 pub async fn salvar_politica(
     banco: &Banco,
     p: &Politica,
     rev: i64,
     usuario_id: i64,
-) -> Resultado<()> {
+) -> Resultado<i64> {
     if p.conferir().is_err() {
         return Err(Erro::campo("politica", "backup.politica_invalida"));
     }
@@ -677,7 +677,7 @@ pub async fn salvar_politica(
         g.politica().conferir().is_ok()
     })
     .await?;
-    configuracao::gravar(
+    let rev = configuracao::gravar(
         banco,
         &mut tx,
         CHAVE_POLITICA,
@@ -700,7 +700,7 @@ pub async fn salvar_politica(
     )
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(rev)
 }
 
 // ------------------------------------------------------------------ a rotina

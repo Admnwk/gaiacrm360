@@ -10314,7 +10314,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticaBackup"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {

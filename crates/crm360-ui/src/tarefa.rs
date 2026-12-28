@@ -431,7 +431,20 @@ pub(crate) fn Folha() -> Element {
                 Ok(p) => {
                     locais.set(Vec::new());
                     enviando.set(true);
-                    api.criar::<Gravado, _>("/tarefas", &p).await
+                    // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim
+                    let gravou = move |_: &Gravado| {
+                        if *rascunho.peek() == r {
+                            rascunho.set(RascunhoTarefa::default());
+                            folha.set(FolhaTarefa(false));
+                        }
+                        recarga.write().0 += 1;
+                    };
+                    let feito = api.criar_e::<Gravado, _>("/tarefas", &p, gravou).await;
+                    if let Err(e) = feito {
+                        erro.set(Some(e));
+                    }
+                    enviando.set(false);
+                    return;
                 }
                 Err(v) => {
                     locais.set(v);

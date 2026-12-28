@@ -175,7 +175,8 @@ pub(crate) fn Folha() -> Element {
             return;
         }
         erro.set(None);
-        let pedido = match rascunho.peek().pedido(eu.id) {
+        let enviado = rascunho.peek().clone();
+        let pedido = match enviado.pedido(eu.id) {
             Ok(p) => p,
             Err(v) => {
                 locais.set(v);
@@ -184,11 +185,19 @@ pub(crate) fn Folha() -> Element {
         };
         locais.set(Vec::new());
         enviando.set(true);
-        match api.criar::<Gravado, _>("/negocios", &pedido).await {
-            Ok(g) => {
+        // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim, e o que mudou nesse meio fica
+        let gravou = move |_: &Gravado| {
+            if *rascunho.peek() == enviado {
                 rascunho.set(RascunhoNegocio::default());
                 folha.set(FolhaNegocio(false));
-                recarga.write().0 += 1;
+            }
+            recarga.write().0 += 1;
+        };
+        match api
+            .criar_e::<Gravado, _>("/negocios", &pedido, gravou)
+            .await
+        {
+            Ok(g) => {
                 navegador.push(Rota::Negocio { id: g.id });
             }
             Err(e) => erro.set(Some(e)),

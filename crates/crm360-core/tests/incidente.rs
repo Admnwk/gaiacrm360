@@ -929,6 +929,26 @@ async fn passo_que_nao_se_le_e_erro_e_nao_some_do_livro() {
     );
 }
 
+/// O prazo do complemento conta do dia do comunicado: dia que nao se le e' erro, e nao um incidente sem esse prazo.
+#[tokio::test]
+async fn dia_do_comunicado_que_nao_se_le_nao_some_com_o_prazo() {
+    let b = banco().await;
+    let i = registrar(&b, "2026-11-27").await;
+    sqlx::query(
+        "INSERT INTO incidente_passo (marca, incidente_id, tipo, dados, em)
+         VALUES ('m1', ?, 'comunicado_anpd', '{\"em\":\"xx\"}', '2026-11-27T12:00:00Z')",
+    )
+    .bind(i.id)
+    .execute(b.pool())
+    .await
+    .unwrap();
+    let r = incidente::ler(&b, i.id).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("incidente.ilegivel"))),
+        "{r:?}"
+    );
+}
+
 /// Faltou luz no meio de uma linha do livro: a linha seguinte nao cola no resto, e o que nao se le vai para a trilha.
 #[tokio::test]
 async fn linha_cortada_no_livro_nao_engole_a_seguinte_e_aparece_na_trilha() {

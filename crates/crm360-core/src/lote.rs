@@ -252,7 +252,8 @@ pub async fn aplicar(
     })
 }
 
-/// O resultado do lote que este mesmo pedido ja' aplicou: `alterados` se conta nos eventos dele, gravados em seguida.
+/// O resultado do lote que este mesmo pedido ja' aplicou: `alterados` se conta nos eventos dele, gravados em seguida. O
+/// da pessoa anonimizada depois perdeu o `lote_id`, e se reconhece pela hora e pelo autor do lote.
 async fn ja_feito(c: &mut SqliteConnection, lote_id: i64) -> Resultado<LoteFeito> {
     let total: i64 =
         sqlx::query_scalar("SELECT json_extract(dados, '$.total') FROM evento WHERE id = ?")
@@ -260,8 +261,10 @@ async fn ja_feito(c: &mut SqliteConnection, lote_id: i64) -> Resultado<LoteFeito
             .fetch_one(&mut *c)
             .await?;
     let alterados: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM evento WHERE id > ?1 AND id <= ?1 + ?2 AND anonimizado = 0
-                AND json_extract(dados, '$.lote_id') = ?1",
+        "SELECT count(*) FROM evento e JOIN evento l ON l.id = ?1
+         WHERE e.id > ?1 AND e.id <= ?1 + ?2
+           AND (json_extract(e.dados, '$.lote_id') = ?1
+                OR (e.anonimizado = 1 AND e.em = l.em AND e.usuario_id IS l.usuario_id))",
     )
     .bind(lote_id)
     .bind(total)

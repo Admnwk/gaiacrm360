@@ -2766,10 +2766,11 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
-    let r = api.get("/api/v1/backups", Some(&admin)).await;
-    let rev = r.corpo["politica"]["rev"].clone();
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    // volta a revisao nova, que o proximo salvar leva
+    let rev = r.corpo["rev"].clone();
     assert_ne!(rev, json!(0));
+    let r = api.get("/api/v1/backups", Some(&admin)).await;
     assert_eq!(
         r.corpo["politica"],
         json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": rev})
@@ -2805,7 +2806,7 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     let r = api.get("/api/v1/backups", Some(&admin)).await;
     assert_eq!(r.corpo["politica_ilegivel"], false);
 

@@ -204,6 +204,12 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
             .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
+    // com o lote no ar a folha espera a resposta (o pedido tem prazo): fechar perderia a conta do que mudou
+    let sair = move || {
+        if !enviando() {
+            fechar.call(());
+        }
+    };
     let aplicar = move |total: i64| {
         let busca = busca.clone();
         async move {
@@ -258,7 +264,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
         .collect();
 
     rsx! {
-        div { class: "veu", onclick: move |_| fechar.call(()),
+        div { class: "veu", onclick: move |_| sair(),
             div { class: "folha", id: "folha-lote", role: "dialog", "aria-label": t("lote.titulo"),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
@@ -267,7 +273,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                 if let Some(f) = resultado() {
                     div { class: "aviso ok", id: "lote-resultado", role: "status", {texto_do_resultado(&f)} }
                     div { class: "acoes",
-                        button { class: "botao cheio", id: "lote-fechar", onclick: move |_| fechar.call(()), {t("geral.fechar")} }
+                        button { class: "botao cheio", id: "lote-fechar", onclick: move |_| sair(), {t("geral.fechar")} }
                     }
                 } else {
                     div { class: "campo",
@@ -392,7 +398,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                 }
                             }
                         }
-                        button { class: "link", onclick: move |_| fechar.call(()), {t("geral.cancelar")} }
+                        button { class: "link", onclick: move |_| sair(), {t("geral.cancelar")} }
                     }
                 }
             }

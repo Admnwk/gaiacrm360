@@ -341,7 +341,8 @@ fn prazos(l: &LinhaIncidente, r: &Retrato, locais: &BTreeSet<Date>) -> Resultado
         complemento: r
             .anpd
             .as_ref()
-            .and_then(|c| tempo::ler_data(&c.em))
+            .map(|c| tempo::ler_data(&c.em).ok_or_else(|| ilegivel(l.id, "comunicado_anpd")))
+            .transpose()?
             .map(|em| tempo::data_texto(dias_uteis_depois(em, DIAS_COMPLEMENTO * vezes, locais))),
     })
 }
@@ -645,7 +646,8 @@ fn conferir_passo(i: &Incidente, p: &Passo, hoje: Date) -> Resultado<Passo> {
             if i.declaracao.is_some() {
                 return Err(Erro::Conflito("incidente.ja_declarado"));
             }
-            let desde = tempo::ler_data(&t.em).unwrap_or(conhecido);
+            let desde =
+                tempo::ler_data(&t.em).ok_or_else(|| ilegivel(i.id, "comunicado_titulares"))?;
             let em = data_de_envio("em", &d.em, desde, hoje)?;
             Passo::DeclaracaoTitulares(Declaracao {
                 em: tempo::data_texto(em),
@@ -655,7 +657,7 @@ fn conferir_passo(i: &Incidente, p: &Passo, hoje: Date) -> Resultado<Passo> {
             let Some(a) = &i.comunicado_anpd else {
                 return Err(Erro::Conflito("incidente.complemento_sem_comunicado"));
             };
-            let desde = tempo::ler_data(&a.em).unwrap_or(conhecido);
+            let desde = tempo::ler_data(&a.em).ok_or_else(|| ilegivel(i.id, "comunicado_anpd"))?;
             let em = data_de_envio("em", &c.em, desde, hoje)?;
             Passo::ComplementoAnpd(Complemento {
                 em: tempo::data_texto(em),
