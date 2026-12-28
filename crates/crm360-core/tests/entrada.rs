@@ -1462,3 +1462,27 @@ async fn o_negocio_aberto_na_triagem_nao_exige_o_campo_obrigatorio_e_nasce_pende
     let c = &n.campos[0];
     assert_eq!((c.chave.as_str(), c.pendente), ("potencia", true));
 }
+
+/// Ate' a versao 0.7 o id com mais de 255 caracteres era gravado cortado: a reentrega daquele envio ainda e' repetida, e
+/// outro envio com o mesmo comeco entra.
+#[tokio::test]
+async fn reentrega_de_envio_gravado_com_o_id_cortado_e_repetida() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let id = "x".repeat(300);
+    let ana = envio("Ana", "34999990000", "");
+    let r = entrada::receber(&b, o, "antigo", &ana, agora())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE entrada SET ref_externa = ? WHERE id = ?")
+        .bind(&id[..255])
+        .bind(r.id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let de_novo = entrada::receber(&b, o, &id, &ana, agora()).await.unwrap();
+    assert_eq!((de_novo.id, de_novo.repetida), (r.id, true));
+    let bia = envio("Bia", "34999991111", "");
+    let outro = entrada::receber(&b, o, &id, &bia, agora()).await.unwrap();
+    assert!(!outro.repetida, "outro envio com o mesmo comeco entra");
+}

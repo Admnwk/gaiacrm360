@@ -551,6 +551,27 @@ pub(crate) async fn esperar(ms: u32) {
 mod testes {
     use super::{prazo_do_pedido, ErroApi, Metodo, Pendentes};
 
+    /// Quem cria registro por um formulario que pode sair segura o formulario ate' a resposta. Sem isso ele sai, o
+    /// registro nasce sem ninguem ver, e criar de novo faz outro.
+    #[test]
+    fn o_formulario_que_cria_fica_parado_enquanto_grava() {
+        for (nome, fonte) in [
+            ("novo", include_str!("novo.rs")),
+            ("negocio", include_str!("negocio.rs")),
+            ("tarefa", include_str!("tarefa.rs")),
+            ("incidente", include_str!("incidente.rs")),
+        ] {
+            assert!(
+                fonte.contains("api\n            .criar") || fonte.contains("api.criar"),
+                "{nome}"
+            );
+            assert!(
+                fonte.contains(r#""inert": enviando().then_some("")"#),
+                "{nome}: o formulario nao para enquanto grava"
+            );
+        }
+    }
+
     #[test]
     fn repetir_o_pedido_sem_resposta_leva_a_mesma_chave_e_depois_da_resposta_outra() {
         let n = std::cell::Cell::new(0);

@@ -107,6 +107,8 @@ pub(crate) fn Livro() -> Element {
     let eu = use_eu();
     let recarga = use_signal(|| 0_u32);
     let mut abrindo = use_signal(|| None::<&'static str>);
+    // o registro no ar segura o formulario: sair no meio esconderia o incidente gravado, e registrar de novo criaria outro
+    let enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
         let _ = recarga();
         api.ler::<Incidentes>("/incidentes").await
@@ -126,13 +128,13 @@ pub(crate) fn Livro() -> Element {
                 p { class: "suave", {t("incidente.explica")} }
             }
             div { class: "acoes",
-                button { class: "botao pequeno", id: "novo-incidente", onclick: move |_| abrindo.set(Some("novo")), {t("incidente.registrar")} }
-                button { class: "botao contorno pequeno", id: "abrir-controlador", onclick: move |_| abrindo.set(Some("controlador")), {t("incidente.controlador")} }
+                button { class: "botao pequeno", id: "novo-incidente", disabled: enviando(), onclick: move |_| abrindo.set(Some("novo")), {t("incidente.registrar")} }
+                button { class: "botao contorno pequeno", id: "abrir-controlador", disabled: enviando(), onclick: move |_| abrindo.set(Some("controlador")), {t("incidente.controlador")} }
                 Link { class: "botao contorno pequeno", id: "ir-finalidades-incidentes", to: Rota::Finalidades {}, {t("casca.finalidades")} }
             }
         }
         match abrindo() {
-            Some("novo") => rsx! { NovoIncidenteForm { cancelar: move |_| abrindo.set(None) } },
+            Some("novo") => rsx! { NovoIncidenteForm { enviando, cancelar: move |_| abrindo.set(None) } },
             Some("controlador") => rsx! { ControladorForm { fechar: move |_| abrindo.set(None) } },
             _ => rsx! {},
         }
@@ -174,14 +176,14 @@ pub(crate) fn Livro() -> Element {
 }
 
 #[component]
-fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
+fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element {
     let api = use_api();
     let eu = use_eu();
     let mut titulo = use_signal(String::new);
     let mut conhecido = use_signal(String::new);
     let mut ocorrido = use_signal(String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
-    let mut enviando = use_signal(|| false);
+    let mut enviando = enviando;
     let nav = use_navigator();
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
     let confirmar = move |_| async move {
@@ -210,7 +212,7 @@ fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
             .and_then(|e| e.do_campo(campo).map(str::to_string))
     };
     rsx! {
-        div { class: "cartao", id: "form-incidente", style: "margin-top:12px",
+        div { class: "cartao", id: "form-incidente", "inert": enviando().then_some(""), style: "margin-top:12px",
             h2 { {t("incidente.registrar")} }
             p { class: "legenda", {t("incidente.sem_titular")} }
             label { class: "campo",
@@ -243,22 +245,35 @@ fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
 #[component]
 fn ControladorForm(fechar: Callback<()>) -> Element {
     let api = use_api();
-    let atual =
-        use_resource(move || async move { api.ler::<ConfigIncidente>("/controlador").await });
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    let atual = use_resource(move || async move {
+        recarga();
+        api.ler::<ConfigIncidente>("/controlador").await
+    });
     let estado = atual.read().clone();
     match estado {
         None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
         Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
             div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-            ControladorCampos { c: ConfigIncidente::default(), fechar }
+            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro }
         },
         Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-        Some(Ok(c)) => rsx! { ControladorCampos { c, fechar } },
+        Some(Ok(c)) => rsx! {
+            for c in [c] {
+                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro }
+            }
+        },
     }
 }
 
 #[component]
-fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
+fn ControladorCampos(
+    c: ConfigIncidente,
+    fechar: Callback<()>,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
     let mut controlador = use_signal(|| c.controlador.clone());
     let mut documento = use_signal(|| c.documento.clone());
@@ -266,7 +281,7 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
     let mut encarregado = use_signal(|| c.encarregado.clone());
     let mut contato = use_signal(|| c.contato_encarregado.clone());
     let mut feriados = use_signal(|| c.feriados.join("\n"));
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let (mut recarga, mut erro) = (recarga, erro);
     let mut salvo = use_signal(|| false);
     let mut enviando = use_signal(|| false);
     let mut rev = use_signal(|| c.rev);
@@ -300,7 +315,12 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
                 rev.set(c.rev);
                 salvo.set(true);
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                if e.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };

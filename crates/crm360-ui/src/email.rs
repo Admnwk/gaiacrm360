@@ -249,7 +249,12 @@ fn nome_da_seguranca(s: Seguranca) -> &'static str {
 pub(crate) fn ServidorDeEmail() -> Element {
     let api = use_api();
     let eu = use_eu();
-    let config = use_resource(move || async move { api.ler::<ConfigEmail>("/email/config").await });
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    let config = use_resource(move || async move {
+        recarga();
+        api.ler::<ConfigEmail>("/email/config").await
+    });
     if !eu.perfil.pode(Permissao::IntegracaoGerir) {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
@@ -270,17 +275,26 @@ pub(crate) fn ServidorDeEmail() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
                 div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-                EditorEmail { c: ConfigEmail::default(), refazer: true }
+                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro }
             },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-            Some(Ok(c)) => rsx! { EditorEmail { c, refazer: false } },
+            Some(Ok(c)) => rsx! {
+                for c in [c] {
+                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro }
+                }
+            },
         }
         UltimosAvisos {}
     }
 }
 
 #[component]
-fn EditorEmail(c: ConfigEmail, refazer: bool) -> Element {
+fn EditorEmail(
+    c: ConfigEmail,
+    refazer: bool,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
     let mut refazendo = use_signal(|| refazer);
     let catalogo = use_context::<Signal<Catalogo>>();
@@ -296,7 +310,7 @@ fn EditorEmail(c: ConfigEmail, refazer: bool) -> Element {
     let mut hora_resumo = use_signal(|| c.hora_resumo);
     let mut endereco = use_signal(|| c.endereco.clone());
     let mut gravada = use_signal(|| c.clone());
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let (mut recarga, mut erro) = (recarga, erro);
     let mut ok = use_signal(|| false);
     let mut resultado = use_signal(|| None::<Result<TesteEmail, ErroApi>>);
     let mut enviando = use_signal(|| false);
@@ -338,7 +352,12 @@ fn EditorEmail(c: ConfigEmail, refazer: bool) -> Element {
                 refazendo.set(false);
                 ok.set(true);
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                if e.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };

@@ -5,13 +5,14 @@
 //! O laco que atende as conexoes, no lugar do `axum::serve`: ele nao da' prazo ao cabecalho nem limite de conexoes, e
 //! quem abre varias e manda um byte de cada vez segura o servidor inteiro (o formulario publico nao pede login).
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::{pin, Pin};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request};
@@ -33,6 +34,8 @@ use tower::ServiceExt as _;
 pub(crate) struct Limites {
     /// Conexoes abertas ao mesmo tempo; a seguinte espera uma vaga.
     pub(crate) conexoes: usize,
+    /// Quantas dessas um endereco so' pode ter. O proprio computador (e o proxy que roda nele) fica de fora.
+    pub(crate) por_endereco: usize,
     /// O prazo para o cabecalho chegar inteiro, que vale tambem para a conexao parada entre dois pedidos.
     pub(crate) cabecalho: Duration,
     /// Quanto a resposta pode ficar parada porque o outro lado nao le.
@@ -45,10 +48,76 @@ impl Default for Limites {
     fn default() -> Self {
         Self {
             conexoes: 512,
+            por_endereco: 128,
             cabecalho: Duration::from_secs(30),
             escrita: Duration::from_secs(60),
             despedida: Duration::from_secs(15),
         }
+    }
+}
+
+/// Quantas conexoes cada endereco tem abertas: um so' nao pode ficar com todas as vagas.
+#[derive(Clone)]
+pub(crate) struct PorEndereco {
+    maximo: usize,
+    abertas: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+/// A conexao contada; ao sair, devolve a vez do endereco.
+pub(crate) struct Vez {
+    de: IpAddr,
+    abertas: Arc<Mutex<HashMap<IpAddr, usize>>>,
+}
+
+impl PorEndereco {
+    pub(crate) fn novo(maximo: usize) -> Self {
+        Self {
+            maximo,
+            abertas: Arc::default(),
+        }
+    }
+
+    /// Conta mais uma do endereco; `None` = ele ja' tem o maximo.
+    pub(crate) fn entrar(&self, de: IpAddr) -> Option<Vez> {
+        let de = de.to_canonical();
+        let mut a = self.abertas.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = a.entry(de).or_default();
+        if *n >= self.maximo && !de.is_loopback() {
+            return None;
+        }
+        *n += 1;
+        Some(Vez {
+            de,
+            abertas: self.abertas.clone(),
+        })
+    }
+}
+
+impl Drop for Vez {
+    fn drop(&mut self) {
+        let mut a = self.abertas.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = a.get_mut(&self.de) {
+            *n -= 1;
+            if *n == 0 {
+                a.remove(&self.de);
+            }
+        }
+    }
+}
+
+/// O aviso que se repete no maximo uma vez por minuto: quem abre conexao sem parar nao enche o registro.
+#[derive(Default)]
+pub(crate) struct UmPorMinuto(Option<Instant>);
+
+impl UmPorMinuto {
+    pub(crate) fn agora(&mut self) -> bool {
+        let pode = self
+            .0
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+        if pode {
+            self.0 = Some(Instant::now());
+        }
+        pode
     }
 }
 
@@ -150,7 +219,15 @@ pub(crate) async fn atender<L>(
         .timer(TokioTimer::new())
         .header_read_timeout(l.cabecalho);
     let mut parar = pin!(parar);
+    let por_endereco = PorEndereco::novo(l.por_endereco);
+    let (mut cheio, mut demais) = (UmPorMinuto::default(), UmPorMinuto::default());
     loop {
+        if vagas.available_permits() == 0 && cheio.agora() {
+            tracing::warn!(
+                conexoes = l.conexoes,
+                "todas as conexoes ocupadas: quem chega espera"
+            );
+        }
         let chegada = async {
             // a vaga antes de aceitar: sem vaga, a conexao espera na fila do sistema, sem ocupar memoria daqui
             let vaga = vagas.clone().acquire_owned().await;
@@ -159,6 +236,12 @@ pub(crate) async fn atender<L>(
         let (vaga, (conexao, de)) = tokio::select! {
             () = &mut parar => break,
             c = chegada => c,
+        };
+        let Some(vez) = por_endereco.entrar(de.ip()) else {
+            if demais.agora() {
+                tracing::warn!(de = %de.ip(), maximo = l.por_endereco, "conexoes demais do mesmo endereco: recusada");
+            }
+            continue;
         };
         let app = app.clone();
         let servico = service_fn(move |pedido: Request<Incoming>| {
@@ -179,7 +262,7 @@ pub(crate) async fn atender<L>(
             if let Err(e) = conversa.await {
                 tracing::debug!(de = %de, erro = %e, "conexao encerrada");
             }
-            drop(vaga);
+            drop((vaga, vez));
         });
     }
     drop(ouvinte);
@@ -228,6 +311,38 @@ mod testes {
         fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
             Poll::Ready(Some(Ok(vec![b'x'; 64 * 1024])))
         }
+    }
+
+    #[test]
+    fn um_endereco_nao_fica_com_todas_as_vagas() {
+        let p = PorEndereco::novo(2);
+        let (um, outro): (IpAddr, IpAddr) = (
+            "192.168.0.7".parse().unwrap(),
+            "192.168.0.8".parse().unwrap(),
+        );
+        let a = p.entrar(um).unwrap();
+        // o mesmo endereco escrito em IPv6 conta junto
+        let _b = p.entrar("::ffff:192.168.0.7".parse().unwrap()).unwrap();
+        assert!(p.entrar(um).is_none());
+        assert!(p.entrar(outro).is_some(), "o outro entra");
+        drop(a);
+        assert!(p.entrar(um).is_some(), "saiu uma, entra outra");
+        // o proprio computador (e o proxy nele) nao tem esse teto
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let locais: Vec<_> = (0..5).map(|_| p.entrar(local)).collect();
+        assert!(locais.iter().all(Option::is_some));
+        drop(locais);
+        assert_eq!(
+            p.abertas.lock().unwrap().len(),
+            1,
+            "so' sobra o que esta aberto"
+        );
+    }
+
+    #[test]
+    fn o_aviso_repetido_espera_um_minuto() {
+        let mut m = UmPorMinuto::default();
+        assert!(m.agora() && !m.agora(), "o segundo aviso espera");
     }
 
     async fn pedir(end: SocketAddr) -> String {

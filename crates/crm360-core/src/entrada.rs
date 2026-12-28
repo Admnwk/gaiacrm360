@@ -499,6 +499,34 @@ fn referencia_do_envio(ref_externa: &str) -> String {
     }
 }
 
+/// Ate' a versao 0.7 o id comprido ficava gravado cortado. A reentrega de um envio daquele tempo e' o mesmo comeco com o
+/// mesmo conteudo; so' o comeco igual pode ser outro envio.
+async fn recebida_com_id_cortado(
+    c: &mut SqliteConnection,
+    origem_id: i64,
+    ref_externa: &str,
+    l: &Limpo,
+) -> Resultado<Option<i64>> {
+    let r = ref_externa.trim();
+    if r.chars().count() <= limite::REF {
+        return Ok(None);
+    }
+    let cortado: String = r.chars().take(limite::REF).collect();
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND nome = ? AND documento = ?
+                AND telefone = ? AND email = ? AND mensagem = ?",
+    )
+    .bind(origem_id)
+    .bind(cortado)
+    .bind(&l.nome)
+    .bind(&l.documento)
+    .bind(&l.telefone)
+    .bind(&l.email)
+    .bind(&l.mensagem)
+    .fetch_optional(c)
+    .await?)
+}
+
 /// Recebe um envio do canal `origem_id`. `ref_externa` = o id do envio dado por quem manda (vazio = sem id): o
 /// mesmo id devolve a entrada que ja' existe, sem gravar nada.
 pub async fn receber(
@@ -530,6 +558,9 @@ pub async fn receber(
         }
     }
     let mut l = limpar(b, e)?;
+    if let Some(id) = recebida_com_id_cortado(&mut tx, origem_id, ref_externa, &l).await? {
+        return Ok(Recebida { id, repetida: true });
+    }
     // quem pediu a eliminacao e manda de novo: o envio e' dele e entra, com aviso para quem decide
     if titular::suprimida(
         &mut tx,

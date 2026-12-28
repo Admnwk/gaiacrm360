@@ -29,6 +29,8 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
 * O servidor dá prazo ao cabeçalho de cada pedido, ao corpo do que chega sem login (formulário, webhook, entrar) e à
   conexão parada, e limita as conexões abertas ao mesmo tempo. Antes, quem abria muitas e mandava um byte de cada vez
   segurava o servidor.
+  Um endereço da rede tem no máximo 128 conexões (o próprio computador não tem esse limite), e a falta de vaga aparece no
+  registro.
 * A resposta leva `Permissions-Policy`, `Cross-Origin-Opener-Policy` e `Cross-Origin-Resource-Policy` (o formulário que se
   embute em outro site fica sem os dois últimos).
 * Senha, token e segredo não aparecem no texto de depuração dos pedidos. A chave do banco não sai mais do núcleo nem
@@ -62,6 +64,8 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
 * Desfazer uma mescla com o registro ilegível para e avisa, em vez de devolver só uma parte.
 * Filtrar por data até 31/12/9999 não dá mais erro interno.
 * A lista de etiquetas e a de importações vêm inteiras; antes paravam em 500 e em 50 sem avisar.
+* Livro de incidentes: um incidente que não se lê aparece marcado, e os prazos dos outros continuam na tela.
+* Tela: quem salva uma configuração que outra pessoa mudou vê o valor atual e pode salvar de novo.
 * O assunto de e-mail comprido termina em reticências.
 * A consulta de CNPJ e CEP sem resposta diz o motivo no registro do servidor.
 * O trecho para colar o formulário num site escapa `&`, aspas e quebra de linha do nome.

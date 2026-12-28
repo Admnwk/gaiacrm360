@@ -47,13 +47,17 @@ pub(crate) fn acrescentar(arquivo: &Path, nome: &str, linhas: &[String]) -> Resu
     Ok(())
 }
 
-/// As linhas do arquivo (nenhuma, se ele nao existe). Byte estragado nao impede a leitura: so' a linha dele nao se le.
+/// As linhas do arquivo (nenhuma, se ele nao existe). Byte estragado nao impede a leitura: so' a linha dele nao se le. Ela
+/// sai com um sinal na frente, que nenhum formato daqui aceita: so' com o byte trocado, ainda passaria por boa.
 pub(crate) fn linhas(arquivo: &Path, nome: &str) -> Resultado<Vec<String>> {
     match std::fs::read(arquivo) {
-        Ok(b) => Ok(String::from_utf8_lossy(&b)
-            .lines()
+        Ok(b) => Ok(b
+            .split(|x| *x == b'\n')
+            .map(|l| match std::str::from_utf8(l) {
+                Ok(t) => t.trim_end_matches('\r').to_string(),
+                Err(_) => format!("\u{FFFD}{}", String::from_utf8_lossy(l)),
+            })
             .filter(|l| !l.trim().is_empty())
-            .map(str::to_string)
             .collect()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(Erro::Interno(format!("{nome}: {e}"))),
@@ -101,4 +105,28 @@ pub(crate) async fn avisar_ilegiveis(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn linha_com_byte_estragado_nao_passa_por_boa() {
+        let p = std::env::temp_dir().join(format!("crm360-ao-lado-{}", std::process::id()));
+        std::fs::write(
+            &p,
+            b"{\"banco\":\"a\"}\r\n\n{\"banco\":\"\xff\"}\n{\"banco\":\"c\"}",
+        )
+        .unwrap();
+        let l = linhas(&p, "teste").unwrap();
+        std::fs::remove_file(&p).unwrap();
+        let boa = |t: &str| serde_json::from_str::<serde_json::Value>(t).is_ok();
+        assert_eq!(
+            l.iter().map(|x| boa(x)).collect::<Vec<_>>(),
+            [true, false, true],
+            "{l:?}"
+        );
+        assert_eq!(l[0], "{\"banco\":\"a\"}");
+    }
 }
