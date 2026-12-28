@@ -769,7 +769,8 @@ fn numero(s: &str) -> Option<i64> {
     }
 }
 
-/// Os numeros da avaliacao, ou o campo de cada um que nao se le.
+/// Os numeros da avaliacao, ou o campo de cada um que nao se le. As caixas sao de texto: a de numero entrega vazio
+/// quando o digitado nao vale ("1.200,5"), e vazio aqui e' "ninguem".
 fn numeros<const N: usize>(campos: [(&str, String); N]) -> Result<[i64; N], Box<ErroApi>> {
     let errados: Vec<ErroCampo> = campos
         .iter()
@@ -989,27 +990,27 @@ fn PassoForm(
                 div { class: "grade g2",
                     label { class: "campo",
                         span { {t("incidente.campo.titulares")} }
-                        input { r#type: "number", min: "0", id: "titulares", value: "{titulares}", oninput: move |ev| titulares.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "titulares", value: "{titulares}", oninput: move |ev| titulares.set(ev.value()) }
                         if let Some(m) = erro_de("titulares") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.total_tratados")} }
-                        input { r#type: "number", min: "0", id: "total-tratados", value: "{total}", oninput: move |ev| total.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "total-tratados", value: "{total}", oninput: move |ev| total.set(ev.value()) }
                         if let Some(m) = erro_de("total_tratados") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.criancas")} }
-                        input { r#type: "number", min: "0", id: "criancas", value: "{criancas}", oninput: move |ev| criancas.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "criancas", value: "{criancas}", oninput: move |ev| criancas.set(ev.value()) }
                         if let Some(m) = erro_de("criancas") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.adolescentes")} }
-                        input { r#type: "number", min: "0", id: "adolescentes", value: "{adolescentes}", oninput: move |ev| adolescentes.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "adolescentes", value: "{adolescentes}", oninput: move |ev| adolescentes.set(ev.value()) }
                         if let Some(m) = erro_de("adolescentes") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.idosos")} }
-                        input { r#type: "number", min: "0", id: "idosos", value: "{idosos}", oninput: move |ev| idosos.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "idosos", value: "{idosos}", oninput: move |ev| idosos.set(ev.value()) }
                         if let Some(m) = erro_de("idosos") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
@@ -1165,6 +1166,12 @@ mod testes {
         .unwrap_err();
         assert!(e.do_campo("titulares").is_some() && e.do_campo("idosos").is_some());
         assert!(e.do_campo("criancas").is_none());
+    }
+
+    #[test]
+    fn a_caixa_de_quantas_pessoas_entrega_o_que_foi_digitado() {
+        let caixa_de_numero = concat!("r#type: ", "\"number\"");
+        assert!(!include_str!("incidente.rs").contains(caixa_de_numero));
     }
 
     #[test]

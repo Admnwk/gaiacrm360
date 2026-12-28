@@ -332,8 +332,8 @@ async fn hora_do_resumo_e_endereco_do_sistema_sao_conferidos_e_o_gravado_antigo_
 fn linha_troca_controle_por_espaco_junta_espacos_e_corta() {
     assert_eq!(email::linha("a\r\nb\tc\u{0}d", 100), "a b c d");
     assert_eq!(email::linha("  um   dois  ", 100), "um dois");
-    assert_eq!(email::linha("abcdef", 3), "abc");
-    assert_eq!(email::linha("ação", 2), "aç");
+    assert_eq!(email::linha("abcdef", 3), "ab…");
+    assert_eq!(email::linha("ação", 4), "ação");
     assert_eq!(email::linha("x\u{85}y\u{2028}z", 100), "x y z");
 }
 

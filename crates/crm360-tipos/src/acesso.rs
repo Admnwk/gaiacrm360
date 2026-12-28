@@ -143,7 +143,7 @@ impl Perfil {
 }
 
 /// Login e senha.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Entrar {
     /// Login (sem diferenciar maiuscula).
@@ -151,6 +151,8 @@ pub struct Entrar {
     /// Senha.
     pub senha: String,
 }
+
+debug_sem_segredo!(Entrar { login ; senha });
 
 /// Quem esta logado.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,7 +198,7 @@ pub struct PrimeirosPassos {
 }
 
 /// Troca da propria senha.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TrocaSenha {
     /// A senha de agora.
@@ -204,6 +206,8 @@ pub struct TrocaSenha {
     /// A nova.
     pub nova: String,
 }
+
+debug_sem_segredo!(TrocaSenha {  ; atual, nova });
 
 /// Um usuario, na lista da administracao.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,7 +235,7 @@ pub struct Usuario {
 }
 
 /// Usuario novo (a senha nasce provisoria: o usuario troca no primeiro acesso).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NovoUsuario {
     /// Login: letras minusculas, digitos, ponto, traco, sublinhado e arroba.
@@ -248,8 +252,10 @@ pub struct NovoUsuario {
     pub email: String,
 }
 
+debug_sem_segredo!(NovoUsuario { login, nome, perfil, email ; senha });
+
 /// O usuario criado. `senha` so' vem quando o sistema a sorteou: e' mostrada UMA vez.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsuarioCriado {
     /// Id.
@@ -258,6 +264,8 @@ pub struct UsuarioCriado {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub senha: Option<String>,
 }
+
+debug_sem_segredo!(UsuarioCriado { id ; senha });
 
 /// Alteracao de usuario pela administracao.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,16 +285,18 @@ pub struct AlteraUsuario {
 }
 
 /// Senha provisoria gerada pelo sistema, mostrada uma vez.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SenhaProvisoria {
     /// A senha.
     pub senha: String,
 }
 
+debug_sem_segredo!(SenhaProvisoria {  ; senha });
+
 /// O resultado de entrar. O navegador recebe a sessao num cookie `HttpOnly` e nao precisa do token; o token no
 /// corpo e' para o cliente que nao usa cookie (aplicativo, integracao), que o manda em `Authorization: Bearer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SessaoAberta {
     /// Quem entrou.
@@ -294,6 +304,8 @@ pub struct SessaoAberta {
     /// O token da sessao.
     pub token: String,
 }
+
+debug_sem_segredo!(SessaoAberta { eu ; token });
 
 /// O filtro da trilha de auditoria.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -408,4 +420,31 @@ pub struct Vistos {
     pub entradas: Vec<VistoEntrada>,
     /// `true` = havia mais linhas que o limite: estreite o filtro.
     pub cortado: bool,
+}
+
+#[cfg(test)]
+mod testes_do_debug {
+    use super::*;
+
+    #[test]
+    fn o_debug_do_pedido_nao_leva_a_senha() {
+        let e = Entrar {
+            login: "ana".into(),
+            senha: "segredo-da-ana".into(),
+        };
+        assert_eq!(
+            format!("{e:?}"),
+            r#"Entrar { login: "ana", senha: "(oculto)" }"#
+        );
+        let t = TrocaSenha {
+            atual: "segredo-da-ana".into(),
+            nova: "outro-segredo".into(),
+        };
+        assert!(!format!("{t:?}").contains("segredo-"), "{t:?}");
+        let s = crate::email::SalvaEmail {
+            senha: Some("segredo-da-loja".into()),
+            ..Default::default()
+        };
+        assert!(!format!("{s:?}").contains("segredo-da-loja"));
+    }
 }

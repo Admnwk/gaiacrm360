@@ -44,9 +44,10 @@ pub(crate) fn rotulo(a: &Anexo) -> String {
 
 /// O aviso antes de ler o arquivo, se ele passa do teto.
 pub(crate) fn grande_demais(bytes: u64, teto: i64) -> Option<String> {
-    (teto > 0 && bytes > teto as u64).then(|| {
+    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+    (teto > 0 && bytes > teto).then(|| {
         t("anexo.grande_demais")
-            .replace("{tamanho}", &tamanho(bytes as i64))
+            .replace("{tamanho}", &tamanho(bytes))
             .replace("{teto}", &tamanho(teto))
     })
 }

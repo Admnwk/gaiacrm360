@@ -5,10 +5,9 @@
 //! A leitura da tabela `configuracao` (um JSON por chave). O que nunca foi gravado e' `None`, e quem chama usa o padrao;
 //! o que foi gravado e nao se le e' ERRO, nunca o padrao: trocar calado desligaria um servico, apagaria backup ou
 //! criaria outra autoridade sem ninguem saber.
-
 //!
-//! A revisao de uma configuracao sai do proprio valor gravado ([`ler_com_rev`]): quem salva devolve a que leu, e se o
-//! gravado mudou no meio a gravacao e' recusada ([`conferir_rev`]), em vez de o ultimo apagar o do outro calado.
+//! A revisao de uma configuracao sai do proprio valor gravado (`ler_com_rev`): quem salva devolve a que leu, e se o
+//! gravado mudou no meio a gravacao e' recusada (`conferir_rev`), em vez de o ultimo apagar o do outro calado.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

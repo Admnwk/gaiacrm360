@@ -720,9 +720,11 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
         let nota = NovaNota {
             texto: texto(),
             tipo: meio(),
+            // `criar` poe a chave
+            chave_pedido: String::new(),
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, &format!("/pessoas/{id}/notas"), &nota)
+            .criar::<Value, _>(&format!("/pessoas/{id}/notas"), &nota)
             .await
         {
             Ok(_) => {

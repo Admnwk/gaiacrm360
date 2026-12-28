@@ -640,6 +640,10 @@ pub(crate) fn Titular() -> Element {
                         }
                     }
                 }
+                if d.prazo_dias.is_none() {
+                    div { class: "aviso", style: "margin-top:12px", id: "prazo-ilegivel", role: "status", {t("titular.prazo_ilegivel")} }
+                }
+                // sem o gravado, a caixa vem vazia: a organizacao diz o prazo dela
                 PrazoForm { dias: d.prazo_dias, rev: d.prazo_rev, recarga }
             },
         }
@@ -695,9 +699,10 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
 }
 
 #[component]
-fn PrazoForm(dias: i64, rev: i64, recarga: Signal<u32>) -> Element {
+fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
     let api = use_api();
-    let mut texto = use_signal(|| dias.to_string());
+    // CALADO-OK: o gravado que nao se le deixa a caixa vazia, com o aviso `prazo-ilegivel` em cima
+    let mut texto = use_signal(|| dias.map(|d| d.to_string()).unwrap_or_default());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut gravado = use_signal(|| false);
     let mut enviando = use_signal(|| false);

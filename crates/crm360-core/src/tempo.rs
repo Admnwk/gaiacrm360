@@ -5,6 +5,7 @@
 //! Datas: o banco guarda UTC em texto ISO-8601 com `Z`, que ordena como texto.
 
 use time::format_description::well_known::Rfc3339;
+use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
@@ -44,9 +45,24 @@ pub fn inicio_do_dia(dia: Date, fuso: UtcOffset) -> String {
     texto(PrimitiveDateTime::new(dia, Time::MIDNIGHT).assume_offset(fuso))
 }
 
-/// Data `AAAA-MM-DD`.
+/// Os anos que valem numa data do sistema (a empresa mais antiga, a previsao mais distante). Fora deles e' erro de
+/// digitacao, e somar um dia ou trocar o fuso no fim do calendario derruba a conta.
+const ANOS: std::ops::RangeInclusive<i32> = 1500..=2999;
+
+/// Data `AAAA-MM-DD`, de 1500 a 2999.
 pub fn ler_data(texto: &str) -> Option<Date> {
-    Date::parse(texto, format_description!("[year]-[month]-[day]")).ok()
+    ler_data_em(texto, format_description!("[year]-[month]-[day]"))
+}
+
+/// Data `DD/MM/AAAA`, de 1500 a 2999.
+pub(crate) fn ler_data_br(texto: &str) -> Option<Date> {
+    ler_data_em(texto, format_description!("[day]/[month]/[year]"))
+}
+
+fn ler_data_em(texto: &str, formato: &[BorrowedFormatItem<'_>]) -> Option<Date> {
+    Date::parse(texto, formato)
+        .ok()
+        .filter(|d| ANOS.contains(&d.year()))
 }
 
 /// A data como `AAAA-MM-DD`.

@@ -403,6 +403,54 @@ async fn vinculo_que_a_que_fica_ja_tem_nao_duplica() {
 
 // ------------------------------------------------------------------ desfazer
 
+/// Registro que nao se le: nada se desfaz pela metade dizendo que deu certo.
+#[tokio::test]
+async fn desfazer_com_o_registro_estragado_para_e_nao_muda_nada() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.contatos = vec![contato(TipoContato::Email, "ana@exemplo.com.br")];
+    let s = salvar(&b, es).await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    let bom: String = sqlx::query_scalar("SELECT registro FROM mescla WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    for (caminho, valor) in [
+        ("$.contatos", "[\"um\"]"),
+        ("$.contatos", "7"),
+        ("$.antes.nome", "7"),
+    ] {
+        sqlx::query("UPDATE mescla SET registro = json_set(?, ?, json(?)) WHERE id = ?")
+            .bind(&bom)
+            .bind(caminho)
+            .bind(valor)
+            .bind(id)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        let r = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora()).await;
+        assert!(
+            matches!(r, Err(Erro::Interno(_))),
+            "{caminho} = {valor}: {r:?}"
+        );
+        assert!(mescla::da_ficha(&b, f).await.unwrap()[0]
+            .desfeita_em
+            .is_none());
+    }
+    sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+        .bind(&bom)
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_depois() {
     let b = banco().await;

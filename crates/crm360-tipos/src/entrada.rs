@@ -198,7 +198,7 @@ pub struct TesteCanal {
 }
 
 /// O canal criado e, no webhook, o segredo, mostrado esta vez so'.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OrigemCriada {
     /// O canal.
@@ -207,8 +207,10 @@ pub struct OrigemCriada {
     pub segredo: String,
 }
 
+debug_sem_segredo!(OrigemCriada { origem ; segredo });
+
 /// O segredo novo, depois de girar. O anterior vale ate' `anterior_ate`, para o outro sistema trocar sem perder envio.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SegredoGirado {
     /// O segredo novo, mostrado esta vez so'.
@@ -218,6 +220,8 @@ pub struct SegredoGirado {
     /// A revisao nova do canal.
     pub rev: i64,
 }
+
+debug_sem_segredo!(SegredoGirado { anterior_ate, rev ; segredo });
 
 /// O que chega de fora (formulario ou outro sistema). Tudo texto: a conferencia e' do servidor.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

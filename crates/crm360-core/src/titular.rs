@@ -491,7 +491,12 @@ pub async fn pedidos(b: &Banco, estado: EstadoPedido, agora: OffsetDateTime) -> 
     };
     let sql = format!("{SELECAO_PEDIDO} WHERE d.estado = ? ORDER BY {ordem} LIMIT 200");
     // antes de pegar a conexao: o prazo pede outra
-    let p = prazo(b).await?;
+    let (prazo_dias, prazo_rev) = match prazo(b).await {
+        Ok(p) => (Some(p.dias), p.rev),
+        // a lista nao depende do prazo novo (cada pedido guarda o seu), e e' nesta tela que ele se conserta
+        Err(Erro::Conflito(configuracao::ILEGIVEL)) => (None, 0),
+        Err(e) => return Err(e),
+    };
     // numa leitura so': a lista e as contas sao do mesmo instante
     let mut c = b.pool().begin().await?;
     let linhas: Vec<LinhaPedido> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -512,8 +517,8 @@ pub async fn pedidos(b: &Banco, estado: EstadoPedido, agora: OffsetDateTime) -> 
         abertos: r.get(0),
         atrasados: r.get(1),
         total: r.get(2),
-        prazo_dias: p.dias,
-        prazo_rev: p.rev,
+        prazo_dias,
+        prazo_rev,
     })
 }
 

@@ -49,6 +49,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("geral.muito_longo", "Texto longo demais."),
     ("geral.duplicidade", "Já existe ficha com o mesmo telefone ou e-mail. Abra a ficha existente ou confirme que é outra pessoa."),
     ("geral.sem_permissao", "Seu perfil não permite esta operação."),
+    ("geral.demorou", "O envio demorou demais. Tente de novo."),
     ("geral.corpo_grande", "Pedido grande demais. Envie um arquivo menor."),
     // pessoa
     ("pessoa.tipo_invalido", "Pessoa física ou jurídica."),
@@ -143,6 +144,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("importacao.nao_e_texto", "O arquivo não é uma planilha CSV legível."),
     ("importacao.colunas_demais", "Planilha com colunas demais (até 60)."),
     ("importacao.linhas_demais", "Planilha com linhas demais (até 20 mil). Divida em partes."),
+    ("importacao.aspas_abertas", "Uma célula da planilha começa com aspas (\") e elas não fecham: as linhas de baixo seriam lidas como parte dela. Corrija a célula e envie de novo."),
     ("importacao.sem_linhas", "A planilha só tem o cabeçalho."),
     ("importacao.mapa_invalido", "As colunas mudaram: escolha o arquivo de novo."),
     ("importacao.campo_repetido", "Duas colunas estão indo para o mesmo campo."),
@@ -499,6 +501,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("anexo.grande", "Arquivo grande demais: até 10 MB."),
     ("anexo.tipo", "Tipo de arquivo não aceito. Anexe PDF ou imagem PNG, JPEG ou WebP."),
     ("anexo.conteudo_invalido", "Não foi possível ler o arquivo. Escolha de novo."),
+    ("anexo.sem_espaco", "Os anexos chegaram ao limite de espaço desta instalação. Remova os que não precisa, ou peça a quem cuida do servidor para aumentar o limite."),
     ("anexo.limite", "A ficha já tem 25 anexos. Remova um antes de anexar outro."),
     ("evento.anexo.adicionado", "Anexo adicionado"),
     ("evento.anexo.removido", "Anexo removido"),

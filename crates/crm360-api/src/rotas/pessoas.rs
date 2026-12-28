@@ -233,7 +233,7 @@ async fn nota(
     Corpo(n): Corpo<NovaNota>,
 ) -> Res<(StatusCode, Json<Criado>)> {
     s.exigir(Permissao::PessoaEscrever)?;
-    let id = pessoa::registro(&e.banco, id, &n.texto, n.tipo, &s.autor()).await?;
+    let id = pessoa::registro(&e.banco, id, &n.texto, n.tipo, &n.chave_pedido, &s.autor()).await?;
     Ok((StatusCode::CREATED, Json(Criado { id })))
 }
 

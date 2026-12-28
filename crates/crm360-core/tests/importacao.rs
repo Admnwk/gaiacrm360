@@ -517,6 +517,75 @@ async fn linha_so_com_nome_nao_nasce_de_novo_do_mesmo_arquivo() {
     assert_eq!((s.criar, s.duplicadas), (3, 0));
 }
 
+/// O homonimo sem contato que nao entrou da primeira vez entra na segunda: a ficha do outro nao responde por ele.
+#[tokio::test]
+async fn homonimo_sem_contato_que_falhou_entra_quando_o_arquivo_volta() {
+    let b = banco().await;
+    let eu = Autor::sistema();
+    let p = pedido(
+        "homonimos.csv",
+        "Nome;Telefone;Nascimento\nJoão Silva;;31/02/1990\nJoão Silva;(34) 99999-1111;\n"
+            .as_bytes(),
+    );
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.erros), (1, 1), "{:?}", s.linhas);
+    // o que barrava a linha deixa de barrar: sem a coluna, ela entra
+    let sem = PedidoImportacao {
+        mapa: Some(vec![
+            Some(CampoPlanilha::Nome),
+            Some(CampoPlanilha::Telefone),
+            None,
+        ]),
+        ..p
+    };
+    let s = importacao::simular(&b, &sem, &eu).await.unwrap();
+    assert_eq!(
+        (s.criar, s.duplicadas, s.erros),
+        (1, 1, 0),
+        "{:?}",
+        s.linhas
+    );
+}
+
+/// Uma ficha responde por uma linha so', e a que a planilha achou pelo telefone nao responde por mais ninguem.
+#[tokio::test]
+async fn cada_ficha_do_arquivo_responde_por_uma_linha() {
+    let eu = Autor::sistema();
+    for (texto, editar) in [
+        ("Nome;Telefone;Nascimento\nAna;;\nAna;;31/02/1990\n", false),
+        (
+            "Nome;Telefone;Nascimento\nAna;(34) 99999-1111;\nAna;;31/02/1990\n",
+            true,
+        ),
+    ] {
+        let b = banco().await;
+        let p = pedido("ana.csv", texto.as_bytes());
+        let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!((s.criar, s.erros), (1, 1), "{texto}");
+        if editar {
+            // alguem mexeu na ficha: ela poderia ter ganhado o telefone depois
+            sqlx::query("UPDATE pessoa SET rev = 2")
+                .execute(b.pool())
+                .await
+                .unwrap();
+        }
+        let sem = PedidoImportacao {
+            mapa: Some(vec![
+                Some(CampoPlanilha::Nome),
+                Some(CampoPlanilha::Telefone),
+                None,
+            ]),
+            ..p
+        };
+        let s = importacao::simular(&b, &sem, &eu).await.unwrap();
+        assert_eq!((s.criar, s.duplicadas, s.erros), (1, 1, 0), "{texto}");
+    }
+}
+
 #[tokio::test]
 async fn erro_de_banco_no_meio_desfaz_a_importacao_inteira() {
     let b = banco().await;
@@ -683,4 +752,32 @@ async fn exportar_gera_o_csv_do_excel_registra_e_volta_pela_importacao() {
     assert_eq!(s.mapa[0], Some(CampoPlanilha::Nome));
     assert_eq!(s.mapa[4], Some(CampoPlanilha::Whatsapp));
     assert_eq!((s.criar, s.duplicadas, s.erros), (0, 2, 0));
+}
+
+/// A aspa que ninguem fechou engoliria as linhas de baixo como se fossem parte da celula.
+#[test]
+fn aspas_que_nao_fecham_sao_recusadas_em_vez_de_engolir_linhas() {
+    let ruim = "Nome;Telefone\nAna;1\n\"Bar do Ze;2\nCaio;3\n";
+    assert_eq!(
+        importacao::ler(ruim.as_bytes()).map(|p| p.linhas.len()),
+        Err("importacao.aspas_abertas")
+    );
+    let bom = "Nome;Telefone\n\"Bar \"\"do\"\" Ze\";2\nCaio;3";
+    assert_eq!(importacao::ler(bom.as_bytes()).unwrap().linhas.len(), 2);
+}
+
+#[test]
+fn a_linha_sep_vale_com_qualquer_quebra_de_linha() {
+    for q in ["\n", "\r\n", "\r"] {
+        let texto = ["sep=|", "Nome|Telefone", "Ana|1", "Caio|2"].join(q);
+        let p = importacao::ler(texto.as_bytes()).unwrap_or_else(|e| panic!("{q:?}: {e}"));
+        assert_eq!(p.separador, '|', "{q:?}");
+        assert_eq!(p.cabecalho, ["Nome", "Telefone"], "{q:?}");
+        // o numero da linha e' o do arquivo aberto na planilha
+        assert_eq!(
+            p.linhas.iter().map(|l| l.0).collect::<Vec<_>>(),
+            [3, 4],
+            "{q:?}"
+        );
+    }
 }

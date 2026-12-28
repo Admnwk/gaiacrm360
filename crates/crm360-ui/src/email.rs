@@ -28,12 +28,13 @@ pub(crate) fn porta_ao_trocar(nova: Seguranca, porta: u16) -> u16 {
     }
 }
 
-/// A senha que vai no pedido: apagar = vazia; digitada = ela; nada = ausente (mantem a gravada).
-pub(crate) fn senha_do_pedido(apagar: bool, digitada: &str) -> Option<String> {
+/// A senha que vai no pedido: apagar = vazia; digitada = ela; nada = ausente (mantem a gravada). Refazendo o que nao
+/// se le, nao ha' gravada para manter: nada = vazia (servidor sem senha).
+pub(crate) fn senha_do_pedido(apagar: bool, refazendo: bool, digitada: &str) -> Option<String> {
     if apagar {
         Some(String::new())
     } else if digitada.is_empty() {
-        None
+        refazendo.then(String::new)
     } else {
         Some(digitada.to_string())
     }
@@ -305,7 +306,7 @@ fn EditorEmail(c: ConfigEmail, refazer: bool) -> Element {
         porta: porta(),
         seguranca: seguranca(),
         usuario: usuario(),
-        senha: senha_do_pedido(apagar(), &senha()),
+        senha: senha_do_pedido(apagar(), refazendo(), &senha()),
         remetente: remetente(),
         nome_remetente: nome_remetente(),
         hora_resumo: hora_resumo(),
@@ -495,9 +496,15 @@ mod testes {
 
     #[test]
     fn a_senha_em_branco_mantem_e_apagar_manda_vazia() {
-        assert_eq!(senha_do_pedido(false, ""), None);
-        assert_eq!(senha_do_pedido(false, "x y"), Some("x y".into()));
-        assert_eq!(senha_do_pedido(true, "ignorada"), Some(String::new()));
+        assert_eq!(senha_do_pedido(false, false, ""), None);
+        assert_eq!(senha_do_pedido(false, false, "x y"), Some("x y".into()));
+        assert_eq!(
+            senha_do_pedido(true, false, "ignorada"),
+            Some(String::new())
+        );
+        // refazendo, o servidor sem senha tambem grava
+        assert_eq!(senha_do_pedido(false, true, ""), Some(String::new()));
+        assert_eq!(senha_do_pedido(false, true, "x y"), Some("x y".into()));
     }
 
     #[test]

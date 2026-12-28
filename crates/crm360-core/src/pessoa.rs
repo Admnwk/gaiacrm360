@@ -920,19 +920,22 @@ pub async fn excluir(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<(
 
 /// Nota na linha do tempo. Devolve o id do evento.
 pub async fn nota(b: &Banco, pessoa_id: i64, texto_nota: &str, autor: &Autor) -> Resultado<i64> {
-    registro(b, pessoa_id, texto_nota, TipoRegistro::Nota, autor).await
+    registro(b, pessoa_id, texto_nota, TipoRegistro::Nota, "", autor).await
 }
 
 /// Registro na linha do tempo com o meio (ligacao, visita...). E' um evento `pessoa.nota`, e tudo que vale para a
 /// nota vale para ele: conta como contato, sai na exportacao do titular, a anonimizacao o apaga. O meio vai em
-/// `dados.tipo` so' quando nao e' nota: a nota fica como sempre foi. Devolve o id do evento.
+/// `dados.tipo` so' quando nao e' nota: a nota fica como sempre foi. O pedido repetido (mesma `chave_pedido`) devolve o
+/// registro que ja' fez. Devolve o id do evento.
 pub async fn registro(
     b: &Banco,
     pessoa_id: i64,
     texto_nota: &str,
     meio: TipoRegistro,
+    chave_pedido: &str,
     autor: &Autor,
 ) -> Resultado<i64> {
+    let chave = evento::chave_do_pedido(chave_pedido)?;
     let t = texto_nota.trim();
     if t.is_empty() {
         return Err(Erro::campo("texto", "pessoa.nota_vazia"));
@@ -945,11 +948,15 @@ pub async fn registro(
     pessoa_viva(&mut tx, pessoa_id)
         .await?
         .ok_or(Erro::NaoEncontrado)?;
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::PESSOA_NOTA, autor, chave).await? {
+        return Ok(id);
+    }
+    let dados = evento::com_chave(dados_do_registro(t, meio), chave);
     let id = evento::registrar(
         &mut tx,
         autor,
         &em,
-        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, dados_do_registro(t, meio)),
+        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, dados),
     )
     .await?;
     tx.commit().await?;
@@ -1282,7 +1289,7 @@ pub async fn eventos_filtrados(
 pub async fn etiquetas(b: &Banco) -> Resultado<Vec<Etiqueta>> {
     let linhas: Vec<(String, i64)> = sqlx::query_as(
         "SELECT t.tag, COUNT(*) FROM pessoa_tag t JOIN pessoa p ON p.id = t.pessoa_id
-         WHERE p.excluido_em IS NULL GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag LIMIT 500",
+         WHERE p.excluido_em IS NULL GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag",
     )
     .fetch_all(b.pool())
     .await?;

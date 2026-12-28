@@ -444,13 +444,29 @@ pub(crate) fn imprimir() {
     aparelho::pedir(Pedido::imprimir(), |_| {});
 }
 
+/// So' endereco da web sai desta tela: `javascript:` rodaria aqui dentro, e `file:` abriria arquivo do aparelho.
+fn endereco_da_web(url: &str) -> bool {
+    ["https://", "http://"].iter().any(|e| {
+        url.get(..e.len())
+            .is_some_and(|inicio| inicio.eq_ignore_ascii_case(e))
+    })
+}
+
 /// Abre o endereco fora desta tela (outra aba no navegador; o navegador ou o aplicativo que abre o link no celular).
 /// `false` = o navegador bloqueou a janela; a tela mostra o link para tocar.
 pub(crate) fn abrir_fora(url: &str) -> bool {
+    if !endereco_da_web(url) {
+        return false;
+    }
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window()
             .and_then(|j| j.open_with_url_and_target(url, "_blank").ok().flatten())
+            .map(|nova| {
+                // a pagina aberta nao fica com a mao nesta (com `noopener` o navegador nao diria se bloqueou a janela).
+                // CALADO-OK: falhou, a politica `Cross-Origin-Opener-Policy` da pagina ja' separa as duas
+                let _ = nova.set_opener(&wasm_bindgen::JsValue::NULL);
+            })
             .is_some()
     }
     #[cfg(app)]
@@ -1207,6 +1223,21 @@ mod testes {
             assert!(chave_antiga(chave).is_some(), "{chave}");
         }
         let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn so_endereco_da_web_abre_fora() {
+        assert!(endereco_da_web("https://wa.me/5534999990000"));
+        assert!(endereco_da_web("HTTP://exemplo.com.br"));
+        for ruim in [
+            "javascript:alert(1)",
+            "file:///etc/hosts",
+            " https://x",
+            "",
+            "ç",
+        ] {
+            assert!(!endereco_da_web(ruim), "{ruim}");
+        }
     }
 
     #[test]

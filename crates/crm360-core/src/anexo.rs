@@ -214,6 +214,14 @@ pub async fn anexar(
     if quantos >= POR_FICHA {
         return Err(Erro::Conflito("anexo.limite"));
     }
+    if b.teto_de_anexos() > 0 {
+        let ocupados: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(bytes), 0) FROM anexo")
+            .fetch_one(&mut *tx)
+            .await?;
+        if ocupados.saturating_add(dados.len() as i64) > b.teto_de_anexos() {
+            return Err(Erro::Conflito("anexo.sem_espaco"));
+        }
+    }
     let id = sqlx::query(
         "INSERT INTO anexo (pessoa_id, nome, tipo, bytes, sha256, criado_em, criado_por)
          VALUES (?, ?, ?, ?, ?, ?, ?)",

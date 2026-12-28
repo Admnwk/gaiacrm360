@@ -202,30 +202,58 @@ fn acertar_rev(q: &mut Quadro, id: i64, rev: i64) {
     }
 }
 
-/// O cartao pode mandar o movimento agora? Se outro dele ainda nao voltou, fica guardado o destino mais novo.
-fn entrar_na_vez(andando: &mut BTreeMap<i64, Option<i64>>, id: i64, etapa: i64) -> bool {
-    match andando.get_mut(&id) {
-        Some(proxima) => {
-            *proxima = Some(etapa);
+/// O que mandar ao servidor sobre um cartao.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Passo {
+    Etapa(i64),
+    Ganhar,
+}
+
+/// Os cartoes com um pedido sem resposta ainda, e o passo que cada um recebeu nesse meio. Mora acima das telas: o que
+/// a pessoa ja' viu mudar no quadro chega ao servidor mesmo que ela troque o filtro ou saia da tela.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>);
+
+/// O aviso no pe' do quadro. Acima das telas pelo mesmo motivo: a recusa de quem saiu aparece na volta.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct AvisoDoQuadro(Option<Aviso>);
+
+/// O cartao pode mandar o passo agora? Se outro dele ainda nao voltou, fica guardado o mais novo.
+fn entrar_na_vez(fila: &mut FilaDoQuadro, id: i64, passo: Passo) -> bool {
+    match fila.0.get_mut(&id) {
+        Some(proximo) => {
+            *proximo = Some(passo);
             false
         }
         None => {
-            andando.insert(id, None);
+            fila.0.insert(id, None);
             true
         }
     }
 }
 
-/// A resposta chegou: o destino que falta mandar, se o cartao foi solto noutro lugar no meio; senao, a vez acaba.
-fn proxima_etapa(andando: &mut BTreeMap<i64, Option<i64>>, id: i64, gravada: i64) -> Option<i64> {
-    let proxima = andando
+/// A resposta chegou: o passo que falta mandar, se o cartao recebeu outro no meio; senao, a vez acaba.
+fn proximo_passo(fila: &mut FilaDoQuadro, id: i64, feito: Passo) -> Option<Passo> {
+    let proximo = fila
+        .0
         .get_mut(&id)
         .and_then(Option::take)
-        .filter(|e| *e != gravada);
-    if proxima.is_none() {
-        andando.remove(&id);
+        .filter(|p| *p != feito);
+    if proximo.is_none() {
+        fila.0.remove(&id);
     }
-    proxima
+    proximo
+}
+
+/// Muda o sinal de uma tela que pode ja' ter saido; `false` = saiu.
+fn se_na_tela<T: 'static>(mut s: Signal<T>, muda: impl FnOnce(&mut T)) -> bool {
+    match s.try_write() {
+        Ok(mut v) => {
+            muda(&mut v);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 fn cartao_de(q: &Quadro, id: i64) -> Option<Cartao> {
@@ -255,7 +283,13 @@ pub(crate) fn Funil() -> Element {
     let eu_id = eu.id;
 
     // o aviso e o anuncio moram fora da vista: a vista e' refeita a cada quadro que chega
-    let aviso = use_signal(|| None::<Aviso>);
+    let mut aviso = use_context::<Signal<AvisoDoQuadro>>();
+    // de volta a' tela: a recusa ainda interessa, o "Desfazer" de antes nao
+    use_hook(move || {
+        if aviso.peek().0.as_ref().is_some_and(|a| !a.erro) {
+            aviso.set(AvisoDoQuadro(None));
+        }
+    });
     let anuncio = use_signal(String::new);
     let mut geracao = use_signal(|| 0_u64);
 
@@ -314,7 +348,7 @@ pub(crate) fn Funil() -> Element {
 fn Vista(
     q: Quadro,
     padrao_meus: bool,
-    aviso: Signal<Option<Aviso>>,
+    aviso: Signal<AvisoDoQuadro>,
     anuncio: Signal<String>,
     funis: Vec<(i64, String)>,
     outras: Vec<(i64, String)>,
@@ -338,21 +372,76 @@ fn Vista(
     let mut anuncio = anuncio;
     let mut menu = use_signal(|| None::<i64>);
     let mut perda = use_signal(|| None::<Cartao>);
-    // os cartoes com um movimento sem resposta ainda, e o destino em que cada um foi solto de novo nesse meio
-    let mut andando = use_signal(BTreeMap::<i64, Option<i64>>::new);
+    let mut fila = use_context::<Signal<FilaDoQuadro>>();
     let meus = so_meus().0.unwrap_or(padrao_meus);
 
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
     let mut recusado = move |e: ErroApi| {
-        aviso.set(Some(Aviso {
+        aviso.set(AvisoDoQuadro(Some(Aviso {
             texto: e.mensagem.clone(),
             desfazer: None,
             erro: true,
-        }));
+        })));
         recarga.write().0 += 1;
     };
 
-    let mover = move |id: i64, etapa: i64| async move {
+    // um pedido por cartao de cada vez: o passo novo segue com a revisao que a resposta trouxer. Roda fora da vista
+    // (que e' refeita a cada quadro que chega), entao aqui so' se toca nela por `se_na_tela`
+    let mandar = move |c: Cartao, primeiro: Passo| {
+        let id = c.id;
+        if !entrar_na_vez(&mut fila.write(), id, primeiro) {
+            return;
+        }
+        dioxus::core::spawn_forever(async move {
+            let (mut passo, mut rev) = (primeiro, c.rev);
+            loop {
+                let r = match passo {
+                    Passo::Etapa(etapa_id) => {
+                        let caminho = format!("/negocios/{id}/mover");
+                        let p = PedidoMover { etapa_id, rev };
+                        api.enviar::<Gravado, _>(Metodo::Post, &caminho, &p).await
+                    }
+                    Passo::Ganhar => {
+                        let caminho = format!("/negocios/{id}/ganhar");
+                        api.enviar::<Gravado, _>(Metodo::Post, &caminho, &Revisao { rev })
+                            .await
+                    }
+                };
+                match r {
+                    Ok(g) => rev = g.rev,
+                    Err(e) => {
+                        fila.write().0.remove(&id);
+                        recusado(e);
+                        return;
+                    }
+                }
+                if passo == Passo::Ganhar {
+                    let texto = t("funil.ganho").replace("{titulo}", &c.titulo);
+                    se_na_tela(anuncio, |a| a.clone_from(&texto));
+                    aviso.set(AvisoDoQuadro(Some(Aviso {
+                        texto,
+                        desfazer: Some((id, rev)),
+                        erro: false,
+                    })));
+                }
+                let mesma_vista = se_na_tela(vista, |q| acertar_rev(q, id, rev));
+                let proximo = proximo_passo(&mut fila.write(), id, passo);
+                match proximo {
+                    Some(p) => passo = p,
+                    None => {
+                        // o quadro que chegou no meio pode ser de antes deste passo
+                        if !mesma_vista {
+                            recarga.write().0 += 1;
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+    };
+
+    let mut mandar_etapa = mandar;
+    let mut mover = move |id: i64, etapa: i64| {
         let Some(c) = cartao_de(&vista.peek(), id) else {
             return;
         };
@@ -385,77 +474,30 @@ fn Vista(
                 .replace("{titulo}", &c.titulo)
                 .replace("{etapa}", &para),
         );
-        // um pedido por cartao de cada vez: o destino novo segue com a revisao que a resposta trouxer
-        if !entrar_na_vez(&mut andando.write(), id, etapa) {
-            return;
-        }
-        let mut pedido = PedidoMover {
-            etapa_id: etapa,
-            rev: c.rev,
-        };
-        loop {
-            match api
-                .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/mover"), &pedido)
-                .await
-            {
-                Ok(g) => {
-                    acertar_rev(&mut vista.write(), id, g.rev);
-                    let Some(proxima) = proxima_etapa(&mut andando.write(), id, pedido.etapa_id)
-                    else {
-                        break;
-                    };
-                    pedido = PedidoMover {
-                        etapa_id: proxima,
-                        rev: g.rev,
-                    };
-                }
-                Err(e) => {
-                    andando.write().remove(&id);
-                    recusado(e);
-                    break;
-                }
-            }
+        mandar_etapa(c, Passo::Etapa(etapa));
+    };
+
+    let mut mandar_ganho = mandar;
+    let mut ganhar = move |id: i64| {
+        let tirado = tirar_do_quadro(&mut vista.write(), id);
+        if let Some(c) = tirado {
+            mandar_ganho(c, Passo::Ganhar);
         }
     };
 
-    let ganhar = move |id: i64| async move {
-        // o movimento que ainda nao voltou muda a revisao: espera por ele (o pedido tem prazo, a espera tambem)
-        for _ in 0..600 {
-            if !andando.peek().contains_key(&id) {
-                break;
-            }
+    // a folha da perda manda a revisao do cartao: espera o movimento que ainda nao voltou (o pedido tem prazo)
+    let perder = move |id: i64| async move {
+        while fila.peek().0.contains_key(&id) {
             crate::api::esperar(100).await;
         }
-        let Some(c) = cartao_de(&vista.peek(), id) else {
-            return;
-        };
-        tirar_do_quadro(&mut vista.write(), id);
-        match api
-            .enviar::<Gravado, _>(
-                Metodo::Post,
-                &format!("/negocios/{id}/ganhar"),
-                &Revisao { rev: c.rev },
-            )
-            .await
-        {
-            Ok(g) => {
-                let texto = t("funil.ganho").replace("{titulo}", &c.titulo);
-                anuncio.set(texto.clone());
-                aviso.set(Some(Aviso {
-                    texto,
-                    desfazer: Some((id, g.rev)),
-                    erro: false,
-                }));
-            }
-            Err(e) => recusado(e),
-        }
+        perda.set(cartao_de(&vista.peek(), id));
     };
 
     let desfazer = move |id: i64, rev: i64| async move {
-        if aviso.peek().is_none() {
+        if aviso.peek().0.is_none() {
             return;
         }
-        aviso.set(None);
+        aviso.set(AvisoDoQuadro(None));
         match api
             .enviar::<Gravado, _>(
                 Metodo::Post,
@@ -470,16 +512,14 @@ fn Vista(
     };
 
     let mut soltar = move |id: i64, alvo: Alvo| {
-        aviso.set(None);
+        aviso.set(AvisoDoQuadro(None));
         match alvo {
-            Alvo::Etapa(etapa) => {
-                spawn(mover(id, etapa));
-            }
-            Alvo::Ganho => {
-                spawn(ganhar(id));
-            }
+            Alvo::Etapa(etapa) => mover(id, etapa),
+            Alvo::Ganho => ganhar(id),
             // o cartao fica onde esta ate' a pessoa dizer o motivo (ou desistir)
-            Alvo::Perdido => perda.set(cartao_de(&vista.peek(), id)),
+            Alvo::Perdido => {
+                spawn(perder(id));
+            }
         }
     };
 
@@ -554,7 +594,7 @@ fn Vista(
                 }
             }
         }
-        if let Some(av) = aviso() {
+        if let Some(av) = aviso().0 {
             div { class: if av.erro { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
                 span { "{av.texto}" }
                 if let Some((id, rev)) = av.desfazer {
@@ -870,18 +910,33 @@ mod testes {
 
     #[test]
     fn o_cartao_solto_de_novo_antes_da_resposta_segue_para_o_ultimo_lugar() {
-        let mut a = BTreeMap::new();
-        assert!(entrar_na_vez(&mut a, 7, 1));
-        assert!(!entrar_na_vez(&mut a, 7, 2));
-        assert!(!entrar_na_vez(&mut a, 7, 3));
-        assert!(entrar_na_vez(&mut a, 8, 1), "outro cartao nao espera");
-        assert_eq!(proxima_etapa(&mut a, 7, 1), Some(3));
-        assert_eq!(proxima_etapa(&mut a, 7, 3), None);
-        assert!(entrar_na_vez(&mut a, 7, 1), "acabou: a vez abre de novo");
+        use Passo::{Etapa, Ganhar};
+        let mut a = FilaDoQuadro::default();
+        assert!(entrar_na_vez(&mut a, 7, Etapa(1)));
+        assert!(!entrar_na_vez(&mut a, 7, Etapa(2)));
+        assert!(!entrar_na_vez(&mut a, 7, Etapa(3)));
+        assert!(
+            entrar_na_vez(&mut a, 8, Etapa(1)),
+            "outro cartao nao espera"
+        );
+        assert_eq!(proximo_passo(&mut a, 7, Etapa(1)), Some(Etapa(3)));
+        // ganhar com o movimento no ar tambem entra na fila
+        assert!(!entrar_na_vez(&mut a, 7, Ganhar));
+        assert_eq!(proximo_passo(&mut a, 7, Etapa(3)), Some(Ganhar));
+        assert_eq!(proximo_passo(&mut a, 7, Ganhar), None);
+        assert!(
+            entrar_na_vez(&mut a, 7, Etapa(1)),
+            "acabou: a vez abre de novo"
+        );
         // solto noutro lugar e devolvido ao que ja' gravou: nada a mandar
-        assert!(!entrar_na_vez(&mut a, 7, 2));
-        assert!(!entrar_na_vez(&mut a, 7, 1));
-        assert_eq!(proxima_etapa(&mut a, 7, 1), None);
+        assert!(!entrar_na_vez(&mut a, 7, Etapa(2)));
+        assert!(!entrar_na_vez(&mut a, 7, Etapa(1)));
+        assert_eq!(proximo_passo(&mut a, 7, Etapa(1)), None);
+        // entrou outro usuario no meio: a fila zerada encerra a vez de quem saiu
+        assert_eq!(
+            proximo_passo(&mut FilaDoQuadro::default(), 8, Etapa(1)),
+            None
+        );
     }
 
     #[test]

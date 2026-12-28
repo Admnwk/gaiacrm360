@@ -29,6 +29,8 @@ pub struct Banco {
     pool: SqlitePool,
     pais: Arc<dyn RegrasDoPais>,
     fuso: UtcOffset,
+    /// Quantos bytes os anexos podem ocupar somados; 0 = sem limite.
+    teto_de_anexos: i64,
     /// O arquivo e a chave, quando o banco e' um arquivo cifrado (o backup precisa dos dois para conferir a copia).
     arquivo: Option<Arc<(PathBuf, Chave)>>,
     /// A chave das impressoes da lista de supressao: derivada da chave do banco (o backup restaurado tem a mesma);
@@ -160,6 +162,7 @@ impl Banco {
             pool,
             pais: Arc::new(Brasil),
             fuso: FUSO_PADRAO,
+            teto_de_anexos: 0,
             arquivo: None,
             chave_supressao: Arc::new(chave_supressao),
         })
@@ -179,6 +182,17 @@ impl Banco {
     pub fn com_fuso(mut self, fuso: UtcOffset) -> Self {
         self.fuso = fuso;
         self
+    }
+
+    /// Limita quanto os anexos podem ocupar somados (0 = sem limite): eles moram no banco, e cada backup leva todos.
+    pub fn com_teto_de_anexos(mut self, bytes: i64) -> Self {
+        self.teto_de_anexos = bytes;
+        self
+    }
+
+    /// O limite dos anexos somados, em bytes; 0 = sem limite.
+    pub(crate) fn teto_de_anexos(&self) -> i64 {
+        self.teto_de_anexos
     }
 
     /// As regras do pais.

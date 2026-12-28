@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use atendimento::Limites;
 use crm360_api::{roteador, Config, Estado};
 use crm360_core::backup::{self, Agenda, ErroBackup, Trava};
 use crm360_core::banco::Banco;
@@ -44,6 +45,7 @@ use crm360_core::usuario;
 
 include!(concat!(env!("OUT_DIR"), "/face.rs"));
 
+mod atendimento;
 // A regra de compressao do build.rs, aqui so' para os testes conferirem a interface embutida.
 #[cfg(test)]
 mod compactar;
@@ -65,6 +67,8 @@ const AJUDA: &str = "uso:
 servir, backup automatico: [--backup-pasta PASTA] [--backup-espelho PASTA] [--backup-horas N]
   PASTA padrao: <pasta do banco>/backup. N padrao: 24 (0 desliga o automatico; a tela continua fazendo).
   O espelho recebe cada copia (outro disco, pendrive, pasta de rede). Quantos guardar muda na tela de backup.
+  --anexos-gb N         quanto os anexos das fichas podem ocupar somados, em GB. Padrao: 10 (0 = sem limite). Eles moram
+                        no banco, e cada backup leva todos.
   --saida-local         SO' PARA TESTE: os avisos para outro sistema aceitam este computador como destino
                         (sem a opcao, o endereco local e' sempre recusado).
   --consulta-base URL   SO' PARA TESTE, junto de --saida-local: a consulta de CNPJ e CEP pergunta a URL (um
@@ -106,6 +110,8 @@ struct Opcoes {
     backup_pasta: Option<PathBuf>,
     backup_espelho: Option<PathBuf>,
     backup_horas: u32,
+    /// Quantos GB os anexos podem ocupar somados (0 = sem limite).
+    anexos_gb: u32,
     saida_local: bool,
     consulta_base: Option<String>,
     email_raiz: Option<PathBuf>,
@@ -233,6 +239,7 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
         backup_pasta: None,
         backup_espelho: None,
         backup_horas: 24,
+        anexos_gb: 10,
         saida_local: false,
         consulta_base: None,
         email_raiz: None,
@@ -276,6 +283,14 @@ fn ler_opcoes(args: &[String]) -> Result<Opcoes, String> {
                     .ok()
                     .filter(|h| *h <= 24 * 31)
                     .ok_or_else(|| "--backup-horas: de 0 a 744".to_string())?;
+                i += 1;
+            }
+            "--anexos-gb" => {
+                o.anexos_gb = valor(i)?
+                    .parse()
+                    .ok()
+                    .filter(|g| *g <= 100_000)
+                    .ok_or_else(|| "--anexos-gb: de 0 a 100000".to_string())?;
                 i += 1;
             }
             "--endereco" => {
@@ -497,7 +512,9 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         }
         Err(e) => return Err(texto_do_backup(&e)),
     };
-    let banco = abrir(Some(caminho.clone()), o.segredo, true).await?;
+    let banco = abrir(Some(caminho.clone()), o.segredo, true)
+        .await?
+        .com_teto_de_anexos(i64::from(o.anexos_gb) * 1024 * 1024 * 1024);
     let agenda = Arc::new(Agenda::nova(
         pasta_de_backup(o.backup_pasta, &caminho),
         o.backup_espelho,
@@ -572,15 +589,14 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     if o.duplo_clique && !FACE.is_empty() {
         abrir_navegador(&url);
     }
-    axum::serve(
-        ouvinte,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
+    atendimento::atender(ouvinte, app, Limites::default(), async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            // sem o sinal, o Ctrl+C nao para com calma, mas o servidor nao pode cair por isso
+            tracing::warn!(erro = %e, "Ctrl+C nao sera' ouvido: para parar, feche a janela");
+            std::future::pending::<()>().await;
+        }
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
     if let Some(t) = da_rede {
         t.abort();
     }
@@ -640,15 +656,7 @@ async fn uso_pela_rede(
     });
     let app = roteador(estado.clone().com_cookie_seguro(true));
     let tarefa = tokio::spawn(async move {
-        use axum::serve::ListenerExt as _;
-        if let Err(e) = axum::serve(
-            ouvinte.tap_io(|_| {}),
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .await
-        {
-            tracing::error!(erro = %e, "uso pela rede parou");
-        }
+        atendimento::atender(ouvinte, app, Limites::default(), std::future::pending()).await;
     });
     if enderecos.is_empty() {
         eprintln!(

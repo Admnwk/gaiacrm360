@@ -299,12 +299,9 @@ pub async fn listar(
             saiu.1.as_deref().unwrap_or("~"),
         )
         .await?;
-        onde.push(if ids.is_empty() {
-            "0".into()
-        } else {
-            let lista: Vec<String> = ids.iter().map(i64::to_string).collect();
-            format!("n.id IN ({})", lista.join(", "))
-        });
+        // num parametro so': a lista cresce com o periodo, e o texto do SQL tem teto
+        onde.push("n.id IN (SELECT value FROM json_each(?))".into());
+        binds.push(Valor::Texto(serde_json::to_string(&ids)?));
     }
     let onde = onde.join(" AND ");
     let base =

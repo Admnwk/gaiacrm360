@@ -16,7 +16,23 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
   chave devolve o que já foi feito. A tela usa isso quando a resposta se perde e a pessoa tenta de novo.
 * A tarefa de hoje com a hora vencida conta como atrasada no Hoje, no menu, no e-mail e na ficha. Antes só a ficha dizia.
   Ela atrasa depois do minuto marcado.
+* Os anexos das fichas têm um limite somado: 10 GB, ou o que disser a opção `--anexos-gb` do `servir` (0 = sem limite).
+  Antes só havia limite por arquivo e por ficha, e o banco podia encher o disco.
+* API: registrar na linha do tempo também aceita `chave_pedido`; `prazo_dias` dos pedidos do titular vem nulo quando o
+  prazo gravado não se lê.
+* Datas valem de 1500 a 2999.
 * A tela usa a hora do servidor para "hoje", "venceu" e "atrasada", mesmo com o relógio do aparelho errado.
+
+### Segurança
+
+* O servidor dá prazo ao cabeçalho de cada pedido, ao corpo do que chega sem login (formulário, webhook, entrar) e à
+  conexão parada, e limita as conexões abertas ao mesmo tempo. Antes, quem abria muitas e mandava um byte de cada vez
+  segurava o servidor.
+* A resposta leva `Permissions-Policy`, `Cross-Origin-Opener-Policy` e `Cross-Origin-Resource-Policy` (o formulário que se
+  embute em outro site fica sem os dois últimos).
+* Senha, token e segredo não aparecem no texto de depuração dos pedidos. A chave do banco não sai mais do núcleo nem
+  para os testes.
+* Só endereço `http` e `https` abre fora do aplicativo.
 
 ### Corrigido
 
@@ -36,7 +52,18 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
   novo no quadro antes da resposta segue para o último lugar, sem erro.
 * Tela: o que se digita enquanto uma nota é gravada não se perde.
 * Aplicativo: a barra recolhida, os primeiros passos dispensados e as colunas da lista ficam guardados no celular.
-* Configuração gravada e ilegível (e-mail, consulta, controlador) pode ser refeita pela tela.
+* Tela: o cartão movido no quadro chega ao servidor mesmo que a pessoa troque o filtro ou saia da tela antes da resposta.
+* Aplicativo: o texto que chega de uma vez só (leitor de código de barras, sugestão do teclado) não perde mais letras.
+* Configuração gravada e ilegível (e-mail, consulta, controlador, prazo do titular, uso pela rede) pode ser refeita pela
+  tela, e os pedidos do titular continuam aparecendo.
+* Importação: planilha com aspas que não fecham é recusada, em vez de engolir as linhas de baixo. A linha `sep=` vale
+  também com a quebra de linha antiga do Mac.
+* Desfazer uma mescla com o registro ilegível para e avisa, em vez de devolver só uma parte.
+* Filtrar por data até 31/12/9999 não dá mais erro interno.
+* A lista de etiquetas e a de importações vêm inteiras; antes paravam em 500 e em 50 sem avisar.
+* O assunto de e-mail comprido termina em reticências.
+* A consulta de CNPJ e CEP sem resposta diz o motivo no registro do servidor.
+* O trecho para colar o formulário num site escapa `&`, aspas e quebra de linha do nome.
 
 ## 0.7.1 - 2026-12-27
 

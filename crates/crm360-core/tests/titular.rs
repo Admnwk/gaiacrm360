@@ -485,7 +485,7 @@ async fn o_pedido_tem_prazo_de_15_dias_contados_de_quando_chegou() {
         .unwrap();
     assert_eq!(
         (lista.abertos, lista.atrasados, lista.prazo_dias),
-        (2, 1, 15)
+        (2, 1, Some(15))
     );
     // o mais urgente primeiro
     assert_eq!(lista.itens[0].id, velho.id);
@@ -1378,5 +1378,17 @@ async fn prazo_gravado_que_nao_se_le_e_erro_e_nunca_vira_15_dias() {
             matches!(r, Err(Erro::Conflito("configuracao.ilegivel"))),
             "{valor}: {r:?}"
         );
+        // a tela onde ele se conserta continua abrindo, sem dizer um prazo que ninguem escolheu
+        let l = titular::pedidos(&b, EstadoPedido::Aberto, AGORA)
+            .await
+            .unwrap();
+        assert_eq!((l.prazo_dias, l.prazo_rev), (None, 0), "{valor}");
     }
+    titular::salvar_prazo(&b, PrazoTitular { dias: 10, rev: 0 }, &eu)
+        .await
+        .unwrap();
+    let l = titular::pedidos(&b, EstadoPedido::Aberto, AGORA)
+        .await
+        .unwrap();
+    assert_eq!(l.prazo_dias, Some(10));
 }

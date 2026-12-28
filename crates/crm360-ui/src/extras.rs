@@ -576,6 +576,7 @@ fn LinhaCampo(
                             }
                         }
                         if c.valores > 0 { small { class: "legenda", {t("extra.tipo_travado")} } }
+                        if tipo() == TipoCampo::Numero { small { class: "legenda", {t("extra.numero_nao_e_dinheiro")} } }
                         if let Some(m) = do_campo("tipo") { small { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
@@ -721,6 +722,7 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
                         option { value: x.codigo(), selected: tipo() == x, {nome_do_tipo(x)} }
                     }
                 }
+                if tipo() == TipoCampo::Numero { small { class: "legenda", {t("extra.numero_nao_e_dinheiro")} } }
             }
             if tipo() == TipoCampo::Opcao {
                 label { class: "campo",

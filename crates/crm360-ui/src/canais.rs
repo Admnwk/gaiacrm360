@@ -44,14 +44,17 @@ pub(crate) fn endereco_do_webhook(base: &str, chave: &str) -> String {
 
 /// O trecho para colar na pagina do site: o formulario dentro de um quadro.
 pub(crate) fn trecho_para_colar(base: &str, chave: &str, nome: &str) -> String {
-    let titulo: String = nome
-        .chars()
-        .map(|c| match c {
-            '"' => '\'',
-            '<' | '>' => ' ',
-            c => c,
-        })
-        .collect();
+    let mut titulo = String::with_capacity(nome.len());
+    for c in nome.chars() {
+        match c {
+            '&' => titulo.push_str("&amp;"),
+            '"' => titulo.push_str("&quot;"),
+            '<' => titulo.push_str("&lt;"),
+            '>' => titulo.push_str("&gt;"),
+            c if c.is_control() => titulo.push(' '),
+            c => titulo.push(c),
+        }
+    }
     format!(
         "<iframe src=\"{}\" title=\"{titulo}\" style=\"width:100%;min-height:860px;border:0\" loading=\"lazy\"></iframe>",
         endereco_do_formulario(base, chave)
@@ -445,10 +448,14 @@ mod testes {
 
     #[test]
     fn o_trecho_para_colar_nao_quebra_com_aspas_no_nome() {
-        let t = trecho_para_colar("https://crm.exemplo.com.br", "ab12", "Loja \"Boa\" <x>");
+        let t = trecho_para_colar(
+            "https://crm.exemplo.com.br",
+            "ab12",
+            "Loja \"Boa\" <x> & Cia\nCentro",
+        );
         assert!(
             t.starts_with(
-                "<iframe src=\"https://crm.exemplo.com.br/f/ab12\" title=\"Loja 'Boa'  x \""
+                "<iframe src=\"https://crm.exemplo.com.br/f/ab12\" title=\"Loja &quot;Boa&quot; &lt;x&gt; &amp; Cia Centro\""
             ),
             "{t}"
         );

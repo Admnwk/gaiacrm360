@@ -685,6 +685,10 @@ pub struct NovaNota {
     /// O meio; sem ele, nota.
     #[serde(default)]
     pub tipo: TipoRegistro,
+    /// Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se
+    /// perdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.
+    #[serde(default)]
+    pub chave_pedido: String,
 }
 
 /// O cursor de uma pagina da linha do tempo.

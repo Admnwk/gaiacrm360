@@ -287,7 +287,8 @@ pub async fn quadro(
     busca: &BuscaQuadro,
     agora: OffsetDateTime,
 ) -> Resultado<Quadro> {
-    let mut c = b.pool().acquire().await?;
+    // numa leitura so': as colunas, os numeros e os cartoes sao do mesmo instante
+    let mut c = b.pool().begin().await?;
     let funil: Option<(i64, String)> = match funil_id {
         Some(id) => {
             sqlx::query_as("SELECT id, nome FROM funil WHERE id = ?")

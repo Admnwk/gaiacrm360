@@ -157,12 +157,28 @@ async fn a_chave_nao_aparece_no_registro() {
         "registro vazio"
     );
     assert!(
-        !texto.contains(&chave.hex_para_teste()),
-        "a chave vazou no registro"
+        !tem_hexadecimal_de_chave(&texto),
+        "a chave vazou no registro: {texto}"
     );
     assert!(!texto.to_lowercase().contains("pragma key"));
     // nem o Debug da chave a mostra
-    assert!(!format!("{chave:?}").contains(&chave.hex_para_teste()));
+    assert_eq!(format!("{chave:?}"), "Chave(..)");
+}
+
+/// 64 algarismos hexadecimais seguidos: o tamanho da chave (32 bytes). A chave nao sai do nucleo nem para o teste.
+fn tem_hexadecimal_de_chave(texto: &str) -> bool {
+    texto
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .any(|p| p.len() >= 64)
+}
+
+#[test]
+fn a_procura_da_chave_no_registro_acha_uma() {
+    assert!(tem_hexadecimal_de_chave(&format!(
+        "pragma x'{}'",
+        "0aF9".repeat(16)
+    )));
+    assert!(!tem_hexadecimal_de_chave("id 0af9 marca"));
 }
 
 // ------------------------------------------------------------------ cofre

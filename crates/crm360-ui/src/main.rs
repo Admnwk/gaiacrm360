@@ -244,6 +244,8 @@ estado_do_usuario! {
     folha_pessoa: FolhaAberta,
     so_meus: funil::SoMeus,
     funil: funil::FunilEscolhido,
+    fila_do_quadro: funil::FilaDoQuadro,
+    aviso_do_quadro: funil::AvisoDoQuadro,
     recarga_negocios: negocio::RecargaNegocios,
     folha_negocio: negocio::FolhaNegocio,
     negocio_novo: negocio::RascunhoNegocio,
@@ -295,6 +297,11 @@ fn main() {
 
 /// A pagina do aplicativo: a tela vai ate' a borda (o Android 15 em diante desenha por baixo da barra de status) e o
 /// CSS devolve o espaco dela com `env(safe-area-inset-*)`; a pessoa pode ampliar (a pagina padrao proibe).
+///
+/// O script cuida do campo digitado em rajada (leitor de codigo de barras, teclado que manda a palavra inteira). No
+/// aplicativo o Rust responde depois, e a tela regravava no campo um texto que a pessoa ja' tinha passado, comendo as
+/// letras do meio. O valor que e' eco de um texto anterior do proprio campo nao se grava; qualquer outro (mascara,
+/// limpar depois de salvar) vale.
 #[cfg(app)]
 const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
 <html lang="pt-BR">
@@ -303,6 +310,36 @@ const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
         <meta name="color-scheme" content="light dark">
+        <script>
+            (() => {
+                const digitados = new WeakMap();
+                for (const tipo of [HTMLInputElement, HTMLTextAreaElement]) {
+                    const valor = Object.getOwnPropertyDescriptor(tipo.prototype, "value");
+                    Object.defineProperty(tipo.prototype, "value", {
+                        ...valor,
+                        set(novo) {
+                            // o eco chega em milissegundos; mais velho que isso, e' a tela mudando o campo
+                            const agora = performance.now();
+                            const fila = (digitados.get(this) ?? []).filter((d) => agora - d.em < 3000);
+                            const i = fila.findIndex((d) => d.texto === String(novo));
+                            if (i >= 0 && i < fila.length - 1) {
+                                digitados.set(this, fila.slice(i + 1));
+                                return;
+                            }
+                            digitados.delete(this);
+                            valor.set.call(this, novo);
+                        },
+                    });
+                    document.addEventListener("input", (e) => {
+                        if (!(e.target instanceof tipo)) return;
+                        const fila = digitados.get(e.target) ?? [];
+                        fila.push({ texto: valor.get.call(e.target), em: performance.now() });
+                        if (fila.length > 200) fila.shift();
+                        digitados.set(e.target, fila);
+                    }, true);
+                }
+            })();
+        </script>
     </head>
     <body>
         <div id="main"></div>

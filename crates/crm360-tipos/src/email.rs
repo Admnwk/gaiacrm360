@@ -87,7 +87,7 @@ impl Default for ConfigEmail {
 }
 
 /// O que a tela grava. `senha` ausente mantem a gravada; `""` apaga; outro texto troca.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct SalvaEmail {
@@ -115,6 +115,8 @@ pub struct SalvaEmail {
     /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
     pub rev: i64,
 }
+
+debug_sem_segredo!(SalvaEmail { ligado, servidor, porta, seguranca, usuario, remetente, nome_remetente, hora_resumo, endereco, rev ; senha });
 
 impl Default for SalvaEmail {
     fn default() -> Self {

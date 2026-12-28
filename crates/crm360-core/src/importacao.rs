@@ -26,7 +26,7 @@
 //!   Os campos customizados ativos da ficha vem depois das colunas fixas, com o rotulo no cabecalho (ou
 //!   `campo:<chave>`, se o rotulo seria lido como campo fixo).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -137,6 +137,11 @@ pub fn decodificar(bytes: &[u8]) -> Result<(String, &'static str), Codigo> {
 /// Os registros do texto CSV com o separador: aspas protegem separador e quebra de linha, `""` dentro das aspas e'
 /// uma aspa.
 pub fn registros(texto: &str, sep: char) -> Vec<Vec<String>> {
+    separar(texto, sep).0
+}
+
+/// Os registros, e se o texto acabou dentro de aspas (a que ninguem fechou engole as linhas seguintes).
+fn separar(texto: &str, sep: char) -> (Vec<Vec<String>>, bool) {
     let mut regs = Vec::new();
     let mut reg = Vec::new();
     let mut campo = String::new();
@@ -172,13 +177,25 @@ pub fn registros(texto: &str, sep: char) -> Vec<Vec<String>> {
         reg.push(campo);
         regs.push(reg);
     }
-    regs
+    (regs, aspas)
+}
+
+/// A primeira linha e o resto, com qualquer quebra (`\n`, `\r\n` ou so' `\r`).
+fn primeira_linha(texto: &str) -> (&str, &str) {
+    match texto.find(['\r', '\n']) {
+        None => (texto, ""),
+        Some(i) => {
+            let resto = &texto[i..];
+            let quebra = if resto.starts_with("\r\n") { 2 } else { 1 };
+            (&texto[..i], &resto[quebra..])
+        }
+    }
 }
 
 /// O separador: o da linha `sep=` do Excel, ou, entre `;`, `,` e TAB, o que deixa mais linhas com o mesmo numero
 /// de colunas do cabecalho (mais de uma). Empate: `;` (o do Excel no Brasil), depois `,`, depois TAB.
 pub fn separador(texto: &str) -> (char, bool) {
-    let primeira = texto.lines().next().unwrap_or("").trim();
+    let primeira = primeira_linha(texto).0.trim();
     if primeira.len() == 5 && primeira.to_ascii_lowercase().starts_with("sep=") {
         if let Some(c) = primeira.chars().nth(4) {
             return (c, true);
@@ -219,15 +236,18 @@ pub fn ler(bytes: &[u8]) -> Result<Planilha, Codigo> {
     let (texto, codificacao) = decodificar(bytes)?;
     let (separador, com_sep) = separador(&texto);
     let corpo = if com_sep {
-        texto.split_once('\n').map_or("", |(_, r)| r)
+        primeira_linha(&texto).1
     } else {
         texto.as_str()
     };
-    let primeira_linha: i64 = if com_sep { 2 } else { 1 };
-    let mut regs = registros(corpo, separador).into_iter();
+    let (regs, aspas_abertas) = separar(corpo, separador);
+    if aspas_abertas {
+        return Err("importacao.aspas_abertas");
+    }
+    let mut regs = regs.into_iter();
     let vazia = |r: &Vec<String>| r.iter().all(|c| c.trim().is_empty());
     // o numero da linha conta os registros (um campo com quebra de linha conta como uma)
-    let mut n = primeira_linha - 1;
+    let mut n: i64 = if com_sep { 1 } else { 0 };
     let cabecalho = loop {
         n += 1;
         match regs.next() {
@@ -641,7 +661,7 @@ async fn rodar(
 ) -> Resultado<(Vec<LinhaSimulada>, [i64; 3])> {
     let mut linhas = Vec::new();
     let mut contas = [0i64; 3];
-    let do_arquivo = fichas_do_arquivo(&mut *c, &hash_hex(&lido.bytes), lote).await?;
+    let mut do_arquivo = fichas_do_arquivo(&mut *c, &hash_hex(&lido.bytes), lote).await?;
     // chave -> linha do arquivo que ja' virou ficha
     let mut vistos: HashMap<String, i64> = HashMap::new();
     for (n, celulas) in &lido.planilha.linhas {
@@ -688,6 +708,10 @@ async fn rodar(
         }
         let parecidas = pessoa::parecidas_em(&mut *c, &doc, &contatos, None).await?;
         if let Some(p) = parecidas.into_iter().next() {
+            // esta ficha e' desta linha: nao responde por um homonimo sem contato
+            if let Some(fichas) = do_arquivo.get_mut(&nome) {
+                fichas.retain(|id| *id != p.id);
+            }
             linha.acao = AcaoLinha::Duplicada;
             linha.motivo = p.motivo;
             linha.ficha_id = Some(p.id);
@@ -698,10 +722,11 @@ async fn rodar(
         }
         // sem documento nem contato, quem reconhece a linha e' o arquivo: a ficha que ele ja' criou
         if minhas.is_empty() {
-            if let Some(id) = do_arquivo.get(&nome) {
+            // uma ficha por linha: o homonimo que nao entrou da outra vez entra agora
+            if let Some(id) = do_arquivo.get_mut(&nome).and_then(VecDeque::pop_front) {
                 linha.acao = AcaoLinha::Duplicada;
                 linha.motivo = "importacao.ja_veio_do_arquivo".into();
-                linha.ficha_id = Some(*id);
+                linha.ficha_id = Some(id);
                 linha.ficha_nome = nome;
                 contas[1] += 1;
                 linhas.push(linha);
@@ -754,22 +779,33 @@ fn origem_padrao(arquivo: &str) -> String {
     }
 }
 
-/// Nome -> ficha das importacoes anteriores (nao desfeitas) do mesmo arquivo. Uma leitura so': linha a linha, um arquivo
+/// Nome -> fichas que podem ter vindo de uma linha so' com o nome, nas importacoes anteriores (nao desfeitas) do mesmo
+/// arquivo. A que nasceu com contato ou documento e ninguem mexeu veio de outra linha; a que ganhou o contato depois
+/// (revisao acima de 1) ainda pode ser, e fica por ultimo. Uma leitura so': linha a linha, um arquivo
 /// de 20 mil nomes leria as 20 mil fichas a cada uma.
 async fn fichas_do_arquivo(
     c: &mut SqliteConnection,
     hash: &str,
     lote: Option<i64>,
-) -> Resultado<HashMap<String, i64>> {
+) -> Resultado<HashMap<String, VecDeque<i64>>> {
     let v: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT p.nome, p.id FROM importacao i JOIN pessoa p ON p.importacao_id = i.id
-         WHERE i.arquivo_hash = ? AND i.desfeita_em IS NULL AND i.id IS NOT ? AND p.excluido_em IS NULL",
+        "SELECT nome, id FROM (
+             SELECT p.nome, p.id, p.rev,
+                    p.documento <> '' OR EXISTS (SELECT 1 FROM pessoa_contato c WHERE c.pessoa_id = p.id) AS com_chave
+             FROM importacao i JOIN pessoa p ON p.importacao_id = i.id
+             WHERE i.arquivo_hash = ? AND i.desfeita_em IS NULL AND i.id IS NOT ? AND p.excluido_em IS NULL)
+         WHERE NOT com_chave OR rev > 1
+         ORDER BY com_chave, id",
     )
     .bind(hash)
     .bind(lote)
     .fetch_all(c)
     .await?;
-    Ok(v.into_iter().collect())
+    let mut fichas: HashMap<String, VecDeque<i64>> = HashMap::new();
+    for (nome, id) in v {
+        fichas.entry(nome).or_default().push_back(id);
+    }
+    Ok(fichas)
 }
 
 async fn ja_importado(c: &mut SqliteConnection, hash: &str) -> Resultado<Option<String>> {
@@ -921,9 +957,9 @@ fn lote_da_linha(r: &sqlx::sqlite::SqliteRow) -> Importacao {
     }
 }
 
-/// Os lotes, do mais recente (ate' 50).
+/// Os lotes, do mais recente. Todos: o que ficasse de fora da lista nao teria como ser desfeito.
 pub async fn lotes(b: &Banco) -> Resultado<Vec<Importacao>> {
-    let sql = format!("{SELECAO_LOTE} ORDER BY i.id DESC LIMIT 50");
+    let sql = format!("{SELECAO_LOTE} ORDER BY i.id DESC");
     let linhas = sqlx::query(sqlx::AssertSqlSafe(sql))
         .fetch_all(b.pool())
         .await?;

@@ -5545,6 +5545,10 @@
       "NovaNota": {
         "description": "Um registro na linha do tempo: a nota, ou a ligacao, a visita, a conversa.",
         "properties": {
+          "chave_pedido": {
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "texto": {
             "description": "O texto.",
             "type": "string"
@@ -7294,9 +7298,12 @@
             "type": "array"
           },
           "prazo_dias": {
-            "description": "Quantos dias a organizacao tem para responder.",
+            "description": "Quantos dias a organizacao tem para responder. Nulo = o gravado nao se le: a lista continua servindo, e salvar\no prazo de novo conserta.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "prazo_rev": {
             "description": "A revisao do prazo, que quem muda o prazo devolve.",
@@ -7313,7 +7320,6 @@
           "itens",
           "abertos",
           "atrasados",
-          "prazo_dias",
           "prazo_rev",
           "total"
         ],

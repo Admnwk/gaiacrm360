@@ -7,14 +7,17 @@
 //! O texto que vem do servidor (erro, evento) sai do catalogo de `/api/v1/mensagens`; aqui fica o que e' so' da
 //! tela (rotulos, botoes, avisos). O teste confere que toda chave usada no codigo tem texto.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use crm360_tipos::acesso::Perfil;
+
+/// A tabela por chave: cada tela pede dezenas de textos a cada desenho.
+static POR_CHAVE: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| PT_BR.iter().copied().collect());
 
 /// O texto da chave; chave sem texto volta como veio (aparece na tela e o teste reprova antes).
 pub(crate) fn t(chave: &str) -> &str {
-    PT_BR
-        .iter()
-        .find(|(c, _)| *c == chave)
-        .map_or(chave, |(_, texto)| *texto)
+    POR_CHAVE.get(chave).copied().unwrap_or(chave)
 }
 
 /// O nome do perfil.
@@ -718,6 +721,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("extra.dica_moeda", "Ex.: 2.800,00"),
     ("extra.tipo.texto", "Texto"),
     ("extra.tipo.numero", "Número"),
+    ("extra.numero_nao_e_dinheiro", "Serve para medida e quantidade. Para valor em reais, use Moeda."),
     ("extra.tipo.moeda", "Valor em reais"),
     ("extra.tipo.data", "Data"),
     ("extra.tipo.sim_nao", "Sim ou não"),
@@ -1790,6 +1794,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("titular.dias", "Dias"),
     ("titular.salvar_prazo", "Salvar"),
     ("titular.prazo_gravado", "Prazo gravado."),
+    ("titular.prazo_ilegivel", "O prazo gravado não pôde ser lido. Informe os dias e salve: sem isso, pedidos novos não são registrados."),
     ("titular.aviso_abertos", "Pedidos do titular em aberto: {n}."),
     (
         "titular.aviso_atrasados",

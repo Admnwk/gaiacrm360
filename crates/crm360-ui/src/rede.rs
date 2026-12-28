@@ -10,7 +10,7 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::rede::{codigo_de_pareamento, texto_do_qr, ConfigRede, EstadoRede};
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::qr::Qr;
 use crate::textos::t;
@@ -53,9 +53,13 @@ pub(crate) fn UsoPelaRede() -> Element {
         }
         match atual {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorRede { e: EstadoRede::default(), refazer: true, recarga }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(e)) => rsx! {
-                EditorRede { e: e.clone(), recarga }
+                EditorRede { e: e.clone(), refazer: false, recarga }
                 Aplicativo { e: e.clone() }
                 Autoridade { e }
             },
@@ -64,7 +68,7 @@ pub(crate) fn UsoPelaRede() -> Element {
 }
 
 #[component]
-fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
+fn EditorRede(e: EstadoRede, refazer: bool, recarga: Signal<u32>) -> Element {
     let api = use_api();
     let mut recarga = recarga;
     let mut ligado = use_signal(|| e.config.ligado);
@@ -76,7 +80,7 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
         porta: porta(),
         rev: e.config.rev,
     };
-    let mudou = pedido() != e.config;
+    let mudou = refazer || pedido() != e.config;
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -115,10 +119,13 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
                 button { r#type: "button", class: "botao cheio", id: "rede-salvar", disabled: enviando() || !mudou,
                     onclick: salvar, {t("avisos.salvar")} }
             }
-            p { class: if e.reiniciar { "aviso" } else { "legenda" }, id: "rede-situacao", role: "status",
-                "data-em-uso": if e.em_uso { "sim" } else { "nao" },
-                "data-reiniciar": if e.reiniciar { "sim" } else { "nao" },
-                {situacao(&e)}
+            // sem o gravado, nao se sabe dizer o que esta valendo
+            if !refazer {
+                p { class: if e.reiniciar { "aviso" } else { "legenda" }, id: "rede-situacao", role: "status",
+                    "data-em-uso": if e.em_uso { "sim" } else { "nao" },
+                    "data-reiniciar": if e.reiniciar { "sim" } else { "nao" },
+                    {situacao(&e)}
+                }
             }
             if e.em_uso && !e.enderecos.is_empty() {
                 ul { class: "lista-simples", id: "rede-enderecos",

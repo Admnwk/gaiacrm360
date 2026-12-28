@@ -89,7 +89,7 @@ impl Alcance {
 
 /// A tarefa aberta do dia `dia` (e hora `hora`, se tiver) ja' atrasou em `hoje` as `agora` (hora local). Sem hora,
 /// so' atrasa quando o dia passa; com hora, atrasa depois do minuto marcado (as 14:30 ainda e' a hora dela). As listas
-/// e o menu usam a mesma regra em SQL ([`ATRASADA`]).
+/// e o menu usam a mesma regra em SQL (`ATRASADA`).
 pub fn atrasada(dia: &str, hora: &str, hoje: Date, agora: Time) -> bool {
     let Some(d) = tempo::ler_data(dia) else {
         return false;

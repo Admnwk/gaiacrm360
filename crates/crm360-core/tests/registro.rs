@@ -33,7 +33,9 @@ async fn helena(b: &Banco) -> i64 {
 }
 
 async fn registrar(b: &Banco, id: i64, texto: &str, tipo: TipoRegistro) -> i64 {
-    pessoa::registro(b, id, texto, tipo, &eu()).await.unwrap()
+    pessoa::registro(b, id, texto, tipo, "", &eu())
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -96,7 +98,7 @@ async fn texto_vazio_e_recusado_em_qualquer_meio() {
     let id = helena(&b).await;
     for t in TipoRegistro::TODOS {
         assert!(
-            pessoa::registro(&b, id, "   ", t, &eu()).await.is_err(),
+            pessoa::registro(&b, id, "   ", t, "", &eu()).await.is_err(),
             "{t:?}"
         );
     }
@@ -239,4 +241,24 @@ async fn quem_nao_ve_dado_pessoal_ve_o_meio_e_nao_o_texto() {
     assert_eq!(e.dados["tipo"], "ligacao");
     assert!(e.dados.get("texto").is_none(), "{}", e.dados);
     assert!(e.oculto);
+}
+
+#[tokio::test]
+async fn repetir_a_nota_sem_resposta_nao_grava_duas() {
+    let b = banco().await;
+    let id = helena(&b).await;
+    let nota = |chave: &'static str| {
+        let b = b.clone();
+        async move { pessoa::registro(&b, id, "ligou", TipoRegistro::Ligacao, chave, &eu()).await }
+    };
+    let primeira = nota("k1").await.unwrap();
+    assert_eq!(nota("k1").await.unwrap(), primeira);
+    // outro pedido, ou sem chave: a mesma nota de novo e' vontade da pessoa
+    assert_ne!(nota("k2").await.unwrap(), primeira);
+    assert_ne!(nota("").await.unwrap(), nota("").await.unwrap());
+    assert!(
+        nota("012345678901234567890123456789012345678901234567890123456789012345")
+            .await
+            .is_err()
+    );
 }

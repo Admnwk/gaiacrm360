@@ -189,8 +189,10 @@ impl Pendentes {
         chave
     }
 
-    fn respondido(&mut self, caminho: &str, erro: Option<&ErroApi>) {
-        if !erro.is_some_and(ErroApi::incerto) {
+    /// A resposta do pedido `chave`. A de um pedido anterior no mesmo caminho nao encerra o que veio depois.
+    fn respondido(&mut self, caminho: &str, chave: &str, erro: Option<&ErroApi>) {
+        let e_o_dele = self.0.get(caminho).is_some_and(|p| p.chave == chave);
+        if e_o_dele && !erro.is_some_and(ErroApi::incerto) {
             self.0.remove(caminho);
         }
     }
@@ -323,9 +325,11 @@ impl Api {
             crate::plataforma::agora(),
             crate::plataforma::sorteio,
         );
-        v["chave_pedido"] = chave.into();
+        v["chave_pedido"] = chave.as_str().into();
         let r = self.enviar::<T, _>(Metodo::Post, caminho, &v).await;
-        pendentes.write().respondido(caminho, r.as_ref().err());
+        pendentes
+            .write()
+            .respondido(caminho, &chave, r.as_ref().err());
         r
     }
 
@@ -518,7 +522,7 @@ mod testes {
             ErroApi::demorou(),
             ErroApi::ilegivel(200, Metodo::Post),
         ] {
-            p.respondido("/x", Some(&e));
+            p.respondido("/x", "k1", Some(&e));
             assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
         }
         // outra tela nao mexe nesta
@@ -529,9 +533,12 @@ mod testes {
         let depois = t0 + super::REPETE_EM;
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k4");
         // o servidor recusou, ou fez: o proximo igual e' outro pedido
-        p.respondido("/x", Some(&ErroApi::da_resposta(422, "")));
+        p.respondido("/x", "k4", Some(&ErroApi::da_resposta(422, "")));
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k5");
-        p.respondido("/x", None);
+        p.respondido("/x", "k5", None);
+        assert_eq!(p.chave("/x", "b", depois, sorteio), "k6");
+        // a resposta atrasada de um pedido anterior nao encerra o de agora
+        p.respondido("/x", "k5", None);
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k6");
     }
 

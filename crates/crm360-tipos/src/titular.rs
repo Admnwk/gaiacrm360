@@ -217,8 +217,9 @@ pub struct Pedidos {
     pub abertos: i64,
     /// Quantos abertos com o prazo vencido.
     pub atrasados: i64,
-    /// Quantos dias a organizacao tem para responder.
-    pub prazo_dias: i64,
+    /// Quantos dias a organizacao tem para responder. Nulo = o gravado nao se le: a lista continua servindo, e salvar
+    /// o prazo de novo conserta.
+    pub prazo_dias: Option<i64>,
     /// A revisao do prazo, que quem muda o prazo devolve.
     pub prazo_rev: i64,
     /// Quantos pedidos ha' no estado pedido; `itens` traz os 200 primeiros.

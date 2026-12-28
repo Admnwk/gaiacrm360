@@ -82,21 +82,38 @@ impl Consulta {
         }
     }
 
-    /// Pergunta a um servico. `None` = nao respondeu (rede, tempo, recusa da rede segura).
+    /// Pergunta a um servico. `None` = nao respondeu (rede, tempo, recusa da rede segura); o motivo vai para o registro,
+    /// sem o que foi perguntado.
     async fn perguntar(&self, p: Provedor, chave: &str) -> Option<Resposta> {
         let url = self.endereco(p, chave);
-        rede::conferir_url(&url, false, self.local).ok()?;
-        let mut r = self
+        let falhou = |motivo: String| {
+            tracing::warn!(servico = p.codigo(), motivo, "consulta sem resposta");
+        };
+        if let Err(e) = rede::conferir_url(&url, false, self.local) {
+            falhou(format!("endereco recusado: {e:?}"));
+            return None;
+        }
+        let pedido = self
             .cliente
             .get(url.as_str())
-            .header("accept", "application/json")
-            .send()
-            .await
-            .ok()?;
+            .header("accept", "application/json");
+        let mut r = match pedido.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                falhou(causa(&e.without_url()));
+                return None;
+            }
+        };
         let status = r.status().as_u16();
         Some(Resposta {
             status,
-            corpo: corpo_com_teto(&mut r).await,
+            corpo: match corpo_com_teto(&mut r).await {
+                Ok(v) => Some(v),
+                Err(motivo) => {
+                    falhou(format!("status {status}, {motivo}"));
+                    None
+                }
+            },
         })
     }
 
@@ -156,23 +173,36 @@ impl Consulta {
     }
 }
 
-/// O corpo como JSON, lido aos pedacos ate' [`BYTES_MAX`]; maior que isso, vazio ou que nao e' JSON = `None`.
-async fn corpo_com_teto(r: &mut reqwest::Response) -> Option<serde_json::Value> {
+/// O erro e o que o causou (o `reqwest` so' diz "error sending request"; o DNS, o TLS e o prazo vem de dentro).
+fn causa(e: &dyn std::error::Error) -> String {
+    let mut s = e.to_string();
+    let mut dentro = e.source();
+    while let Some(d) = dentro {
+        s.push_str(": ");
+        s.push_str(&d.to_string());
+        dentro = d.source();
+    }
+    s
+}
+
+/// O corpo como JSON, lido aos pedacos ate' [`BYTES_MAX`]; senao, o motivo (nunca o conteudo).
+async fn corpo_com_teto(r: &mut reqwest::Response) -> Result<serde_json::Value, String> {
     if r.content_length().is_some_and(|n| n > BYTES_MAX as u64) {
-        return None;
+        return Err("corpo grande demais".into());
     }
     let mut bytes: Vec<u8> = Vec::new();
     loop {
         match r.chunk().await {
             Ok(Some(pedaco)) => {
                 if bytes.len() + pedaco.len() > BYTES_MAX {
-                    return None;
+                    return Err("corpo grande demais".into());
                 }
                 bytes.extend_from_slice(&pedaco);
             }
             Ok(None) => break,
-            Err(_) => return None,
+            Err(e) => return Err(causa(&e.without_url())),
         }
     }
-    serde_json::from_slice(&bytes).ok()
+    serde_json::from_slice(&bytes)
+        .map_err(|e| format!("corpo que nao e' JSON ({:?})", e.classify()))
 }
