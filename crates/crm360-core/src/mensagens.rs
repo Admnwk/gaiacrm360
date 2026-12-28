@@ -49,6 +49,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("geral.muito_longo", "Texto longo demais."),
     ("geral.duplicidade", "Já existe ficha com o mesmo telefone ou e-mail. Abra a ficha existente ou confirme que é outra pessoa."),
     ("geral.sem_permissao", "Seu perfil não permite esta operação."),
+    ("geral.chave_repetida", "Esta chave de pedido já foi usada para outra coisa. Use uma chave nova."),
     ("geral.demorou", "O envio demorou demais. Tente de novo."),
     ("geral.corpo_grande", "Pedido grande demais. Envie um arquivo menor."),
     // pessoa
@@ -477,6 +478,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("email.teste_texto", "Olá, {nome}.\n\nEste é o e-mail de teste do gaiacrm360. Se chegou, o servidor de e-mail está configurado e os avisos podem sair por ele.\n\nNenhuma resposta é necessária."),
     ("evento.email.configurado", "Servidor de e-mail configurado"),
     // uso pela rede
+    ("rede.autoridade_ilegivel", "A autoridade desta instalação está gravada e não pôde ser lida. Restaure um backup de antes do problema: criar outra derrubaria os computadores e celulares que já instalaram esta."),
     ("rede.porta_invalida", "Porta inválida. Use de 1024 a 65535 (a padrão é 8361)."),
     ("evento.rede.configurada", "Uso pela rede configurado"),
     ("email.hora_invalida", "Hora inválida. Use de 0 a 23."),

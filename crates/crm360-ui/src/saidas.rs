@@ -60,12 +60,16 @@ pub(crate) fn Avisos() -> Element {
         let _ = recarga();
         api.ler::<Vec<Destino>>("/saidas").await
     });
+    let pode = eu.perfil.pode(Permissao::IntegracaoGerir);
     let eventos = use_resource(move || async move {
+        if !pode {
+            return Ok(Vec::new());
+        }
         api.ler::<Vec<EventoAssinavel>>("/saidas/eventos")
             .await
             .map_err(|e| api.faltou(e))
     });
-    if !eu.perfil.pode(Permissao::IntegracaoGerir) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
                 p { class: "suave", {t("avisos.sem_acesso")} }

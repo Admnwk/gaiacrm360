@@ -698,11 +698,26 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
     }
 }
 
+/// O prazo na caixa.
+fn caixa_do_prazo(dias: Option<i64>) -> String {
+    // CALADO-OK: o gravado que nao se le deixa a caixa vazia, com o aviso `prazo-ilegivel` em cima
+    dias.map(|d| d.to_string()).unwrap_or_default()
+}
+
 #[component]
 fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
     let api = use_api();
-    // CALADO-OK: o gravado que nao se le deixa a caixa vazia, com o aviso `prazo-ilegivel` em cima
-    let mut texto = use_signal(|| dias.map(|d| d.to_string()).unwrap_or_default());
+    let mut texto = use_signal(|| caixa_do_prazo(dias));
+    // o que esta caixa carregou: quem salva devolve esta revisao, nao a da lista recarregada por outro motivo
+    let mut lido = use_signal(|| (dias, rev));
+    let atual = (dias, rev);
+    use_effect(use_reactive!(|atual| {
+        // chegou outro valor: a caixa em que ninguem mexeu mostra o novo; a mexida fica, e salvar da' conflito
+        if *lido.peek() != atual && *texto.peek() == caixa_do_prazo(lido.peek().0) {
+            lido.set(atual);
+            texto.set(caixa_do_prazo(atual.0));
+        }
+    }));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut gravado = use_signal(|| false);
     let mut enviando = use_signal(|| false);
@@ -716,19 +731,33 @@ fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
         enviando.set(true);
         erro.set(None);
         gravado.set(false);
+        let rev_lida = lido.peek().1;
         match api
             .fazer(
                 Metodo::Put,
                 "/titular/prazo",
-                Some(&PrazoTitular { dias: d, rev }),
+                Some(&PrazoTitular {
+                    dias: d,
+                    rev: rev_lida,
+                }),
             )
             .await
         {
             Ok(()) => {
                 gravado.set(true);
+                // a revisao nova vem com a lista
+                lido.set((Some(d), rev_lida));
                 recarga += 1;
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                // outra pessoa mudou: a caixa volta ao que ela mostra agora
+                if e.status == 409 {
+                    let antes = caixa_do_prazo(lido.peek().0);
+                    texto.set(antes);
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };

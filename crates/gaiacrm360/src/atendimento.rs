@@ -8,8 +8,9 @@
 use std::convert::Infallible;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::pin::pin;
+use std::pin::{pin, Pin};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -22,7 +23,9 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::Semaphore;
+use tokio::time::Sleep;
 use tower::ServiceExt as _;
 
 /// Quanto o servidor aguenta de cada vez.
@@ -32,6 +35,8 @@ pub(crate) struct Limites {
     pub(crate) conexoes: usize,
     /// O prazo para o cabecalho chegar inteiro, que vale tambem para a conexao parada entre dois pedidos.
     pub(crate) cabecalho: Duration,
+    /// Quanto a resposta pode ficar parada porque o outro lado nao le.
+    pub(crate) escrita: Duration,
     /// Ao parar, quanto esperar pelos pedidos em andamento.
     pub(crate) despedida: Duration,
 }
@@ -41,8 +46,91 @@ impl Default for Limites {
         Self {
             conexoes: 512,
             cabecalho: Duration::from_secs(30),
+            escrita: Duration::from_secs(60),
             despedida: Duration::from_secs(15),
         }
+    }
+}
+
+/// A conexao que cai quando a escrita fica parada mais que o prazo. O `hyper` so' tem prazo para o cabecalho: quem pede
+/// um arquivo grande e nao le seguraria a vaga para sempre.
+struct ComPrazo<C> {
+    conexao: C,
+    prazo: Duration,
+    parada: Option<Pin<Box<Sleep>>>,
+}
+
+impl<C> ComPrazo<C> {
+    fn novo(conexao: C, prazo: Duration) -> Self {
+        Self {
+            conexao,
+            prazo,
+            parada: None,
+        }
+    }
+
+    /// O resultado de uma escrita: andou, o relogio zera; parada, ele corre.
+    fn conferir<T>(
+        &mut self,
+        cx: &mut Context<'_>,
+        r: Poll<std::io::Result<T>>,
+    ) -> Poll<std::io::Result<T>> {
+        if r.is_ready() {
+            self.parada = None;
+            return r;
+        }
+        let prazo = self.prazo;
+        let relogio = self
+            .parada
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(prazo)));
+        relogio
+            .as_mut()
+            .poll(cx)
+            .map(|()| Err(std::io::ErrorKind::TimedOut.into()))
+    }
+}
+
+impl<C: AsyncRead + Unpin> AsyncRead for ComPrazo<C> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        b: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.conexao).poll_read(cx, b)
+    }
+}
+
+impl<C: AsyncWrite + Unpin> AsyncWrite for ComPrazo<C> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        b: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let r = Pin::new(&mut self.conexao).poll_write(cx, b);
+        self.conferir(cx, r)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        b: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let r = Pin::new(&mut self.conexao).poll_write_vectored(cx, b);
+        self.conferir(cx, r)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.conexao.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let r = Pin::new(&mut self.conexao).poll_flush(cx);
+        self.conferir(cx, r)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let r = Pin::new(&mut self.conexao).poll_shutdown(cx);
+        self.conferir(cx, r)
     }
 }
 
@@ -84,7 +172,9 @@ pub(crate) async fn atender<L>(
                 })
             }
         });
-        let conversa = fim.watch(construtor.serve_connection(TokioIo::new(conexao), servico));
+        let conversa = fim.watch(
+            construtor.serve_connection(TokioIo::new(ComPrazo::novo(conexao, l.escrita)), servico),
+        );
         tokio::spawn(async move {
             if let Err(e) = conversa.await {
                 tracing::debug!(de = %de, erro = %e, "conexao encerrada");
@@ -115,15 +205,29 @@ mod testes {
     async fn no_ar(l: Limites) -> (SocketAddr, oneshot::Sender<()>, tokio::task::JoinHandle<()>) {
         let o = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let end = o.local_addr().unwrap();
-        let app = Router::new().route(
-            "/quem",
-            get(|ConnectInfo(de): ConnectInfo<SocketAddr>| async move { de.ip().to_string() }),
-        );
+        let app = Router::new()
+            .route(
+                "/quem",
+                get(|ConnectInfo(de): ConnectInfo<SocketAddr>| async move { de.ip().to_string() }),
+            )
+            .route("/grande", get(|| async { Body::from_stream(SemFim) }))
+            .route("/nunca", get(std::future::pending::<String>));
         let (parar, parou) = oneshot::channel();
         let t = tokio::spawn(atender(o, app, l, async {
             parou.await.ok();
         }));
         (end, parar, t)
+    }
+
+    /// Uma resposta que nao acaba, em pedacos: um envio grande de uma vez so' o Windows aceita inteiro.
+    struct SemFim;
+
+    impl futures_core::Stream for SemFim {
+        type Item = std::io::Result<Vec<u8>>;
+
+        fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(Some(Ok(vec![b'x'; 64 * 1024])))
+        }
     }
 
     async fn pedir(end: SocketAddr) -> String {
@@ -160,6 +264,24 @@ mod testes {
     }
 
     #[tokio::test]
+    async fn quem_nao_le_a_resposta_perde_a_vaga() {
+        let l = Limites {
+            conexoes: 1,
+            escrita: Duration::from_millis(400),
+            ..Limites::default()
+        };
+        let (end, _parar, _t) = no_ar(l).await;
+        let mut surda = TcpStream::connect(end).await.unwrap();
+        surda
+            .write_all(b"GET /grande HTTP/1.1\r\nhost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let r = timeout(FOLGA, pedir(end)).await.expect("a vaga nao voltou");
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        drop(surda);
+    }
+
+    #[tokio::test]
     async fn conexao_parada_depois_da_resposta_tambem_sai() {
         let l = Limites {
             cabecalho: Duration::from_millis(300),
@@ -186,8 +308,13 @@ mod testes {
         };
         let (end, parar, t) = no_ar(l).await;
         assert!(pedir(end).await.starts_with("HTTP/1.1 200"));
-        let mut lenta = TcpStream::connect(end).await.unwrap();
-        lenta.write_all(b"GET /quem").await.unwrap();
+        // um pedido que o servidor nunca responde: nao e' o prazo do cabecalho que solta esta conexao
+        let mut presa = TcpStream::connect(end).await.unwrap();
+        presa
+            .write_all(b"GET /nunca HTTP/1.1\r\nhost: x\r\n\r\n")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
         parar.send(()).unwrap();
         timeout(FOLGA, t).await.expect("nao parou").unwrap();
     }

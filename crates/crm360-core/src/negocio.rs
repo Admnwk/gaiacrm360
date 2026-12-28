@@ -511,8 +511,8 @@ pub(crate) async fn criar_em(
     autor: &Autor,
 ) -> Resultado<Gravado> {
     let em = tempo::agora_texto();
-    let chave = evento::chave_do_pedido(&n.chave_pedido)?;
-    if let Some(id) = evento::ja_criado(&mut *tx, tipo::NEGOCIO_ABERTO, autor, chave).await? {
+    let pedido = evento::pedido(&n.chave_pedido, n)?;
+    if let Some(id) = evento::ja_criado(&mut *tx, tipo::NEGOCIO_ABERTO, autor, &pedido).await? {
         let rev = sqlx::query_scalar("SELECT rev FROM negocio WHERE id = ?")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -589,7 +589,7 @@ pub(crate) async fn criar_em(
         "titulo": d.titulo, "valor_centavos": d.valor_centavos, "etapa_id": etapa.id, "etapa": etapa.nome,
         "funil": funil_nome,
     });
-    let dados = evento::com_chave(dados, chave);
+    let dados = evento::com_chave(dados, &pedido);
     registrar(
         &mut *tx,
         autor,

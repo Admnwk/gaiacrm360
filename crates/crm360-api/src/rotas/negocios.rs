@@ -277,7 +277,7 @@ async fn listar_negocios(
 /// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.
 #[utoipa::path(post, path = "/negocios", tag = "negocios", request_body = NovoNegocio,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 201, body = Gravado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+    responses((status = 409, body = Envelope), (status = 201, body = Gravado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn criar_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,

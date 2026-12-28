@@ -300,8 +300,8 @@ fn main() {
 ///
 /// O script cuida do campo digitado em rajada (leitor de codigo de barras, teclado que manda a palavra inteira). No
 /// aplicativo o Rust responde depois, e a tela regravava no campo um texto que a pessoa ja' tinha passado, comendo as
-/// letras do meio. O valor que e' eco de um texto anterior do proprio campo nao se grava; qualquer outro (mascara,
-/// limpar depois de salvar) vale.
+/// letras do meio. O valor que e' eco de um texto de instantes atras do proprio campo nao se grava; qualquer outro
+/// (mascara, limpar depois de salvar) vale.
 #[cfg(app)]
 const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
 <html lang="pt-BR">
@@ -318,9 +318,9 @@ const PAGINA_DO_APP: &str = r#"<!DOCTYPE html>
                     Object.defineProperty(tipo.prototype, "value", {
                         ...valor,
                         set(novo) {
-                            // o eco chega em milissegundos; mais velho que isso, e' a tela mudando o campo
+                            // o eco chega em milissegundos; mais velho que meio segundo, e' a tela mudando o campo
                             const agora = performance.now();
-                            const fila = (digitados.get(this) ?? []).filter((d) => agora - d.em < 3000);
+                            const fila = (digitados.get(this) ?? []).filter((d) => agora - d.em < 500);
                             const i = fila.findIndex((d) => d.texto === String(novo));
                             if (i >= 0 && i < fila.length - 1) {
                                 digitados.set(this, fila.slice(i + 1));

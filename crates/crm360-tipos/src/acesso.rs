@@ -440,7 +440,10 @@ mod testes_do_debug {
             atual: "segredo-da-ana".into(),
             nova: "outro-segredo".into(),
         };
-        assert!(!format!("{t:?}").contains("segredo-"), "{t:?}");
+        assert_eq!(
+            format!("{t:?}"),
+            r#"TrocaSenha { atual: "(oculto)", nova: "(oculto)" }"#
+        );
         let s = crate::email::SalvaEmail {
             senha: Some("segredo-da-loja".into()),
             ..Default::default()

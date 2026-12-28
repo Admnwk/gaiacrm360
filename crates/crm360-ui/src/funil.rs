@@ -291,6 +291,7 @@ pub(crate) fn Funil() -> Element {
         }
     });
     let anuncio = use_signal(String::new);
+    let perda = use_signal(|| None::<Cartao>);
     let mut geracao = use_signal(|| 0_u64);
 
     let funis = use_resource(move || async move { api.ler::<Vec<DadosFunil>>("/funis").await });
@@ -331,7 +332,7 @@ pub(crate) fn Funil() -> Element {
             rsx! {
                 // a vista local nasce de cada quadro que chega (chave = geracao): recarregar troca a vista inteira
                 for (g, q) in [(g, q)] {
-                    Vista { key: "{g}", q, padrao_meus, aviso, anuncio, funis: nomes.clone(), outras: outras.clone() }
+                    Vista { key: "{g}", q, padrao_meus, aviso, anuncio, perda, funis: nomes.clone(), outras: outras.clone() }
                 }
             }
         }
@@ -350,6 +351,7 @@ fn Vista(
     padrao_meus: bool,
     aviso: Signal<AvisoDoQuadro>,
     anuncio: Signal<String>,
+    perda: Signal<Option<Cartao>>,
     funis: Vec<(i64, String)>,
     outras: Vec<(i64, String)>,
 ) -> Element {
@@ -371,7 +373,7 @@ fn Vista(
     let mut aviso = aviso;
     let mut anuncio = anuncio;
     let mut menu = use_signal(|| None::<i64>);
-    let mut perda = use_signal(|| None::<Cartao>);
+    let mut perda = perda;
     let mut fila = use_context::<Signal<FilaDoQuadro>>();
     let meus = so_meus().0.unwrap_or(padrao_meus);
 
@@ -485,12 +487,18 @@ fn Vista(
         }
     };
 
-    // a folha da perda manda a revisao do cartao: espera o movimento que ainda nao voltou (o pedido tem prazo)
-    let perder = move |id: i64| async move {
-        while fila.peek().0.contains_key(&id) {
-            crate::api::esperar(100).await;
-        }
-        perda.set(cartao_de(&vista.peek(), id));
+    // a folha da perda manda a revisao do cartao: espera o movimento que ainda nao voltou (o pedido tem prazo). Fora da
+    // vista, que pode ser refeita no meio
+    let perder = move |id: i64| {
+        let Some(c) = cartao_de(&vista.peek(), id) else {
+            return;
+        };
+        dioxus::core::spawn_forever(async move {
+            while fila.peek().0.contains_key(&id) {
+                crate::api::esperar(100).await;
+            }
+            se_na_tela(perda, |p| *p = Some(c));
+        });
     };
 
     let desfazer = move |id: i64, rev: i64| async move {
@@ -517,9 +525,7 @@ fn Vista(
             Alvo::Etapa(etapa) => mover(id, etapa),
             Alvo::Ganho => ganhar(id),
             // o cartao fica onde esta ate' a pessoa dizer o motivo (ou desistir)
-            Alvo::Perdido => {
-                spawn(perder(id));
-            }
+            Alvo::Perdido => perder(id),
         }
     };
 

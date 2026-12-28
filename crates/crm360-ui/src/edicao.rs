@@ -510,8 +510,8 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let estado_consulta = use_resource(move || async move {
         api.ler::<EstadoConsulta>("/consulta")
             .await
-            .map(|e| e.ativa)
-            .unwrap_or(false)
+            .map_err(|e| api.faltou(e))
+            .is_ok_and(|e| e.ativa)
     });
 
     let r = rascunhos

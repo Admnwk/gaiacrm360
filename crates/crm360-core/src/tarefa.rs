@@ -374,7 +374,7 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
     let agora = tempo::agora();
     let em = tempo::texto(agora);
     let (hoje, _) = local(agora, b.fuso());
-    let chave = evento::chave_do_pedido(&n.chave_pedido)?;
+    let pedido = evento::pedido(&n.chave_pedido, n)?;
     let mut problemas = Vec::new();
     let titulo = conferir_titulo(&n.titulo, &mut problemas);
     let dia = conferir_dia(&n.dia, hoje, None, &mut problemas);
@@ -384,7 +384,7 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
         return Err(Erro::SemPermissao);
     }
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    if let Some(id) = evento::ja_criado(&mut tx, tipo::TAREFA_CRIADA, &a.autor, chave).await? {
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::TAREFA_CRIADA, &a.autor, &pedido).await? {
         let rev = sqlx::query_scalar("SELECT rev FROM tarefa WHERE id = ?")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -463,7 +463,7 @@ pub async fn criar(b: &Banco, n: &NovaTarefa, a: &Alcance) -> Resultado<Gravado>
             json!({
                 "titulo": titulo, "tipo": n.tipo.codigo(), "dia": dia, "hora": hora, "responsavel_id": responsavel,
             }),
-            chave,
+            &pedido,
         ),
     )
     .await?;

@@ -935,7 +935,6 @@ pub async fn registro(
     chave_pedido: &str,
     autor: &Autor,
 ) -> Resultado<i64> {
-    let chave = evento::chave_do_pedido(chave_pedido)?;
     let t = texto_nota.trim();
     if t.is_empty() {
         return Err(Erro::campo("texto", "pessoa.nota_vazia"));
@@ -943,15 +942,16 @@ pub async fn registro(
     if t.chars().count() > limite::NOTA {
         return Err(Erro::campo("texto", "geral.muito_longo"));
     }
+    let pedido = evento::pedido(chave_pedido, &(pessoa_id, t, meio))?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     pessoa_viva(&mut tx, pessoa_id)
         .await?
         .ok_or(Erro::NaoEncontrado)?;
-    if let Some(id) = evento::ja_criado(&mut tx, tipo::PESSOA_NOTA, autor, chave).await? {
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::PESSOA_NOTA, autor, &pedido).await? {
         return Ok(id);
     }
-    let dados = evento::com_chave(dados_do_registro(t, meio), chave);
+    let dados = evento::com_chave(dados_do_registro(t, meio), &pedido);
     let id = evento::registrar(
         &mut tx,
         autor,

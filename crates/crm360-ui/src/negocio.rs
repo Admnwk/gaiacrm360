@@ -134,8 +134,11 @@ pub(crate) fn Folha() -> Element {
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
 
     let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
-    let responsaveis =
-        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let responsaveis = use_resource(move || async move {
+        api.ler::<Vec<Responsavel>>("/responsaveis")
+            .await
+            .map_err(|e| api.faltou(e))
+    });
     // os campos ativos do negocio, na ordem (o obrigatorio marcado: o negocio novo nao grava sem ele)
     let extras = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=negocio")
@@ -895,8 +898,11 @@ fn PassoAndamento(
 #[component]
 fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
     let api = use_api();
-    let responsaveis =
-        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let responsaveis = use_resource(move || async move {
+        api.ler::<Vec<Responsavel>>("/responsaveis")
+            .await
+            .map_err(|e| api.faltou(e))
+    });
     let mut titulo = use_signal(|| n.titulo.clone());
     let mut valor = use_signal(|| reais_para_editar(n.valor_centavos));
     let mut previsao = use_signal(|| n.previsao.clone());

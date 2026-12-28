@@ -148,15 +148,14 @@ pub(crate) enum Metodo {
     Delete,
 }
 
-/// Os pedidos de criar que ficaram sem resposta, por caminho. Repetir o mesmo pedido leva a mesma chave, e o servidor
+/// Os pedidos de criar que ficaram sem resposta, por caminho e corpo. Repetir o mesmo pedido leva a mesma chave, e o servidor
 /// devolve o que ja' fez em vez de fazer de novo; pedido diferente, ou depois de uma resposta, leva chave nova. Mora
 /// acima das telas: fechar a folha e abrir de novo ainda e' o mesmo pedido.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Pendentes(BTreeMap<String, Pendente>);
+pub(crate) struct Pendentes(BTreeMap<(String, String), Pendente>);
 
 #[derive(Debug, Clone, PartialEq)]
 struct Pendente {
-    corpo: String,
     chave: String,
     desde: OffsetDateTime,
 }
@@ -172,16 +171,15 @@ impl Pendentes {
         agora: OffsetDateTime,
         sorteio: impl FnOnce() -> String,
     ) -> String {
-        if let Some(p) = self.0.get(caminho) {
-            if p.corpo == corpo && (agora - p.desde).abs() < REPETE_EM {
-                return p.chave.clone();
-            }
+        self.0.retain(|_, p| (agora - p.desde).abs() < REPETE_EM);
+        let qual = (caminho.to_string(), corpo.to_string());
+        if let Some(p) = self.0.get(&qual) {
+            return p.chave.clone();
         }
         let chave = sorteio();
         self.0.insert(
-            caminho.to_string(),
+            qual,
             Pendente {
-                corpo: corpo.to_string(),
                 chave: chave.clone(),
                 desde: agora,
             },
@@ -189,11 +187,10 @@ impl Pendentes {
         chave
     }
 
-    /// A resposta do pedido `chave`. A de um pedido anterior no mesmo caminho nao encerra o que veio depois.
-    fn respondido(&mut self, caminho: &str, chave: &str, erro: Option<&ErroApi>) {
-        let e_o_dele = self.0.get(caminho).is_some_and(|p| p.chave == chave);
-        if e_o_dele && !erro.is_some_and(ErroApi::incerto) {
-            self.0.remove(caminho);
+    /// A resposta do pedido `chave`: feito ou recusado, sai; na duvida, fica para a repeticao.
+    fn respondido(&mut self, chave: &str, erro: Option<&ErroApi>) {
+        if !erro.is_some_and(ErroApi::incerto) {
+            self.0.retain(|_, p| p.chave != chave);
         }
     }
 }
@@ -327,9 +324,7 @@ impl Api {
         );
         v["chave_pedido"] = chave.as_str().into();
         let r = self.enviar::<T, _>(Metodo::Post, caminho, &v).await;
-        pendentes
-            .write()
-            .respondido(caminho, &chave, r.as_ref().err());
+        pendentes.write().respondido(&chave, r.as_ref().err());
         r
     }
 
@@ -522,23 +517,25 @@ mod testes {
             ErroApi::demorou(),
             ErroApi::ilegivel(200, Metodo::Post),
         ] {
-            p.respondido("/x", "k1", Some(&e));
+            p.respondido("k1", Some(&e));
             assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
         }
         // outra tela nao mexe nesta
         assert_eq!(p.chave("/y", "a", t0, sorteio), "k2");
         assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
-        // mudou o que se pede, ou passou muito tempo: outro pedido
+        // mudou o que se pede: outro pedido, e o primeiro continua esperando a repeticao dele
         assert_eq!(p.chave("/x", "b", t0, sorteio), "k3");
+        assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
+        // passou muito tempo: e' vontade nova
         let depois = t0 + super::REPETE_EM;
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k4");
         // o servidor recusou, ou fez: o proximo igual e' outro pedido
-        p.respondido("/x", "k4", Some(&ErroApi::da_resposta(422, "")));
+        p.respondido("k4", Some(&ErroApi::da_resposta(422, "")));
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k5");
-        p.respondido("/x", "k5", None);
+        p.respondido("k5", None);
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k6");
         // a resposta atrasada de um pedido anterior nao encerra o de agora
-        p.respondido("/x", "k5", None);
+        p.respondido("k5", None);
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k6");
     }
 

@@ -185,10 +185,10 @@ pub async fn aplicar(
     let (hoje, _) = tarefa::local(agora, b.fuso());
     let mut problemas = Vec::new();
     let pronta = conferir(&p.acao, quem, hoje, &mut problemas)?;
-    let chave = evento::chave_do_pedido(&p.chave_pedido)?;
+    let pedido = evento::pedido(&p.chave_pedido, p)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     if let Some(lote_id) =
-        evento::ja_criado(&mut tx, tipo::APLICADO, &quem.alcance.autor, chave).await?
+        evento::ja_criado(&mut tx, tipo::APLICADO, &quem.alcance.autor, &pedido).await?
     {
         return ja_feito(&mut tx, lote_id).await;
     }
@@ -231,7 +231,7 @@ pub async fn aplicar(
             alvo_id: None,
             dados: evento::com_chave(
                 json!({ "acao": pronta.codigo(), "total": total, "segmento_id": p.busca.segmento_id }),
-                chave,
+                &pedido,
             ),
         },
     )

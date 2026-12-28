@@ -13,8 +13,9 @@
 
 use crm360_tipos::pessoa::Evento;
 use serde_json::Value;
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqlitePool};
 
+use crate::acaso;
 use crate::erro::{Erro, Resultado};
 use crate::mensagens::Codigo;
 
@@ -478,47 +479,74 @@ pub fn codigo_do_texto(tipo: &str) -> String {
 
 /// Tamanho maximo da chave do pedido.
 const CHAVE_PEDIDO_MAX: usize = 64;
-/// Ate' quantos eventos para tras se procura a chave: a repeticao vem em segundos ou minutos, e a tabela so' cresce.
-const EVENTOS_ATRAS: i64 = 20_000;
 
-/// A chave que a tela sorteia para cada pedido de criar, conferida. Vazia = quem pede nao se protege da repeticao.
-pub(crate) fn chave_do_pedido(chave: &str) -> Resultado<&str> {
+/// O indice da busca pela chave. Fora das migracoes: e' so' velocidade, e a versao anterior continua abrindo o banco.
+pub(crate) async fn preparar(pool: &SqlitePool) -> Resultado<()> {
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS evento_chave_pedido ON evento (json_extract(dados, '$.chave_pedido'))
+         WHERE json_extract(dados, '$.chave_pedido') IS NOT NULL",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Um pedido de criar que pode vir repetido: a chave que a tela sorteou e a marca do que ele pede.
+pub(crate) struct Pedido<'a> {
+    chave: &'a str,
+    marca: String,
+}
+
+/// O pedido, com a chave conferida. Vazia = quem pede nao se protege da repeticao. `conteudo` = tudo o que ele pede.
+pub(crate) fn pedido<'a>(
+    chave: &'a str,
+    conteudo: &impl serde::Serialize,
+) -> Resultado<Pedido<'a>> {
     let chave = chave.trim();
     if chave.len() > CHAVE_PEDIDO_MAX {
         return Err(Erro::campo("chave_pedido", "geral.muito_longo"));
     }
-    Ok(chave)
+    let mut marca = acaso::hash_do_token(&serde_json::to_string(conteudo)?);
+    marca.truncate(16);
+    Ok(Pedido { chave, marca })
 }
 
 /// O registro que este mesmo pedido (a mesma chave, do mesmo autor) ja' criou. A resposta que se perdeu no caminho
-/// faz a pessoa tentar de novo: sem isto, o que ela pediu uma vez nasceria duas. Dentro da transacao de quem cria.
+/// faz a pessoa tentar de novo: sem isto, o que ela pediu uma vez nasceria duas. A mesma chave pedindo outra coisa e'
+/// conflito: devolver o antigo diria que o novo foi gravado. Dentro da transacao de quem cria.
 pub(crate) async fn ja_criado(
     c: &mut SqliteConnection,
     tipo: Codigo,
     autor: &Autor,
-    chave: &str,
+    p: &Pedido<'_>,
 ) -> Resultado<Option<i64>> {
-    if chave.is_empty() {
+    if p.chave.is_empty() {
         return Ok(None);
     }
-    Ok(sqlx::query_scalar(
-        "SELECT CASE WHEN alvo_id IS NULL THEN id ELSE alvo_id END FROM evento
-         WHERE id > (SELECT COALESCE(MAX(id), 0) FROM evento) - ? AND tipo = ? AND usuario_id IS ?
-               AND json_extract(dados, '$.chave_pedido') = ?
+    let achado: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT CASE WHEN alvo_id IS NULL THEN id ELSE alvo_id END, json_extract(dados, '$.pedido') FROM evento
+         WHERE json_extract(dados, '$.chave_pedido') = ? AND tipo = ? AND usuario_id IS ?
          ORDER BY id DESC LIMIT 1",
     )
-    .bind(EVENTOS_ATRAS)
+    .bind(p.chave)
     .bind(tipo)
     .bind(autor.usuario_id)
-    .bind(chave)
     .fetch_optional(c)
-    .await?)
+    .await?;
+    match achado {
+        Some((_, marca)) if marca.as_deref() != Some(p.marca.as_str()) => {
+            Err(Erro::Conflito("geral.chave_repetida"))
+        }
+        Some((id, _)) => Ok(Some(id)),
+        None => Ok(None),
+    }
 }
 
-/// Os dados do evento de criacao, com a chave do pedido quando ha' uma.
-pub(crate) fn com_chave(mut dados: Value, chave: &str) -> Value {
-    if !chave.is_empty() {
-        dados["chave_pedido"] = Value::from(chave);
+/// Os dados do evento de criacao, com o pedido quando ele tem chave.
+pub(crate) fn com_chave(mut dados: Value, p: &Pedido<'_>) -> Value {
+    if !p.chave.is_empty() {
+        dados["chave_pedido"] = Value::from(p.chave);
+        dados["pedido"] = Value::from(p.marca.as_str());
     }
     dados
 }

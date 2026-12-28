@@ -225,6 +225,7 @@ async fn eventos(
     params(("id" = i64, Path, description = "Id da pessoa")),
     security(("cookie" = []), ("token" = [])),
     responses((status = 201, body = Criado), (status = 422, body = Envelope), (status = 404, body = Envelope),
+        (status = 409, body = Envelope),
         (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn nota(
     State(e): State<Estado>,

@@ -42,7 +42,7 @@ async fn listar(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Incident
 /// Registra um incidente. Os prazos contam do dia do conhecimento; o pequeno porte e' o declarado agora.
 #[utoipa::path(post, path = "/incidentes", tag = "incidente", request_body = NovoIncidente,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 201, body = Incidente), (status = 422, body = Envelope), (status = 401, body = Envelope),
+    responses((status = 409, body = Envelope), (status = 201, body = Incidente), (status = 422, body = Envelope), (status = 401, body = Envelope),
         (status = 403, body = Envelope)))]
 async fn registrar(
     State(e): State<Estado>,

@@ -67,7 +67,7 @@ async fn contagem_de_tarefas(State(e): State<Estado>, Logado(s): Logado) -> Res<
 /// Agenda uma tarefa. Sem responsavel, e' de quem cria; para outro, so' com `tarefa_de_todos`.
 #[utoipa::path(post, path = "/tarefas", tag = "tarefas", request_body = NovaTarefa,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 201, body = Gravado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+    responses((status = 409, body = Envelope), (status = 201, body = Gravado), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn criar_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,

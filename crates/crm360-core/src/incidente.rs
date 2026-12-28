@@ -717,9 +717,9 @@ pub async fn registrar(
     let em = tempo::texto(agora);
     let guardar_ate = tempo::data_texto(anos_depois(hoje, ANOS_GUARDA));
     let marca = acaso::token()?;
-    let chave = evento::chave_do_pedido(&n.chave_pedido)?;
+    let pedido = evento::pedido(&n.chave_pedido, n)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    if let Some(id) = evento::ja_criado(&mut tx, tipo::REGISTRADO, autor, chave).await? {
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::REGISTRADO, autor, &pedido).await? {
         return ler_em(&mut tx, id).await;
     }
     let pequeno_porte = config_em(&mut tx).await?.pequeno_porte;
@@ -748,7 +748,7 @@ pub async fn registrar(
             pessoa_id: None,
             alvo: "incidente",
             alvo_id: Some(id),
-            dados: evento::com_chave(json!({ "incidente_id": id }), chave),
+            dados: evento::com_chave(json!({ "incidente_id": id }), &pedido),
         },
     )
     .await?;

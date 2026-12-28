@@ -140,12 +140,14 @@ pub fn registros(texto: &str, sep: char) -> Vec<Vec<String>> {
     separar(texto, sep).0
 }
 
-/// Os registros, e se o texto acabou dentro de aspas (a que ninguem fechou engole as linhas seguintes).
+/// Os registros, e se ha' aspas que nao fecham: o texto acabou dentro delas, ou a que fechou nao termina a celula (era
+/// a que abre outra, linhas abaixo). Nos dois casos as linhas do meio viram parte de uma celula so'.
 fn separar(texto: &str, sep: char) -> (Vec<Vec<String>>, bool) {
     let mut regs = Vec::new();
     let mut reg = Vec::new();
     let mut campo = String::new();
     let mut aspas = false;
+    let mut ruins = false;
     let mut cs = texto.chars().peekable();
     while let Some(c) = cs.next() {
         if aspas {
@@ -155,6 +157,8 @@ fn separar(texto: &str, sep: char) -> (Vec<Vec<String>>, bool) {
                     cs.next();
                 } else {
                     aspas = false;
+                    let segue = cs.clone().find(|c| *c == sep || !matches!(c, ' ' | '\t'));
+                    ruins |= segue.is_some_and(|c| c != sep && c != '\r' && c != '\n');
                 }
             } else {
                 campo.push(c);
@@ -177,7 +181,7 @@ fn separar(texto: &str, sep: char) -> (Vec<Vec<String>>, bool) {
         reg.push(campo);
         regs.push(reg);
     }
-    (regs, aspas)
+    (regs, aspas || ruins)
 }
 
 /// A primeira linha e o resto, com qualquer quebra (`\n`, `\r\n` ou so' `\r`).
@@ -240,8 +244,8 @@ pub fn ler(bytes: &[u8]) -> Result<Planilha, Codigo> {
     } else {
         texto.as_str()
     };
-    let (regs, aspas_abertas) = separar(corpo, separador);
-    if aspas_abertas {
+    let (regs, aspas_ruins) = separar(corpo, separador);
+    if aspas_ruins {
         return Err("importacao.aspas_abertas");
     }
     let mut regs = regs.into_iter();

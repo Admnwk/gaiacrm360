@@ -2410,6 +2410,7 @@ dependencies = [
  "crm360-core",
  "crm360-saida",
  "flate2",
+ "futures-core",
  "hyper",
  "hyper-util",
  "rustls",

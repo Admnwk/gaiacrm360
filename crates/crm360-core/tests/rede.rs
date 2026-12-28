@@ -242,9 +242,9 @@ async fn autoridade_ilegivel_da_erro_e_fica_como_esta() {
     for estragada in [r#"{"folha_nomes":"x"}"#, "{}"] {
         gravar_cru(&b, "rede_certificados", estragada).await;
         let e = rede::certificados(&b, None, AGORA).await.unwrap_err();
-        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        assert_eq!(e.codigo(), "rede.autoridade_ilegivel");
         let e = rede::autoridade(&b).await.unwrap_err();
-        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        assert_eq!(e.codigo(), "rede.autoridade_ilegivel");
         assert_eq!(cru(&b, "rede_certificados").await, estragada);
     }
 }

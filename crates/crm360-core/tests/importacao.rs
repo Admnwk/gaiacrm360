@@ -757,12 +757,18 @@ async fn exportar_gera_o_csv_do_excel_registra_e_volta_pela_importacao() {
 /// A aspa que ninguem fechou engoliria as linhas de baixo como se fossem parte da celula.
 #[test]
 fn aspas_que_nao_fecham_sao_recusadas_em_vez_de_engolir_linhas() {
-    let ruim = "Nome;Telefone\nAna;1\n\"Bar do Ze;2\nCaio;3\n";
-    assert_eq!(
-        importacao::ler(ruim.as_bytes()).map(|p| p.linhas.len()),
-        Err("importacao.aspas_abertas")
-    );
-    let bom = "Nome;Telefone\n\"Bar \"\"do\"\" Ze\";2\nCaio;3";
+    for ruim in [
+        "Nome;Telefone\nAna;1\n\"Bar do Ze;2\nCaio;3\n",
+        // duas que abrem: a segunda fecharia a primeira, e as linhas do meio sumiriam
+        "Nome;Telefone\n\"Ze;1\nAna;2\nCaio;3\n\"Bar;4\nEva;5\n",
+    ] {
+        assert_eq!(
+            importacao::ler(ruim.as_bytes()).map(|p| p.linhas.len()),
+            Err("importacao.aspas_abertas"),
+            "{ruim}"
+        );
+    }
+    let bom = "Nome;Telefone\n\"Bar \"\"do\"\" Ze\" ;2\nCaio;3";
     assert_eq!(importacao::ler(bom.as_bytes()).unwrap().linhas.len(), 2);
 }
 
