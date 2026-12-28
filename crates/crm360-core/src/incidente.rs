@@ -207,8 +207,8 @@ pub async fn salvar_config(
         .map(|f| f.trim())
         .filter(|f| !f.is_empty())
     {
-        let d =
-            tempo::ler_data(f).ok_or_else(|| Erro::campo("feriados", "incidente.data_invalida"))?;
+        let d = tempo::data_digitada(f)
+            .ok_or_else(|| Erro::campo("feriados", "incidente.data_invalida"))?;
         feriados.insert(tempo::data_texto(d));
     }
     if feriados.len() > limite::FERIADOS {
@@ -513,7 +513,7 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
 // ------------------------------------------------------------------ escrita
 
 fn data_do_campo(campo: &str, v: &str) -> Resultado<Date> {
-    tempo::ler_data(v.trim()).ok_or_else(|| Erro::campo(campo, "incidente.data_invalida"))
+    tempo::data_digitada(v.trim()).ok_or_else(|| Erro::campo(campo, "incidente.data_invalida"))
 }
 
 /// Uma data de envio: valida, nao antes do conhecimento nem depois de hoje.

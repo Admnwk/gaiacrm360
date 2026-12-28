@@ -32,6 +32,8 @@ pub(crate) fn UsoPelaRede() -> Element {
     let api = use_api();
     let eu = use_eu();
     let recarga = use_signal(|| 0u32);
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let erro = use_signal(|| None::<ErroApi>);
     let estado = use_resource(move || async move {
         let _ = recarga();
         api.ler::<EstadoRede>("/rede").await
@@ -55,11 +57,13 @@ pub(crate) fn UsoPelaRede() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
                 div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-                EditorRede { e: EstadoRede::default(), refazer: true, recarga }
+                EditorRede { e: EstadoRede::default(), refazer: true, recarga, erro }
             },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(e)) => rsx! {
-                EditorRede { e: e.clone(), refazer: false, recarga }
+                for x in [e.clone()] {
+                    EditorRede { key: "{x.config.rev}", e: x, refazer: false, recarga, erro }
+                }
                 Aplicativo { e: e.clone() }
                 Autoridade { e }
             },
@@ -68,12 +72,17 @@ pub(crate) fn UsoPelaRede() -> Element {
 }
 
 #[component]
-fn EditorRede(e: EstadoRede, refazer: bool, recarga: Signal<u32>) -> Element {
+fn EditorRede(
+    e: EstadoRede,
+    refazer: bool,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
     let mut recarga = recarga;
     let mut ligado = use_signal(|| e.config.ligado);
     let mut porta = use_signal(|| e.config.porta);
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut erro = erro;
     let mut enviando = use_signal(|| false);
     let pedido = move || ConfigRede {
         ligado: ligado(),
@@ -92,7 +101,12 @@ fn EditorRede(e: EstadoRede, refazer: bool, recarga: Signal<u32>) -> Element {
             .await
         {
             Ok(_) => recarga += 1,
-            Err(x) => erro.set(Some(x)),
+            Err(x) => {
+                if x.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(x));
+            }
         }
         enviando.set(false);
     };

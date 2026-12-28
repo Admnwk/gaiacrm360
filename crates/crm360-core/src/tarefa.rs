@@ -126,7 +126,7 @@ pub(crate) fn conferir_dia(
     problemas: &mut Vec<Problema>,
 ) -> String {
     let t = texto.trim();
-    match tempo::ler_data(t) {
+    match tempo::data_digitada(t) {
         None => {
             problemas.push(Problema::novo("dia", "tarefa.dia_invalido"));
             t.to_string()

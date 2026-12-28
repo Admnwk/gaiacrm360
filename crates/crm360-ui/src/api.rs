@@ -12,7 +12,10 @@
 // vez por pedido, entao o tamanho no `Result` nao pesa.
 #![allow(clippy::result_large_err)]
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::task::{Poll, Waker};
 
 use crm360_tipos::acesso::Eu;
 use crm360_tipos::erro::{Envelope, ErroCampo};
@@ -97,6 +100,12 @@ impl ErroApi {
     /// caminho). Recusa do servidor nao e' duvida.
     pub(crate) fn incerto(&self) -> bool {
         self.status == 0 || self.status >= 500 || self.codigo == "resposta.ilegivel"
+    }
+
+    /// A recusa que nada diz sobre uma tentativa anterior do mesmo pedido: a sessao venceu, falta permissao, passou do
+    /// limite. O que ficou na duvida continua na duvida.
+    fn so_desta_vez(&self) -> bool {
+        matches!(self.status, 401 | 403 | 408 | 429)
     }
 
     /// O erro a partir do status e do corpo. Corpo fora do formato unico (proxy no caminho, pagina de erro) vira
@@ -189,7 +198,7 @@ impl Pendentes {
 
     /// A resposta do pedido `chave`: feito ou recusado, sai; na duvida, fica para a repeticao.
     fn respondido(&mut self, chave: &str, erro: Option<&ErroApi>) {
-        if !erro.is_some_and(ErroApi::incerto) {
+        if !erro.is_some_and(|e| e.incerto() || e.so_desta_vez()) {
             self.0.retain(|_, p| p.chave != chave);
         }
     }
@@ -309,7 +318,10 @@ impl Api {
     }
 
     /// POST que cria: se a resposta se perder, repetir o mesmo pedido nao cria outro.
-    pub(crate) async fn criar<T: DeserializeOwned, C: Serialize>(
+    ///
+    /// O pedido segue ate' a resposta mesmo que a tela saia: a chave se solta na hora certa, e a mesma nota pedida depois
+    /// e' outra nota.
+    pub(crate) async fn criar<T: DeserializeOwned + 'static, C: Serialize>(
         self,
         caminho: &str,
         corpo: &C,
@@ -323,9 +335,32 @@ impl Api {
             crate::plataforma::sorteio,
         );
         v["chave_pedido"] = chave.as_str().into();
-        let r = self.enviar::<T, _>(Metodo::Post, caminho, &v).await;
-        pendentes.write().respondido(&chave, r.as_ref().err());
-        r
+        let caminho = caminho.to_string();
+        let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
+        let entrega = resposta.clone();
+        dioxus::core::spawn_forever(async move {
+            let r = self.enviar::<T, _>(Metodo::Post, &caminho, &v).await;
+            pendentes.write().respondido(&chave, r.as_ref().err());
+            let acorda = {
+                let mut e = entrega.borrow_mut();
+                e.0 = Some(r);
+                e.1.take()
+            };
+            if let Some(w) = acorda {
+                w.wake();
+            }
+        });
+        std::future::poll_fn(move |cx| {
+            let mut e = resposta.borrow_mut();
+            match e.0.take() {
+                Some(r) => Poll::Ready(r),
+                None => {
+                    e.1 = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
     }
 
     /// POST/PUT com corpo e resposta JSON.
@@ -520,6 +555,9 @@ mod testes {
             p.respondido("k1", Some(&e));
             assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
         }
+        // a sessao venceu na repeticao: nada se sabe da primeira, a chave fica
+        p.respondido("k1", Some(&ErroApi::da_resposta(401, "")));
+        assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");
         // outra tela nao mexe nesta
         assert_eq!(p.chave("/y", "a", t0, sorteio), "k2");
         assert_eq!(p.chave("/x", "a", t0, sorteio), "k1");

@@ -783,8 +783,8 @@ fn origem_padrao(arquivo: &str) -> String {
     }
 }
 
-/// Nome -> fichas que podem ter vindo de uma linha so' com o nome, nas importacoes anteriores (nao desfeitas) do mesmo
-/// arquivo. A que nasceu com contato ou documento e ninguem mexeu veio de outra linha; a que ganhou o contato depois
+/// Nome -> fichas que podem ter vindo de uma linha so' com o nome, nas importacoes anteriores do mesmo arquivo. A desfeita
+/// conta: a ficha com movimento fica quando se desfaz. A que nasceu com contato ou documento e ninguem mexeu veio de outra linha; a que ganhou o contato depois
 /// (revisao acima de 1) ainda pode ser, e fica por ultimo. Uma leitura so': linha a linha, um arquivo
 /// de 20 mil nomes leria as 20 mil fichas a cada uma.
 async fn fichas_do_arquivo(
@@ -797,7 +797,7 @@ async fn fichas_do_arquivo(
              SELECT p.nome, p.id, p.rev,
                     p.documento <> '' OR EXISTS (SELECT 1 FROM pessoa_contato c WHERE c.pessoa_id = p.id) AS com_chave
              FROM importacao i JOIN pessoa p ON p.importacao_id = i.id
-             WHERE i.arquivo_hash = ? AND i.desfeita_em IS NULL AND i.id IS NOT ? AND p.excluido_em IS NULL)
+             WHERE i.arquivo_hash = ? AND i.id IS NOT ? AND p.excluido_em IS NULL)
          WHERE NOT com_chave OR rev > 1
          ORDER BY com_chave, id",
     )

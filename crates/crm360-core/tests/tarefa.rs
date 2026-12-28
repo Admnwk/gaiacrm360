@@ -133,6 +133,8 @@ fn atrasada_pelo_dia_e_pela_hora_quando_tem_hora() {
     let hoje = date!(2026 - 11 - 26);
     let agora = hora!(14:30);
     assert!(atrasada("2026-11-25", "", hoje, agora));
+    // gravada antes de o ano ter faixa: conta como a lista (SQL) conta
+    assert!(atrasada("1400-01-01", "", hoje, agora));
     assert!(atrasada("2026-11-25", "23:59", hoje, agora));
     // o dia todo so' atrasa quando o dia passa
     assert!(!atrasada("2026-11-26", "", hoje, agora));

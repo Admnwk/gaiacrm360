@@ -257,7 +257,7 @@ fn limpar(
         Some(n) => n,
         None => {
             let n = e.nascimento.trim().to_string();
-            if !n.is_empty() && tempo::ler_data(&n).is_none_or(|d| d > hoje) {
+            if !n.is_empty() && tempo::data_digitada(&n).is_none_or(|d| d > hoje) {
                 problemas.push(Problema::novo("nascimento", "pessoa.nascimento_invalido"));
             }
             n

@@ -3243,7 +3243,13 @@ async fn pedido_exportacao_e_anonimizacao_pela_api_cada_uma_com_a_sua_permissao(
             json!({"dias": 30, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.status, StatusCode::OK);
+    // volta a revisao nova: salvar de novo, sem reler, nao briga com a propria gravacao
+    let de_novo = json!({"dias": 30, "rev": r.corpo["rev"]});
+    let r = api
+        .enviar("PUT", "/api/v1/titular/prazo", Some(&gestor), de_novo)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     // a outra tela, aberta antes, nao apaga o que esta gravou; e sem dizer o que leu, nao grava
     for (corpo, status) in [
         (json!({"dias": 5, "rev": 0}), StatusCode::CONFLICT),

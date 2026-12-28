@@ -581,14 +581,18 @@ fn ids_do(registro: &Value, chave: &str) -> Resultado<Vec<i64>> {
         .ok_or_else(|| registro_ilegivel(chave))
 }
 
-/// O valor de um campo da ficha antes ou depois da mescla (sem ele, vazio).
-fn texto_do(registro: &Value, quando: &str, campo: &str) -> Resultado<String> {
-    match registro[quando].get(campo) {
-        None => Ok(String::new()),
-        Some(v) => v
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| registro_ilegivel(campo)),
+/// O valor de um campo da ficha antes e depois da mescla. O campo que a mescla nao conhecia falta nos dois lados: vazio.
+fn antes_e_depois(registro: &Value, campo: &str) -> Resultado<(String, String)> {
+    let lado = |quando: &str| {
+        let campos = registro.get(quando).and_then(Value::as_object);
+        campos
+            .map(|o| o.get(campo))
+            .ok_or_else(|| registro_ilegivel(quando))
+    };
+    match (lado("antes")?, lado("depois")?) {
+        (None, None) => Ok(Default::default()),
+        (Some(Value::String(a)), Some(Value::String(d))) => Ok((a.clone(), d.clone())),
+        _ => Err(registro_ilegivel(campo)),
     }
 }
 
@@ -634,8 +638,7 @@ pub async fn desfazer(
     let mut volta = f.clone();
     let mut mantidos = Vec::new();
     for c in CampoMescla::TODOS {
-        let antes = texto_do(&registro, "antes", c.codigo())?;
-        let depois = texto_do(&registro, "depois", c.codigo())?;
+        let (antes, depois) = antes_e_depois(&registro, c.codigo())?;
         if antes == depois {
             continue;
         }

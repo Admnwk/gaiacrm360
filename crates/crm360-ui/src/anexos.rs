@@ -117,8 +117,9 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
 
     let mut camera = use_signal(|| false);
     let subir = move |nome: String, conteudo: String| async move {
-        if enviando() {
-            return;
+        // o arquivo ja' foi escolhido: espera a vez, em vez de se perder
+        while enviando() {
+            crate::api::esperar(100).await;
         }
         enviando.set(true);
         let p = NovoAnexo { nome, conteudo };

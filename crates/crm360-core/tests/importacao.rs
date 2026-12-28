@@ -515,6 +515,24 @@ async fn linha_so_com_nome_nao_nasce_de_novo_do_mesmo_arquivo() {
         .unwrap();
     let s = importacao::simular(&b, &p, &eu).await.unwrap();
     assert_eq!((s.criar, s.duplicadas), (3, 0));
+    // a ficha com movimento fica quando se desfaz, e continua respondendo pela linha dela
+    let (lote, _) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let jose: i64 =
+        sqlx::query_scalar("SELECT id FROM pessoa WHERE nome = 'José' AND excluido_em IS NULL")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+    crm360_core::pessoa::nota(&b, jose, "ligou", &eu)
+        .await
+        .unwrap();
+    let rev = importacao::lote(&b, lote).await.unwrap().rev;
+    importacao::desfazer(&b, lote, rev, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (2, 1));
 }
 
 /// O homonimo sem contato que nao entrou da primeira vez entra na segunda: a ficha do outro nao responde por ele.

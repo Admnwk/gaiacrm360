@@ -12,7 +12,7 @@
 //! Soltar em "Ganhou" fecha com venda (com "Desfazer"); em "Perdeu" pede o motivo. O cartao muda de coluna na hora;
 //! se o servidor recusar (outra pessoa mexeu antes), o quadro recarrega e diz por que.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crm360_tipos::acesso::{Perfil, Permissao};
 use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
@@ -210,9 +210,10 @@ pub(crate) enum Passo {
 }
 
 /// Os cartoes com um pedido sem resposta ainda, e o passo que cada um recebeu nesse meio. Mora acima das telas: o que
-/// a pessoa ja' viu mudar no quadro chega ao servidor mesmo que ela troque o filtro ou saia da tela.
+/// a pessoa ja' viu mudar no quadro chega ao servidor mesmo que ela troque o filtro ou saia da tela. O segundo campo sao
+/// os cartoes com o ultimo passo recusado.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>);
+pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>, BTreeSet<i64>);
 
 /// O aviso no pe' do quadro. Acima das telas pelo mesmo motivo: a recusa de quem saiu aparece na volta.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -227,9 +228,16 @@ fn entrar_na_vez(fila: &mut FilaDoQuadro, id: i64, passo: Passo) -> bool {
         }
         None => {
             fila.0.insert(id, None);
+            fila.1.remove(&id);
             true
         }
     }
+}
+
+/// O servidor recusou: a vez do cartao acaba, e quem espera por ela sabe que foi a deste cartao.
+fn passo_recusado(fila: &mut FilaDoQuadro, id: i64) {
+    fila.0.remove(&id);
+    fila.1.insert(id);
 }
 
 /// A resposta chegou: o passo que falta mandar, se o cartao recebeu outro no meio; senao, a vez acaba.
@@ -416,7 +424,7 @@ fn Vista(
                 match r {
                     Ok(g) => rev = g.rev,
                     Err(e) => {
-                        fila.write().0.remove(&id);
+                        passo_recusado(&mut fila.write(), id);
                         recusado(e);
                         return;
                     }
@@ -497,13 +505,18 @@ fn Vista(
         let Some(c) = cartao_de(&vista.peek(), id) else {
             return;
         };
+        // recusa de antes nao conta: a pessoa ja' leu e soltou de novo
+        if !fila.peek().0.contains_key(&id) {
+            let mut perda = perda;
+            perda.set(Some(c));
+            return;
+        }
         dioxus::core::spawn_forever(async move {
             while fila.peek().0.contains_key(&id) {
                 crate::api::esperar(100).await;
             }
             // o movimento foi recusado (outra pessoa mexeu antes): a pessoa le o porque e decide de novo
-            let recusou = aviso.peek().0.as_ref().is_some_and(|a| a.erro);
-            if !recusou {
+            if !fila.peek().1.contains(&id) {
                 se_na_tela(perda, |p| *p = Some(c));
             }
         });
@@ -946,6 +959,12 @@ mod testes {
         assert!(!entrar_na_vez(&mut a, 7, Etapa(2)));
         assert!(!entrar_na_vez(&mut a, 7, Etapa(1)));
         assert_eq!(proximo_passo(&mut a, 7, Etapa(1)), None);
+        // a recusa de um cartao nao vale para outro, e some quando ele anda de novo
+        assert!(entrar_na_vez(&mut a, 9, Etapa(1)));
+        passo_recusado(&mut a, 8);
+        assert!(a.1.contains(&8) && !a.1.contains(&9) && !a.0.contains_key(&8));
+        assert!(entrar_na_vez(&mut a, 8, Etapa(2)));
+        assert!(!a.1.contains(&8));
         // entrou outro usuario no meio: a fila zerada encerra a vez de quem saiu
         assert_eq!(
             proximo_passo(&mut FilaDoQuadro::default(), 8, Etapa(1)),

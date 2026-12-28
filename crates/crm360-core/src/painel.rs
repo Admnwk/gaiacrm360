@@ -146,7 +146,7 @@ fn dias(q: &BuscaPainel, hoje: Date) -> Resultado<Dias> {
                     problemas.push(Problema::novo(campo, "geral.obrigatorio"));
                     return None;
                 }
-                let d = tempo::ler_data(t);
+                let d = tempo::data_digitada(t);
                 if d.is_none() {
                     problemas.push(Problema::novo(campo, "painel.data_invalida"));
                 }

@@ -436,7 +436,7 @@ fn limpar(
         problemas.push(Problema::novo("valor_centavos", "negocio.valor_invalido"));
     }
     let previsao = previsao.trim().to_string();
-    if !previsao.is_empty() && tempo::ler_data(&previsao).is_none() {
+    if !previsao.is_empty() && tempo::data_digitada(&previsao).is_none() {
         problemas.push(Problema::novo("previsao", "negocio.previsao_invalida"));
     }
     Dados {

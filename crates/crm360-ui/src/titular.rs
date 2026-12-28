@@ -733,21 +733,23 @@ fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
         gravado.set(false);
         let rev_lida = lido.peek().1;
         match api
-            .fazer(
+            .enviar::<PrazoTitular, _>(
                 Metodo::Put,
                 "/titular/prazo",
-                Some(&PrazoTitular {
+                &PrazoTitular {
                     dias: d,
                     rev: rev_lida,
-                }),
+                },
             )
             .await
         {
-            Ok(()) => {
-                gravado.set(true);
-                // a revisao nova vem com a lista
-                lido.set((Some(d), rev_lida));
-                texto.set(caixa_do_prazo(Some(d)));
+            Ok(g) => {
+                lido.set((Some(g.dias), g.rev));
+                // o que se digitou enquanto gravava fica na caixa
+                if texto.peek().trim().parse() == Ok(d) {
+                    texto.set(caixa_do_prazo(Some(g.dias)));
+                    gravado.set(true);
+                }
                 recarga += 1;
             }
             Err(e) => {

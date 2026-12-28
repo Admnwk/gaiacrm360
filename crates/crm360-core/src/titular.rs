@@ -190,8 +190,9 @@ pub async fn prazo(b: &Banco) -> Resultado<PrazoTitular> {
     Ok(PrazoTitular { dias, rev })
 }
 
-/// Muda os dias para responder (1 a 30), com o registro na trilha. `rev` velha = conflito.
-pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultado<()> {
+/// Muda os dias para responder (1 a 30), com o registro na trilha. `rev` velha = conflito. Devolve o gravado, com a
+/// revisao nova.
+pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultado<PrazoTitular> {
     if !PRAZO_FAIXA.contains(&p.dias) {
         return Err(Erro::campo("dias", "titular.prazo_invalido"));
     }
@@ -202,7 +203,7 @@ pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultad
     })
     .await?;
     let novo = PrazoGravado { dias: p.dias };
-    configuracao::gravar(b, &mut tx, CHAVE_PRAZO, &novo, &em, autor.usuario_id).await?;
+    let rev = configuracao::gravar(b, &mut tx, CHAVE_PRAZO, &novo, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,
@@ -217,7 +218,7 @@ pub async fn salvar_prazo(b: &Banco, p: PrazoTitular, autor: &Autor) -> Resultad
     )
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(PrazoTitular { dias: p.dias, rev })
 }
 
 // ------------------------------------------------------------------ pedidos
@@ -329,7 +330,7 @@ pub async fn abrir_pedido(
     let recebido = if n.recebido_em.trim().is_empty() {
         hoje
     } else {
-        let d = tempo::ler_data(n.recebido_em.trim())
+        let d = tempo::data_digitada(n.recebido_em.trim())
             .ok_or_else(|| Erro::campo("recebido_em", "titular.data_invalida"))?;
         if d > hoje {
             return Err(Erro::campo("recebido_em", "titular.data_futura"));

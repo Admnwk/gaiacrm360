@@ -189,7 +189,7 @@ pub fn moeda_texto(centavos: i64) -> String {
 /// A data digitada: `AAAA-MM-DD` ou `DD/MM/AAAA`.
 pub fn ler_data(t: &str) -> Option<Date> {
     let t = t.trim();
-    tempo::ler_data(t).or_else(|| tempo::ler_data_br(t))
+    tempo::data_digitada(t).or_else(|| tempo::data_digitada_br(t))
 }
 
 /// Sim ou nao: `sim`, `s`, `1`, `true`; `nao`, `não`, `n`, `0`, `false`.

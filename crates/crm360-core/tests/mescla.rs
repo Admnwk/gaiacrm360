@@ -422,6 +422,8 @@ async fn desfazer_com_o_registro_estragado_para_e_nao_muda_nada() {
         ("$.contatos", "[\"um\"]"),
         ("$.contatos", "7"),
         ("$.antes.nome", "7"),
+        ("$.antes", "null"),
+        ("$.depois", "{}"),
     ] {
         sqlx::query("UPDATE mescla SET registro = json_set(?, ?, json(?)) WHERE id = ?")
             .bind(&bom)
