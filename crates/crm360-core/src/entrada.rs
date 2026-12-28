@@ -488,6 +488,45 @@ pub async fn conferir_carimbo(
         .is_some_and(|m| m.verify_slice(&enviada).is_ok()))
 }
 
+/// O id do envio como fica gravado. O que passa do limite vira o resumo dele inteiro: cortado, dois envios diferentes
+/// com o mesmo comeco virariam um, e o segundo contato se perderia como repetido.
+fn referencia_do_envio(ref_externa: &str) -> String {
+    let r = ref_externa.trim();
+    if r.chars().count() <= limite::REF {
+        r.to_string()
+    } else {
+        format!("sha256:{}", acaso::hash_do_token(r))
+    }
+}
+
+/// Ate' a versao 0.7 o id comprido ficava gravado cortado. A reentrega de um envio daquele tempo e' o mesmo comeco com o
+/// mesmo conteudo; so' o comeco igual pode ser outro envio.
+async fn recebida_com_id_cortado(
+    c: &mut SqliteConnection,
+    origem_id: i64,
+    ref_externa: &str,
+    l: &Limpo,
+) -> Resultado<Option<i64>> {
+    let r = ref_externa.trim();
+    if r.chars().count() <= limite::REF {
+        return Ok(None);
+    }
+    let cortado: String = r.chars().take(limite::REF).collect();
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND nome = ? AND documento = ?
+                AND telefone = ? AND email = ? AND mensagem = ?",
+    )
+    .bind(origem_id)
+    .bind(cortado)
+    .bind(&l.nome)
+    .bind(&l.documento)
+    .bind(&l.telefone)
+    .bind(&l.email)
+    .bind(&l.mensagem)
+    .fetch_optional(c)
+    .await?)
+}
+
 /// Recebe um envio do canal `origem_id`. `ref_externa` = o id do envio dado por quem manda (vazio = sem id): o
 /// mesmo id devolve a entrada que ja' existe, sem gravar nada.
 pub async fn receber(
@@ -498,7 +537,7 @@ pub async fn receber(
     agora: OffsetDateTime,
 ) -> Resultado<Recebida> {
     let em = tempo::texto(agora);
-    let referencia: String = ref_externa.trim().chars().take(limite::REF).collect();
+    let referencia = referencia_do_envio(ref_externa);
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let origem = sqlx::query(
         "SELECT pede_marketing FROM origem_entrada WHERE id = ? AND ativo = 1 AND excluido_em IS NULL",
@@ -519,6 +558,9 @@ pub async fn receber(
         }
     }
     let mut l = limpar(b, e)?;
+    if let Some(id) = recebida_com_id_cortado(&mut tx, origem_id, ref_externa, &l).await? {
+        return Ok(Recebida { id, repetida: true });
+    }
     // quem pediu a eliminacao e manda de novo: o envio e' dele e entra, com aviso para quem decide
     if titular::suprimida(
         &mut tx,
@@ -540,6 +582,9 @@ pub async fn receber(
         None
     };
     let marketing = termo_id.is_some();
+    if e.marketing && pede == 1 && !marketing {
+        l.avisos.push("entrada.marketing_sem_termo");
+    }
     let avisos = Value::from(l.avisos.clone()).to_string();
     let id = sqlx::query(
         "INSERT INTO entrada (origem_id, ref_externa, recebida_em, nome, documento, telefone, telefone_chave, email,
@@ -1177,6 +1222,7 @@ async fn abrir_negocio(
         previsao: String::new(),
         responsavel_id: autor.usuario_id,
         campos: Default::default(),
+        chave_pedido: String::new(),
     };
     // quem preencheu o formulario de fora nao ve campo interno: o negocio nasce pendente
     Ok(negocio::criar_em(c, &n, Obrigatorio::Pendente, autor)

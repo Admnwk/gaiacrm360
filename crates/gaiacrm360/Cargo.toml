@@ -17,14 +17,19 @@ axum.workspace = true
 crm360-api.workspace = true
 crm360-core.workspace = true
 crm360-saida.workspace = true
+# o laco que atende as conexoes, com prazo e limite (`src/atendimento.rs`)
+hyper.workspace = true
+hyper-util.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tower = { version = "0.5.3", features = ["util"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+futures-core = "0.3"
 # so' o exemplo `sql` (ferramenta de desenvolvimento)
 sqlx.workspace = true
 # os testes conferem a compressao do build (`src/compactar.rs`) descomprimindo

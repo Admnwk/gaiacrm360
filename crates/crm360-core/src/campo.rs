@@ -169,24 +169,27 @@ pub fn ler_moeda(t: &str) -> Option<i64> {
     reais.checked_mul(100)?.checked_add(centavos)
 }
 
-/// Os centavos na forma de editar: `280050` -> `2.800,50`.
+/// Os centavos na forma de editar: `280050` -> `2.800,50`; `-5` -> `-0,05`.
 pub fn moeda_texto(centavos: i64) -> String {
-    let inteiro = (centavos / 100).to_string();
+    let c = centavos.unsigned_abs();
+    let inteiro = (c / 100).to_string();
     let mut s = String::new();
+    if centavos < 0 {
+        s.push('-');
+    }
     for (i, ch) in inteiro.chars().enumerate() {
         if i > 0 && (inteiro.len() - i).is_multiple_of(3) {
             s.push('.');
         }
         s.push(ch);
     }
-    format!("{s},{:02}", centavos % 100)
+    format!("{s},{:02}", c % 100)
 }
 
 /// A data digitada: `AAAA-MM-DD` ou `DD/MM/AAAA`.
 pub fn ler_data(t: &str) -> Option<Date> {
     let t = t.trim();
-    tempo::ler_data(t)
-        .or_else(|| Date::parse(t, time::macros::format_description!("[day]/[month]/[year]")).ok())
+    tempo::data_digitada(t).or_else(|| tempo::data_digitada_br(t))
 }
 
 /// Sim ou nao: `sim`, `s`, `1`, `true`; `nao`, `não`, `n`, `0`, `false`.
@@ -455,14 +458,16 @@ fn chave_livre(base: &str, usadas: &HashSet<String>) -> String {
     if !usadas.contains(base) {
         return base.to_string();
     }
-    (2..)
-        .map(|n| {
-            let sufixo = format!("_{n}");
-            let corte: String = base.chars().take(CHAVE_MAX - sufixo.len()).collect();
-            format!("{}{sufixo}", corte.trim_end_matches('_'))
-        })
-        .find(|k| !usadas.contains(k))
-        .unwrap_or_default()
+    let mut n = 2_u32;
+    loop {
+        let sufixo = format!("_{n}");
+        let corte: String = base.chars().take(CHAVE_MAX - sufixo.len()).collect();
+        let k = format!("{}{sufixo}", corte.trim_end_matches('_'));
+        if !usadas.contains(&k) {
+            return k;
+        }
+        n += 1;
+    }
 }
 
 /// As opcoes digitadas (rotulos), conferidas: sem vazia, sem repetida, ate' [`MAX_OPCOES`].

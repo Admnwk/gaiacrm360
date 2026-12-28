@@ -196,14 +196,33 @@ fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut gravado = use_signal(|| false);
     let mut enviando = use_signal(|| false);
+    // a regra que as caixas mostram, com a revisao dela: a que chega depois (alguem mudou e a tela releu) so' entra se
+    // ninguem mexeu nas caixas. Senao, salvar acusa o conflito em vez de apagar a mudanca do outro
+    let mut lida = use_signal(|| p);
+    let mut mostrar = move |n: PoliticaBackup| {
+        lida.set(n);
+        dias.set(n.diarios.to_string());
+        semanas.set(n.semanais.to_string());
+        meses.set(n.mensais.to_string());
+    };
     let lidos = move || match (numero(&dias()), numero(&semanas()), numero(&meses())) {
         (Some(d), Some(s), Some(m)) => Some(PoliticaBackup {
             diarios: d,
             semanais: s,
             mensais: m,
+            rev: lida().rev,
         }),
         _ => None,
     };
+    use_effect(use_reactive!(|(p,)| {
+        let agora = *lida.peek();
+        let intocadas = *dias.peek() == agora.diarios.to_string()
+            && *semanas.peek() == agora.semanais.to_string()
+            && *meses.peek() == agora.mensais.to_string();
+        if intocadas && agora != p {
+            mostrar(p);
+        }
+    }));
     let salvar = move |_| async move {
         let Some(nova) = lidos() else {
             return;
@@ -215,14 +234,23 @@ fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element
         erro.set(None);
         gravado.set(false);
         match api
-            .fazer(Metodo::Put, "/backups/politica", Some(&nova))
+            .enviar::<PoliticaBackup, _>(Metodo::Put, "/backups/politica", &nova)
             .await
         {
-            Ok(()) => {
+            Ok(g) => {
+                // o que se digitou enquanto gravava fica nas caixas
+                lida.set(g);
                 gravado.set(true);
                 recarga.write().0 += 1;
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                // outra pessoa mudou: as caixas passam ao que a tela tem, e a recarga traz o mais novo
+                if e.status == 409 {
+                    mostrar(p);
+                    recarga.write().0 += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };
@@ -230,7 +258,7 @@ fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element
     let do_campo = e
         .as_ref()
         .and_then(|x| x.do_campo("politica").map(str::to_string));
-    let mudou = ilegivel || lidos() != Some(p);
+    let mudou = ilegivel || lidos() != Some(lida());
     rsx! {
         div { class: "cartao", id: "regra-backup",
             h2 { {t("backup.regra")} }

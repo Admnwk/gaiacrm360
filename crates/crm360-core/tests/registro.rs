@@ -6,6 +6,7 @@
 //! nas antigas. Cada teste num banco novo em memoria.
 
 use crm360_core::banco::Banco;
+use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
 use crm360_core::pessoa::{self, Visao};
 use crm360_tipos::pessoa::{ContagemRegistro, GrupoEvento, PessoaEntrada, TipoRegistro};
@@ -33,7 +34,9 @@ async fn helena(b: &Banco) -> i64 {
 }
 
 async fn registrar(b: &Banco, id: i64, texto: &str, tipo: TipoRegistro) -> i64 {
-    pessoa::registro(b, id, texto, tipo, &eu()).await.unwrap()
+    pessoa::registro(b, id, texto, tipo, "", &eu())
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -96,7 +99,7 @@ async fn texto_vazio_e_recusado_em_qualquer_meio() {
     let id = helena(&b).await;
     for t in TipoRegistro::TODOS {
         assert!(
-            pessoa::registro(&b, id, "   ", t, &eu()).await.is_err(),
+            pessoa::registro(&b, id, "   ", t, "", &eu()).await.is_err(),
             "{t:?}"
         );
     }
@@ -239,4 +242,69 @@ async fn quem_nao_ve_dado_pessoal_ve_o_meio_e_nao_o_texto() {
     assert_eq!(e.dados["tipo"], "ligacao");
     assert!(e.dados.get("texto").is_none(), "{}", e.dados);
     assert!(e.oculto);
+}
+
+#[tokio::test]
+async fn repetir_a_nota_sem_resposta_nao_grava_duas() {
+    let b = banco().await;
+    let id = helena(&b).await;
+    let nota = |chave: &'static str| {
+        let b = b.clone();
+        async move { pessoa::registro(&b, id, "ligou", TipoRegistro::Ligacao, chave, &eu()).await }
+    };
+    let primeira = nota("k1").await.unwrap();
+    assert_eq!(nota("k1").await.unwrap(), primeira);
+    // a mesma chave noutra ficha, ou com outro texto, nao diz que gravou
+    let outra = pessoa::salvar(
+        &b,
+        None,
+        PessoaEntrada {
+            nome: "Caio".into(),
+            ..Default::default()
+        },
+        &eu(),
+    )
+    .await
+    .unwrap()
+    .id;
+    for (ficha, texto) in [(outra, "ligou"), (id, "ligou de novo")] {
+        let r = pessoa::registro(&b, ficha, texto, TipoRegistro::Ligacao, "k1", &eu()).await;
+        assert!(
+            matches!(r, Err(Erro::Conflito("geral.chave_repetida"))),
+            "{r:?}"
+        );
+    }
+    // outro pedido, ou sem chave: a mesma nota de novo e' vontade da pessoa
+    assert_ne!(nota("k2").await.unwrap(), primeira);
+    assert_ne!(nota("").await.unwrap(), nota("").await.unwrap());
+    // a busca pela chave e' pelo indice: vale por mais eventos que venham depois
+    let plano: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "EXPLAIN QUERY PLAN SELECT id FROM evento WHERE json_extract(dados, '$.chave_pedido') = 'k1'
+             AND tipo = 'pessoa.nota' AND usuario_id IS NULL ORDER BY id DESC LIMIT 1",
+    )
+    .fetch_all(b.pool())
+    .await
+    .unwrap();
+    assert!(plano[0].3.contains("evento_chave_pedido"), "{plano:?}");
+    assert!(
+        nota("012345678901234567890123456789012345678901234567890123456789012345")
+            .await
+            .is_err()
+    );
+}
+
+/// A ficha so' com o nome nao tem contato que acuse a repetida: quem segura o segundo pedido e' a chave.
+#[tokio::test]
+async fn repetir_a_ficha_nova_sem_resposta_nao_cria_duas() {
+    let b = banco().await;
+    let maria = |chave: &str| PessoaEntrada {
+        nome: "Maria Souza".into(),
+        chave_pedido: chave.into(),
+        ..Default::default()
+    };
+    let eu = Autor::sistema();
+    let g = pessoa::salvar(&b, None, maria("k1"), &eu).await.unwrap();
+    assert_eq!(pessoa::salvar(&b, None, maria("k1"), &eu).await.unwrap(), g);
+    let outra = pessoa::salvar(&b, None, maria("k2"), &eu).await.unwrap();
+    assert_ne!(outra.id, g.id, "outra chave: outra Maria Souza");
 }

@@ -25,7 +25,6 @@
 //!   restauracao nao apaga o registro de 5 anos.
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
@@ -47,8 +46,8 @@ use crate::banco::Banco;
 use crate::configuracao;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, Autor, Novo};
-use crate::mensagens::{texto as msg, Idioma};
-use crate::{acaso, tempo};
+use crate::mensagens::{texto as msg, Codigo, Idioma};
+use crate::{acaso, arquivo_ao_lado, tempo};
 
 /// Tipos de evento.
 pub mod tipo {
@@ -63,10 +62,25 @@ pub mod tipo {
     /// O banco aberto recebeu do arquivo ao lado o que um backup restaurado nao tinha; `dados`: `incidentes`,
     /// `passos`.
     pub const DEVOLVIDO: Codigo = "incidente.devolvido";
+    /// O arquivo ao lado tem linhas que nao se leem com a chave deste banco; `dados.linhas`.
+    pub const ILEGIVEL: Codigo = "incidente.arquivo_ilegivel";
 }
 
 /// Chave da configuracao.
 const CHAVE_CONFIG: &str = "controlador";
+
+/// O que esta gravado no livro nao se le.
+const ILEGIVEL: Codigo = "incidente.ilegivel";
+
+/// O registro do livro que nao se le e' erro, nunca some calado: ele e' de 5 anos.
+fn ilegivel(incidente: i64, o_que: &str) -> Erro {
+    tracing::error!(
+        incidente,
+        o_que,
+        "registro do livro de incidentes nao se le"
+    );
+    Erro::Conflito(ILEGIVEL)
+}
 
 /// Dias uteis para comunicar a ANPD e os titulares (arts. 6 e 9).
 pub const DIAS_COMUNICAR: i64 = 3;
@@ -146,16 +160,23 @@ pub fn relevante(a: &Avaliacao) -> bool {
 
 // ------------------------------------------------------------------ configuracao
 
-fn datas_locais(c: &ConfigIncidente) -> BTreeSet<Date> {
+fn datas_locais(c: &ConfigIncidente) -> Resultado<BTreeSet<Date>> {
     c.feriados
         .iter()
-        .filter_map(|f| tempo::ler_data(f))
+        .map(|f| tempo::ler_data(f).ok_or_else(|| configuracao::ilegivel(CHAVE_CONFIG, "feriado")))
         .collect()
 }
 
 /// Os dados do controlador e o calendario (vazio se ninguem preencheu).
 pub async fn config(b: &Banco) -> Resultado<ConfigIncidente> {
-    config_em(&mut *b.pool().acquire().await?).await
+    let mut c = b.pool().acquire().await?;
+    let (gravada, rev) =
+        configuracao::ler_com_rev::<ConfigIncidente>(b, &mut c, CHAVE_CONFIG).await?;
+    Ok(ConfigIncidente {
+        rev,
+        // CALADO-OK: `None` = ninguem gravou ainda, e a tela mostra o padrao; o ilegivel ja' subiu como erro
+        ..gravada.unwrap_or_default()
+    })
 }
 
 async fn config_em(c: &mut SqliteConnection) -> Resultado<ConfigIncidente> {
@@ -172,7 +193,8 @@ fn curto(campo: &str, v: &str, limite: usize) -> Resultado<String> {
     Ok(v.to_string())
 }
 
-/// Grava os dados do controlador e o calendario, com o registro na trilha.
+/// Grava os dados do controlador e o calendario, com o registro na trilha. `rev` velha = outra pessoa salvou no meio
+/// (conflito): o pequeno porte e os feriados mudam prazo da lei.
 pub async fn salvar_config(
     b: &Banco,
     c: &ConfigIncidente,
@@ -185,34 +207,28 @@ pub async fn salvar_config(
         .map(|f| f.trim())
         .filter(|f| !f.is_empty())
     {
-        let d =
-            tempo::ler_data(f).ok_or_else(|| Erro::campo("feriados", "incidente.data_invalida"))?;
+        let d = tempo::data_digitada(f)
+            .ok_or_else(|| Erro::campo("feriados", "incidente.data_invalida"))?;
         feriados.insert(tempo::data_texto(d));
     }
     if feriados.len() > limite::FERIADOS {
         return Err(Erro::campo("feriados", "incidente.feriados_demais"));
     }
-    let limpo = ConfigIncidente {
+    let mut limpo = ConfigIncidente {
         controlador: curto("controlador", &c.controlador, limite::CURTO)?,
         documento: curto("documento", &c.documento, limite::CURTO)?,
         pequeno_porte: c.pequeno_porte,
         encarregado: curto("encarregado", &c.encarregado, limite::CURTO)?,
         contato_encarregado: curto("contato_encarregado", &c.contato_encarregado, limite::CURTO)?,
         feriados: feriados.into_iter().collect(),
+        rev: 0,
     };
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
-    )
-    .bind(CHAVE_CONFIG)
-    .bind(serde_json::to_string(&limpo)?)
-    .bind(&em)
-    .bind(autor.usuario_id)
-    .execute(&mut *tx)
-    .await?;
+    configuracao::conferir_rev::<ConfigIncidente>(b, &mut tx, CHAVE_CONFIG, c.rev, |_| true)
+        .await?;
+    limpo.rev =
+        configuracao::gravar(b, &mut tx, CHAVE_CONFIG, &limpo, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,
@@ -263,7 +279,7 @@ const SELECAO_PASSO: &str =
     "SELECT p.id, p.incidente_id, p.tipo, p.dados, p.em, COALESCE(u.nome, '') AS por
     FROM incidente_passo p LEFT JOIN usuario u ON u.id = p.por";
 
-/// O passo gravado de volta ao tipo; `dados` sem o formato esperado vira o padrao (nunca falha a leitura do livro).
+/// O passo gravado de volta ao tipo; `None` se nao se le.
 fn passo_de(tipo: &str, dados: &str) -> Option<Passo> {
     let v: Value = serde_json::from_str(dados).unwrap_or(Value::Null);
     serde_json::from_value(json!({ "tipo": tipo, "dados": v }))
@@ -312,11 +328,12 @@ fn retrato(passos: &[PassoGravado]) -> Retrato {
     r
 }
 
-fn prazos(l: &LinhaIncidente, r: &Retrato, locais: &BTreeSet<Date>) -> Prazos {
+fn prazos(l: &LinhaIncidente, r: &Retrato, locais: &BTreeSet<Date>) -> Resultado<Prazos> {
     let vezes = if l.pequeno_porte { 2 } else { 1 };
-    let conhecido = tempo::ler_data(&l.conhecido_em).unwrap_or(Date::MIN);
+    let conhecido =
+        tempo::ler_data(&l.conhecido_em).ok_or_else(|| ilegivel(l.id, "conhecido_em"))?;
     let comunicar = dias_uteis_depois(conhecido, DIAS_COMUNICAR * vezes, locais);
-    Prazos {
+    Ok(Prazos {
         dias_uteis: DIAS_COMUNICAR * vezes,
         anpd: tempo::data_texto(comunicar),
         titulares: tempo::data_texto(comunicar),
@@ -324,9 +341,10 @@ fn prazos(l: &LinhaIncidente, r: &Retrato, locais: &BTreeSet<Date>) -> Prazos {
         complemento: r
             .anpd
             .as_ref()
-            .and_then(|c| tempo::ler_data(&c.em))
+            .map(|c| tempo::ler_data(&c.em).ok_or_else(|| ilegivel(l.id, "comunicado_anpd")))
+            .transpose()?
             .map(|em| tempo::data_texto(dias_uteis_depois(em, DIAS_COMPLEMENTO * vezes, locais))),
-    }
+    })
 }
 
 fn pendencias(r: &Retrato) -> Vec<Pendencia> {
@@ -358,12 +376,16 @@ fn pendencias(r: &Retrato) -> Vec<Pendencia> {
     v
 }
 
-fn montar(l: LinhaIncidente, passos: Vec<PassoGravado>, locais: &BTreeSet<Date>) -> Incidente {
+fn montar(
+    l: LinhaIncidente,
+    passos: Vec<PassoGravado>,
+    locais: &BTreeSet<Date>,
+) -> Resultado<Incidente> {
     let r = retrato(&passos);
-    let prazos = prazos(&l, &r, locais);
+    let prazos = prazos(&l, &r, locais)?;
     let pendencias = pendencias(&r);
     let rev = i64::try_from(passos.len()).unwrap_or(i64::MAX);
-    Incidente {
+    Ok(Incidente {
         id: l.id,
         titulo: l.titulo,
         conhecido_em: l.conhecido_em,
@@ -389,12 +411,12 @@ fn montar(l: LinhaIncidente, passos: Vec<PassoGravado>, locais: &BTreeSet<Date>)
         pendencias,
         passos,
         rev,
-    }
+    })
 }
 
-fn gravado(p: LinhaPasso) -> Option<(i64, PassoGravado)> {
-    let passo = passo_de(&p.tipo, &p.dados)?;
-    Some((
+fn gravado(p: LinhaPasso) -> Resultado<(i64, PassoGravado)> {
+    let passo = passo_de(&p.tipo, &p.dados).ok_or_else(|| ilegivel(p.incidente_id, "passo"))?;
+    Ok((
         p.incidente_id,
         PassoGravado {
             id: p.id,
@@ -419,11 +441,10 @@ async fn ler_em(c: &mut SqliteConnection, id: i64) -> Resultado<Incidente> {
         .await?;
     let passos = passos
         .into_iter()
-        .filter_map(gravado)
-        .map(|(_, p)| p)
-        .collect();
-    let locais = datas_locais(&config_em(c).await?);
-    Ok(montar(l, passos, &locais))
+        .map(|p| gravado(p).map(|(_, p)| p))
+        .collect::<Resultado<_>>()?;
+    let locais = datas_locais(&config_em(c).await?)?;
+    montar(l, passos, &locais)
 }
 
 /// Um incidente, com a historia inteira.
@@ -443,7 +464,8 @@ fn proximo_prazo(i: &Incidente) -> Option<String> {
     })
 }
 
-/// O livro: os abertos primeiro, o conhecido mais recentemente antes.
+/// O livro: os abertos primeiro, o conhecido mais recentemente antes. O que nao se le aparece marcado, entre os abertos:
+/// os prazos dos outros nao podem sumir por causa dele.
 pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
     let mut c = b.pool().acquire().await?;
     let linhas: Vec<LinhaIncidente> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -456,23 +478,49 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
     )))
     .fetch_all(&mut *c)
     .await?;
-    let locais = datas_locais(&config_em(&mut c).await?);
+    let locais = datas_locais(&config_em(&mut c).await?)?;
     let mut por_incidente: std::collections::BTreeMap<i64, Vec<PassoGravado>> = Default::default();
-    for (id, p) in passos.into_iter().filter_map(gravado) {
-        por_incidente.entry(id).or_default().push(p);
+    let mut ilegiveis = BTreeSet::new();
+    for p in passos {
+        let id = p.incidente_id;
+        match gravado(p) {
+            Ok((id, p)) => por_incidente.entry(id).or_default().push(p),
+            // o motivo ja' foi para o registro
+            Err(_) => {
+                ilegiveis.insert(id);
+            }
+        }
     }
     let hoje = tempo::data_local(agora, b.fuso());
     let mut itens: Vec<ResumoIncidente> = linhas
         .into_iter()
         .map(|l| {
             let passos = por_incidente.remove(&l.id).unwrap_or_default();
-            let i = montar(l, passos, &locais);
+            let so_o_nome = ResumoIncidente {
+                id: l.id,
+                titulo: l.titulo.clone(),
+                conhecido_em: l.conhecido_em.clone(),
+                estado: EstadoIncidente::Aberto,
+                relevante: None,
+                pendencias: Vec::new(),
+                proximo_prazo: None,
+                dias_restantes: None,
+                ilegivel: true,
+            };
+            if ilegiveis.contains(&l.id) {
+                return Ok(so_o_nome);
+            }
+            let i = match montar(l, passos, &locais) {
+                Ok(i) => i,
+                Err(Erro::Conflito(ILEGIVEL)) => return Ok(so_o_nome),
+                Err(e) => return Err(e),
+            };
             let proximo = proximo_prazo(&i);
             let dias_restantes = proximo
                 .as_deref()
                 .and_then(tempo::ler_data)
                 .map(|p| (p - hoje).whole_days());
-            ResumoIncidente {
+            Ok(ResumoIncidente {
                 id: i.id,
                 titulo: i.titulo,
                 conhecido_em: i.conhecido_em,
@@ -481,9 +529,10 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
                 pendencias: i.pendencias,
                 proximo_prazo: proximo,
                 dias_restantes,
-            }
+                ilegivel: false,
+            })
         })
-        .collect();
+        .collect::<Resultado<_>>()?;
     // estavel: dentro de cada estado fica a ordem do SELECT
     itens.sort_by_key(|i| i.estado == EstadoIncidente::Encerrado);
     Ok(Incidentes { itens })
@@ -492,7 +541,7 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
 // ------------------------------------------------------------------ escrita
 
 fn data_do_campo(campo: &str, v: &str) -> Resultado<Date> {
-    tempo::ler_data(v.trim()).ok_or_else(|| Erro::campo(campo, "incidente.data_invalida"))
+    tempo::data_digitada(v.trim()).ok_or_else(|| Erro::campo(campo, "incidente.data_invalida"))
 }
 
 /// Uma data de envio: valida, nao antes do conhecimento nem depois de hoje.
@@ -581,7 +630,8 @@ fn conferir_avaliacao(a: &Avaliacao) -> Resultado<Avaliacao> {
 
 /// O passo conferido contra o incidente como esta agora (e limpo: sem espaco nas pontas, sem repeticao).
 fn conferir_passo(i: &Incidente, p: &Passo, hoje: Date) -> Resultado<Passo> {
-    let conhecido = tempo::ler_data(&i.conhecido_em).unwrap_or(Date::MIN);
+    let conhecido =
+        tempo::ler_data(&i.conhecido_em).ok_or_else(|| ilegivel(i.id, "conhecido_em"))?;
     if i.estado == EstadoIncidente::Encerrado && !matches!(p, Passo::ComplementoAnpd(_)) {
         return Err(Erro::Conflito("incidente.encerrado"));
     }
@@ -623,7 +673,8 @@ fn conferir_passo(i: &Incidente, p: &Passo, hoje: Date) -> Resultado<Passo> {
             if i.declaracao.is_some() {
                 return Err(Erro::Conflito("incidente.ja_declarado"));
             }
-            let desde = tempo::ler_data(&t.em).unwrap_or(conhecido);
+            let desde =
+                tempo::ler_data(&t.em).ok_or_else(|| ilegivel(i.id, "comunicado_titulares"))?;
             let em = data_de_envio("em", &d.em, desde, hoje)?;
             Passo::DeclaracaoTitulares(Declaracao {
                 em: tempo::data_texto(em),
@@ -633,7 +684,7 @@ fn conferir_passo(i: &Incidente, p: &Passo, hoje: Date) -> Resultado<Passo> {
             let Some(a) = &i.comunicado_anpd else {
                 return Err(Erro::Conflito("incidente.complemento_sem_comunicado"));
             };
-            let desde = tempo::ler_data(&a.em).unwrap_or(conhecido);
+            let desde = tempo::ler_data(&a.em).ok_or_else(|| ilegivel(i.id, "comunicado_anpd"))?;
             let em = data_de_envio("em", &c.em, desde, hoje)?;
             Passo::ComplementoAnpd(Complemento {
                 em: tempo::data_texto(em),
@@ -695,7 +746,11 @@ pub async fn registrar(
     let em = tempo::texto(agora);
     let guardar_ate = tempo::data_texto(anos_depois(hoje, ANOS_GUARDA));
     let marca = acaso::token()?;
+    let pedido = evento::pedido(&n.chave_pedido, n)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::REGISTRADO, autor, &pedido).await? {
+        return ler_em(&mut tx, id).await;
+    }
     let pequeno_porte = config_em(&mut tx).await?.pequeno_porte;
     let id = sqlx::query(
         "INSERT INTO incidente (marca, titulo, conhecido_em, ocorrido_em, pequeno_porte, guardar_ate, registrado_em,
@@ -722,7 +777,7 @@ pub async fn registrar(
             pessoa_id: None,
             alvo: "incidente",
             alvo_id: Some(id),
-            dados: json!({ "incidente_id": id }),
+            dados: evento::com_chave(json!({ "incidente_id": id }), &pedido),
         },
     )
     .await?;
@@ -982,6 +1037,8 @@ pub async fn formulario(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<
 const ROTULO_ARQUIVO: &str = "gaiacrm360 incidentes v1";
 /// O texto associado de cada linha cifrada.
 const AAD: &[u8] = b"gaiacrm360 incidentes v1";
+/// O nome do arquivo nas mensagens do registro do servidor.
+const NOME_ARQUIVO: &str = "livro de incidentes";
 
 /// Uma linha do livro, como vai (cifrada) para o arquivo ao lado.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1071,42 +1128,26 @@ fn decifrar(cifra: &Aes256Gcm, texto: &str) -> Option<Linha> {
     serde_json::from_slice(&claro).ok()
 }
 
-fn acrescentar_no_arquivo(arquivo: &Path, linhas: &[String]) -> Resultado<()> {
-    if linhas.is_empty() {
-        return Ok(());
-    }
-    let disco = |e: std::io::Error| Erro::Interno(format!("livro de incidentes: {e}"));
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(arquivo)
-        .map_err(disco)?;
-    let mut texto = String::new();
-    for l in linhas {
-        texto.push_str(l);
-        texto.push('\n');
-    }
-    f.write_all(texto.as_bytes()).map_err(disco)?;
-    f.sync_all().map_err(disco)?;
-    Ok(())
-}
-
 /// Leva a linha ao arquivo ao lado. Falhar aqui nao desfaz o registro, que ja' esta' no banco: a proxima abertura
-/// do banco ([`sincronizar`]) acrescenta ao arquivo o que faltar.
+/// do banco ([`sincronizar`]) acrescenta ao arquivo o que faltar. O registro do servidor diz que falhou: ate' la', um
+/// backup de antes restaurado nao teria esta linha de volta.
 fn espelhar(b: &Banco, l: &Linha) {
-    if let Some((arquivo, c)) = cifra(b) {
-        let _ = cifrar(&c, l).and_then(|t| acrescentar_no_arquivo(&arquivo, &[t]));
+    let Some((arquivo, c)) = cifra(b) else {
+        return;
+    };
+    if let Err(e) =
+        cifrar(&c, l).and_then(|t| arquivo_ao_lado::acrescentar(&arquivo, NOME_ARQUIVO, &[t]))
+    {
+        tracing::error!("o livro de incidentes ao lado do banco nao recebeu a linha: {e}");
     }
 }
 
-/// As linhas do arquivo que esta chave abre (linha ilegivel ou de outro banco fica de fora).
-fn ler_arquivo(arquivo: &Path, cifra: &Aes256Gcm) -> Resultado<Vec<Linha>> {
-    let texto = match std::fs::read_to_string(arquivo) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(Erro::Interno(format!("livro de incidentes: {e}"))),
-    };
-    Ok(texto.lines().filter_map(|l| decifrar(cifra, l)).collect())
+/// As linhas do arquivo que esta chave abre, e quantas ela nao abre (cortada, estragada ou de outro banco).
+fn ler_arquivo(arquivo: &Path, cifra: &Aes256Gcm) -> Resultado<(Vec<Linha>, usize)> {
+    let brutas = arquivo_ao_lado::linhas(arquivo, NOME_ARQUIVO)?;
+    let lidas: Vec<Linha> = brutas.iter().filter_map(|l| decifrar(cifra, l)).collect();
+    let ilegiveis = brutas.len() - lidas.len();
+    Ok((lidas, ilegiveis))
 }
 
 async fn usuario_que_existe(c: &mut SqliteConnection, id: Option<i64>) -> Resultado<Option<i64>> {
@@ -1177,7 +1218,8 @@ pub async fn sincronizar(b: &Banco) -> Resultado<(usize, usize)> {
     };
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let no_banco = linhas_do_banco(&mut tx).await?;
-    let do_arquivo = ler_arquivo(&arquivo, &c)?;
+    let (do_arquivo, ilegiveis) = ler_arquivo(&arquivo, &c)?;
+    arquivo_ao_lado::avisar_ilegiveis(&mut tx, NOME_ARQUIVO, tipo::ILEGIVEL, ilegiveis).await?;
     let no_arquivo: BTreeSet<&str> = do_arquivo.iter().map(Linha::marca).collect();
     let faltam_no_arquivo = no_banco
         .iter()
@@ -1268,7 +1310,7 @@ pub async fn sincronizar(b: &Banco) -> Resultado<(usize, usize)> {
         .await?;
     }
     tx.commit().await?;
-    acrescentar_no_arquivo(&arquivo, &faltam_no_arquivo)?;
+    arquivo_ao_lado::acrescentar(&arquivo, NOME_ARQUIVO, &faltam_no_arquivo)?;
     Ok(voltaram)
 }
 

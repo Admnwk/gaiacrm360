@@ -67,7 +67,12 @@ impl Valores {
             pagina: self.get("pagina").into(),
             referencia: self.get("referencia").into(),
             marketing: !self.get("marketing").is_empty(),
-            termo_id: self.get("termo").parse().ok(),
+            // vazio = nao disse qual viu (vale o vigente); o que nao e' um id nao e' de termo nenhum, e nao vale
+            termo_id: match self.get("termo") {
+                "" => None,
+                // CALADO-OK: 0 nao e' termo: a entrada chega sem o aceite e com o aviso para quem decide
+                v => Some(v.parse().unwrap_or(0)),
+            },
             ..Envio::default()
         }
     }

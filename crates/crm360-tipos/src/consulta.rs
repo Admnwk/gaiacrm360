@@ -113,6 +113,8 @@ pub struct ConfigConsulta {
     pub cnpj: Vec<String>,
     /// Servicos de CEP, na ordem.
     pub cep: Vec<String>,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 impl Default for ConfigConsulta {
@@ -121,6 +123,7 @@ impl Default for ConfigConsulta {
             ativa: false,
             cnpj: vec!["brasilapi".into(), "opencnpj".into()],
             cep: vec!["viacep".into(), "brasilapi".into()],
+            rev: 0,
         }
     }
 }

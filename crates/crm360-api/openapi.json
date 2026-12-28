@@ -2010,6 +2010,12 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -2050,6 +2056,12 @@
             "default": "",
             "description": "O endereco que aparece como remetente.",
             "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao do gravado (0 = nunca foi gravado), que quem salva devolve.",
+            "format": "int64",
+            "type": "integer"
           },
           "seguranca": {
             "$ref": "#/components/schemas/Seguranca",
@@ -2109,6 +2121,12 @@
             "default": false,
             "description": "A organizacao se declara agente de tratamento de pequeno porte: os prazos contam em dobro. Vale para os\nincidentes registrados depois da mudanca; cada incidente guarda o que estava declarado no dia.",
             "type": "boolean"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -2126,6 +2144,12 @@
             "description": "A porta para os outros computadores.",
             "format": "int32",
             "minimum": 0,
+            "type": "integer"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
             "type": "integer"
           }
         },
@@ -3347,7 +3371,8 @@
             "$ref": "#/components/schemas/ConfigRede",
             "default": {
               "ligado": false,
-              "porta": 8361
+              "porta": 8361,
+              "rev": 0
             },
             "description": "O gravado."
           },
@@ -5520,6 +5545,10 @@
       "NovaNota": {
         "description": "Um registro na linha do tempo: a nota, ou a ligacao, a visita, a conversa.",
         "properties": {
+          "chave_pedido": {
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "texto": {
             "description": "O texto.",
             "type": "string"
@@ -5566,6 +5595,11 @@
       "NovaTarefa": {
         "description": "Tarefa nova. Sem responsavel, e' de quem cria.",
         "properties": {
+          "chave_pedido": {
+            "default": "",
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "dia": {
             "default": "",
             "description": "O dia, `AAAA-MM-DD`.",
@@ -5803,6 +5837,11 @@
       "NovoIncidente": {
         "description": "Registrar um incidente.",
         "properties": {
+          "chave_pedido": {
+            "default": "",
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "conhecido_em": {
             "default": "",
             "description": "O dia em que a organizacao soube que o incidente afetou dados pessoais (AAAA-MM-DD). Os prazos contam dele.",
@@ -5855,6 +5894,10 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "chave_pedido": {
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
           },
           "etapa_id": {
             "description": "A etapa em que nasce; vazio = a primeira do primeiro funil.",
@@ -7156,6 +7199,11 @@
             },
             "description": "A selecao."
           },
+          "chave_pedido": {
+            "default": "",
+            "description": "Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se\nperdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "total": {
             "default": 0,
             "description": "Quantas pessoas a previa mostrou. Se a selecao mudou ate' o clique, nada muda (`lote.mudou`).",
@@ -7250,7 +7298,20 @@
             "type": "array"
           },
           "prazo_dias": {
-            "description": "Quantos dias a organizacao tem para responder.",
+            "description": "Quantos dias a organizacao tem para responder. Nulo = o gravado nao se le: a lista continua servindo, e salvar\no prazo de novo conserta.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "prazo_rev": {
+            "description": "A revisao do prazo, que quem muda o prazo devolve.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Quantos pedidos ha' no estado pedido; `itens` traz os 200 primeiros.",
             "format": "int64",
             "type": "integer"
           }
@@ -7259,7 +7320,8 @@
           "itens",
           "abertos",
           "atrasados",
-          "prazo_dias"
+          "prazo_rev",
+          "total"
         ],
         "type": "object"
       },
@@ -7434,6 +7496,10 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "chave_pedido": {
+            "description": "So' na ficha nova: um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque\na resposta se perdeu, devolve a ficha que ja' foi criada. Vazio = sem essa protecao.",
+            "type": "string"
           },
           "contatos": {
             "description": "Contatos.",
@@ -7734,6 +7800,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "rev": {
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
+          },
           "semanais": {
             "description": "Semanas (0 a 52).",
             "format": "int32",
@@ -7744,7 +7815,8 @@
         "required": [
           "diarios",
           "semanais",
-          "mensais"
+          "mensais",
+          "rev"
         ],
         "type": "object"
       },
@@ -7798,10 +7870,16 @@
             "description": "Dias corridos, de 1 a 30. A lei diz 15 (art. 19 II); 30 so' para agente de pequeno porte (Res. CD/ANPD\n2/2022 art. 14).",
             "format": "int64",
             "type": "integer"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "required": [
-          "dias"
+          "dias",
+          "rev"
         ],
         "type": "object"
       },
@@ -8479,6 +8557,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "ilegivel": {
+            "description": "Um passo ou uma data deste incidente nao se le: estado, pendencias e prazo nao se sabem.",
+            "type": "boolean"
+          },
           "pendencias": {
             "description": "O que falta.",
             "items": {
@@ -8608,6 +8690,12 @@
             "default": "",
             "description": "O remetente.",
             "type": "string"
+          },
+          "rev": {
+            "default": 0,
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
           },
           "seguranca": {
             "$ref": "#/components/schemas/Seguranca",
@@ -8893,6 +8981,11 @@
               "string",
               "null"
             ]
+          },
+          "juntadas": {
+            "description": "Quantas dessas tem uma celula com quebra de linha e separador dentro das aspas: pode ser endereco em duas linhas, ou\naspas soltas que juntaram linhas do arquivo. Quem importa confere.",
+            "format": "int64",
+            "type": "integer"
           },
           "linhas": {
             "description": "As duplicadas e as com erro, todas; das que viram ficha, as 20 primeiras.",
@@ -10229,7 +10322,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoliticaBackup"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -10240,6 +10341,15 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -10266,7 +10376,7 @@
             "token": []
           }
         ],
-        "summary": "Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um).",
+        "summary": "Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um). `rev` velha = 409.",
         "tags": [
           "backup"
         ]
@@ -11329,6 +11439,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -11542,6 +11661,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -11692,6 +11820,15 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -14491,6 +14628,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -15639,6 +15785,15 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18648,6 +18803,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19277,6 +19441,15 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -20571,6 +20744,15 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -21351,7 +21533,15 @@
           "required": true
         },
         "responses": {
-          "204": {},
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrazoTitular"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -21362,6 +21552,15 @@
             }
           },
           "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {

@@ -167,6 +167,8 @@ impl Edicao {
             campos: self.campos_mudados(),
             rev: self.rev,
             ignorar_parecidas,
+            // so' a ficha nova leva chave
+            chave_pedido: String::new(),
         }
     }
 
@@ -497,19 +499,21 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     // a consulta de CNPJ e CEP: so' aparece ligada (e nunca para quem ve o documento mascarado)
     let estado_consulta = use_resource(move || async move {
         api.ler::<EstadoConsulta>("/consulta")
             .await
-            .map(|e| e.ativa)
-            .unwrap_or(false)
+            .map_err(|e| api.faltou(e))
+            .is_ok_and(|e| e.ativa)
     });
 
     let r = rascunhos

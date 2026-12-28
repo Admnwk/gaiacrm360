@@ -13,9 +13,10 @@
 
 use crm360_tipos::pessoa::Evento;
 use serde_json::Value;
-use sqlx::SqliteConnection;
+use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::erro::Resultado;
+use crate::acaso;
+use crate::erro::{Erro, Resultado};
 use crate::mensagens::Codigo;
 
 /// Quem fez.
@@ -274,11 +275,13 @@ pub mod tipo {
         crate::titular::tipo::EXPORTADO,
         crate::titular::tipo::ANONIMIZADA,
         crate::titular::tipo::REAPLICADA,
+        crate::titular::tipo::SUPRESSAO_ILEGIVEL,
         crate::titular::tipo::PRAZO,
         crate::incidente::tipo::REGISTRADO,
         crate::incidente::tipo::PASSO,
         crate::incidente::tipo::CONFIGURADO,
         crate::incidente::tipo::DEVOLVIDO,
+        crate::incidente::tipo::ILEGIVEL,
         crate::saida::tipo::DESTINO,
         crate::saida::tipo::DESLIGADO,
         crate::consulta::tipo::CONFIGURADA,
@@ -470,4 +473,80 @@ pub async fn do_alvo(
 /// O texto de catalogo de um tipo de evento.
 pub fn codigo_do_texto(tipo: &str) -> String {
     format!("evento.{tipo}")
+}
+
+// ------------------------------------------------------------------ o mesmo pedido de criar, de novo
+
+/// Tamanho maximo da chave do pedido.
+const CHAVE_PEDIDO_MAX: usize = 64;
+
+/// O indice da busca pela chave. Fora das migracoes: e' so' velocidade, e a versao anterior continua abrindo o banco.
+pub(crate) async fn preparar(pool: &SqlitePool) -> Resultado<()> {
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS evento_chave_pedido ON evento (json_extract(dados, '$.chave_pedido'))
+         WHERE json_extract(dados, '$.chave_pedido') IS NOT NULL",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Um pedido de criar que pode vir repetido: a chave que a tela sorteou e a marca do que ele pede.
+pub(crate) struct Pedido<'a> {
+    chave: &'a str,
+    marca: String,
+}
+
+/// O pedido, com a chave conferida. Vazia = quem pede nao se protege da repeticao. `conteudo` = tudo o que ele pede.
+pub(crate) fn pedido<'a>(
+    chave: &'a str,
+    conteudo: &impl serde::Serialize,
+) -> Resultado<Pedido<'a>> {
+    let chave = chave.trim();
+    if chave.len() > CHAVE_PEDIDO_MAX {
+        return Err(Erro::campo("chave_pedido", "geral.muito_longo"));
+    }
+    let mut marca = acaso::hash_do_token(&serde_json::to_string(conteudo)?);
+    marca.truncate(16);
+    Ok(Pedido { chave, marca })
+}
+
+/// O registro que este mesmo pedido (a mesma chave, do mesmo autor) ja' criou. A resposta que se perdeu no caminho
+/// faz a pessoa tentar de novo: sem isto, o que ela pediu uma vez nasceria duas. A mesma chave pedindo outra coisa e'
+/// conflito: devolver o antigo diria que o novo foi gravado. Dentro da transacao de quem cria.
+pub(crate) async fn ja_criado(
+    c: &mut SqliteConnection,
+    tipo: Codigo,
+    autor: &Autor,
+    p: &Pedido<'_>,
+) -> Resultado<Option<i64>> {
+    if p.chave.is_empty() {
+        return Ok(None);
+    }
+    let achado: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT CASE WHEN alvo_id IS NULL THEN id ELSE alvo_id END, json_extract(dados, '$.pedido') FROM evento
+         WHERE json_extract(dados, '$.chave_pedido') = ? AND tipo = ? AND usuario_id IS ?
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(p.chave)
+    .bind(tipo)
+    .bind(autor.usuario_id)
+    .fetch_optional(c)
+    .await?;
+    match achado {
+        Some((_, marca)) if marca.as_deref() != Some(p.marca.as_str()) => {
+            Err(Erro::Conflito("geral.chave_repetida"))
+        }
+        Some((id, _)) => Ok(Some(id)),
+        None => Ok(None),
+    }
+}
+
+/// Os dados do evento de criacao, com o pedido quando ele tem chave.
+pub(crate) fn com_chave(mut dados: Value, p: &Pedido<'_>) -> Value {
+    if !p.chave.is_empty() {
+        dados["chave_pedido"] = Value::from(p.chave);
+        dados["pedido"] = Value::from(p.marca.as_str());
+    }
+    dados
 }

@@ -206,6 +206,9 @@ pub(crate) fn Importar() -> Element {
         let (Some((nome, conteudo)), Some(s)) = (arquivo(), simulacao()) else {
             return;
         };
+        if ocupado() {
+            return;
+        }
         ocupado.set(true);
         erro.set(None);
         let p = PedidoImportacao {
@@ -276,6 +279,7 @@ fn Conferir(
     let definidos = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=pessoa")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| c.itens.into_iter().filter(|d| d.ativo).collect::<Vec<_>>())
             .unwrap_or_default()
     });
@@ -304,6 +308,9 @@ fn Conferir(
                 div { class: "aviso", id: "ja-importado",
                     {t("importar.ja_importado").replace("{quando}", &format!("{} {}", data(&quando, eu.fuso_minutos), hora(&quando, eu.fuso_minutos)))}
                 }
+            }
+            if s.juntadas > 0 {
+                div { class: "aviso", id: "linhas-juntadas", role: "status", {t("importar.juntadas").replace("{n}", &s.juntadas.to_string())} }
             }
             div { class: "grade g4",
                 div { class: "cartao numero-do-dia", div { class: "legenda", {t("importar.total")} } div { class: "numero", id: "num-total", "{s.total}" } }
@@ -404,10 +411,15 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
     let eu = use_eu();
     let mut confirmar = use_signal(|| false);
     let mut resultado = use_signal(|| None::<Desfeita>);
+    let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = l.id;
     let rev = l.rev;
     let desfazer = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         match api
             .enviar::<Desfeita, _>(
                 Metodo::Post,
@@ -422,6 +434,7 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
             }
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let quando = format!(
         "{} {}",
@@ -450,7 +463,7 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
                     span { {t("importar.desfazer_explica")} }
                     div { class: "acoes",
                         button { class: "botao pequeno", onclick: move |_| confirmar.set(false), {t("geral.cancelar")} }
-                        button { class: "botao perigo pequeno", "data-confirmar-desfazer": "{id}", onclick: desfazer, {t("importar.desfazer_confirmar")} }
+                        button { class: "botao perigo pequeno", "data-confirmar-desfazer": "{id}", disabled: enviando(), onclick: desfazer, {t("importar.desfazer_confirmar")} }
                     }
                 }
             }

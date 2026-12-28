@@ -451,6 +451,7 @@ async fn o_que_nasce_na_ficha_de_exemplo_herda_a_marca() {
         pessoa_id,
         negocio_id,
         responsavel_id: None,
+        chave_pedido: String::new(),
     };
     let a = Alcance::usuario(eu.usuario_id.unwrap(), true);
     let t_ficha = tarefa::criar(&b, &tarefa(Some(ex), None), &a)
@@ -926,9 +927,19 @@ async fn tarefa_do_lote_na_ficha_de_exemplo_herda_a_marca() {
     let busca = BuscaPessoas::default();
     let total = lote::previa(&b, &busca, &q, agora()).await.unwrap().total;
     assert_eq!(total, 6);
-    lote::aplicar(&b, &PedidoLote { busca, acao, total }, &q, agora())
-        .await
-        .unwrap();
+    lote::aplicar(
+        &b,
+        &PedidoLote {
+            busca,
+            acao,
+            total,
+            chave_pedido: String::new(),
+        },
+        &q,
+        agora(),
+    )
+    .await
+    .unwrap();
     let marcas: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT p.exemplo, t.exemplo FROM tarefa t JOIN pessoa p ON p.id = t.pessoa_id WHERE t.titulo = 'Ligar'",
     )

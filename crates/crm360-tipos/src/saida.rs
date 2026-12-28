@@ -82,7 +82,7 @@ pub struct Destino {
 }
 
 /// O destino criado e o segredo de assinatura, mostrado esta vez so'.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DestinoCriado {
     /// O destino.
@@ -90,6 +90,8 @@ pub struct DestinoCriado {
     /// O segredo (`whsec_...`).
     pub segredo: String,
 }
+
+debug_sem_segredo!(DestinoCriado { destino ; segredo });
 
 /// Um tipo de evento que um destino pode assinar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

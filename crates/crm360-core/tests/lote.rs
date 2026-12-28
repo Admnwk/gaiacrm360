@@ -96,7 +96,18 @@ async fn aplicar(
     q: &Quem,
 ) -> Result<crm360_tipos::lote::LoteFeito, Erro> {
     let total = lote::previa(b, &busca, q, tempo::agora()).await?.total;
-    lote::aplicar(b, &PedidoLote { busca, acao, total }, q, tempo::agora()).await
+    lote::aplicar(
+        b,
+        &PedidoLote {
+            busca,
+            acao,
+            total,
+            chave_pedido: String::new(),
+        },
+        q,
+        tempo::agora(),
+    )
+    .await
 }
 
 async fn tags(b: &Banco, id: i64) -> Vec<String> {
@@ -448,6 +459,7 @@ async fn lista_que_mudou_desde_a_previa_nao_muda_nada() {
             busca: clientes(),
             acao: etiqueta(TipoAcaoLote::EtiquetaPor, "vip"),
             total: previa.total,
+            chave_pedido: String::new(),
         },
         &q,
         tempo::agora(),
@@ -614,6 +626,7 @@ async fn segmento_roda_como_quem_pede() {
             },
             acao: etiqueta(TipoAcaoLote::EtiquetaPor, "carteira"),
             total: 1,
+            chave_pedido: String::new(),
         },
         &como(u, false),
         tempo::agora(),
@@ -630,4 +643,35 @@ async fn segmento_roda_como_quem_pede() {
     assert!(dados.contains(&format!("\"segmento_id\":{seg}")), "{dados}");
     assert!(dados.contains("\"acao\":\"etiqueta_por\""), "{dados}");
     assert!(!dados.contains("Minha"), "a trilha nunca leva a lista");
+}
+
+/// Alguem do lote foi anonimizado antes da repeticao: a conta que volta e' a do que foi aplicado.
+#[tokio::test]
+async fn repetir_o_lote_depois_de_anonimizar_devolve_a_mesma_conta() {
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let mut ids = Vec::new();
+    for nome in ["Ana", "Bia", "Caio"] {
+        ids.push(pessoa(&b, nome, |e| e.estagio = Estagio::Cliente).await);
+    }
+    let p = PedidoLote {
+        busca: clientes(),
+        acao: etiqueta(TipoAcaoLote::EtiquetaPor, "vip"),
+        total: 3,
+        chave_pedido: "k1".into(),
+    };
+    let feito = lote::aplicar(&b, &p, &como(u, false), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((feito.alterados, feito.sem_mudanca), (3, 0));
+    // o que a anonimizacao faz com os eventos da pessoa
+    sqlx::query("UPDATE evento SET dados = '{}', anonimizado = 1 WHERE pessoa_id = ?")
+        .bind(ids[1])
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let de_novo = lote::aplicar(&b, &p, &como(u, false), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(de_novo, feito);
 }

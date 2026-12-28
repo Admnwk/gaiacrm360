@@ -7,8 +7,10 @@
 //! O id e' sempre gerado aqui (16 bytes aleatorios): o `x-request-id` que o cliente manda e' ignorado, para
 //! ninguem escolher o que aparece no registro do servidor.
 
+use std::time::Duration;
+
 use axum::extract::Request;
-use axum::http::{header, HeaderValue, Method, Uri};
+use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use crm360_core::erro::Erro;
@@ -37,19 +39,42 @@ fn novo_id() -> String {
         let n = CONTADOR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let agora = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
+            .map(|d| d.as_nanos())
             .unwrap_or_default();
-        b[..8].copy_from_slice(&agora.to_be_bytes());
+        b[..8].copy_from_slice(&agora.to_be_bytes()[8..]);
         b[8..].copy_from_slice(&n.to_be_bytes());
     }
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Quanto dura um pedido das rotas que nao pedem login. Quem manda o corpo aos poucos nao segura a conexao.
+const PRAZO_SEM_LOGIN: Duration = Duration::from_secs(30);
+
+fn sem_login(caminho: &str) -> bool {
+    caminho.starts_with("/f/")
+        || caminho.starts_with("/api/v1/entrada/")
+        || caminho == "/api/v1/sessao"
+}
+
+fn demorou() -> Response {
+    let mut r = ErroHttp(Erro::Conflito("geral.demorou")).into_response();
+    *r.status_mut() = StatusCode::REQUEST_TIMEOUT;
+    r
+}
+
 pub(crate) async fn borda(req: Request, next: Next) -> Response {
     let id = novo_id();
     // sem a captura, o panico na rota fecha a conexao sem resposta: o cliente nao recebe o 500 no formato unico nem o id
+    let com_prazo = sem_login(req.uri().path());
     let pedido = SemPanico::novo(ID_DO_PEDIDO.scope(id.clone(), next.run(req)));
-    let mut resp = match pedido.await {
+    let resultado = if com_prazo {
+        tokio::time::timeout(PRAZO_SEM_LOGIN, pedido)
+            .await
+            .unwrap_or_else(|_| Ok(ID_DO_PEDIDO.sync_scope(id.clone(), demorou)))
+    } else {
+        pedido.await
+    };
+    let mut resp = match resultado {
         Ok(r) => r,
         // o texto do panico vai so' para o registro do servidor (`ErroHttp` registra o erro interno com o id)
         Err(texto) => ID_DO_PEDIDO.sync_scope(id.clone(), || {
@@ -72,7 +97,20 @@ pub(crate) async fn borda(req: Request, next: Next) -> Response {
     );
     if !embutivel {
         h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        // outra pagina nao fica com a mao nesta janela, nem carrega a resposta como se fosse dela
+        h.insert(
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
+        h.insert(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
     }
+    h.insert(
+        HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    );
     h.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -107,7 +145,7 @@ pub(crate) async fn nao_encontrado(
 mod testes {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
-    use axum::routing::get;
+    use axum::routing::{get, post};
     use axum::Router;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
@@ -121,6 +159,49 @@ mod testes {
             panic!("indice fora do vetor");
         }
         "nunca"
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn corpo_que_nao_termina_so_segura_a_rota_sem_login_ate_o_prazo() {
+        let app = Router::new()
+            .route("/f/{chave}", post(|_: axum::body::Bytes| async { "ok" }))
+            .route(
+                "/api/v1/backups",
+                post(|_: axum::body::Bytes| async { "ok" }),
+            )
+            .layer(axum::middleware::from_fn(borda));
+        let sem_fim = || Body::from_stream(Aberto);
+        let sem_login = app
+            .clone()
+            .oneshot(Request::post("/f/ab12").body(sem_fim()).unwrap());
+        let r = tokio::time::timeout(super::PRAZO_SEM_LOGIN * 20, sem_login)
+            .await
+            .expect("a rota sem login espera o corpo para sempre")
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::REQUEST_TIMEOUT);
+        assert!(r.headers().contains_key(CABECALHO_ID));
+        let corpo = r.into_body().collect().await.unwrap().to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&corpo).unwrap();
+        assert_eq!(v["erro"]["codigo"], "geral.demorou");
+        // a rota de quem entrou pode levar o tempo que precisar (backup, planilha)
+        let demorada = app.oneshot(Request::post("/api/v1/backups").body(sem_fim()).unwrap());
+        assert!(tokio::time::timeout(super::PRAZO_SEM_LOGIN * 20, demorada)
+            .await
+            .is_err());
+    }
+
+    /// Um corpo que nunca termina nem manda nada.
+    struct Aberto;
+
+    impl futures_core::Stream for Aberto {
+        type Item = Result<axum::body::Bytes, std::io::Error>;
+
+        fn poll_next(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::task::Poll::Pending
+        }
     }
 
     #[tokio::test]
@@ -148,6 +229,13 @@ mod testes {
             "nosniff",
             "a resposta do panico passa pelos cabecalhos de seguranca"
         );
+        for (nome, valor) in [
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ] {
+            assert_eq!(r.headers().get(nome).unwrap(), valor);
+        }
+        assert!(r.headers().contains_key("permissions-policy"));
         let corpo: serde_json::Value =
             serde_json::from_slice(&r.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(corpo["erro"]["codigo"], "geral.interno");

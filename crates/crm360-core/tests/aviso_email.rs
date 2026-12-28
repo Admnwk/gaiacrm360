@@ -40,6 +40,7 @@ async fn ligar(b: &Banco, ligado: bool) {
         nome_remetente: "Loja".into(),
         hora_resumo: 7,
         endereco: "http://192.168.0.10:8530/".into(),
+        rev: email::config(b).await.unwrap().rev,
     };
     email::salvar_config(b, &s, &eu()).await.unwrap();
 }

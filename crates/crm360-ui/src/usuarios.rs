@@ -101,6 +101,7 @@ pub(crate) fn Usuarios() -> Element {
     let mut recarga = use_signal(|| 0_u32);
     let mut aberta = use_signal(|| Aberta::Nenhuma);
     let mut erro_lista = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
         let _ = recarga();
         api.ler::<Vec<Usuario>>("/usuarios").await
@@ -113,6 +114,10 @@ pub(crate) fn Usuarios() -> Element {
         };
     }
     let desbloquear = move |id: i64| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         erro_lista.set(None);
         match api
             .fazer::<()>(Metodo::Post, &format!("/usuarios/{id}/desbloqueio"), None)
@@ -121,6 +126,7 @@ pub(crate) fn Usuarios() -> Element {
             Ok(()) => recarga += 1,
             Err(e) => erro_lista.set(Some(e)),
         }
+        enviando.set(false);
     };
     let agora = crate::plataforma::agora();
     let estado = lista.read().clone();
@@ -175,6 +181,7 @@ pub(crate) fn Usuarios() -> Element {
                                             button {
                                                 class: "botao contorno pequeno",
                                                 id: "desbloquear-{u.login}",
+                                                disabled: enviando(),
                                                 onclick: move |_| desbloquear(id),
                                                 {t("usuarios.desbloquear")}
                                             }

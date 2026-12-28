@@ -60,7 +60,7 @@ async fn estado_da_rede(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<
 /// Liga ou desliga o uso pela rede e escolhe a porta. Vale ao fechar e abrir o programa.
 #[utoipa::path(put, path = "/rede", tag = "rede", request_body = ConfigRede,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = EstadoRede), (status = 422, body = Envelope), (status = 401, body = Envelope),
+    responses((status = 200, body = EstadoRede), (status = 409, body = Envelope), (status = 422, body = Envelope), (status = 401, body = Envelope),
         (status = 403, body = Envelope)))]
 async fn salvar_rede(
     State(e): State<Estado>,

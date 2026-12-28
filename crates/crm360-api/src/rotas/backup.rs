@@ -77,9 +77,9 @@ async fn situacao_do_backup(
         .backup
         .as_ref()
         .ok_or(Erro::Conflito("backup.sem_pasta"))?;
-    let (p, politica_ilegivel) = match backup::politica(&e.banco).await {
-        Ok(p) => (p, false),
-        Err(Erro::Conflito(configuracao::ILEGIVEL)) => (Politica::default(), true),
+    let (p, rev, politica_ilegivel) = match backup::politica_com_rev(&e.banco).await {
+        Ok((p, rev)) => (p, rev, false),
+        Err(Erro::Conflito(configuracao::ILEGIVEL)) => (Politica::default(), 0, true),
         Err(outro) => return Err(outro.into()),
     };
     Ok(Json(SituacaoBackup {
@@ -91,6 +91,7 @@ async fn situacao_do_backup(
             diarios: p.diarios,
             semanais: p.semanais,
             mensais: p.mensais,
+            rev,
         },
         politica_ilegivel,
     }))
@@ -117,22 +118,22 @@ async fn fazer_backup(
     Ok((StatusCode::CREATED, Json(rodada(&r))))
 }
 
-/// Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um).
+/// Muda quantos backups guardar (dias 0-90, semanas 0-52, meses 0-120, pelo menos um). `rev` velha = 409.
 #[utoipa::path(put, path = "/backups/politica", tag = "backup", request_body = PoliticaBackup,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 204), (status = 422, body = Envelope),
+    responses((status = 200, body = PoliticaBackup), (status = 409, body = Envelope), (status = 422, body = Envelope),
         (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn mudar_politica_do_backup(
     State(e): State<Estado>,
     Logado(s): Logado,
-    CorpoInteiro(p): CorpoInteiro<PoliticaBackup>,
-) -> Res<StatusCode> {
+    CorpoInteiro(mut nova): CorpoInteiro<PoliticaBackup>,
+) -> Res<Json<PoliticaBackup>> {
     s.exigir(Permissao::BackupGerir)?;
     let p = Politica {
-        diarios: p.diarios,
-        semanais: p.semanais,
-        mensais: p.mensais,
+        diarios: nova.diarios,
+        semanais: nova.semanais,
+        mensais: nova.mensais,
     };
-    backup::salvar_politica(&e.banco, &p, s.eu.id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    nova.rev = backup::salvar_politica(&e.banco, &p, nova.rev, s.eu.id).await?;
+    Ok(Json(nova))
 }

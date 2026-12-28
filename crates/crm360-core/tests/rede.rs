@@ -23,6 +23,12 @@ use time::{Duration, OffsetDateTime};
 
 const AGORA: OffsetDateTime = datetime!(2026-12-02 12:00:00 UTC);
 
+/// Grava com a revisao de agora (os testes de revisao velha estao em `configuracao.rs`).
+async fn salvar_config(b: &Banco, c: &ConfigRede, autor: &Autor) -> Result<ConfigRede, Erro> {
+    let rev = rede::config(b).await.map_or(0, |g| g.rev);
+    rede::salvar_config(b, &ConfigRede { rev, ..*c }, autor).await
+}
+
 async fn banco() -> Banco {
     Banco::em_memoria().await.expect("banco em memoria")
 }
@@ -59,11 +65,12 @@ async fn nasce_desligada_na_8361_e_a_porta_e_conferida() {
     assert_eq!(rede::config(&b).await.unwrap(), ConfigRede::default());
     assert_eq!(ConfigRede::default().porta, 8361);
     for ruim in [0u16, 80, 1023] {
-        match rede::salvar_config(
+        match salvar_config(
             &b,
             &ConfigRede {
                 ligado: true,
                 porta: ruim,
+                rev: 0,
             },
             &Autor::sistema(),
         )
@@ -79,14 +86,11 @@ async fn nasce_desligada_na_8361_e_a_porta_e_conferida() {
     let c = ConfigRede {
         ligado: true,
         porta: 8443,
+        rev: 0,
     };
-    assert_eq!(
-        rede::salvar_config(&b, &c, &Autor::sistema())
-            .await
-            .unwrap(),
-        c
-    );
-    assert_eq!(rede::config(&b).await.unwrap(), c);
+    let g = salvar_config(&b, &c, &Autor::sistema()).await.unwrap();
+    assert_eq!((g.ligado, g.porta), (true, 8443));
+    assert_eq!(rede::config(&b).await.unwrap(), g);
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM evento WHERE tipo = 'rede.configurada'")
         .fetch_one(b.pool())
         .await
@@ -238,9 +242,9 @@ async fn autoridade_ilegivel_da_erro_e_fica_como_esta() {
     for estragada in [r#"{"folha_nomes":"x"}"#, "{}"] {
         gravar_cru(&b, "rede_certificados", estragada).await;
         let e = rede::certificados(&b, None, AGORA).await.unwrap_err();
-        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        assert_eq!(e.codigo(), "rede.autoridade_ilegivel");
         let e = rede::autoridade(&b).await.unwrap_err();
-        assert_eq!(e.codigo(), "configuracao.ilegivel");
+        assert_eq!(e.codigo(), "rede.autoridade_ilegivel");
         assert_eq!(cru(&b, "rede_certificados").await, estragada);
     }
 }
@@ -254,11 +258,11 @@ async fn configuracao_da_rede_ilegivel_da_erro_e_gravar_de_novo_conserta() {
     let c = ConfigRede {
         ligado: true,
         porta: 8443,
+        rev: 0,
     };
-    rede::salvar_config(&b, &c, &Autor::sistema())
-        .await
-        .unwrap();
-    assert_eq!(rede::config(&b).await.unwrap(), c);
+    let g = salvar_config(&b, &c, &Autor::sistema()).await.unwrap();
+    assert_eq!((g.ligado, g.porta), (true, 8443));
+    assert_eq!(rede::config(&b).await.unwrap(), g);
 }
 
 /// Dois pedidos ao mesmo tempo na 1a vez saem com a mesma autoridade.

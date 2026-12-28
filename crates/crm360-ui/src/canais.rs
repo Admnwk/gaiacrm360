@@ -44,14 +44,17 @@ pub(crate) fn endereco_do_webhook(base: &str, chave: &str) -> String {
 
 /// O trecho para colar na pagina do site: o formulario dentro de um quadro.
 pub(crate) fn trecho_para_colar(base: &str, chave: &str, nome: &str) -> String {
-    let titulo: String = nome
-        .chars()
-        .map(|c| match c {
-            '"' => '\'',
-            '<' | '>' => ' ',
-            c => c,
-        })
-        .collect();
+    let mut titulo = String::with_capacity(nome.len());
+    for c in nome.chars() {
+        match c {
+            '&' => titulo.push_str("&amp;"),
+            '"' => titulo.push_str("&quot;"),
+            '<' => titulo.push_str("&lt;"),
+            '>' => titulo.push_str("&gt;"),
+            c if c.is_control() => titulo.push(' '),
+            c => titulo.push(c),
+        }
+    }
     format!(
         "<iframe src=\"{}\" title=\"{titulo}\" style=\"width:100%;min-height:860px;border:0\" loading=\"lazy\"></iframe>",
         endereco_do_formulario(base, chave)
@@ -89,12 +92,17 @@ pub(crate) fn Canais() -> Element {
         let _ = recarga();
         api.ler::<Vec<Origem>>("/canais").await
     });
+    let pode = eu.perfil.pode(Permissao::EntradaConfigurar);
     // a versao vigente do texto de marketing (o canal so' diz se pede; o texto e' o da finalidade)
     let finalidades = use_resource(move || async move {
         // rele junto com a lista: o texto pode ter sido publicado depois que a tela abriu
         let _ = recarga();
+        if !pode {
+            return Ok(Vec::new());
+        }
         api.ler::<Vec<crm360_tipos::consentimento::Finalidade>>("/finalidades")
             .await
+            .map_err(|e| api.faltou(e))
     });
     let marketing = finalidades
         .read()
@@ -102,7 +110,7 @@ pub(crate) fn Canais() -> Element {
         .and_then(|r| r.as_ref().ok())
         .and_then(|v| v.iter().find(|f| f.sistema.as_deref() == Some("marketing")))
         .and_then(|f| f.termo.as_ref().map(|t| t.versao));
-    if !eu.perfil.pode(Permissao::EntradaConfigurar) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
                 p { class: "suave", {t("canais.sem_acesso")} }
@@ -287,6 +295,10 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
         enviando.set(false);
     };
     let testar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         teste.set(None);
         match api
             .enviar::<TesteCanal, _>(Metodo::Post, &format!("/canais/{id}/testar"), &())
@@ -295,6 +307,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             Ok(r) => teste.set(Some(r)),
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let girar = move |_| async move {
         if enviando() {
@@ -412,7 +425,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-canal": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("canais.salvar")} }
-                button { class: "botao", "data-testar-canal": "{id}", onclick: testar, {t("canais.testar")} }
+                button { class: "botao", "data-testar-canal": "{id}", disabled: enviando(), onclick: testar, {t("canais.testar")} }
                 if !formulario {
                     button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado().is_some(), onclick: girar, {t("canais.girar")} }
                 }
@@ -439,10 +452,14 @@ mod testes {
 
     #[test]
     fn o_trecho_para_colar_nao_quebra_com_aspas_no_nome() {
-        let t = trecho_para_colar("https://crm.exemplo.com.br", "ab12", "Loja \"Boa\" <x>");
+        let t = trecho_para_colar(
+            "https://crm.exemplo.com.br",
+            "ab12",
+            "Loja \"Boa\" <x> & Cia\nCentro",
+        );
         assert!(
             t.starts_with(
-                "<iframe src=\"https://crm.exemplo.com.br/f/ab12\" title=\"Loja 'Boa'  x \""
+                "<iframe src=\"https://crm.exemplo.com.br/f/ab12\" title=\"Loja &quot;Boa&quot; &lt;x&gt; &amp; Cia Centro\""
             ),
             "{t}"
         );

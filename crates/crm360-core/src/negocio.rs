@@ -299,12 +299,9 @@ pub async fn listar(
             saiu.1.as_deref().unwrap_or("~"),
         )
         .await?;
-        onde.push(if ids.is_empty() {
-            "0".into()
-        } else {
-            let lista: Vec<String> = ids.iter().map(i64::to_string).collect();
-            format!("n.id IN ({})", lista.join(", "))
-        });
+        // num parametro so': a lista cresce com o periodo, e o texto do SQL tem teto
+        onde.push("n.id IN (SELECT value FROM json_each(?))".into());
+        binds.push(Valor::Texto(serde_json::to_string(&ids)?));
     }
     let onde = onde.join(" AND ");
     let base =
@@ -439,7 +436,7 @@ fn limpar(
         problemas.push(Problema::novo("valor_centavos", "negocio.valor_invalido"));
     }
     let previsao = previsao.trim().to_string();
-    if !previsao.is_empty() && tempo::ler_data(&previsao).is_none() {
+    if !previsao.is_empty() && tempo::data_digitada(&previsao).is_none() {
         problemas.push(Problema::novo("previsao", "negocio.previsao_invalida"));
     }
     Dados {
@@ -496,7 +493,8 @@ async fn registrar(
     Ok(())
 }
 
-/// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil.
+/// Abre um negocio. Sem etapa, nasce na primeira etapa do primeiro funil. O mesmo pedido de novo (a mesma
+/// `chave_pedido`) devolve o que ja' foi aberto.
 pub async fn criar(b: &Banco, n: &NovoNegocio, autor: &Autor) -> Resultado<Gravado> {
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let g = criar_em(&mut tx, n, Obrigatorio::Exigir, autor).await?;
@@ -513,6 +511,14 @@ pub(crate) async fn criar_em(
     autor: &Autor,
 ) -> Resultado<Gravado> {
     let em = tempo::agora_texto();
+    let pedido = evento::pedido(&n.chave_pedido, n)?;
+    if let Some(id) = evento::ja_criado(&mut *tx, tipo::NEGOCIO_ABERTO, autor, &pedido).await? {
+        let rev = sqlx::query_scalar("SELECT rev FROM negocio WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        return Ok(Gravado { id, rev });
+    }
     let mut problemas = Vec::new();
     let d = limpar(
         &n.titulo,
@@ -583,6 +589,7 @@ pub(crate) async fn criar_em(
         "titulo": d.titulo, "valor_centavos": d.valor_centavos, "etapa_id": etapa.id, "etapa": etapa.nome,
         "funil": funil_nome,
     });
+    let dados = evento::com_chave(dados, &pedido);
     registrar(
         &mut *tx,
         autor,

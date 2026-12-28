@@ -566,11 +566,34 @@ pub async fn da_ficha(b: &Banco, pessoa_id: i64) -> Resultado<Vec<Mescla>> {
         .collect())
 }
 
-fn ids_do(registro: &Value, chave: &str) -> Vec<i64> {
-    registro[chave]
-        .as_array()
-        .map(|v| v.iter().filter_map(Value::as_i64).collect())
-        .unwrap_or_default()
+/// O registro do que a mescla fez nao se le: desfazer pela metade perderia o responsavel e linhas dizendo que deu certo.
+fn registro_ilegivel(chave: &str) -> Erro {
+    Erro::Interno(format!("registro da mescla: `{chave}` nao se le"))
+}
+
+/// Os ids da lista `chave`. Sem a chave (mescla de antes de a tabela existir) nao ha' o que devolver.
+fn ids_do(registro: &Value, chave: &str) -> Resultado<Vec<i64>> {
+    let Some(v) = registro.get(chave) else {
+        return Ok(Vec::new());
+    };
+    v.as_array()
+        .and_then(|v| v.iter().map(Value::as_i64).collect())
+        .ok_or_else(|| registro_ilegivel(chave))
+}
+
+/// O valor de um campo da ficha antes e depois da mescla. O campo que a mescla nao conhecia falta nos dois lados: vazio.
+fn antes_e_depois(registro: &Value, campo: &str) -> Resultado<(String, String)> {
+    let lado = |quando: &str| {
+        let campos = registro.get(quando).and_then(Value::as_object);
+        campos
+            .map(|o| o.get(campo))
+            .ok_or_else(|| registro_ilegivel(quando))
+    };
+    match (lado("antes")?, lado("depois")?) {
+        (None, None) => Ok(Default::default()),
+        (Some(Value::String(a)), Some(Value::String(d))) => Ok((a.clone(), d.clone())),
+        _ => Err(registro_ilegivel(campo)),
+    }
 }
 
 /// Desfaz a mescla: a ficha que saiu volta, com o que ainda esta na que ficou; os campos da que ficou que nao
@@ -615,14 +638,7 @@ pub async fn desfazer(
     let mut volta = f.clone();
     let mut mantidos = Vec::new();
     for c in CampoMescla::TODOS {
-        let antes = registro["antes"][c.codigo()]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        let depois = registro["depois"][c.codigo()]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        let (antes, depois) = antes_e_depois(&registro, c.codigo())?;
         if antes == depois {
             continue;
         }
@@ -637,7 +653,12 @@ pub async fn desfazer(
             CampoMescla::Nascimento => volta.nascimento = antes,
             CampoMescla::Estagio => volta.estagio = antes,
             CampoMescla::Origem => volta.origem = antes,
-            CampoMescla::Responsavel => volta.responsavel_id = antes.parse().ok(),
+            CampoMescla::Responsavel => {
+                volta.responsavel_id = match antes.as_str() {
+                    "" => None,
+                    id => Some(id.parse().map_err(|_| registro_ilegivel(c.codigo()))?),
+                }
+            }
             CampoMescla::Observacao => volta.observacao = antes,
         }
     }
@@ -707,7 +728,7 @@ pub async fn desfazer(
             "campos_extras",
         ),
     ] {
-        for i in lista {
+        for i in lista? {
             sqlx::query(sql)
                 .bind(saiu)
                 .bind(i)
@@ -717,7 +738,7 @@ pub async fn desfazer(
         }
     }
     // tarefa criada depois na que ficou para um negocio que volta acompanha o negocio
-    let negocios = ids_do(&registro, "negocios");
+    let negocios = ids_do(&registro, "negocios")?;
     for n in &negocios {
         sqlx::query("UPDATE tarefa SET pessoa_id = ?1 WHERE negocio_id = ?2 AND pessoa_id = ?3")
             .bind(saiu)
@@ -726,8 +747,10 @@ pub async fn desfazer(
             .execute(&mut *tx)
             .await?;
     }
-    if let Some(tags) = registro["tags"].as_array() {
-        for t in tags.iter().filter_map(Value::as_str) {
+    if let Some(tags) = registro.get("tags") {
+        let tags = tags.as_array().ok_or_else(|| registro_ilegivel("tags"))?;
+        for t in tags {
+            let t = t.as_str().ok_or_else(|| registro_ilegivel("tags"))?;
             sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag = ?")
                 .bind(ficou)
                 .bind(t)

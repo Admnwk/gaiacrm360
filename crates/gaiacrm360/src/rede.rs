@@ -14,14 +14,19 @@ use std::time::Duration;
 
 use crm360_core::rede::Certificados;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
 
+use crate::atendimento::{PorEndereco, UmPorMinuto};
+
 /// Quanto o aperto de mao do TLS pode levar.
 pub(crate) const PRAZO_DO_APERTO: Duration = Duration::from_secs(10);
+
+/// Quantos apertos de mao correm ao mesmo tempo; o seguinte espera.
+const APERTOS: usize = 256;
 
 /// O IP da maquina na rede: o da rota padrao. O socket UDP so' escolhe a rota; nada sai pela rede. Sem rede, `None`.
 pub(crate) fn ip_da_rede() -> Option<IpAddr> {
@@ -75,8 +80,12 @@ pub(crate) async fn ouvinte(endereco: SocketAddr, c: &Certificados) -> Result<Ou
         .map_err(|e| format!("nao consegui abrir {endereco}: {e}"))?;
     let local = tcp.local_addr().map_err(|e| e.to_string())?;
     let (envia, chegadas) = mpsc::channel(64);
+    let apertos = Arc::new(Semaphore::new(APERTOS));
+    let por_endereco = PorEndereco::novo(APERTOS / 4);
     tokio::spawn(async move {
+        let mut demais = UmPorMinuto::default();
         loop {
+            let vez = apertos.clone().acquire_owned().await;
             let (conexao, de) = match tcp.accept().await {
                 Ok(x) => x,
                 Err(e) => {
@@ -85,12 +94,22 @@ pub(crate) async fn ouvinte(endereco: SocketAddr, c: &Certificados) -> Result<Ou
                     continue;
                 }
             };
+            // um endereco so' nao segura todos os apertos
+            let Some(do_endereco) = por_endereco.entrar(de.ip()) else {
+                if demais.agora() {
+                    tracing::warn!(de = %de.ip(), "apertos de mao demais do mesmo endereco: recusado");
+                }
+                continue;
+            };
             let aceitador = aceitador.clone();
             let entrega = envia.clone();
             tokio::spawn(async move {
+                let _vez = (vez, do_endereco);
                 match tokio::time::timeout(PRAZO_DO_APERTO, aceitador.accept(conexao)).await {
                     Ok(Ok(cifrada)) => {
-                        let _ = entrega.send((cifrada, de)).await;
+                        if entrega.send((cifrada, de)).await.is_err() {
+                            tracing::debug!(de = %de, "conexao chegou com o servidor parando");
+                        }
                     }
                     // certificado que o navegador ainda nao conhece, porta varrida, conexao lenta: so' fecha
                     Ok(Err(e)) => tracing::debug!(de = %de, erro = %e, "aperto de mao recusado"),
@@ -129,7 +148,6 @@ mod testes {
     use super::*;
     use axum::extract::ConnectInfo;
     use axum::routing::get;
-    use axum::serve::ListenerExt as _;
     use crm360_core::banco::Banco;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::rustls::{ClientConfig, RootCertStore};
@@ -150,12 +168,7 @@ mod testes {
             get(|ConnectInfo(de): ConnectInfo<SocketAddr>| async move { de.ip().to_string() }),
         );
         tokio::spawn(async move {
-            axum::serve(
-                o.tap_io(|_| {}),
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-            .unwrap();
+            crate::atendimento::atender(o, app, Default::default(), std::future::pending()).await;
         });
         end
     }

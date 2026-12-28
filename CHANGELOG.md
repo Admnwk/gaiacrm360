@@ -4,6 +4,72 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não lançado
 
+O banco da 0.7.1 abre nesta versão sem passo extra, e a 0.7.1 abre o banco depois dela. Atualize o computador e o
+aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com este servidor.
+
+### Mudou
+
+* API: as configurações (controlador, prazo do titular, consulta de CNPJ, e-mail, uso pela rede e regra dos backups) têm
+  `rev`. O `PUT` leva a revisão lida; se outra pessoa salvou no meio, volta 409 e nada é gravado. Antes o último apagava
+  a mudança do outro sem aviso.
+* API: criar pessoa, negócio, tarefa ou incidente e aplicar uma ação em lote aceitam `chave_pedido`. Repetir o pedido com a mesma
+  chave devolve o que já foi feito; a mesma chave para outra coisa volta 409. A tela usa isso quando a resposta se perde
+  e a pessoa tenta de novo.
+* A tarefa de hoje com a hora vencida conta como atrasada no Hoje, no menu, no e-mail e na ficha. Antes só a ficha dizia.
+  Ela atrasa depois do minuto marcado.
+* Os anexos das fichas têm um limite somado: 10 GB, ou o que disser a opção `--anexos-gb` do `servir` (0 = sem limite).
+  Antes só havia limite por arquivo e por ficha, e o banco podia encher o disco.
+* API: registrar na linha do tempo também aceita `chave_pedido`; `prazo_dias` dos pedidos do titular vem nulo quando o
+  prazo gravado não se lê.
+* Datas valem de 1500 a 2999.
+* A tela usa a hora do servidor para "hoje", "venceu" e "atrasada", mesmo com o relógio do aparelho errado.
+
+### Segurança
+
+* O servidor dá prazo ao cabeçalho de cada pedido, ao corpo do que chega sem login (formulário, webhook, entrar) e à
+  conexão parada, e limita as conexões abertas ao mesmo tempo. Antes, quem abria muitas e mandava um byte de cada vez
+  segurava o servidor.
+  Um endereço da rede tem no máximo 128 conexões (o próprio computador não tem esse limite), e a falta de vaga aparece no
+  registro.
+* A resposta leva `Permissions-Policy`, `Cross-Origin-Opener-Policy` e `Cross-Origin-Resource-Policy` (o formulário que se
+  embute em outro site fica sem os dois últimos).
+* Senha, token e segredo não aparecem no texto de depuração dos pedidos. A chave do banco não sai mais do núcleo nem
+  para os testes.
+* Só endereço `http` e `https` abre fora do aplicativo.
+
+### Corrigido
+
+* LGPD: linha ilegível no arquivo de eliminações ou de incidentes não esconde as outras, e fica na trilha. Passo ilegível
+  de um incidente aparece como erro, em vez de sumir do livro.
+* LGPD: a revogação que chega enquanto uma mensagem é aberta passa a valer, e a exportação do titular sai de um instante
+  só. A mesma pessoa não fica com dois pedidos iguais em aberto.
+* LGPD: o aceite de ofertas que chega com um texto desconhecido não vale, e quem decide a entrada fica sabendo.
+* Incidente: número de titulares que não se lê aponta o campo, em vez de virar 0.
+* Importação: a linha só com o nome não vira outra ficha quando o mesmo arquivo entra de novo.
+* Webhook: dois envios com identificadores compridos e o mesmo começo não são mais tratados como um.
+* Tela: a lista que não carregou avisa, em vez de aparecer vazia; os contadores do menu mostram "?" quando não dá para
+  contar; o aviso de pedidos do titular diz quando não pôde conferir.
+* Tela: pedido sem resposta não prende mais o botão. A mensagem separa falta de conexão, demora, resposta ilegível e
+  certificado que não é o da instalação.
+* Tela: dois toques seguidos em remover, desfazer, excluir, testar ou desbloquear não mandam dois pedidos. O cartão solto de
+  novo no quadro antes da resposta segue para o último lugar, sem erro.
+* Tela: o que se digita enquanto uma nota é gravada não se perde.
+* Aplicativo: a barra recolhida, os primeiros passos dispensados e as colunas da lista ficam guardados no celular.
+* Tela: o cartão movido no quadro chega ao servidor mesmo que a pessoa troque o filtro ou saia da tela antes da resposta.
+* Aplicativo: o texto que chega de uma vez só (leitor de código de barras, sugestão do teclado) não perde mais letras.
+* Configuração gravada e ilegível (e-mail, consulta, controlador, prazo do titular, uso pela rede) pode ser refeita pela
+  tela, e os pedidos do titular continuam aparecendo.
+* Importação: planilha com aspas que não fecham é recusada, em vez de engolir as linhas de baixo. A linha `sep=` vale
+  também com a quebra de linha antiga do Mac.
+* Desfazer uma mescla com o registro ilegível para e avisa, em vez de devolver só uma parte.
+* Filtrar por data até 31/12/9999 não dá mais erro interno.
+* A lista de etiquetas e a de importações vêm inteiras; antes paravam em 500 e em 50 sem avisar.
+* Livro de incidentes: um incidente que não se lê aparece marcado, e os prazos dos outros continuam na tela.
+* Tela: quem salva uma configuração que outra pessoa mudou vê o valor atual e pode salvar de novo.
+* O assunto de e-mail comprido termina em reticências.
+* A consulta de CNPJ e CEP sem resposta diz o motivo no registro do servidor.
+* O trecho para colar o formulário num site escapa `&`, aspas e quebra de linha do nome.
+
 ## 0.7.1 - 2026-12-27
 
 Segurança: a cifra do banco passa para o OpenSSL 4, e o limite de tentativas não se dribla mais atrás de um proxy. O

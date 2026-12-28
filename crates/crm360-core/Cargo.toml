@@ -32,7 +32,7 @@ unicode-normalization.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 regex = "1"
 # a cadeia do certificado do uso pela rede e' conferida pelo verificador do rustls
 rustls.workspace = true

@@ -1500,7 +1500,7 @@ async fn tarefa_do_agendar_ao_concluir_e_o_hoje_pela_api() {
         .corpo["id"]
         .as_i64()
         .unwrap();
-    let nova = json!({"titulo": "Ligar", "dia": dia(0), "hora": "9:30", "pessoa_id": p});
+    let nova = json!({"titulo": "Ligar", "dia": dia(0), "hora": "23:59", "pessoa_id": p});
     assert_eq!(
         api.enviar("POST", "/api/v1/tarefas", Some(&c), nova.clone())
             .await
@@ -1534,7 +1534,7 @@ async fn tarefa_do_agendar_ao_concluir_e_o_hoje_pela_api() {
     let h = api.get("/api/v1/hoje", Some(&c)).await;
     assert_eq!(h.status, StatusCode::OK);
     assert_eq!(h.corpo["para_hoje"]["total"], 1);
-    assert_eq!(h.corpo["para_hoje"]["itens"][0]["hora"], "09:30");
+    assert_eq!(h.corpo["para_hoje"]["itens"][0]["hora"], "23:59");
     assert_eq!(h.corpo["interessados_novos"]["total"], 0);
     let n = api.get("/api/v1/tarefas/contagem", Some(&v)).await;
     assert_eq!(n.corpo, json!({"atrasadas": 0, "hoje": 1}));
@@ -2723,7 +2723,7 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
     assert_eq!(r.corpo["intervalo_horas"], 24);
     assert_eq!(
         r.corpo["politica"],
-        json!({"diarios": 7, "semanais": 4, "mensais": 12})
+        json!({"diarios": 7, "semanais": 4, "mensais": 12, "rev": 0})
     );
 
     let r = api
@@ -2749,7 +2749,7 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             "PUT",
             "/api/v1/backups/politica",
             Some(&admin),
-            json!({"diarios": 0, "semanais": 0, "mensais": 0}),
+            json!({"diarios": 0, "semanais": 0, "mensais": 0, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -2763,21 +2763,24 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             "PUT",
             "/api/v1/backups/politica",
             Some(&admin),
-            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    // volta a revisao nova, que o proximo salvar leva
+    let rev = r.corpo["rev"].clone();
+    assert_ne!(rev, json!(0));
     let r = api.get("/api/v1/backups", Some(&admin)).await;
     assert_eq!(
         r.corpo["politica"],
-        json!({"diarios": 3, "semanais": 2, "mensais": 1})
+        json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": rev})
     );
     let r = api
         .enviar(
             "PUT",
             "/api/v1/backups/politica",
             Some(&gestor),
-            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -2800,10 +2803,10 @@ async fn backup_pela_api_so_o_administrador_e_sem_mostrar_a_pasta() {
             "PUT",
             "/api/v1/backups/politica",
             Some(&admin),
-            json!({"diarios": 3, "semanais": 2, "mensais": 1}),
+            json!({"diarios": 3, "semanais": 2, "mensais": 1, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.corpo);
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     let r = api.get("/api/v1/backups", Some(&admin)).await;
     assert_eq!(r.corpo["politica_ilegivel"], false);
 
@@ -3041,6 +3044,27 @@ async fn o_formulario_manda_o_texto_que_mostrou_e_a_entrada_guarda_esse() {
     assert_eq!(c.corpo["cartoes"][0]["estado"], "renovar");
     assert_eq!(c.corpo["historico"][0]["canal"], "formulario");
     assert_eq!(c.corpo["historico"][0]["termo_versao"], 1);
+    // o campo escondido adulterado: nao se sabe o que a pessoa viu, e o texto vigente nao entra no lugar
+    // (outra pagina, montada noutro segundo: o mesmo carimbo duas vezes e' o mesmo envio)
+    let antes = crm360_core::tempo::agora() - time::Duration::seconds(20);
+    let c = crm360_core::entrada::carimbo(&api.banco, &chave, antes)
+        .await
+        .unwrap();
+    let campos = [
+        ("nome", "Bia Souza"),
+        ("telefone", "(34) 98888-0000"),
+        ("marketing", "1"),
+        ("termo", "2x"),
+        ("carimbo", c.as_str()),
+    ];
+    let (st, _, _) = api
+        .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let e = &api.get("/api/v1/entradas", Some(&t)).await.corpo["itens"][0];
+    assert_eq!(e["nome"], "Bia Souza");
+    assert_eq!(e["marketing"], false);
+    assert_eq!(e["avisos"][0], "entrada.marketing_sem_termo");
 }
 
 // ------------------------------------------------------------------ titular
@@ -3208,7 +3232,7 @@ async fn pedido_exportacao_e_anonimizacao_pela_api_cada_uma_com_a_sua_permissao(
             "PUT",
             "/api/v1/titular/prazo",
             Some(&gestor),
-            json!({"dias": 31}),
+            json!({"dias": 31, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -3217,10 +3241,26 @@ async fn pedido_exportacao_e_anonimizacao_pela_api_cada_uma_com_a_sua_permissao(
             "PUT",
             "/api/v1/titular/prazo",
             Some(&gestor),
-            json!({"dias": 30}),
+            json!({"dias": 30, "rev": 0}),
         )
         .await;
-    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.status, StatusCode::OK);
+    // volta a revisao nova: salvar de novo, sem reler, nao briga com a propria gravacao
+    let de_novo = json!({"dias": 30, "rev": r.corpo["rev"]});
+    let r = api
+        .enviar("PUT", "/api/v1/titular/prazo", Some(&gestor), de_novo)
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    // a outra tela, aberta antes, nao apaga o que esta gravou; e sem dizer o que leu, nao grava
+    for (corpo, status) in [
+        (json!({"dias": 5, "rev": 0}), StatusCode::CONFLICT),
+        (json!({"dias": 5}), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let r = api
+            .enviar("PUT", "/api/v1/titular/prazo", Some(&gestor), corpo)
+            .await;
+        assert_eq!(r.status, status, "{:?}", r.corpo);
+    }
     assert_eq!(
         api.get("/api/v1/titular/prazo", Some(&gestor)).await.corpo["dias"],
         30
@@ -3741,7 +3781,7 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
                 "/api/v1/controlador",
                 Some(quem),
                 json!({"controlador": "x", "documento": "", "pequeno_porte": false, "encarregado": "",
-                       "contato_encarregado": "", "feriados": []}),
+                       "contato_encarregado": "", "feriados": [], "rev": 0}),
             )
             .await;
         assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -3799,7 +3839,7 @@ async fn livro_de_incidentes_pela_api_so_para_quem_gere() {
             Some(&gestor),
             json!({"controlador": "Loja Exemplo Ltda", "documento": "11.222.333/0001-81", "pequeno_porte": false,
                    "encarregado": "Maria", "contato_encarregado": "privacidade@exemplo.com.br",
-                   "feriados": ["2026-01-20"]}),
+                   "feriados": ["2026-01-20"], "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4170,7 +4210,7 @@ async fn consulta_quem_cadastra_e_so_o_administrador_liga_e_testa() {
         (
             "PUT",
             "/api/v1/consulta/config",
-            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"], "rev": 0}),
         ),
         ("POST", "/api/v1/consulta/testar", json!({})),
     ] {
@@ -4226,7 +4266,7 @@ async fn consulta_quem_cadastra_e_so_o_administrador_liga_e_testa() {
             "PUT",
             "/api/v1/consulta/config",
             Some(&admin),
-            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+            json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"], "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4235,7 +4275,7 @@ async fn consulta_quem_cadastra_e_so_o_administrador_liga_e_testa() {
             "PUT",
             "/api/v1/consulta/config",
             Some(&admin),
-            json!({"ativa": true, "cnpj": ["receitaws"], "cep": ["viacep"]}),
+            json!({"ativa": true, "cnpj": ["receitaws"], "cep": ["viacep"], "rev": r.corpo["rev"]}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -4301,7 +4341,7 @@ async fn muitas_consultas_do_mesmo_usuario_esperam_e_outro_usuario_segue() {
         "PUT",
         "/api/v1/consulta/config",
         Some(&admin),
-        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"], "rev": 0}),
     )
     .await;
     for i in 0..crm360_api::CONSULTAS_POR_MINUTO {
@@ -4349,7 +4389,7 @@ async fn servidor_sem_a_consulta_nao_oferece_o_botao_nem_consulta() {
         "PUT",
         "/api/v1/consulta/config",
         Some(&admin),
-        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"]}),
+        json!({"ativa": true, "cnpj": ["brasilapi"], "cep": ["viacep"], "rev": 0}),
     )
     .await;
     let r = api.get("/api/v1/consulta", Some(&admin)).await;
@@ -4400,7 +4440,7 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
         ("POST", "/api/v1/email/teste"),
     ] {
         let corpo = json!({"ligado": false, "servidor": "", "porta": 465, "seguranca": "tls", "usuario": "",
-            "remetente": "", "nome_remetente": "", "hora_resumo": 7, "endereco": ""});
+            "remetente": "", "nome_remetente": "", "hora_resumo": 7, "endereco": "", "rev": 0});
         let r = api.enviar(metodo, uri, Some(&gestor), corpo).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{metodo} {uri}");
     }
@@ -4422,7 +4462,7 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
             Some(&admin),
             json!({"ligado": true, "servidor": "https://smtp.exemplo.com.br", "porta": 465,
                    "seguranca": "tls", "usuario": "", "remetente": "avisos@exemplo.com.br", "nome_remetente": "",
-                   "hora_resumo": 7, "endereco": ""}),
+                   "hora_resumo": 7, "endereco": "", "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -4449,7 +4489,7 @@ async fn servidor_de_email_so_o_administrador_e_a_senha_nao_volta() {
             json!({"ligado": false, "servidor": "127.0.0.1", "porta": porta, "seguranca": "starttls",
                    "usuario": "avisos", "senha": "senha do servidor",
                    "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja", "hora_resumo": 7,
-                   "endereco": ""}),
+                   "endereco": "", "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4500,7 +4540,7 @@ async fn servidor_sem_o_envio_de_email_grava_a_configuracao_e_nao_testa() {
             "/api/v1/email/config",
             Some(&admin),
             json!({"ligado": false, "servidor": "smtp.exemplo.com.br", "porta": 465, "seguranca": "tls", "usuario": "",
-                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "", "hora_resumo": 7, "endereco": ""}),
+                   "remetente": "avisos@exemplo.com.br", "nome_remetente": "", "hora_resumo": 7, "endereco": "", "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4653,7 +4693,7 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
             "PUT",
             "/api/v1/rede",
             Some(&gestor),
-            json!({"ligado": true, "porta": 8361}),
+            json!({"ligado": true, "porta": 8361, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -4661,7 +4701,7 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
     assert_eq!(
         r.corpo,
-        json!({"config": {"ligado": false, "porta": 8361}, "em_uso": false, "enderecos": [],
+        json!({"config": {"ligado": false, "porta": 8361, "rev": 0}, "em_uso": false, "enderecos": [],
                "impressao": "", "reiniciar": false})
     );
     // sem autoridade ainda: 404, sem login
@@ -4674,7 +4714,7 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
             "PUT",
             "/api/v1/rede",
             Some(&admin),
-            json!({"ligado": true, "porta": 80}),
+            json!({"ligado": true, "porta": 80, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -4687,7 +4727,7 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
             "PUT",
             "/api/v1/rede",
             Some(&admin),
-            json!({"ligado": true, "porta": 8443}),
+            json!({"ligado": true, "porta": 8443, "rev": 0}),
         )
         .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
@@ -4760,7 +4800,7 @@ async fn com_a_rede_em_uso_a_tela_mostra_os_enderecos_e_o_cookie_e_seguro() {
         "PUT",
         "/api/v1/rede",
         Some(&admin),
-        json!({"ligado": true, "porta": 8361}),
+        json!({"ligado": true, "porta": 8361, "rev": 0}),
     )
     .await;
     let r = api.get("/api/v1/rede", Some(&admin)).await;
@@ -4771,7 +4811,7 @@ async fn com_a_rede_em_uso_a_tela_mostra_os_enderecos_e_o_cookie_e_seguro() {
             "PUT",
             "/api/v1/rede",
             Some(&admin),
-            json!({"ligado": true, "porta": 8443}),
+            json!({"ligado": true, "porta": 8443, "rev": r.corpo["config"]["rev"]}),
         )
         .await;
     assert_eq!(r.corpo["reiniciar"], true);
@@ -6363,7 +6403,7 @@ async fn alterar_com_o_corpo_pela_metade_e_recusado_e_nada_muda() {
     // o servidor de e-mail: so' o nome do servidor desligaria os avisos e trocaria porta e cifra
     let inteiro = json!({"ligado": true, "servidor": "smtp.exemplo.com.br", "porta": 587, "seguranca": "starttls",
         "usuario": "", "remetente": "avisos@exemplo.com.br", "nome_remetente": "Loja", "hora_resumo": 9,
-        "endereco": ""});
+        "endereco": "", "rev": 0});
     let r = api
         .enviar("PUT", "/api/v1/email/config", Some(&adm), inteiro)
         .await;
@@ -6505,4 +6545,32 @@ fn toda_rota_put_exige_o_corpo_inteiro() {
         }
     }
     assert!(vistas >= 20, "a varredura achou so' {vistas} rotas put");
+}
+
+/// A resposta se perdeu e a pessoa tentou de novo: a mesma `chave_pedido` devolve o que o primeiro pedido criou.
+#[tokio::test]
+async fn criar_de_novo_com_a_mesma_chave_devolve_o_mesmo_registro() {
+    let api = Api::nova().await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let dia = (crm360_core::tempo::agora().date() + time::Duration::days(2)).to_string();
+    let corpo = json!({"titulo": "Ligar", "dia": dia, "chave_pedido": "k1"});
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let r = api
+            .enviar("POST", "/api/v1/tarefas", Some(&gestor), corpo.clone())
+            .await;
+        assert!(r.status.is_success(), "{:?}", r.corpo);
+        ids.push(r.corpo["id"].clone());
+    }
+    assert_eq!(ids[0], ids[1]);
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM tarefa")
+        .fetch_one(api.banco.pool())
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let longa = json!({"titulo": "Ligar", "dia": dia, "chave_pedido": "k".repeat(65)});
+    let r = api
+        .enviar("POST", "/api/v1/tarefas", Some(&gestor), longa)
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }

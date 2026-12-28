@@ -174,7 +174,7 @@ fn conferir(
 /// Aplica a acao em todas as pessoas da selecao. Erros: [`Erro::Campos`] (acao invalida, `lote.vazio`,
 /// `lote.demais`), [`Erro::Conflito`] (`lote.mudou`: a selecao nao tem mais `total` pessoas), [`Erro::SemPermissao`]
 /// (tarefa para outro sem poder), e os da lista (segmento de outro = [`Erro::NaoEncontrado`], segmento que nao roda
-/// = conflito).
+/// = conflito). O mesmo pedido de novo (a mesma `chave_pedido`) nao aplica outra vez: devolve o resultado do primeiro.
 pub async fn aplicar(
     b: &Banco,
     p: &PedidoLote,
@@ -185,7 +185,13 @@ pub async fn aplicar(
     let (hoje, _) = tarefa::local(agora, b.fuso());
     let mut problemas = Vec::new();
     let pronta = conferir(&p.acao, quem, hoje, &mut problemas)?;
+    let pedido = evento::pedido(&p.chave_pedido, p)?;
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(lote_id) =
+        evento::ja_criado(&mut tx, tipo::APLICADO, &quem.alcance.autor, &pedido).await?
+    {
+        return ja_feito(&mut tx, lote_id).await;
+    }
     if let (Some(Pronta::Responsavel(Some(u))), true) = (&pronta, problemas.is_empty()) {
         if !usuario_ativo(&mut tx, *u).await? {
             problemas.push(Problema::novo(
@@ -223,7 +229,10 @@ pub async fn aplicar(
             pessoa_id: None,
             alvo: "lote",
             alvo_id: None,
-            dados: json!({ "acao": pronta.codigo(), "total": total, "segmento_id": p.busca.segmento_id }),
+            dados: evento::com_chave(
+                json!({ "acao": pronta.codigo(), "total": total, "segmento_id": p.busca.segmento_id }),
+                &pedido,
+            ),
         },
     )
     .await?;
@@ -235,6 +244,32 @@ pub async fn aplicar(
     }
     // o evento e' so' de insercao: `alterados` nao vai no resumo (gravado antes); se le dos eventos com este lote_id
     tx.commit().await?;
+    Ok(LoteFeito {
+        lote_id,
+        total,
+        alterados,
+        sem_mudanca: total - alterados,
+    })
+}
+
+/// O resultado do lote que este mesmo pedido ja' aplicou: `alterados` se conta nos eventos dele, gravados em seguida. O
+/// da pessoa anonimizada depois perdeu o `lote_id`, e se reconhece pela hora e pelo autor do lote.
+async fn ja_feito(c: &mut SqliteConnection, lote_id: i64) -> Resultado<LoteFeito> {
+    let total: i64 =
+        sqlx::query_scalar("SELECT json_extract(dados, '$.total') FROM evento WHERE id = ?")
+            .bind(lote_id)
+            .fetch_one(&mut *c)
+            .await?;
+    let alterados: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM evento e JOIN evento l ON l.id = ?1
+         WHERE e.id > ?1 AND e.id <= ?1 + ?2
+           AND (json_extract(e.dados, '$.lote_id') = ?1
+                OR (e.anonimizado = 1 AND e.em = l.em AND e.usuario_id IS l.usuario_id))",
+    )
+    .bind(lote_id)
+    .bind(total)
+    .fetch_one(&mut *c)
+    .await?;
     Ok(LoteFeito {
         lote_id,
         total,

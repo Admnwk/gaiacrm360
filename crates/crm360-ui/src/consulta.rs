@@ -9,7 +9,7 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::consulta::{ConfigConsulta, ProvedorConsulta, Situacao, TesteConsulta};
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -87,13 +87,22 @@ pub(crate) fn frase_do_teste(chave: &str, s: Situacao, provedor: &str) -> String
 pub(crate) fn ConsultaExterna() -> Element {
     let api = use_api();
     let eu = use_eu();
-    let config =
-        use_resource(move || async move { api.ler::<ConfigConsulta>("/consulta/config").await });
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    let config = use_resource(move || async move {
+        recarga();
+        api.ler::<ConfigConsulta>("/consulta/config").await
+    });
+    let pode = eu.perfil.pode(Permissao::IntegracaoGerir);
     let provedores = use_resource(move || async move {
+        if !pode {
+            return Ok(Vec::new());
+        }
         api.ler::<Vec<ProvedorConsulta>>("/consulta/provedores")
             .await
+            .map_err(|e| api.faltou(e))
     });
-    if !eu.perfil.pode(Permissao::IntegracaoGerir) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
                 p { class: "suave", {t("consulta_cfg.sem_acesso")} }
@@ -117,8 +126,16 @@ pub(crate) fn ConsultaExterna() -> Element {
         }
         match estado {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorConsulta { c: ConfigConsulta::default(), todos, refazer: true, recarga, erro }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-            Some(Ok(c)) => rsx! { EditorConsulta { c, todos } },
+            Some(Ok(c)) => rsx! {
+                for c in [c] {
+                    EditorConsulta { key: "{c.rev}", c, todos: todos.clone(), refazer: false, recarga, erro }
+                }
+            },
         }
     }
 }
@@ -171,13 +188,20 @@ fn Servicos(
 }
 
 #[component]
-fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
+fn EditorConsulta(
+    c: ConfigConsulta,
+    todos: Vec<ProvedorConsulta>,
+    refazer: bool,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
+    let mut refazendo = use_signal(|| refazer);
     let mut ativa = use_signal(|| c.ativa);
     let cnpj = use_signal(|| c.cnpj.clone());
     let cep = use_signal(|| c.cep.clone());
     let mut gravada = use_signal(|| c.clone());
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let (mut recarga, mut erro) = (recarga, erro);
     let mut ok = use_signal(|| false);
     let mut teste = use_signal(|| None::<Result<TesteConsulta, ErroApi>>);
     let mut enviando = use_signal(|| false);
@@ -185,8 +209,9 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
         ativa: ativa(),
         cnpj: cnpj(),
         cep: cep(),
+        rev: gravada().rev,
     };
-    let mudou = atual != gravada();
+    let mudou = refazendo() || atual != gravada();
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -198,6 +223,7 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
             ativa: ativa(),
             cnpj: cnpj(),
             cep: cep(),
+            rev: gravada().rev,
         };
         match api
             .enviar::<ConfigConsulta, _>(Metodo::Put, "/consulta/config", &pedido)
@@ -205,9 +231,15 @@ fn EditorConsulta(c: ConfigConsulta, todos: Vec<ProvedorConsulta>) -> Element {
         {
             Ok(g) => {
                 gravada.set(g);
+                refazendo.set(false);
                 ok.set(true);
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                if e.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };

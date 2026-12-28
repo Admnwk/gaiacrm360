@@ -257,7 +257,7 @@ fn limpar(
         Some(n) => n,
         None => {
             let n = e.nascimento.trim().to_string();
-            if !n.is_empty() && tempo::ler_data(&n).is_none_or(|d| d > hoje) {
+            if !n.is_empty() && tempo::data_digitada(&n).is_none_or(|d| d > hoje) {
                 problemas.push(Problema::novo("nascimento", "pessoa.nascimento_invalido"));
             }
             n
@@ -628,6 +628,20 @@ pub(crate) async fn salvar_em(
     let hoje = tempo::data_local(agora, b.fuso());
     let ignorar_parecidas = e.ignorar_parecidas;
     let rev_carregada = e.rev;
+    let chave = std::mem::take(&mut e.chave_pedido);
+    let pedido = evento::pedido(if id.is_none() { &chave } else { "" }, &e)?;
+    // o evento da ficha nova nao tem alvo: quem volta e' ele
+    if let Some(evento_id) =
+        evento::ja_criado(&mut *tx, tipo::PESSOA_CADASTRADA, autor, &pedido).await?
+    {
+        let (id, rev) = sqlx::query_as(
+            "SELECT p.id, p.rev FROM evento e JOIN pessoa p ON p.id = e.pessoa_id WHERE e.id = ?",
+        )
+        .bind(evento_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(Gravado { id, rev });
+    }
 
     let atual = match id {
         Some(id) => Some(
@@ -694,7 +708,11 @@ pub(crate) async fn salvar_em(
                 &mut *tx,
                 autor,
                 &em,
-                Novo::de_pessoa(tipo::PESSOA_CADASTRADA, id, dados),
+                Novo::de_pessoa(
+                    tipo::PESSOA_CADASTRADA,
+                    id,
+                    evento::com_chave(dados, &pedido),
+                ),
             )
             .await?;
             (id, 1)
@@ -920,17 +938,19 @@ pub async fn excluir(b: &Banco, id: i64, rev: i64, autor: &Autor) -> Resultado<(
 
 /// Nota na linha do tempo. Devolve o id do evento.
 pub async fn nota(b: &Banco, pessoa_id: i64, texto_nota: &str, autor: &Autor) -> Resultado<i64> {
-    registro(b, pessoa_id, texto_nota, TipoRegistro::Nota, autor).await
+    registro(b, pessoa_id, texto_nota, TipoRegistro::Nota, "", autor).await
 }
 
 /// Registro na linha do tempo com o meio (ligacao, visita...). E' um evento `pessoa.nota`, e tudo que vale para a
 /// nota vale para ele: conta como contato, sai na exportacao do titular, a anonimizacao o apaga. O meio vai em
-/// `dados.tipo` so' quando nao e' nota: a nota fica como sempre foi. Devolve o id do evento.
+/// `dados.tipo` so' quando nao e' nota: a nota fica como sempre foi. O pedido repetido (mesma `chave_pedido`) devolve o
+/// registro que ja' fez. Devolve o id do evento.
 pub async fn registro(
     b: &Banco,
     pessoa_id: i64,
     texto_nota: &str,
     meio: TipoRegistro,
+    chave_pedido: &str,
     autor: &Autor,
 ) -> Resultado<i64> {
     let t = texto_nota.trim();
@@ -940,16 +960,21 @@ pub async fn registro(
     if t.chars().count() > limite::NOTA {
         return Err(Erro::campo("texto", "geral.muito_longo"));
     }
+    let pedido = evento::pedido(chave_pedido, &(pessoa_id, t, meio))?;
     let em = tempo::agora_texto();
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     pessoa_viva(&mut tx, pessoa_id)
         .await?
         .ok_or(Erro::NaoEncontrado)?;
+    if let Some(id) = evento::ja_criado(&mut tx, tipo::PESSOA_NOTA, autor, &pedido).await? {
+        return Ok(id);
+    }
+    let dados = evento::com_chave(dados_do_registro(t, meio), &pedido);
     let id = evento::registrar(
         &mut tx,
         autor,
         &em,
-        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, dados_do_registro(t, meio)),
+        Novo::de_pessoa(tipo::PESSOA_NOTA, pessoa_id, dados),
     )
     .await?;
     tx.commit().await?;
@@ -1282,7 +1307,7 @@ pub async fn eventos_filtrados(
 pub async fn etiquetas(b: &Banco) -> Resultado<Vec<Etiqueta>> {
     let linhas: Vec<(String, i64)> = sqlx::query_as(
         "SELECT t.tag, COUNT(*) FROM pessoa_tag t JOIN pessoa p ON p.id = t.pessoa_id
-         WHERE p.excluido_em IS NULL GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag LIMIT 500",
+         WHERE p.excluido_em IS NULL GROUP BY t.tag ORDER BY COUNT(*) DESC, t.tag",
     )
     .fetch_all(b.pool())
     .await?;

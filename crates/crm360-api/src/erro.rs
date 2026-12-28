@@ -168,12 +168,18 @@ where
 }
 
 /// Os bytes do corpo, com o tipo de conteudo conferido.
+/// `application/json`, com ou sem parametros, em qualquer caixa (RFC 9110, 8.3.1).
+fn eh_json(tipo: &str) -> bool {
+    let so_o_tipo = tipo.split_once(';').map_or(tipo, |(t, _)| t);
+    so_o_tipo.trim().eq_ignore_ascii_case("application/json")
+}
+
 async fn bytes_do_json<S: Send + Sync>(req: Request, estado: &S) -> Result<Bytes, ErroHttp> {
     let tipo_ok = req
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("application/json"));
+        .is_some_and(eh_json);
     if !tipo_ok {
         return Err(ErroHttp(Erro::campo("", "geral.requisicao_invalida")));
     }

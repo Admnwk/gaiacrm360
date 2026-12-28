@@ -142,7 +142,7 @@ pub async fn expurgar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
 fn dia_do_filtro(campo: &str, v: &Option<String>) -> Resultado<Option<String>> {
     match v.as_deref().map(str::trim) {
         None | Some("") => Ok(None),
-        Some(d) => tempo::ler_data(d)
+        Some(d) => tempo::data_digitada(d)
             .map(|x| Some(tempo::data_texto(x)))
             .ok_or_else(|| Erro::campo(campo, "geral.requisicao_invalida")),
     }

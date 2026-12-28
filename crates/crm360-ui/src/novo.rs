@@ -83,7 +83,7 @@ pub(crate) fn Folha() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
-    // aviso enquanto digita: espera parar de digitar e so' pergunta com contato de cara completa
+    // aviso enquanto digita (sem resposta, nada aparece: o servidor confere de novo ao salvar): espera parar de digitar e so' pergunta com contato de cara completa
     let parecidas = use_resource(move || async move {
         let contato = rascunho().contato;
         if !contato_para_conferir(&contato) {
@@ -111,6 +111,7 @@ pub(crate) fn Folha() -> Element {
     let obrigatorios = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=pessoa")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| {
                 c.itens
                     .iter()
@@ -121,25 +122,36 @@ pub(crate) fn Folha() -> Element {
             .unwrap_or_default()
     });
 
-    let mut fechar = move || aberta.set(FolhaAberta(false));
+    // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    let mut fechar = move || {
+        if !enviando() {
+            aberta.set(FolhaAberta(false));
+        }
+    };
     let mut abrir_ficha = move |id: i64| {
         aberta.set(FolhaAberta(false));
         navegador.push(Rota::Ficha { id });
     };
 
     let salvar = move |ignorar: bool| async move {
-        if enviando() || !rascunho.peek().completo() {
+        let enviado = rascunho.peek().clone();
+        if enviando() || !enviado.completo() {
             return;
         }
         enviando.set(true);
         erro.set(None);
-        let entrada = rascunho.peek().entrada(ignorar);
+        let entrada = enviado.entrada(ignorar);
+        // a folha pode sair antes da resposta: o rascunho gravado sai mesmo assim
+        let gravou = move |_: &Gravado| {
+            if *rascunho.peek() == enviado {
+                rascunho.set(Rascunho::default());
+            }
+        };
         match api
-            .enviar::<Gravado, _>(Metodo::Post, "/pessoas", &entrada)
+            .criar_e::<Gravado, _>("/pessoas", &entrada, gravou)
             .await
         {
             Ok(g) => {
-                rascunho.set(Rascunho::default());
                 aberta.set(FolhaAberta(false));
                 navegador.push(Rota::Ficha { id: g.id });
             }
@@ -177,6 +189,7 @@ pub(crate) fn Folha() -> Element {
             form {
                 class: "folha",
                 id: "folha",
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 onsubmit: move |ev: FormEvent| async move {
                     ev.prevent_default();

@@ -625,45 +625,66 @@ struct PoliticaGravada {
     mensais: u32,
 }
 
+impl PoliticaGravada {
+    fn politica(&self) -> Politica {
+        Politica {
+            diarios: self.diarios,
+            semanais: self.semanais,
+            mensais: self.mensais,
+        }
+    }
+}
+
 /// A regra de rotacao em vigor (a padrao, se ninguem mudou). A gravada que nao se le, ou fora da faixa, e' erro
 /// ([`configuracao::ILEGIVEL`]): a padrao no lugar dela apagaria o que a pessoa mandou guardar.
 pub async fn politica(banco: &Banco) -> Resultado<Politica> {
-    let mut c = banco.pool().acquire().await?;
-    let Some(g) = configuracao::ler::<PoliticaGravada>(&mut c, CHAVE_POLITICA).await? else {
-        return Ok(Politica::default());
-    };
-    let p = Politica {
-        diarios: g.diarios,
-        semanais: g.semanais,
-        mensais: g.mensais,
-    };
-    p.conferir()
-        .map_err(|_| configuracao::ilegivel(CHAVE_POLITICA, "fora da faixa"))?;
-    Ok(p)
+    Ok(politica_com_rev(banco).await?.0)
 }
 
-/// Muda a regra de rotacao: confere a faixa, grava e anota na trilha, numa transacao.
-pub async fn salvar_politica(banco: &Banco, p: &Politica, usuario_id: i64) -> Resultado<()> {
+/// A regra em vigor e a revisao dela (0 = ninguem mudou), que [`salvar_politica`] confere.
+pub async fn politica_com_rev(banco: &Banco) -> Resultado<(Politica, i64)> {
+    let mut c = banco.pool().acquire().await?;
+    let (gravada, rev) =
+        configuracao::ler_com_rev::<PoliticaGravada>(banco, &mut c, CHAVE_POLITICA).await?;
+    let Some(g) = gravada else {
+        return Ok((Politica::default(), rev));
+    };
+    let p = g.politica();
+    p.conferir()
+        .map_err(|_| configuracao::ilegivel(CHAVE_POLITICA, "fora da faixa"))?;
+    Ok((p, rev))
+}
+
+/// Muda a regra de rotacao: confere a faixa, grava e anota na trilha, numa transacao. `rev` velha = outra pessoa mudou
+/// no meio (conflito); a gravada que nao se le, ou fora da faixa, se troca com qualquer uma. Devolve a revisao nova.
+pub async fn salvar_politica(
+    banco: &Banco,
+    p: &Politica,
+    rev: i64,
+    usuario_id: i64,
+) -> Resultado<i64> {
     if p.conferir().is_err() {
         return Err(Erro::campo("politica", "backup.politica_invalida"));
     }
     let agora = tempo::agora_texto();
-    let valor = serde_json::to_string(&PoliticaGravada {
+    let nova = PoliticaGravada {
         diarios: p.diarios,
         semanais: p.semanais,
         mensais: p.mensais,
-    })?;
+    };
     let mut tx = banco.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
+    configuracao::conferir_rev::<PoliticaGravada>(banco, &mut tx, CHAVE_POLITICA, rev, |g| {
+        g.politica().conferir().is_ok()
+    })
+    .await?;
+    let rev = configuracao::gravar(
+        banco,
+        &mut tx,
+        CHAVE_POLITICA,
+        &nova,
+        &agora,
+        Some(usuario_id),
     )
-    .bind(CHAVE_POLITICA)
-    .bind(&valor)
-    .bind(&agora)
-    .bind(usuario_id)
-    .execute(&mut *tx)
     .await?;
     evento::registrar(
         &mut tx,
@@ -679,7 +700,7 @@ pub async fn salvar_politica(banco: &Banco, p: &Politica, usuario_id: i64) -> Re
     )
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(rev)
 }
 
 // ------------------------------------------------------------------ a rotina

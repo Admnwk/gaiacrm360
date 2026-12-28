@@ -179,6 +179,10 @@ pub struct NovoNegocio {
     /// caminho `campos.<chave>`.
     #[serde(default)]
     pub campos: std::collections::BTreeMap<String, String>,
+    /// Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se
+    /// perdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.
+    #[serde(default)]
+    pub chave_pedido: String,
 }
 
 /// Alteracao dos dados do negocio (a etapa e o estado tem acao propria).

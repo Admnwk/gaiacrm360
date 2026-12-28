@@ -184,7 +184,13 @@ async fn cnpj_alfanumerico_e_aceito() {
 #[tokio::test]
 async fn nascimento_invalido_ou_no_futuro_reprova() {
     let b = banco().await;
-    for data in ["2026-02-30", "26/11/1990", "2999-01-01"] {
+    for data in [
+        "2026-02-30",
+        "26/11/1990",
+        "2999-01-01",
+        "0001-01-01",
+        "0199-05-10",
+    ] {
         let e = PessoaEntrada {
             nascimento: data.into(),
             ..pf("Helena Prado")

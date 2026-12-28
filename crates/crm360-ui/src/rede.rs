@@ -10,7 +10,7 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::rede::{codigo_de_pareamento, texto_do_qr, ConfigRede, EstadoRede};
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::qr::Qr;
 use crate::textos::t;
@@ -32,6 +32,8 @@ pub(crate) fn UsoPelaRede() -> Element {
     let api = use_api();
     let eu = use_eu();
     let recarga = use_signal(|| 0u32);
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let erro = use_signal(|| None::<ErroApi>);
     let estado = use_resource(move || async move {
         let _ = recarga();
         api.ler::<EstadoRede>("/rede").await
@@ -53,9 +55,15 @@ pub(crate) fn UsoPelaRede() -> Element {
         }
         match atual {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorRede { e: EstadoRede::default(), refazer: true, recarga, erro }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(e)) => rsx! {
-                EditorRede { e: e.clone(), recarga }
+                for x in [e.clone()] {
+                    EditorRede { key: "{x.config.rev}", e: x, refazer: false, recarga, erro }
+                }
                 Aplicativo { e: e.clone() }
                 Autoridade { e }
             },
@@ -64,18 +72,27 @@ pub(crate) fn UsoPelaRede() -> Element {
 }
 
 #[component]
-fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
+fn EditorRede(
+    e: EstadoRede,
+    refazer: bool,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
     let mut recarga = recarga;
     let mut ligado = use_signal(|| e.config.ligado);
     let mut porta = use_signal(|| e.config.porta);
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut erro = erro;
     let mut enviando = use_signal(|| false);
+    let mut refazendo = use_signal(|| refazer);
+    // o que esta gravado, com a revisao: salvar de novo antes de a tela reler nao briga com a propria gravacao
+    let mut gravada = use_signal(|| e.config);
     let pedido = move || ConfigRede {
         ligado: ligado(),
         porta: porta(),
+        rev: gravada().rev,
     };
-    let mudou = pedido() != e.config;
+    let mudou = refazendo() || pedido() != gravada();
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -86,8 +103,17 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
             .enviar::<EstadoRede, _>(Metodo::Put, "/rede", &pedido())
             .await
         {
-            Ok(_) => recarga += 1,
-            Err(x) => erro.set(Some(x)),
+            Ok(g) => {
+                gravada.set(g.config);
+                refazendo.set(false);
+                recarga += 1;
+            }
+            Err(x) => {
+                if x.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(x));
+            }
         }
         enviando.set(false);
     };
@@ -114,10 +140,13 @@ fn EditorRede(e: EstadoRede, recarga: Signal<u32>) -> Element {
                 button { r#type: "button", class: "botao cheio", id: "rede-salvar", disabled: enviando() || !mudou,
                     onclick: salvar, {t("avisos.salvar")} }
             }
-            p { class: if e.reiniciar { "aviso" } else { "legenda" }, id: "rede-situacao", role: "status",
-                "data-em-uso": if e.em_uso { "sim" } else { "nao" },
-                "data-reiniciar": if e.reiniciar { "sim" } else { "nao" },
-                {situacao(&e)}
+            // sem o gravado, nao se sabe dizer o que esta valendo
+            if !refazer {
+                p { class: if e.reiniciar { "aviso" } else { "legenda" }, id: "rede-situacao", role: "status",
+                    "data-em-uso": if e.em_uso { "sim" } else { "nao" },
+                    "data-reiniciar": if e.reiniciar { "sim" } else { "nao" },
+                    {situacao(&e)}
+                }
             }
             if e.em_uso && !e.enderecos.is_empty() {
                 ul { class: "lista-simples", id: "rede-enderecos",

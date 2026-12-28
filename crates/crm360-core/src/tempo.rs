@@ -5,6 +5,7 @@
 //! Datas: o banco guarda UTC em texto ISO-8601 com `Z`, que ordena como texto.
 
 use time::format_description::well_known::Rfc3339;
+use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
 use time::{Date, Duration, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
@@ -44,9 +45,29 @@ pub fn inicio_do_dia(dia: Date, fuso: UtcOffset) -> String {
     texto(PrimitiveDateTime::new(dia, Time::MIDNIGHT).assume_offset(fuso))
 }
 
-/// Data `AAAA-MM-DD`.
+/// Data `AAAA-MM-DD` gravada.
 pub fn ler_data(texto: &str) -> Option<Date> {
     Date::parse(texto, format_description!("[year]-[month]-[day]")).ok()
+}
+
+/// Os anos que valem numa data digitada (a empresa mais antiga, a previsao mais distante). Fora deles e' erro de
+/// digitacao, e somar um dia ou trocar o fuso no fim do calendario derruba a conta.
+const ANOS: std::ops::RangeInclusive<i32> = 1500..=2999;
+
+/// Data `AAAA-MM-DD` que alguem digitou, de 1500 a 2999. A gravada antes desta regra se le com [`ler_data`].
+pub(crate) fn data_digitada(texto: &str) -> Option<Date> {
+    digitada_em(texto, format_description!("[year]-[month]-[day]"))
+}
+
+/// Data `DD/MM/AAAA`, de 1500 a 2999.
+pub(crate) fn data_digitada_br(texto: &str) -> Option<Date> {
+    digitada_em(texto, format_description!("[day]/[month]/[year]"))
+}
+
+fn digitada_em(texto: &str, formato: &[BorrowedFormatItem<'_>]) -> Option<Date> {
+    Date::parse(texto, formato)
+        .ok()
+        .filter(|d| ANOS.contains(&d.year()))
 }
 
 /// A data como `AAAA-MM-DD`.
@@ -71,7 +92,7 @@ pub(crate) fn intervalo_de_dias(
         if t.is_empty() {
             return None;
         }
-        let d = ler_data(t);
+        let d = data_digitada(t);
         if d.is_none() {
             problemas.push(Problema::novo(campo, invalida));
         }

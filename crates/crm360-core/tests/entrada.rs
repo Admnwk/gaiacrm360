@@ -514,7 +514,34 @@ async fn o_envio_guarda_o_texto_que_o_formulario_mostrou_mesmo_se_saiu_outro_no_
         let x = receber(&b, o, e.clone()).await;
         assert!(!entrada::por_id(&b, x).await.unwrap().marketing, "{falso}");
         assert_eq!(termo_da_entrada(&b, x).await, None);
+        // quem decide sabe que a caixa veio marcada e por que nao valeu
+        let avisos = entrada::por_id(&b, x).await.unwrap().avisos;
+        assert!(
+            avisos.iter().any(|a| a == "entrada.marketing_sem_termo"),
+            "{avisos:?}"
+        );
     }
+    let certo = entrada::por_id(&b, visto).await.unwrap();
+    assert!(certo.avisos.is_empty(), "{:?}", certo.avisos);
+}
+
+/// O id do envio maior que o limite: dois diferentes com o mesmo comeco sao dois envios, e o mesmo repetido e' um.
+#[tokio::test]
+async fn id_do_envio_comprido_nao_se_confunde_com_outro_do_mesmo_comeco() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let base = "é".repeat(255);
+    let e = envio("Ana", "34999990000", "");
+    let mut ids = Vec::new();
+    for r in ["1", "2", "1"] {
+        let r = entrada::receber(&b, o, &format!("{base}{r}"), &e, agora())
+            .await
+            .unwrap();
+        ids.push((r.id, r.repetida));
+    }
+    assert!(!ids[0].1 && !ids[1].1 && ids[2].1, "{ids:?}");
+    assert_ne!(ids[0].0, ids[1].0);
+    assert_eq!(ids[0].0, ids[2].0);
 }
 
 #[tokio::test]
@@ -1434,4 +1461,28 @@ async fn o_negocio_aberto_na_triagem_nao_exige_o_campo_obrigatorio_e_nasce_pende
         .unwrap();
     let c = &n.campos[0];
     assert_eq!((c.chave.as_str(), c.pendente), ("potencia", true));
+}
+
+/// Ate' a versao 0.7 o id com mais de 255 caracteres era gravado cortado: a reentrega daquele envio ainda e' repetida, e
+/// outro envio com o mesmo comeco entra.
+#[tokio::test]
+async fn reentrega_de_envio_gravado_com_o_id_cortado_e_repetida() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let id = "x".repeat(300);
+    let ana = envio("Ana", "34999990000", "");
+    let r = entrada::receber(&b, o, "antigo", &ana, agora())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE entrada SET ref_externa = ? WHERE id = ?")
+        .bind(&id[..255])
+        .bind(r.id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let de_novo = entrada::receber(&b, o, &id, &ana, agora()).await.unwrap();
+    assert_eq!((de_novo.id, de_novo.repetida), (r.id, true));
+    let bia = envio("Bia", "34999991111", "");
+    let outro = entrada::receber(&b, o, &id, &bia, agora()).await.unwrap();
+    assert!(!outro.repetida, "outro envio com o mesmo comeco entra");
 }

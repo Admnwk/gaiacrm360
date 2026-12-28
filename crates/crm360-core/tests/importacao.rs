@@ -482,6 +482,147 @@ async fn o_mesmo_arquivo_de_novo_e_avisado_e_tudo_sai_duplicado() {
     assert_eq!((de_novo.criar, de_novo.duplicadas), (0, 2));
 }
 
+/// A linha so' com o nome nao tem documento nem contato para achar a ficha: quem a reconhece e' o proprio arquivo.
+#[tokio::test]
+async fn linha_so_com_nome_nao_nasce_de_novo_do_mesmo_arquivo() {
+    let b = banco().await;
+    let p = pedido("nomes.csv", "Nome\nMaria\nMaria\nJosé\n".as_bytes());
+    let eu = Autor::sistema();
+    let (lote, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.duplicadas), (3, 0), "no arquivo, sao tres");
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.duplicadas), (0, 3));
+    assert_eq!(s.linhas[0].motivo, "importacao.ja_veio_do_arquivo");
+    assert!(s.linhas[0].ficha_id.is_some());
+    // outro arquivo com o mesmo nome e' outra pessoa
+    let outro = pedido("outros.csv", "Nome\nMaria\n".as_bytes());
+    let s = importacao::simular(&b, &outro, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (1, 0));
+    // desfeita, o arquivo entra de novo
+    let rev: i64 = importacao::lotes(&b)
+        .await
+        .unwrap()
+        .iter()
+        .find(|l| l.id == lote)
+        .unwrap()
+        .rev;
+    importacao::desfazer(&b, lote, rev, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (3, 0));
+    // a ficha com movimento fica quando se desfaz, e continua respondendo pela linha dela
+    let (lote, _) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let jose: i64 =
+        sqlx::query_scalar("SELECT id FROM pessoa WHERE nome = 'José' AND excluido_em IS NULL")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+    crm360_core::pessoa::nota(&b, jose, "ligou", &eu)
+        .await
+        .unwrap();
+    let rev = importacao::lote(&b, lote).await.unwrap().rev;
+    importacao::desfazer(&b, lote, rev, &eu, tempo::agora())
+        .await
+        .unwrap();
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!((s.criar, s.duplicadas), (2, 1));
+}
+
+/// O homonimo sem contato que nao entrou da primeira vez entra na segunda: a ficha do outro nao responde por ele.
+#[tokio::test]
+async fn homonimo_sem_contato_que_falhou_entra_quando_o_arquivo_volta() {
+    let b = banco().await;
+    let eu = Autor::sistema();
+    let p = pedido(
+        "homonimos.csv",
+        "Nome;Telefone;Nascimento\nJoão Silva;;31/02/1990\nJoão Silva;(34) 99999-1111;\n"
+            .as_bytes(),
+    );
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.erros), (1, 1), "{:?}", s.linhas);
+    // o que barrava a linha deixa de barrar: sem a coluna, ela entra
+    let sem = PedidoImportacao {
+        mapa: Some(vec![
+            Some(CampoPlanilha::Nome),
+            Some(CampoPlanilha::Telefone),
+            None,
+        ]),
+        ..p
+    };
+    let s = importacao::simular(&b, &sem, &eu).await.unwrap();
+    assert_eq!(
+        (s.criar, s.duplicadas, s.erros),
+        (1, 1, 0),
+        "{:?}",
+        s.linhas
+    );
+}
+
+/// A linha com contato que nao vale e' erro nas duas vezes: nao toma a ficha do homonimo sem contato.
+#[tokio::test]
+async fn contato_invalido_continua_erro_quando_o_arquivo_volta() {
+    let b = banco().await;
+    let eu = Autor::sistema();
+    let p = pedido("ana.csv", b"Nome;Email\nAna;ana.sem.arroba\nAna;\n");
+    let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!((s.criar, s.erros), (1, 1), "{:?}", s.linhas);
+    let s = importacao::simular(&b, &p, &eu).await.unwrap();
+    assert_eq!(
+        (s.criar, s.duplicadas, s.erros),
+        (0, 1, 1),
+        "{:?}",
+        s.linhas
+    );
+}
+
+/// Uma ficha responde por uma linha so', e a que a planilha achou pelo telefone nao responde por mais ninguem.
+#[tokio::test]
+async fn cada_ficha_do_arquivo_responde_por_uma_linha() {
+    let eu = Autor::sistema();
+    for (texto, editar) in [
+        ("Nome;Telefone;Nascimento\nAna;;\nAna;;31/02/1990\n", false),
+        (
+            "Nome;Telefone;Nascimento\nAna;(34) 99999-1111;\nAna;;31/02/1990\n",
+            true,
+        ),
+    ] {
+        let b = banco().await;
+        let p = pedido("ana.csv", texto.as_bytes());
+        let (_, s) = importacao::importar(&b, &p, &eu, tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!((s.criar, s.erros), (1, 1), "{texto}");
+        if editar {
+            // alguem mexeu na ficha: ela poderia ter ganhado o telefone depois
+            sqlx::query("UPDATE pessoa SET rev = 2")
+                .execute(b.pool())
+                .await
+                .unwrap();
+        }
+        let sem = PedidoImportacao {
+            mapa: Some(vec![
+                Some(CampoPlanilha::Nome),
+                Some(CampoPlanilha::Telefone),
+                None,
+            ]),
+            ..p
+        };
+        let s = importacao::simular(&b, &sem, &eu).await.unwrap();
+        assert_eq!((s.criar, s.duplicadas, s.erros), (1, 1, 0), "{texto}");
+    }
+}
+
 #[tokio::test]
 async fn erro_de_banco_no_meio_desfaz_a_importacao_inteira() {
     let b = banco().await;
@@ -648,4 +789,57 @@ async fn exportar_gera_o_csv_do_excel_registra_e_volta_pela_importacao() {
     assert_eq!(s.mapa[0], Some(CampoPlanilha::Nome));
     assert_eq!(s.mapa[4], Some(CampoPlanilha::Whatsapp));
     assert_eq!((s.criar, s.duplicadas, s.erros), (0, 2, 0));
+}
+
+/// A aspa que ninguem fechou engoliria as linhas de baixo como se fossem parte da celula.
+#[test]
+fn aspas_que_nao_fecham_sao_recusadas_em_vez_de_engolir_linhas() {
+    for ruim in [
+        "Nome;Telefone\nAna;1\n\"Bar do Ze;2\nCaio;3\n",
+        // duas que abrem: a segunda fecharia a primeira, e as linhas do meio sumiriam
+        "Nome;Telefone\n\"Ze;1\nAna;2\nCaio;3\n\"Bar;4\nEva;5\n",
+    ] {
+        assert_eq!(
+            importacao::ler(ruim.as_bytes()).map(|p| p.linhas.len()),
+            Err("importacao.aspas_abertas"),
+            "{ruim}"
+        );
+    }
+    let bom = "Nome;Telefone\n\"Bar \"\"do\"\" Ze\" ;2\nCaio;3";
+    assert_eq!(importacao::ler(bom.as_bytes()).unwrap().linhas.len(), 2);
+}
+
+/// A aspa solta que fecha certinho linhas abaixo (15 polegadas) nao se distingue de uma celula de duas linhas: a previa
+/// avisa, e quem importa confere.
+#[tokio::test]
+async fn celula_que_junta_linhas_do_arquivo_e_avisada_na_previa() {
+    let b = banco().await;
+    for (texto, juntadas) in [
+        (
+            "Nome;Origem;Observacao\n\"Ana;1;a\nBia;2;b\nTV 15\";3;c\n",
+            1,
+        ),
+        ("Nome;Origem;Observacao\nAna;1;\"uma\nduas\"\n", 0),
+    ] {
+        let s = importacao::simular(&b, &pedido("x.csv", texto.as_bytes()), &Autor::sistema())
+            .await
+            .unwrap();
+        assert_eq!(s.juntadas, juntadas, "{texto}");
+    }
+}
+
+#[test]
+fn a_linha_sep_vale_com_qualquer_quebra_de_linha() {
+    for q in ["\n", "\r\n", "\r"] {
+        let texto = ["sep=|", "Nome|Telefone", "Ana|1", "Caio|2"].join(q);
+        let p = importacao::ler(texto.as_bytes()).unwrap_or_else(|e| panic!("{q:?}: {e}"));
+        assert_eq!(p.separador, '|', "{q:?}");
+        assert_eq!(p.cabecalho, ["Nome", "Telefone"], "{q:?}");
+        // o numero da linha e' o do arquivo aberto na planilha
+        assert_eq!(
+            p.linhas.iter().map(|l| l.0).collect::<Vec<_>>(),
+            [3, 4],
+            "{q:?}"
+        );
+    }
 }

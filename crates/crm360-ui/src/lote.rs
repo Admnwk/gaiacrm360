@@ -170,12 +170,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let mut enviando = use_signal(|| false);
     let busca = busca_do_filtro(&filtro);
     let busca_previa = busca.clone();
+    // so' a troca de acao conta de novo (a previa pede a permissao dela), nao cada letra do titulo
+    let tipo_da_acao = use_memo(move || r.read().acao);
     let mut previa = use_resource(move || {
         let busca = busca_previa.clone();
         async move {
-            // a previa pede a permissao da acao: troca de acao conta de novo
             let acao = AcaoLote {
-                acao: r.read().acao,
+                acao: tipo_da_acao(),
                 ..Default::default()
             };
             api.enviar::<PreviaLote, _>(
@@ -185,6 +186,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                     busca,
                     acao,
                     total: 0,
+                    chave_pedido: String::new(),
                 },
             )
             .await
@@ -193,13 +195,21 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let etiquetas = use_resource(move || async move {
         api.ler::<Vec<Etiqueta>>("/etiquetas")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
+    // com o lote no ar a folha espera a resposta (o pedido tem prazo): fechar perderia a conta do que mudou
+    let sair = move || {
+        if !enviando() {
+            fechar.call(());
+        }
+    };
     let aplicar = move |total: i64| {
         let busca = busca.clone();
         async move {
@@ -212,11 +222,9 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                 busca,
                 acao: r.peek().acao(),
                 total,
+                chave_pedido: String::new(),
             };
-            match api
-                .enviar::<LoteFeito, _>(Metodo::Post, "/pessoas/lote", &p)
-                .await
-            {
+            match api.criar::<LoteFeito, _>("/pessoas/lote", &p).await {
                 Ok(f) => {
                     resultado.set(Some(f));
                     feito.call(());
@@ -256,7 +264,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
         .collect();
 
     rsx! {
-        div { class: "veu", onclick: move |_| fechar.call(()),
+        div { class: "veu", onclick: move |_| sair(),
             div { class: "folha", id: "folha-lote", role: "dialog", "aria-label": t("lote.titulo"),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
@@ -265,7 +273,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                 if let Some(f) = resultado() {
                     div { class: "aviso ok", id: "lote-resultado", role: "status", {texto_do_resultado(&f)} }
                     div { class: "acoes",
-                        button { class: "botao cheio", id: "lote-fechar", onclick: move |_| fechar.call(()), {t("geral.fechar")} }
+                        button { class: "botao cheio", id: "lote-fechar", onclick: move |_| sair(), {t("geral.fechar")} }
                     }
                 } else {
                     div { class: "campo",
@@ -375,6 +383,8 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                     if let Some(g) = geral { Falha { erro: g } }
                     div { class: "acoes",
                         match &*previa.read() {
+                            // a conta de outra acao nao vale para esta
+                            _ if *previa.state().read() == UseResourceState::Pending => rsx! { button { class: "botao cheio", disabled: true, {t("segmento.contando")} } },
                             None => rsx! { button { class: "botao cheio", disabled: true, {t("segmento.contando")} } },
                             Some(Err(x)) => rsx! { Falha { erro: x.clone() } },
                             Some(Ok(p)) => {
@@ -388,7 +398,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                 }
                             }
                         }
-                        button { class: "link", onclick: move |_| fechar.call(()), {t("geral.cancelar")} }
+                        button { class: "link", onclick: move |_| sair(), {t("geral.cancelar")} }
                     }
                 }
             }

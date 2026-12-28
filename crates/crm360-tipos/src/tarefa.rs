@@ -156,6 +156,9 @@ pub struct NovaTarefa {
     pub negocio_id: Option<i64>,
     /// O responsavel.
     pub responsavel_id: Option<i64>,
+    /// Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se
+    /// perdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.
+    pub chave_pedido: String,
 }
 
 /// Mudanca de titulo, tipo, dia, hora e responsavel.

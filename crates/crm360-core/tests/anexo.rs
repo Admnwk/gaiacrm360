@@ -489,3 +489,27 @@ async fn o_banco_recusa_anexo_sem_tipo_aceito_ou_vazio() {
         .await;
     assert!(vazio.is_err());
 }
+
+#[tokio::test]
+async fn os_anexos_somados_nao_passam_do_limite_da_instalacao() {
+    let dois = (pdf(1).len() + pdf(2).len()) as i64;
+    let b = banco().await.com_teto_de_anexos(dois);
+    let (ana, bia) = (ficha(&b, "Ana").await, ficha(&b, "Bia").await);
+    let eu = Autor::sistema();
+    // exatamente o limite cabe; o seguinte, de qualquer ficha, nao; o mesmo arquivo de novo nao ocupa mais
+    anexo::anexar(&b, ana, &novo("a.pdf", &pdf(1)), &eu)
+        .await
+        .unwrap();
+    anexo::anexar(&b, bia, &novo("b.pdf", &pdf(2)), &eu)
+        .await
+        .unwrap();
+    let r = anexo::anexar(&b, bia, &novo("c.pdf", &pdf(3)), &eu).await;
+    assert!(
+        matches!(r, Err(Erro::Conflito("anexo.sem_espaco"))),
+        "{r:?}"
+    );
+    let r = anexo::anexar(&b, ana, &novo("a.pdf", &pdf(1)), &eu)
+        .await
+        .unwrap();
+    assert!(r.repetido);
+}

@@ -44,9 +44,10 @@ pub(crate) fn rotulo(a: &Anexo) -> String {
 
 /// O aviso antes de ler o arquivo, se ele passa do teto.
 pub(crate) fn grande_demais(bytes: u64, teto: i64) -> Option<String> {
-    (teto > 0 && bytes > teto as u64).then(|| {
+    let bytes = i64::try_from(bytes).unwrap_or(i64::MAX);
+    (teto > 0 && bytes > teto).then(|| {
         t("anexo.grande_demais")
-            .replace("{tamanho}", &tamanho(bytes as i64))
+            .replace("{tamanho}", &tamanho(bytes))
             .replace("{teto}", &tamanho(teto))
     })
 }
@@ -100,6 +101,8 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
     let mut aviso = use_signal(|| None::<(String, bool)>);
     let mut enviando = use_signal(|| false);
     let mut removendo = use_signal(|| None::<i64>);
+    // separado do envio: o arquivo escolhido nao espera a remocao de outro
+    let mut apagando = use_signal(|| false);
     let mut campo_arquivo = use_signal(|| 0_u32);
     let pode_escrever = eu.perfil.pode(Permissao::PessoaEscrever);
 
@@ -116,6 +119,10 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
 
     let mut camera = use_signal(|| false);
     let subir = move |nome: String, conteudo: String| async move {
+        // o arquivo ja' foi escolhido: espera a vez, em vez de se perder
+        while enviando() {
+            crate::api::esperar(100).await;
+        }
         enviando.set(true);
         let p = NovoAnexo { nome, conteudo };
         match api
@@ -213,7 +220,12 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                     button {
                                         class: "botao pequeno perigo",
                                         "data-confirmar-remover": "{anx.id}",
+                                        disabled: apagando(),
                                         onclick: move |_| async move {
+                                            if apagando() {
+                                                return;
+                                            }
+                                            apagando.set(true);
                                             erro.set(None);
                                             match api.fazer::<()>(Metodo::Delete, &format!("/anexos/{}", anx.id), None).await {
                                                 Ok(()) => {
@@ -224,6 +236,7 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                                 }
                                                 Err(e) => erro.set(Some(e)),
                                             }
+                                            apagando.set(false);
                                         },
                                         {t("anexo.confirmar_remover")}
                                     }

@@ -122,6 +122,7 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
     });
     let mut abrindo = use_signal(|| None::<Abrindo>);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     if !atender {
         return rsx! {};
     }
@@ -133,6 +134,10 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
         recarregar.call(());
     };
     let atendido = move |p: Pedido| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         erro.set(None);
         let r = RespostaPedido {
             acao: AcaoPedido::Atender,
@@ -154,6 +159,7 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
             }
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let estado = lista.read().clone();
     rsx! {
@@ -207,6 +213,7 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                                 button {
                                                     class: "botao pequeno",
                                                     "data-atender": "{p.id}",
+                                                    disabled: enviando(),
                                                     onclick: {
                                                         let p = p.clone();
                                                         move |_| atendido(p.clone())
@@ -600,6 +607,11 @@ pub(crate) fn Titular() -> Element {
                     if d.itens.is_empty() {
                         p { class: "suave", id: "sem-pedidos", {t("titular.nenhum")} }
                     }
+                    if d.total > d.itens.len() as i64 {
+                        p { class: "legenda", id: "pedidos-cortados",
+                            {t("titular.cortados").replace("{n}", &d.itens.len().to_string()).replace("{total}", &d.total.to_string())}
+                        }
+                    }
                     for p in d.itens.iter() {
                         div { class: "item lote", key: "{p.id}", "data-pedido": "{p.id}",
                             div { class: "secao",
@@ -628,7 +640,11 @@ pub(crate) fn Titular() -> Element {
                         }
                     }
                 }
-                PrazoForm { dias: d.prazo_dias, recarga }
+                if d.prazo_dias.is_none() {
+                    div { class: "aviso", style: "margin-top:12px", id: "prazo-ilegivel", role: "status", {t("titular.prazo_ilegivel")} }
+                }
+                // sem o gravado, a caixa vem vazia: a organizacao diz o prazo dela
+                PrazoForm { dias: d.prazo_dias, rev: d.prazo_rev, recarga }
             },
         }
     }
@@ -641,9 +657,14 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
     let api = use_api();
     let mut recusando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let mut recarga = recarga;
     let (id, rev, pessoa_id) = (p.id, p.rev, p.pessoa_id);
     let atender = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         erro.set(None);
         let r = RespostaPedido {
             acao: AcaoPedido::Atender,
@@ -657,6 +678,7 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
             Ok(_) => recarga += 1,
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     if recusando() {
         return rsx! {
@@ -666,7 +688,7 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
     rsx! {
         div { class: "acoes",
             if p.tipo != TipoPedido::Eliminacao {
-                button { class: "botao pequeno", "data-atender": "{id}", onclick: atender, {t("titular.atendido")} }
+                button { class: "botao pequeno", "data-atender": "{id}", disabled: enviando(), onclick: atender, {t("titular.atendido")} }
             } else if p.ficha_aberta {
                 Link { class: "botao pequeno", "data-ir-ficha": "{id}", to: Rota::Ficha { id: pessoa_id }, {t("titular.eliminar_na_ficha")} }
             }
@@ -676,10 +698,26 @@ fn AcoesDaFila(p: Pedido, recarga: Signal<u32>) -> Element {
     }
 }
 
+/// O prazo na caixa.
+fn caixa_do_prazo(dias: Option<i64>) -> String {
+    // CALADO-OK: o gravado que nao se le deixa a caixa vazia, com o aviso `prazo-ilegivel` em cima
+    dias.map(|d| d.to_string()).unwrap_or_default()
+}
+
 #[component]
-fn PrazoForm(dias: i64, recarga: Signal<u32>) -> Element {
+fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
     let api = use_api();
-    let mut texto = use_signal(|| dias.to_string());
+    let mut texto = use_signal(|| caixa_do_prazo(dias));
+    // o que esta caixa carregou: quem salva devolve esta revisao, nao a da lista recarregada por outro motivo
+    let mut lido = use_signal(|| (dias, rev));
+    let atual = (dias, rev);
+    use_effect(use_reactive!(|atual| {
+        // chegou outro valor: a caixa em que ninguem mexeu mostra o novo; a mexida fica, e salvar da' conflito
+        if *lido.peek() != atual && *texto.peek() == caixa_do_prazo(lido.peek().0) {
+            lido.set(atual);
+            texto.set(caixa_do_prazo(atual.0));
+        }
+    }));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut gravado = use_signal(|| false);
     let mut enviando = use_signal(|| false);
@@ -693,19 +731,36 @@ fn PrazoForm(dias: i64, recarga: Signal<u32>) -> Element {
         enviando.set(true);
         erro.set(None);
         gravado.set(false);
+        let rev_lida = lido.peek().1;
         match api
-            .fazer(
+            .enviar::<PrazoTitular, _>(
                 Metodo::Put,
                 "/titular/prazo",
-                Some(&PrazoTitular { dias: d }),
+                &PrazoTitular {
+                    dias: d,
+                    rev: rev_lida,
+                },
             )
             .await
         {
-            Ok(()) => {
-                gravado.set(true);
+            Ok(g) => {
+                lido.set((Some(g.dias), g.rev));
+                // o que se digitou enquanto gravava fica na caixa
+                if texto.peek().trim().parse() == Ok(d) {
+                    texto.set(caixa_do_prazo(Some(g.dias)));
+                    gravado.set(true);
+                }
                 recarga += 1;
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                // outra pessoa mudou: a caixa passa ao que a lista trouxe, e a recarga traz o que houver de mais novo
+                if e.status == 409 {
+                    lido.set(atual);
+                    texto.set(caixa_do_prazo(atual.0));
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };
@@ -750,10 +805,19 @@ pub(crate) fn AvisoDePedidos() -> Element {
         if !atender {
             return None;
         }
-        api.ler::<Pedidos>("/titular/pedidos").await.ok()
+        Some(api.ler::<Pedidos>("/titular/pedidos").await)
     });
-    let Some(Some(d)) = lista.read().clone() else {
-        return rsx! {};
+    let d = match lista.read().clone().flatten() {
+        Some(Ok(d)) => d,
+        // o prazo e' da lei: nao saber nao pode parecer que nao ha' pedido
+        Some(Err(e)) => {
+            return rsx! {
+                Link { class: "aviso perigo", id: "aviso-pedidos-falhou", to: Rota::Titular {},
+                    {t("titular.aviso_falhou").replace("{erro}", &e.mensagem)}
+                }
+            };
+        }
+        None => return rsx! {},
     };
     if d.abertos == 0 {
         return rsx! {};

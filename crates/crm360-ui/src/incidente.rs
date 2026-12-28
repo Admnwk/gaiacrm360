@@ -6,6 +6,7 @@
 //! incidente (prazos, pendencias, os passos, os 12 itens do comunicado e a historia).
 
 use crm360_tipos::acesso::Permissao;
+use crm360_tipos::erro::ErroCampo;
 use crm360_tipos::incidente::{
     Avaliacao, Categoria, Complemento, ComunicadoAnpd, ComunicadoTitulares, ConfigIncidente,
     Criterio, Declaracao, EstadoIncidente, FormularioAnpd, Incidente, Incidentes, Meio, Natureza,
@@ -13,7 +14,7 @@ use crm360_tipos::incidente::{
 };
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::formato::{data, data_do_dia};
 use crate::textos::t;
@@ -106,6 +107,8 @@ pub(crate) fn Livro() -> Element {
     let eu = use_eu();
     let recarga = use_signal(|| 0_u32);
     let mut abrindo = use_signal(|| None::<&'static str>);
+    // o registro no ar segura o formulario: sair no meio esconderia o incidente gravado, e registrar de novo criaria outro
+    let enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
         let _ = recarga();
         api.ler::<Incidentes>("/incidentes").await
@@ -124,14 +127,14 @@ pub(crate) fn Livro() -> Element {
                 h1 { {t("incidente.titulo")} }
                 p { class: "suave", {t("incidente.explica")} }
             }
-            div { class: "acoes",
+            div { class: "acoes", "inert": enviando().then_some(""),
                 button { class: "botao pequeno", id: "novo-incidente", onclick: move |_| abrindo.set(Some("novo")), {t("incidente.registrar")} }
                 button { class: "botao contorno pequeno", id: "abrir-controlador", onclick: move |_| abrindo.set(Some("controlador")), {t("incidente.controlador")} }
                 Link { class: "botao contorno pequeno", id: "ir-finalidades-incidentes", to: Rota::Finalidades {}, {t("casca.finalidades")} }
             }
         }
         match abrindo() {
-            Some("novo") => rsx! { NovoIncidenteForm { cancelar: move |_| abrindo.set(None) } },
+            Some("novo") => rsx! { NovoIncidenteForm { enviando, cancelar: move |_| abrindo.set(None) } },
             Some("controlador") => rsx! { ControladorForm { fechar: move |_| abrindo.set(None) } },
             _ => rsx! {},
         }
@@ -139,7 +142,7 @@ pub(crate) fn Livro() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(d)) => rsx! {
-                div { class: "cartao", style: "margin-top:12px", id: "incidentes",
+                div { class: "cartao", style: "margin-top:12px", id: "incidentes", "inert": enviando().then_some(""),
                     if d.itens.is_empty() {
                         p { class: "suave", id: "sem-incidentes", {t("incidente.nenhum")} }
                     }
@@ -156,7 +159,11 @@ pub(crate) fn Livro() -> Element {
                                     }
                                 }
                                 {
-                                    let (texto, classe) = pilula(i.estado, i.dias_restantes, i.relevante);
+                                    let (texto, classe) = if i.ilegivel {
+                                        (t("incidente.nao_se_le").to_string(), "p-parado")
+                                    } else {
+                                        pilula(i.estado, i.dias_restantes, i.relevante)
+                                    };
                                     rsx! { span { class: "pilula {classe}", "data-prazo": "{i.id}", "{texto}" } }
                                 }
                             }
@@ -169,14 +176,14 @@ pub(crate) fn Livro() -> Element {
 }
 
 #[component]
-fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
+fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element {
     let api = use_api();
     let eu = use_eu();
     let mut titulo = use_signal(String::new);
     let mut conhecido = use_signal(String::new);
     let mut ocorrido = use_signal(String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
-    let mut enviando = use_signal(|| false);
+    let mut enviando = enviando;
     let nav = use_navigator();
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
     let confirmar = move |_| async move {
@@ -189,11 +196,9 @@ fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
             titulo: titulo(),
             conhecido_em: conhecido(),
             ocorrido_em: ocorrido(),
+            chave_pedido: String::new(),
         };
-        match api
-            .enviar::<Incidente, _>(Metodo::Post, "/incidentes", &n)
-            .await
-        {
+        match api.criar::<Incidente, _>("/incidentes", &n).await {
             Ok(i) => {
                 nav.push(Rota::IncidenteDetalhe { id: i.id });
             }
@@ -207,7 +212,7 @@ fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
             .and_then(|e| e.do_campo(campo).map(str::to_string))
     };
     rsx! {
-        div { class: "cartao", id: "form-incidente", style: "margin-top:12px",
+        div { class: "cartao", id: "form-incidente", "inert": enviando().then_some(""), style: "margin-top:12px",
             h2 { {t("incidente.registrar")} }
             p { class: "legenda", {t("incidente.sem_titular")} }
             label { class: "campo",
@@ -240,18 +245,35 @@ fn NovoIncidenteForm(cancelar: Callback<()>) -> Element {
 #[component]
 fn ControladorForm(fechar: Callback<()>) -> Element {
     let api = use_api();
-    let atual =
-        use_resource(move || async move { api.ler::<ConfigIncidente>("/controlador").await });
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    let atual = use_resource(move || async move {
+        recarga();
+        api.ler::<ConfigIncidente>("/controlador").await
+    });
     let estado = atual.read().clone();
     match estado {
         None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+        Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+            div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro }
+        },
         Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-        Some(Ok(c)) => rsx! { ControladorCampos { c, fechar } },
+        Some(Ok(c)) => rsx! {
+            for c in [c] {
+                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro }
+            }
+        },
     }
 }
 
 #[component]
-fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
+fn ControladorCampos(
+    c: ConfigIncidente,
+    fechar: Callback<()>,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
     let mut controlador = use_signal(|| c.controlador.clone());
     let mut documento = use_signal(|| c.documento.clone());
@@ -259,9 +281,15 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
     let mut encarregado = use_signal(|| c.encarregado.clone());
     let mut contato = use_signal(|| c.contato_encarregado.clone());
     let mut feriados = use_signal(|| c.feriados.join("\n"));
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let (mut recarga, mut erro) = (recarga, erro);
     let mut salvo = use_signal(|| false);
+    let mut enviando = use_signal(|| false);
+    let mut rev = use_signal(|| c.rev);
     let salvar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         erro.set(None);
         salvo.set(false);
         let n = ConfigIncidente {
@@ -276,6 +304,7 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
                 .filter(|l| !l.is_empty())
                 .map(str::to_string)
                 .collect(),
+            rev: rev(),
         };
         match api
             .enviar::<ConfigIncidente, _>(Metodo::Put, "/controlador", &n)
@@ -283,10 +312,17 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
         {
             Ok(c) => {
                 feriados.set(c.feriados.join("\n"));
+                rev.set(c.rev);
                 salvo.set(true);
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                if e.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
+        enviando.set(false);
     };
     let erro_de = move |campo: &str| {
         erro()
@@ -329,7 +365,7 @@ fn ControladorCampos(c: ConfigIncidente, fechar: Callback<()>) -> Element {
             if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
             if salvo() { div { class: "aviso ok", role: "status", id: "controlador-salvo", {t("incidente.controlador_salvo")} } }
             div { class: "acoes",
-                button { class: "botao", id: "salvar-controlador", onclick: salvar, {t("incidente.salvar")} }
+                button { class: "botao", id: "salvar-controlador", disabled: enviando(), onclick: salvar, {t("incidente.salvar")} }
                 button { class: "botao contorno", onclick: move |_| fechar.call(()), {t("geral.fechar")} }
             }
         }
@@ -749,8 +785,35 @@ fn FormularioCartao(id: i64, rev: i64) -> Element {
 
 // ------------------------------------------------------------------ passos
 
-fn numero(s: &str) -> i64 {
-    s.trim().parse().unwrap_or(0)
+/// O numero digitado (vazio = 0, "ninguem"); `None` = nao e' um numero de pessoas, e o livro nao guarda 0 no lugar.
+fn numero(s: &str) -> Option<i64> {
+    match s.trim() {
+        "" => Some(0),
+        s => s.parse().ok().filter(|n| *n >= 0),
+    }
+}
+
+/// Os numeros da avaliacao, ou o campo de cada um que nao se le. As caixas sao de texto: a de numero entrega vazio
+/// quando o digitado nao vale ("1.200,5"), e vazio aqui e' "ninguem".
+fn numeros<const N: usize>(campos: [(&str, String); N]) -> Result<[i64; N], Box<ErroApi>> {
+    let errados: Vec<ErroCampo> = campos
+        .iter()
+        .filter(|(_, v)| numero(v).is_none())
+        .map(|(c, _)| ErroCampo {
+            campo: (*c).into(),
+            codigo: "incidente.numero_invalido".into(),
+            mensagem: t("incidente.numero_invalido").into(),
+        })
+        .collect();
+    if errados.is_empty() {
+        // CALADO-OK: nenhum vira 0 aqui, os que nao se leem ja' sairam como erro no campo
+        Ok(campos.map(|(_, v)| numero(&v).unwrap_or_default()))
+    } else {
+        Err(Box::new(ErroApi {
+            campos: errados,
+            ..Default::default()
+        }))
+    }
 }
 
 fn alternar<T: PartialEq + Copy>(v: &mut Vec<T>, x: T, ligado: bool) {
@@ -803,25 +866,34 @@ fn PassoForm(
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let (id, rev) = (i.id, i.rev);
-    let montar = move || -> Passo {
-        match tipo {
-            TipoPasso::Avaliacao => Passo::Avaliacao(Avaliacao {
-                circunstancias: circunstancias(),
-                causa: causa(),
-                natureza: natureza(),
-                categorias: categorias(),
-                titulares: numero(&titulares()),
-                criancas: numero(&criancas()),
-                adolescentes: numero(&adolescentes()),
-                idosos: numero(&idosos()),
-                total_tratados: numero(&total()),
-                medidas_antes: medidas_antes(),
-                medidas_depois: medidas_depois(),
-                riscos: riscos(),
-                operador: operador(),
-                afeta_direitos: afeta(),
-                criterios: criterios(),
-            }),
+    let montar = move || -> Result<Passo, Box<ErroApi>> {
+        Ok(match tipo {
+            TipoPasso::Avaliacao => {
+                let [n_titulares, n_criancas, n_adolescentes, n_idosos, n_total] = numeros([
+                    ("titulares", titulares()),
+                    ("criancas", criancas()),
+                    ("adolescentes", adolescentes()),
+                    ("idosos", idosos()),
+                    ("total_tratados", total()),
+                ])?;
+                Passo::Avaliacao(Avaliacao {
+                    circunstancias: circunstancias(),
+                    causa: causa(),
+                    natureza: natureza(),
+                    categorias: categorias(),
+                    titulares: n_titulares,
+                    criancas: n_criancas,
+                    adolescentes: n_adolescentes,
+                    idosos: n_idosos,
+                    total_tratados: n_total,
+                    medidas_antes: medidas_antes(),
+                    medidas_depois: medidas_depois(),
+                    riscos: riscos(),
+                    operador: operador(),
+                    afeta_direitos: afeta(),
+                    criterios: criterios(),
+                })
+            }
             TipoPasso::ComunicadoAnpd => Passo::ComunicadoAnpd(ComunicadoAnpd {
                 em: em(),
                 protocolo: protocolo(),
@@ -842,18 +914,22 @@ fn PassoForm(
             }),
             TipoPasso::SemComunicacao => Passo::SemComunicacao(SemComunicacao { motivo: motivo() }),
             TipoPasso::Encerrado => Passo::Encerrado,
-        }
+        })
     };
     let confirmar = move |_| async move {
         if enviando() {
             return;
         }
+        let passo = match montar() {
+            Ok(p) => p,
+            Err(e) => {
+                erro.set(Some(*e));
+                return;
+            }
+        };
         enviando.set(true);
         erro.set(None);
-        let n = NovoPasso {
-            rev,
-            passo: montar(),
-        };
+        let n = NovoPasso { rev, passo };
         match api
             .enviar::<Incidente, _>(Metodo::Post, &format!("/incidentes/{id}/passos"), &n)
             .await
@@ -938,25 +1014,28 @@ fn PassoForm(
                 div { class: "grade g2",
                     label { class: "campo",
                         span { {t("incidente.campo.titulares")} }
-                        input { r#type: "number", min: "0", id: "titulares", value: "{titulares}", oninput: move |ev| titulares.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "titulares", value: "{titulares}", oninput: move |ev| titulares.set(ev.value()) }
                         if let Some(m) = erro_de("titulares") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.total_tratados")} }
-                        input { r#type: "number", min: "0", id: "total-tratados", value: "{total}", oninput: move |ev| total.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "total-tratados", value: "{total}", oninput: move |ev| total.set(ev.value()) }
                         if let Some(m) = erro_de("total_tratados") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.criancas")} }
-                        input { r#type: "number", min: "0", id: "criancas", value: "{criancas}", oninput: move |ev| criancas.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "criancas", value: "{criancas}", oninput: move |ev| criancas.set(ev.value()) }
+                        if let Some(m) = erro_de("criancas") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.adolescentes")} }
-                        input { r#type: "number", min: "0", id: "adolescentes", value: "{adolescentes}", oninput: move |ev| adolescentes.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "adolescentes", value: "{adolescentes}", oninput: move |ev| adolescentes.set(ev.value()) }
+                        if let Some(m) = erro_de("adolescentes") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.idosos")} }
-                        input { r#type: "number", min: "0", id: "idosos", value: "{idosos}", oninput: move |ev| idosos.set(ev.value()) }
+                        input { r#type: "text", inputmode: "numeric", id: "idosos", value: "{idosos}", oninput: move |ev| idosos.set(ev.value()) }
+                        if let Some(m) = erro_de("idosos") { span { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
                         span { {t("incidente.campo.operador")} }
@@ -1097,6 +1176,26 @@ mod testes {
             passos: vec![],
             rev: 0,
         }
+    }
+
+    #[test]
+    fn numero_que_nao_se_le_aponta_o_campo_e_nao_vira_zero() {
+        let ok = numeros([("titulares", " 40 ".into()), ("criancas", String::new())]);
+        assert_eq!(ok.unwrap(), [40, 0]);
+        let e = numeros([
+            ("titulares", "1.200".into()),
+            ("criancas", "3".into()),
+            ("idosos", "-1".into()),
+        ])
+        .unwrap_err();
+        assert!(e.do_campo("titulares").is_some() && e.do_campo("idosos").is_some());
+        assert!(e.do_campo("criancas").is_none());
+    }
+
+    #[test]
+    fn a_caixa_de_quantas_pessoas_entrega_o_que_foi_digitado() {
+        let caixa_de_numero = concat!("r#type: ", "\"number\"");
+        assert!(!include_str!("incidente.rs").contains(caixa_de_numero));
     }
 
     #[test]

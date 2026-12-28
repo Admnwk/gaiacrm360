@@ -249,11 +249,13 @@ pub(crate) fn Painel() -> Element {
     let funis = use_resource(move || async move {
         api.ler::<Vec<DadosFunil>>("/funis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let responsaveis = use_resource(move || async move {
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let dados = use_resource(move || async move {

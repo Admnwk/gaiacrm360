@@ -108,7 +108,7 @@ async fn config_da_consulta(
 /// Liga ou desliga a consulta e escolhe os servicos, na ordem em que sao tentados.
 #[utoipa::path(put, path = "/consulta/config", tag = "consulta", request_body = ConfigConsulta,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = ConfigConsulta), (status = 422, body = Envelope), (status = 401, body = Envelope),
+    responses((status = 200, body = ConfigConsulta), (status = 409, body = Envelope), (status = 422, body = Envelope), (status = 401, body = Envelope),
         (status = 403, body = Envelope)))]
 async fn salvar_config_da_consulta(
     State(e): State<Estado>,

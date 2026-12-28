@@ -87,6 +87,8 @@ impl RascunhoNegocio {
                 .filter(|(_, v)| !v.trim().is_empty())
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            // quem poe e' `Api::criar`
+            chave_pedido: String::new(),
         })
     }
 }
@@ -132,12 +134,16 @@ pub(crate) fn Folha() -> Element {
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
 
     let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
-    let responsaveis =
-        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let responsaveis = use_resource(move || async move {
+        api.ler::<Vec<Responsavel>>("/responsaveis")
+            .await
+            .map_err(|e| api.faltou(e))
+    });
     // os campos ativos do negocio, na ordem (o obrigatorio marcado: o negocio novo nao grava sem ele)
     let extras = use_resource(move || async move {
         api.ler::<Campos>("/campos?alvo=negocio")
             .await
+            .map_err(|e| api.faltou(e))
             .map(|c| {
                 c.itens
                     .iter()
@@ -158,17 +164,24 @@ pub(crate) fn Folha() -> Element {
             codificar(busca.trim())
         ))
         .await
+        .map_err(|e| api.faltou(e))
         .map(|p| p.itens)
         .unwrap_or_default()
     });
 
-    let mut fechar = move || folha.set(FolhaNegocio(false));
+    // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    let mut fechar = move || {
+        if !enviando() {
+            folha.set(FolhaNegocio(false));
+        }
+    };
     let salvar = move |_| async move {
         if enviando() {
             return;
         }
         erro.set(None);
-        let pedido = match rascunho.peek().pedido(eu.id) {
+        let enviado = rascunho.peek().clone();
+        let pedido = match enviado.pedido(eu.id) {
             Ok(p) => p,
             Err(v) => {
                 locais.set(v);
@@ -177,14 +190,19 @@ pub(crate) fn Folha() -> Element {
         };
         locais.set(Vec::new());
         enviando.set(true);
+        // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim, e o que mudou nesse meio fica
+        let gravou = move |_: &Gravado| {
+            if *rascunho.peek() == enviado {
+                rascunho.set(RascunhoNegocio::default());
+            }
+            recarga.write().0 += 1;
+        };
         match api
-            .enviar::<Gravado, _>(Metodo::Post, "/negocios", &pedido)
+            .criar_e::<Gravado, _>("/negocios", &pedido, gravou)
             .await
         {
             Ok(g) => {
-                rascunho.set(RascunhoNegocio::default());
                 folha.set(FolhaNegocio(false));
-                recarga.write().0 += 1;
                 navegador.push(Rota::Negocio { id: g.id });
             }
             Err(e) => erro.set(Some(e)),
@@ -226,6 +244,7 @@ pub(crate) fn Folha() -> Element {
     rsx! {
         div { class: "veu", onclick: move |_| fechar(),
             div { class: "folha", id: "folha-negocio", role: "dialog", "aria-label": t("negocio.novo"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("negocio.novo")} }
@@ -351,13 +370,39 @@ pub(crate) fn Folha() -> Element {
 
 // ------------------------------------------------------------------ perda
 
-/// A folha que pergunta por que perdeu. `ao_terminar(true)` = gravou.
+/// Como a folha da perda ou a edicao do negocio saiu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FimDaFolha {
+    /// Gravou.
+    Gravou,
+    /// A pessoa desistiu.
+    Desistiu,
+    /// Outra pessoa mudou o negocio no meio, e nada foi gravado.
+    Conflito,
+}
+
+impl FimDaFolha {
+    fn sem_gravar(erro: Option<&ErroApi>) -> Self {
+        if erro.is_some_and(|e| e.status == 409) {
+            Self::Conflito
+        } else {
+            Self::Desistiu
+        }
+    }
+
+    /// Quem abriu a folha tem de reler: o que mostra ja' nao e' o gravado, e tentar de novo daria o mesmo conflito.
+    pub(crate) fn rele(self) -> bool {
+        self != Self::Desistiu
+    }
+}
+
+/// A folha que pergunta por que perdeu.
 #[component]
 pub(crate) fn FolhaPerda(
     id: i64,
     rev: i64,
     titulo: String,
-    ao_terminar: EventHandler<bool>,
+    ao_terminar: EventHandler<FimDaFolha>,
 ) -> Element {
     let api = use_api();
     let motivos =
@@ -366,6 +411,11 @@ pub(crate) fn FolhaPerda(
     let mut texto = use_signal(String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let desistir = move || {
+        if !enviando() {
+            ao_terminar.call(FimDaFolha::sem_gravar(erro.peek().as_ref()));
+        }
+    };
 
     let lista: Vec<MotivoPerda> = match &*motivos.read() {
         Some(Ok(v)) => v.iter().filter(|m| m.ativo).cloned().collect(),
@@ -390,7 +440,7 @@ pub(crate) fn FolhaPerda(
             .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/perder"), &pedido)
             .await
         {
-            Ok(_) => ao_terminar.call(true),
+            Ok(_) => ao_terminar.call(FimDaFolha::Gravou),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -404,7 +454,7 @@ pub(crate) fn FolhaPerda(
     let pronto = escolhido().is_some() && (!pede_texto || !texto().trim().is_empty());
 
     rsx! {
-        div { class: "veu", onclick: move |_| ao_terminar.call(false),
+        div { class: "veu", onclick: move |_| desistir(),
             div { class: "folha", id: "folha-perda", role: "dialog", "aria-label": t("negocio.por_que_perdeu"),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
@@ -439,7 +489,7 @@ pub(crate) fn FolhaPerda(
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", onclick: move |_| ao_terminar.call(false), {t("geral.cancelar")} }
+                    button { class: "botao", onclick: move |_| desistir(), {t("geral.cancelar")} }
                     button {
                         class: "botao perigo",
                         id: "confirmar-perda",
@@ -676,7 +726,7 @@ fn Detalhe(
         FaixaAtencao { atencao, onde: Onde::Negocio { pessoa_id: n.pessoa_id } }
 
         if editando() {
-            Edicao { n: n.clone(), ao_terminar: move |gravou: bool| { editando.set(false); if gravou { recarregar.call(()); } } }
+            Edicao { n: n.clone(), ao_terminar: move |fim: FimDaFolha| { editando.set(false); if fim.rele() { recarregar.call(()); } } }
         }
 
         div { class: "grade g2", style: "margin-top:12px",
@@ -789,9 +839,9 @@ fn Detalhe(
                 id,
                 rev,
                 titulo: n.titulo.clone(),
-                ao_terminar: move |gravou: bool| {
+                ao_terminar: move |fim: FimDaFolha| {
                     perdendo.set(false);
-                    if gravou {
+                    if fim.rele() {
                         recarregar.call(());
                     }
                 },
@@ -892,10 +942,13 @@ fn PassoAndamento(
 
 /// A edicao dos dados do negocio, no lugar.
 #[component]
-fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
+fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
     let api = use_api();
-    let responsaveis =
-        use_resource(move || async move { api.ler::<Vec<Responsavel>>("/responsaveis").await });
+    let responsaveis = use_resource(move || async move {
+        api.ler::<Vec<Responsavel>>("/responsaveis")
+            .await
+            .map_err(|e| api.faltou(e))
+    });
     let mut titulo = use_signal(|| n.titulo.clone());
     let mut valor = use_signal(|| reais_para_editar(n.valor_centavos));
     let mut previsao = use_signal(|| n.previsao.clone());
@@ -904,6 +957,11 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
     let gravados = n.campos.clone();
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let desistir = move || {
+        if !enviando() {
+            ao_terminar.call(FimDaFolha::sem_gravar(erro.peek().as_ref()));
+        }
+    };
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
     let id = n.id;
     let rev = n.rev;
@@ -935,7 +993,7 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
                 .enviar::<Gravado, _>(Metodo::Put, &format!("/negocios/{id}"), &pedido)
                 .await
             {
-                Ok(_) => ao_terminar.call(true),
+                Ok(_) => ao_terminar.call(FimDaFolha::Gravou),
                 Err(e) => erro.set(Some(e)),
             }
             enviando.set(false);
@@ -1016,7 +1074,7 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<bool>) -> Element {
                 Falha { erro: e }
             }
             div { class: "acoes fim",
-                button { class: "botao", onclick: move |_| ao_terminar.call(false), {t("geral.cancelar")} }
+                button { class: "botao", onclick: move |_| desistir(), {t("geral.cancelar")} }
                 button { class: "botao cheio", id: "salvar-negocio", disabled: enviando(), onclick: salvar, {t("negocio.salvar")} }
             }
         }
@@ -1087,6 +1145,18 @@ pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_perda_com_conflito_faz_quem_abriu_reler() {
+        let com = |status| ErroApi {
+            status,
+            ..Default::default()
+        };
+        assert!(FimDaFolha::sem_gravar(Some(&com(409))).rele());
+        assert!(!FimDaFolha::sem_gravar(Some(&com(422))).rele());
+        assert!(!FimDaFolha::sem_gravar(None).rele());
+        assert!(FimDaFolha::Gravou.rele());
+    }
     use crm360_tipos::negocio::Passagem;
 
     #[test]

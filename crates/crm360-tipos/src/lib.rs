@@ -30,6 +30,23 @@ macro_rules! codigos {
     };
 }
 
+/// O `Debug` de um tipo com segredo: os campos do segundo grupo aparecem como `(oculto)`. Uma linha de registro com
+/// `{:?}` do pedido nao leva a senha junto.
+macro_rules! debug_sem_segredo {
+    ($tipo:ident { $($claro:ident),* ; $($oculto:ident),+ }) => {
+        impl std::fmt::Debug for $tipo {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                // o padrao inteiro: campo novo sem lugar aqui nao compila
+                let Self { $($claro,)* $($oculto: _,)+ } = self;
+                f.debug_struct(stringify!($tipo))
+                    $(.field(stringify!($claro), $claro))*
+                    $(.field(stringify!($oculto), &"(oculto)"))+
+                    .finish()
+            }
+        }
+    };
+}
+
 pub mod acesso;
 pub mod anexo;
 pub mod atencao;

@@ -13,10 +13,94 @@
 //!
 //! Fora deste arquivo a interface nao usa `web_sys`/`js_sys` (o teste `so_a_plataforma_toca_a_pagina` confere).
 
-use time::OffsetDateTime;
+use std::sync::atomic::{AtomicI64, Ordering};
 
-/// O instante agora (UTC).
+use time::format_description::well_known::Rfc2822;
+use time::{Duration, OffsetDateTime};
+
+/// Quanto o relogio do servidor esta' na frente do deste aparelho, em segundos.
+static DIFERENCA: AtomicI64 = AtomicI64::new(0);
+
+/// O instante agora (UTC), pelo relogio do SERVIDOR: "hoje", "venceu" e "atrasada" sao os dele. O relogio do aparelho
+/// adiantado ou atrasado diria outra coisa que a lista ao lado.
 pub(crate) fn agora() -> OffsetDateTime {
+    do_aparelho() + Duration::seconds(DIFERENCA.load(Ordering::Relaxed))
+}
+
+/// A diferenca entre o cabecalho `Date` da resposta e o relogio do aparelho. Ate' 2 segundos e' o tempo da resposta e o
+/// arredondamento do cabecalho, nao diferenca.
+fn diferenca(data: &str, aparelho: OffsetDateTime) -> Option<i64> {
+    let servidor = OffsetDateTime::parse(data, &Rfc2822).ok()?;
+    let d = (servidor - aparelho).whole_seconds();
+    Some(if d.abs() <= 2 { 0 } else { d })
+}
+
+/// Acerta a hora da tela pelo cabecalho `Date` de uma resposta do servidor.
+pub(crate) fn acertar_relogio(data: Option<&str>) {
+    if let Some(d) = data.and_then(|d| diferenca(d, do_aparelho())) {
+        DIFERENCA.store(d, Ordering::Relaxed);
+    }
+}
+
+/// O prazo de um pedido no navegador, que por si espera para sempre: ao passar, larga o pedido. Solto antes, desarma.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Prazo {
+    controle: web_sys::AbortController,
+    passou: std::rc::Rc<std::cell::Cell<bool>>,
+    _relogio: gloo_timers::callback::Timeout,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Prazo {
+    pub(crate) fn novo(prazo: std::time::Duration) -> Option<Self> {
+        let controle = web_sys::AbortController::new().ok()?;
+        let passou = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ms = u32::try_from(prazo.as_millis()).unwrap_or(u32::MAX);
+        let relogio = {
+            let (controle, passou) = (controle.clone(), passou.clone());
+            gloo_timers::callback::Timeout::new(ms, move || {
+                passou.set(true);
+                controle.abort();
+            })
+        };
+        Some(Self {
+            controle,
+            passou,
+            _relogio: relogio,
+        })
+    }
+
+    pub(crate) fn sinal(&self) -> web_sys::AbortSignal {
+        self.controle.signal()
+    }
+
+    pub(crate) fn passou(&self) -> bool {
+        self.passou.get()
+    }
+}
+
+/// Um texto que nao se repete (a chave de um pedido de criar; nao e' segredo).
+pub(crate) fn sorteio() -> String {
+    #[cfg(target_arch = "wasm32")]
+    let (a, b) = {
+        let n = || (js_sys::Math::random() * 4_294_967_296.0) as u64;
+        ((n() << 32) | n(), (n() << 32) | n())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let (a, b) = {
+        use std::hash::{BuildHasher, Hasher};
+        // cada `RandomState` nasce com uma semente do sistema
+        let n = || {
+            std::collections::hash_map::RandomState::new()
+                .build_hasher()
+                .finish()
+        };
+        (n(), n())
+    };
+    format!("{a:016x}{b:016x}")
+}
+
+fn do_aparelho() -> OffsetDateTime {
     #[cfg(target_arch = "wasm32")]
     {
         let segundos = (js_sys::Date::now() / 1000.0) as i64;
@@ -360,13 +444,29 @@ pub(crate) fn imprimir() {
     aparelho::pedir(Pedido::imprimir(), |_| {});
 }
 
+/// So' endereco da web sai desta tela: `javascript:` rodaria aqui dentro, e `file:` abriria arquivo do aparelho.
+fn endereco_da_web(url: &str) -> bool {
+    ["https://", "http://"].iter().any(|e| {
+        url.get(..e.len())
+            .is_some_and(|inicio| inicio.eq_ignore_ascii_case(e))
+    })
+}
+
 /// Abre o endereco fora desta tela (outra aba no navegador; o navegador ou o aplicativo que abre o link no celular).
 /// `false` = o navegador bloqueou a janela; a tela mostra o link para tocar.
 pub(crate) fn abrir_fora(url: &str) -> bool {
+    if !endereco_da_web(url) {
+        return false;
+    }
     #[cfg(target_arch = "wasm32")]
     {
         web_sys::window()
             .and_then(|j| j.open_with_url_and_target(url, "_blank").ok().flatten())
+            .map(|nova| {
+                // a pagina aberta nao fica com a mao nesta (com `noopener` o navegador nao diria se bloqueou a janela).
+                // CALADO-OK: falhou, a politica `Cross-Origin-Opener-Policy` da pagina ja' separa as duas
+                let _ = nova.set_opener(&wasm_bindgen::JsValue::NULL);
+            })
             .is_some()
     }
     #[cfg(app)]
@@ -427,6 +527,17 @@ pub(crate) fn escuro_do_sistema_depois(quando: impl FnOnce(bool) + 'static) {
     let _ = quando;
 }
 
+/// O nome antigo da preferencia no navegador, para quem ja' tinha escolhido nao perder a escolha.
+#[cfg(any(target_arch = "wasm32", test))]
+fn chave_antiga(chave: &str) -> Option<&'static str> {
+    match chave {
+        crate::casca::CHAVE_BARRA => Some("crm360.barra_recolhida"),
+        crate::hoje::CHAVE_PASSOS => Some("crm360.passos_dispensados"),
+        crate::pessoas::CHAVE_COLUNAS => Some("crm360.pessoas.colunas"),
+        _ => None,
+    }
+}
+
 /// O valor guardado neste navegador (ou na pasta privada do aplicativo), so' para conveniencia de quem usa: barra
 /// recolhida, cartao dispensado, colunas, tema. Pode faltar (janela privada, dado bloqueado): devolve `None` e a
 /// tela segue no padrao.
@@ -435,7 +546,11 @@ pub(crate) fn guardado(chave: &str) -> Option<String> {
     {
         web_sys::window()
             .and_then(|j| j.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(chave).ok().flatten())
+            .and_then(|s| {
+                let ler = |k: &str| s.get_item(k).ok().flatten();
+                // ate' a 0.7.1 o navegador guardava com ponto no nome, que a pasta do aplicativo recusa
+                ler(chave).or_else(|| ler(chave_antiga(chave)?))
+            })
     }
     #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
     {
@@ -1089,6 +1204,57 @@ mod testes {
         let a = agora();
         let depois = OffsetDateTime::now_utc();
         assert!(antes <= a && a <= depois);
+    }
+
+    #[cfg(feature = "nativo")]
+    #[test]
+    fn toda_preferencia_tem_nome_que_o_aplicativo_guarda() {
+        let p = std::env::temp_dir().join(format!("crm360_chaves_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        let g = crate::guarda::Guarda::em(&p);
+        for chave in [
+            crate::casca::CHAVE_BARRA,
+            crate::hoje::CHAVE_PASSOS,
+            crate::pessoas::CHAVE_COLUNAS,
+        ] {
+            g.gravar_preferencia(chave, "1").unwrap();
+            assert_eq!(g.preferencia(chave).as_deref(), Some("1"), "{chave}");
+            assert!(chave_antiga(chave).is_some(), "{chave}");
+        }
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn so_endereco_da_web_abre_fora() {
+        assert!(endereco_da_web("https://wa.me/5534999990000"));
+        assert!(endereco_da_web("HTTP://exemplo.com.br"));
+        for ruim in [
+            "javascript:alert(1)",
+            "file:///etc/hosts",
+            " https://x",
+            "",
+            "ç",
+        ] {
+            assert!(!endereco_da_web(ruim), "{ruim}");
+        }
+    }
+
+    #[test]
+    fn a_diferenca_sai_do_cabecalho_date_da_resposta() {
+        let aparelho = time::macros::datetime!(2026-12-27 23:59:58 UTC);
+        let d = |s: &str| diferenca(s, aparelho);
+        assert_eq!(d("Mon, 28 Dec 2026 00:04:58 GMT"), Some(300));
+        assert_eq!(d("Sat, 26 Dec 2026 23:59:58 GMT"), Some(-86_400));
+        assert_eq!(d("Sun, 27 Dec 2026 23:59:59 GMT"), Some(0));
+        assert_eq!(d("ontem"), None);
+    }
+
+    #[test]
+    fn o_sorteio_nao_se_repete_e_cabe_na_chave_do_pedido() {
+        let v: std::collections::BTreeSet<String> = (0..1000).map(|_| sorteio()).collect();
+        assert_eq!(v.len(), 1000);
+        assert!(v.iter().all(|s| s.len() == 32));
     }
 
     #[test]

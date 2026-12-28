@@ -98,9 +98,10 @@ pub(crate) fn Mesclar(id: i64) -> Element {
     let mut enviando = use_signal(|| false);
     let ficha =
         use_resource(move || async move { api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await });
+    let pode = eu.perfil.pode(Permissao::PessoaMesclar);
     // as parecidas da ficha (documento, contatos, nome) sao as primeiras sugestoes
     let sugeridas = use_resource(move || async move {
-        let Some(Ok(f)) = ficha.read().clone() else {
+        let Some(Ok(f)) = ficha.read().clone().filter(|_| pode) else {
             return Vec::new();
         };
         let pedido = PedidoParecidas {
@@ -121,6 +122,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         };
         api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let achadas = use_resource(move || async move {
@@ -131,6 +133,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         esperar(300).await;
         api.ler::<Pagina<PessoaResumo>>(&format!("/pessoas?texto={}&limite=8", codificar(b.trim())))
             .await
+            .map_err(|e| api.faltou(e))
             .map(|p| p.itens.into_iter().filter(|x| x.id != id).collect())
             .unwrap_or_default()
     });
@@ -147,7 +150,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
                 .await,
         )
     });
-    if !eu.perfil.pode(Permissao::PessoaMesclar) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px", p { class: "suave", {t("mesclar.sem_acesso")} } }
         };
@@ -175,9 +178,10 @@ pub(crate) fn Mesclar(id: i64) -> Element {
         }
         enviando.set(false);
     };
-    let nome = match &*ficha.read() {
-        Some(Ok(f)) => f.pessoa.nome.clone(),
-        _ => String::new(),
+    let (nome, sem_ficha) = match &*ficha.read() {
+        Some(Ok(f)) => (f.pessoa.nome.clone(), None),
+        Some(Err(e)) => (String::new(), Some(e.clone())),
+        None => (String::new(), None),
     };
     let lista_sugeridas = sugeridas.read().clone().unwrap_or_default();
     let lista_achadas = achadas.read().clone().unwrap_or_default();
@@ -190,6 +194,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
             }
             Link { class: "botao contorno pequeno", id: "voltar-ficha", to: Rota::Ficha { id }, {t("mesclar.voltar")} }
         }
+        if let Some(e) = sem_ficha { Falha { erro: e } }
         div { class: "cartao", style: "margin-bottom:12px", id: "escolher-outra",
             h2 { {t("mesclar.qual")} }
             if !lista_sugeridas.is_empty() {
@@ -305,10 +310,12 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
         let _ = recarga();
         api.ler::<Vec<Mescla>>(&format!("/pessoas/{id}/mesclas"))
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut aviso = use_signal(|| None::<String>);
+    let mut enviando = use_signal(|| false);
     let v = lista.read().clone().unwrap_or_default();
     if v.is_empty() {
         return rsx! {};
@@ -330,7 +337,12 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                             button {
                                 class: "botao pequeno",
                                 "data-desfazer-mescla": "{m.id}",
+                                disabled: enviando(),
                                 onclick: move |_| async move {
+                                    if enviando() {
+                                        return;
+                                    }
+                                    enviando.set(true);
                                     erro.set(None);
                                     match api.enviar::<MesclaDesfeita, _>(Metodo::Post, &format!("/mescla/{}/desfazer", m.id), &Revisao { rev: m.rev }).await {
                                         Ok(d) => {
@@ -345,6 +357,7 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                                         }
                                         Err(e) => erro.set(Some(e)),
                                     }
+                                    enviando.set(false);
                                 },
                                 {t("mesclar.desfazer")}
                             }

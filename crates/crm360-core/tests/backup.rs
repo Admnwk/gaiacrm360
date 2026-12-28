@@ -670,7 +670,7 @@ async fn a_regra_nasce_padrao_e_a_mudanca_fica_gravada_e_na_trilha() {
         semanais: 2,
         mensais: 6,
     };
-    backup::salvar_politica(&b, &nova, admin).await.unwrap();
+    backup::salvar_politica(&b, &nova, 0, admin).await.unwrap();
     assert_eq!(backup::politica(&b).await.unwrap(), nova);
     let quem: Option<i64> =
         sqlx::query_scalar("SELECT usuario_id FROM evento WHERE tipo = 'backup.politica'")
@@ -686,6 +686,7 @@ async fn a_regra_nasce_padrao_e_a_mudanca_fica_gravada_e_na_trilha() {
             semanais: 0,
             mensais: 0,
         },
+        0,
         admin,
     )
     .await
@@ -725,6 +726,7 @@ async fn a_rotina_faz_espelha_e_aplica_a_regra_nas_duas_pastas() {
             semanais: 0,
             mensais: 0,
         },
+        0,
         admin,
     )
     .await
@@ -1076,7 +1078,7 @@ async fn regra_ilegivel_faz_o_backup_e_nao_apaga_nada() {
             semanais: 0,
             mensais: 0,
         };
-        backup::salvar_politica(&b, &guarda_90, admin)
+        backup::salvar_politica(&b, &guarda_90, 0, admin)
             .await
             .unwrap();
         let (pasta, espelho) = (p.arq("backup"), p.arq("espelho"));
@@ -1102,7 +1104,7 @@ async fn regra_ilegivel_faz_o_backup_e_nao_apaga_nada() {
         assert_eq!(backup::listar(&pasta).unwrap().len(), 61);
         assert_eq!(backup::listar(&espelho).unwrap().len(), 61);
 
-        backup::salvar_politica(&b, &guarda_90, admin)
+        backup::salvar_politica(&b, &guarda_90, 0, admin)
             .await
             .unwrap();
         assert_eq!(backup::politica(&b).await.unwrap(), guarda_90);

@@ -169,12 +169,6 @@ impl Chave {
     pub(crate) fn pragma(&self) -> String {
         format!("\"x'{}'\"", hex(&self.0))
     }
-
-    /// So' para teste: o hexadecimal, para conferir que ele nao vaza.
-    #[doc(hidden)]
-    pub fn hex_para_teste(&self) -> String {
-        hex(&self.0)
-    }
 }
 
 impl fmt::Debug for Chave {

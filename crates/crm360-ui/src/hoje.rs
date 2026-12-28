@@ -145,7 +145,7 @@ pub(crate) fn Hoje() -> Element {
 }
 
 /// A chave, no armazenamento do navegador, do cartao de primeiros passos dispensado.
-pub(crate) const CHAVE_PASSOS: &str = "crm360.passos_dispensados";
+pub(crate) const CHAVE_PASSOS: &str = "crm360_passos_dispensados";
 
 /// Quantos dos 3 passos o banco diz que ja' foram feitos.
 pub(crate) fn passos_feitos(p: &Passos) -> usize {
@@ -170,7 +170,10 @@ fn PrimeirosPassos() -> Element {
         if !pode || dispensado() {
             return None;
         }
-        api.ler::<Passos>("/primeiros-passos").await.ok()
+        api.ler::<Passos>("/primeiros-passos")
+            .await
+            .map_err(|e| api.faltou(e))
+            .ok()
     });
     let Some(Some(p)) = *passos.read() else {
         return rsx! {};

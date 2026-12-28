@@ -12,7 +12,7 @@ use crm360_tipos::email::{
 };
 use dioxus::prelude::*;
 
-use crate::api::{use_api, ErroApi, Metodo};
+use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
@@ -28,12 +28,13 @@ pub(crate) fn porta_ao_trocar(nova: Seguranca, porta: u16) -> u16 {
     }
 }
 
-/// A senha que vai no pedido: apagar = vazia; digitada = ela; nada = ausente (mantem a gravada).
-pub(crate) fn senha_do_pedido(apagar: bool, digitada: &str) -> Option<String> {
+/// A senha que vai no pedido: apagar = vazia; digitada = ela; nada = ausente (mantem a gravada). Refazendo o que nao
+/// se le, nao ha' gravada para manter: nada = vazia (servidor sem senha).
+pub(crate) fn senha_do_pedido(apagar: bool, refazendo: bool, digitada: &str) -> Option<String> {
     if apagar {
         Some(String::new())
     } else if digitada.is_empty() {
-        None
+        refazendo.then(String::new)
     } else {
         Some(digitada.to_string())
     }
@@ -248,7 +249,12 @@ fn nome_da_seguranca(s: Seguranca) -> &'static str {
 pub(crate) fn ServidorDeEmail() -> Element {
     let api = use_api();
     let eu = use_eu();
-    let config = use_resource(move || async move { api.ler::<ConfigEmail>("/email/config").await });
+    // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
+    let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    let config = use_resource(move || async move {
+        recarga();
+        api.ler::<ConfigEmail>("/email/config").await
+    });
     if !eu.perfil.pode(Permissao::IntegracaoGerir) {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
@@ -267,16 +273,30 @@ pub(crate) fn ServidorDeEmail() -> Element {
         }
         match estado {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
+            Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
+                div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
+                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro }
+            },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
-            Some(Ok(c)) => rsx! { EditorEmail { c } },
+            Some(Ok(c)) => rsx! {
+                for c in [c] {
+                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro }
+                }
+            },
         }
         UltimosAvisos {}
     }
 }
 
 #[component]
-fn EditorEmail(c: ConfigEmail) -> Element {
+fn EditorEmail(
+    c: ConfigEmail,
+    refazer: bool,
+    recarga: Signal<u32>,
+    erro: Signal<Option<ErroApi>>,
+) -> Element {
     let api = use_api();
+    let mut refazendo = use_signal(|| refazer);
     let catalogo = use_context::<Signal<Catalogo>>();
     let mut ligado = use_signal(|| c.ligado);
     let mut servidor = use_signal(|| c.servidor.clone());
@@ -290,7 +310,7 @@ fn EditorEmail(c: ConfigEmail) -> Element {
     let mut hora_resumo = use_signal(|| c.hora_resumo);
     let mut endereco = use_signal(|| c.endereco.clone());
     let mut gravada = use_signal(|| c.clone());
-    let mut erro = use_signal(|| None::<ErroApi>);
+    let (mut recarga, mut erro) = (recarga, erro);
     let mut ok = use_signal(|| false);
     let mut resultado = use_signal(|| None::<Result<TesteEmail, ErroApi>>);
     let mut enviando = use_signal(|| false);
@@ -300,13 +320,14 @@ fn EditorEmail(c: ConfigEmail) -> Element {
         porta: porta(),
         seguranca: seguranca(),
         usuario: usuario(),
-        senha: senha_do_pedido(apagar(), &senha()),
+        senha: senha_do_pedido(apagar(), refazendo(), &senha()),
         remetente: remetente(),
         nome_remetente: nome_remetente(),
         hora_resumo: hora_resumo(),
         endereco: endereco(),
+        rev: gravada().rev,
     };
-    let mudou_agora = mudou(&pedido(), &gravada());
+    let mudou_agora = refazendo() || mudou(&pedido(), &gravada());
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -328,9 +349,15 @@ fn EditorEmail(c: ConfigEmail) -> Element {
                 senha.set(String::new());
                 apagar.set(false);
                 gravada.set(g);
+                refazendo.set(false);
                 ok.set(true);
             }
-            Err(e) => erro.set(Some(e)),
+            Err(e) => {
+                if e.status == 409 {
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
         }
         enviando.set(false);
     };
@@ -488,9 +515,15 @@ mod testes {
 
     #[test]
     fn a_senha_em_branco_mantem_e_apagar_manda_vazia() {
-        assert_eq!(senha_do_pedido(false, ""), None);
-        assert_eq!(senha_do_pedido(false, "x y"), Some("x y".into()));
-        assert_eq!(senha_do_pedido(true, "ignorada"), Some(String::new()));
+        assert_eq!(senha_do_pedido(false, false, ""), None);
+        assert_eq!(senha_do_pedido(false, false, "x y"), Some("x y".into()));
+        assert_eq!(
+            senha_do_pedido(true, false, "ignorada"),
+            Some(String::new())
+        );
+        // refazendo, o servidor sem senha tambem grava
+        assert_eq!(senha_do_pedido(false, true, ""), Some(String::new()));
+        assert_eq!(senha_do_pedido(false, true, "x y"), Some("x y".into()));
     }
 
     #[test]

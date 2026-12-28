@@ -243,6 +243,10 @@ pub struct PessoaEntrada {
     /// `true` grava mesmo com outra ficha de mesmo telefone ou e-mail (a pessoa viu o aviso e confirmou).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignorar_parecidas: bool,
+    /// So' na ficha nova: um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque
+    /// a resposta se perdeu, devolve a ficha que ja' foi criada. Vazio = sem essa protecao.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chave_pedido: String,
 }
 
 /// O resultado de gravar.
@@ -685,6 +689,10 @@ pub struct NovaNota {
     /// O meio; sem ele, nota.
     #[serde(default)]
     pub tipo: TipoRegistro,
+    /// Um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque a resposta se
+    /// perdeu, devolve o que ja' foi feito em vez de fazer de novo. Vazio = sem essa protecao.
+    #[serde(default)]
+    pub chave_pedido: String,
 }
 
 /// O cursor de uma pagina da linha do tempo.

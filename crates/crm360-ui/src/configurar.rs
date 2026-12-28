@@ -512,6 +512,12 @@ fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
     }
 }
 
+/// O que nasceu (resposta sem o numero dele e' resposta que nao se le, nao o funil 0).
+#[derive(serde::Deserialize)]
+struct Criado {
+    id: i64,
+}
+
 #[component]
 fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
     let api = use_api();
@@ -531,14 +537,14 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
             etapas: etapas_digitadas(&etapas()),
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, "/funis", &pedido)
+            .enviar::<Criado, _>(Metodo::Post, "/funis", &pedido)
             .await
         {
             Ok(c) => {
                 nome.set(String::new());
                 etapas.set(String::new());
                 aberto.set(false);
-                ao_criar.call(c["id"].as_i64().unwrap_or_default());
+                ao_criar.call(c.id);
             }
             Err(e) => erro.set(Some(e)),
         }

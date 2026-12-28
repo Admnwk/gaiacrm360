@@ -201,6 +201,8 @@ fn a_moeda_segue_a_regra_do_valor_do_negocio() {
     }
     assert_eq!(moeda_texto(280_050), "2.800,50");
     assert_eq!(moeda_texto(5), "0,05");
+    assert_eq!(moeda_texto(-5), "-0,05");
+    assert_eq!(moeda_texto(-280_050), "-2.800,50");
     assert_eq!(ler_moeda(&moeda_texto(123_456_789)), Some(123_456_789));
 }
 
@@ -211,6 +213,10 @@ fn data_sim_nao_e_chave() {
     assert_eq!(d("10/12/2026").as_deref(), Some("2026-12-10"));
     assert_eq!(d("31/02/2026"), None);
     assert_eq!(d("2026-13-01"), None);
+    // o fim do calendario: somar um dia ou trocar o fuso passaria dele
+    for fora in ["9999-12-31", "31/12/9999", "0001-01-01", "01/01/0001"] {
+        assert_eq!(d(fora), None, "{fora}");
+    }
     assert_eq!(d("10/12/26"), None);
     for t in ["sim", "Sim", "S", "1", "true"] {
         assert_eq!(ler_sim_nao(t), Some(true), "{t}");

@@ -506,6 +506,10 @@ fn LinhaCampo(
         }
     };
     let apagar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         erro.set(None);
         match api
             .fazer::<()>(Metodo::Delete, &format!("/campos/{id}?rev={rev}"), None)
@@ -514,6 +518,7 @@ fn LinhaCampo(
             Ok(()) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let e = erro();
     let do_campo = |campo: &str| {
@@ -571,6 +576,7 @@ fn LinhaCampo(
                             }
                         }
                         if c.valores > 0 { small { class: "legenda", {t("extra.tipo_travado")} } }
+                        if tipo() == TipoCampo::Numero { small { class: "legenda", {t("extra.numero_nao_e_dinheiro")} } }
                         if let Some(m) = do_campo("tipo") { small { class: "erro-campo", "{m}" } }
                     }
                     label { class: "campo",
@@ -621,7 +627,7 @@ fn LinhaCampo(
                         if c.valores == 0 {
                             if apagando() {
                                 button { class: "botao pequeno", onclick: move |_| apagando.set(false), {t("geral.cancelar")} }
-                                button { class: "botao pequeno perigo confirmar-apagar", onclick: apagar, {t("extra.confirmar_apagar")} }
+                                button { class: "botao pequeno perigo confirmar-apagar", disabled: enviando(), onclick: apagar, {t("extra.confirmar_apagar")} }
                             } else {
                                 button { class: "botao pequeno contorno apagar-campo", onclick: move |_| apagando.set(true), {t("extra.apagar")} }
                             }
@@ -716,6 +722,7 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
                         option { value: x.codigo(), selected: tipo() == x, {nome_do_tipo(x)} }
                     }
                 }
+                if tipo() == TipoCampo::Numero { small { class: "legenda", {t("extra.numero_nao_e_dinheiro")} } }
             }
             if tipo() == TipoCampo::Opcao {
                 label { class: "campo",

@@ -126,6 +126,8 @@ impl RascunhoTarefa {
             },
             negocio_id,
             responsavel_id: Some(self.responsavel.unwrap_or(eu)),
+            // quem poe e' `Api::criar`
+            chave_pedido: String::new(),
         })
     }
 
@@ -385,6 +387,7 @@ pub(crate) fn Folha() -> Element {
         }
         api.ler::<Vec<Responsavel>>("/responsaveis")
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
     let achadas = use_resource(move || async move {
@@ -398,11 +401,17 @@ pub(crate) fn Folha() -> Element {
             codificar(busca.trim())
         ))
         .await
+        .map_err(|e| api.faltou(e))
         .map(|p| p.itens)
         .unwrap_or_default()
     });
 
-    let mut fechar = move || folha.set(FolhaTarefa(false));
+    // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    let mut fechar = move || {
+        if !enviando() {
+            folha.set(FolhaTarefa(false));
+        }
+    };
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -427,7 +436,20 @@ pub(crate) fn Folha() -> Element {
                 Ok(p) => {
                     locais.set(Vec::new());
                     enviando.set(true);
-                    api.enviar::<Gravado, _>(Metodo::Post, "/tarefas", &p).await
+                    // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim
+                    let gravou = move |_: &Gravado| {
+                        if *rascunho.peek() == r {
+                            rascunho.set(RascunhoTarefa::default());
+                        }
+                        recarga.write().0 += 1;
+                    };
+                    let feito = api.criar_e::<Gravado, _>("/tarefas", &p, gravou).await;
+                    match feito {
+                        Ok(_) => folha.set(FolhaTarefa(false)),
+                        Err(e) => erro.set(Some(e)),
+                    }
+                    enviando.set(false);
+                    return;
                 }
                 Err(v) => {
                     locais.set(v);
@@ -449,6 +471,9 @@ pub(crate) fn Folha() -> Element {
         let Some((id, rev)) = rascunho.peek().editando else {
             return;
         };
+        if enviando() {
+            return;
+        }
         enviando.set(true);
         match api
             .fazer::<()>(Metodo::Delete, &format!("/tarefas/{id}?rev={rev}"), None)
@@ -483,6 +508,7 @@ pub(crate) fn Folha() -> Element {
     rsx! {
         div { class: "veu", onclick: move |_| fechar(),
             div { class: "folha", id: "folha-tarefa", role: "dialog", "aria-label": titulo_folha,
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {titulo_folha} }
@@ -641,6 +667,7 @@ pub(crate) fn LinhaTarefa(
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
     let mut concluindo = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever)
         && (eu.perfil.pode(Permissao::TarefaDeTodos)
             || tarefa.responsavel_id == eu.id
@@ -657,6 +684,10 @@ pub(crate) fn LinhaTarefa(
     let rotulo_concluir = t("tarefa.concluir_rotulo").replace("{titulo}", &tarefa.titulo);
     let para_editar = tarefa.clone();
     let desfazer = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         match api
             .enviar::<Gravado, _>(
                 Metodo::Post,
@@ -668,6 +699,7 @@ pub(crate) fn LinhaTarefa(
             Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let marcada = selecao.is_some_and(|s| s.read().tem(id));
 
@@ -718,7 +750,7 @@ pub(crate) fn LinhaTarefa(
                 }
             }
             if feita && pode {
-                button { class: "botao pequeno", "data-desfazer": "{id}", onclick: desfazer, {t("tarefa.desfazer")} }
+                button { class: "botao pequeno", "data-desfazer": "{id}", disabled: enviando(), onclick: desfazer, {t("tarefa.desfazer")} }
             }
         }
         if concluindo() {

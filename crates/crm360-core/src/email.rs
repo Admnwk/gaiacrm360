@@ -157,7 +157,7 @@ impl Gravada {
         Self::default()
     }
 
-    fn para_tela(&self) -> ConfigEmail {
+    fn para_tela(&self, rev: i64) -> ConfigEmail {
         ConfigEmail {
             ligado: self.ligado,
             servidor: self.servidor.clone(),
@@ -169,6 +169,7 @@ impl Gravada {
             nome_remetente: self.nome_remetente.clone(),
             hora_resumo: self.hora_resumo,
             endereco: self.endereco.clone(),
+            rev,
         }
     }
 }
@@ -238,7 +239,9 @@ async fn gravada(c: &mut SqliteConnection) -> Resultado<Gravada> {
 
 /// A configuracao como a tela mostra (a padrao, desligada, se ninguem mudou).
 pub async fn config(b: &Banco) -> Resultado<ConfigEmail> {
-    Ok(gravada(&mut *b.pool().acquire().await?).await?.para_tela())
+    let mut c = b.pool().acquire().await?;
+    let (g, rev) = configuracao::ler_com_rev::<Gravada>(b, &mut c, CHAVE_CONFIG).await?;
+    Ok(g.unwrap_or_else(Gravada::padrao).para_tela(rev))
 }
 
 /// O servidor com a senha, para a borda.
@@ -258,19 +261,18 @@ pub async fn servidor(b: &Banco) -> Resultado<ServidorEmail> {
 
 /// Um texto que vira linha de cabecalho: todo caractere de controle (inclusive quebra de linha) vira espaco (os
 /// separadores de linha do Unicode ja' sao espaco para a juncao), espacos seguidos viram um, sem espaco nas pontas,
-/// ate' `max` caracteres.
+/// ate' `max` caracteres (o cortado termina em reticencias).
 pub fn linha(texto: &str, max: usize) -> String {
     let trocado: String = texto
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    trocado
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max)
-        .collect()
+    let junto = trocado.split_whitespace().collect::<Vec<_>>().join(" ");
+    if junto.chars().count() <= max {
+        return junto;
+    }
+    let cabe: String = junto.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", cabe.trim_end())
 }
 
 /// Um Message-ID novo: `<32 hexadecimais aleatorios@dominio do remetente>`.
@@ -403,17 +405,8 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
         hora_resumo: s.hora_resumo,
         endereco,
     };
-    sqlx::query(
-        "INSERT INTO configuracao (chave, valor, atualizado_em, atualizado_por) VALUES (?, ?, ?, ?)
-         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em,
-             atualizado_por = excluded.atualizado_por",
-    )
-    .bind(CHAVE_CONFIG)
-    .bind(serde_json::to_string(&nova)?)
-    .bind(&em)
-    .bind(autor.usuario_id)
-    .execute(&mut *tx)
-    .await?;
+    configuracao::conferir_rev::<Gravada>(b, &mut tx, CHAVE_CONFIG, s.rev, |_| true).await?;
+    let rev = configuracao::gravar(b, &mut tx, CHAVE_CONFIG, &nova, &em, autor.usuario_id).await?;
     evento::registrar(
         &mut tx,
         autor,
@@ -438,7 +431,7 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
     )
     .await?;
     tx.commit().await?;
-    Ok(nova.para_tela())
+    Ok(nova.para_tela(rev))
 }
 
 /// Um e-mail a montar: o assunto e o texto (so' texto simples).

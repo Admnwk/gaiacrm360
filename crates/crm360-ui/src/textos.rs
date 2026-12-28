@@ -7,14 +7,17 @@
 //! O texto que vem do servidor (erro, evento) sai do catalogo de `/api/v1/mensagens`; aqui fica o que e' so' da
 //! tela (rotulos, botoes, avisos). O teste confere que toda chave usada no codigo tem texto.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use crm360_tipos::acesso::Perfil;
+
+/// A tabela por chave: cada tela pede dezenas de textos a cada desenho.
+static POR_CHAVE: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| PT_BR.iter().copied().collect());
 
 /// O texto da chave; chave sem texto volta como veio (aparece na tela e o teste reprova antes).
 pub(crate) fn t(chave: &str) -> &str {
-    PT_BR
-        .iter()
-        .find(|(c, _)| *c == chave)
-        .map_or(chave, |(_, texto)| *texto)
+    POR_CHAVE.get(chave).copied().unwrap_or(chave)
 }
 
 /// O nome do perfil.
@@ -33,6 +36,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("geral.tentar_de_novo", "Tentar de novo"),
     ("geral.cancelar", "Cancelar"),
     ("geral.fechar", "Fechar"),
+    (
+        "geral.refazer_config",
+        "Para refazer, preencha de novo e salve: o que está gravado será trocado.",
+    ),
     ("geral.nao_encontrada", "Página não encontrada"),
     (
         "geral.nao_encontrada_detalhe",
@@ -70,9 +77,30 @@ const PT_BR: &[(&str, &str)] = &[
         "O servidor respondeu de um jeito inesperado (código {n}). Tente de novo.",
     ),
     ("erro.sem_servidor", "O servidor não respondeu"),
+    (
+        "erro.demorou",
+        "O servidor demorou demais para responder. O que você pediu pode ter sido feito: confira antes de repetir.",
+    ),
+    (
+        "erro.feito_sem_resposta",
+        "O servidor recebeu o pedido, mas a resposta não pôde ser lida. Confira se foi feito antes de repetir.",
+    ),
+    (
+        "erro.resposta_ilegivel",
+        "A resposta do servidor não pôde ser lida. Recarregue a tela; se continuar, confira se o aplicativo e o servidor são da mesma versão.",
+    ),
+    (
+        "app.certificado_nao_confere",
+        "O certificado do servidor não é o da instalação pareada. Se o servidor mudou, pareie de novo; se não mudou, não continue: a rede pode não ser a da loja.",
+    ),
     ("erro.codigo", "código do erro: {id}"),
     // casca
     ("casca.pessoas", "Pessoas"),
+    (
+        "casca.faltou",
+        "Uma parte desta tela não carregou, e as listas podem estar incompletas. {erro}",
+    ),
+    ("casca.sem_contagem", "Não foi possível contar agora"),
     ("casca.novo", "Novo"),
     ("casca.sair", "Sair"),
     (
@@ -614,6 +642,7 @@ const PT_BR: &[(&str, &str)] = &[
         "ficha.nota_dica",
         "O que aconteceu? Uma ligação, uma visita, um combinado...",
     ),
+    ("ficha.nota_sobrou", "A nota anterior foi gravada. O que está na caixa ainda não."),
     ("ficha.nota_atalho", "Ctrl+Enter anota"),
     ("ficha.meio", "Como foi o contato"),
     ("ficha.por_meio", "Filtrar por meio"),
@@ -634,6 +663,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("trilha.quem", "Quem"),
     ("trilha.todos", "Todos"),
     ("trilha.desde", "Desde"),
+    ("trilha.ao_contrario", "O último dia vem antes do primeiro."),
     ("trilha.ate", "Até"),
     (
         "trilha.cortado",
@@ -692,6 +722,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("extra.dica_moeda", "Ex.: 2.800,00"),
     ("extra.tipo.texto", "Texto"),
     ("extra.tipo.numero", "Número"),
+    ("extra.numero_nao_e_dinheiro", "Serve para medida e quantidade. Para valor em reais, use Moeda."),
     ("extra.tipo.moeda", "Valor em reais"),
     ("extra.tipo.data", "Data"),
     ("extra.tipo.sim_nao", "Sim ou não"),
@@ -1023,6 +1054,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("importar.repete_linha", "repete a linha {n}"),
     ("importar.ja_existe", "já existe: {nome} ({motivo})"),
     ("importar.abrir_ficha", "Abrir a ficha"),
+    ("importar.juntadas", "Linhas em que uma célula entre aspas juntou mais de uma linha do arquivo: {n}. Se não for um endereço ou uma observação de várias linhas, há aspas soltas: corrija a planilha antes de importar."),
     ("importar.amostra", "Viram ficha (amostra)"),
     (
         "importar.sem_consentimento",
@@ -1752,6 +1784,8 @@ const PT_BR: &[(&str, &str)] = &[
     ("titular.abertos", "Em aberto"),
     ("titular.atrasados", "Atrasados"),
     ("titular.nenhum", "Nenhum pedido aqui."),
+    ("titular.cortados", "Mostrando {n} de {total} pedidos."),
+    ("titular.aviso_falhou", "Não foi possível conferir os pedidos do titular. {erro}"),
     ("titular.ficha_fechada", "Ficha anonimizada ou excluída"),
     ("titular.respondido_em", "respondido em {dia}"),
     ("titular.prazo", "Prazo para responder"),
@@ -1762,6 +1796,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("titular.dias", "Dias"),
     ("titular.salvar_prazo", "Salvar"),
     ("titular.prazo_gravado", "Prazo gravado."),
+    ("titular.prazo_ilegivel", "O prazo gravado não pôde ser lido. Informe os dias e salve: sem isso, pedidos novos não são registrados."),
     ("titular.aviso_abertos", "Pedidos do titular em aberto: {n}."),
     (
         "titular.aviso_atrasados",
@@ -1783,6 +1818,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("incidente.registrado", "registrado em {dia}"),
     ("incidente.aberto", "Aberto"),
     ("incidente.encerrado", "Encerrado"),
+    ("incidente.nao_se_le", "Não pôde ser lido"),
     ("incidente.avaliar", "A avaliar"),
     ("incidente.voltar", "Incidentes de segurança"),
     ("incidente.comunicar", "Comunicação"),
@@ -1813,6 +1849,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("incidente.formulario_completo", "Todos os itens preenchidos."),
     ("incidente.formulario_falta", "Faltam itens: complete a avaliação ou os dados do controlador."),
     ("incidente.titulares_n", "{n} titulares"),
+    ("incidente.numero_invalido", "Digite só o número, sem ponto nem texto."),
     ("incidente.titulares_detalhe", "{n} ({c} crianças, {a} adolescentes, {i} idosos)"),
     ("incidente.pequeno_porte", "A organização é agente de tratamento de pequeno porte"),
     ("incidente.pequeno_porte_explica", "Os prazos de comunicar e de complementar contam em dobro. Vale para os incidentes registrados depois; quem declara é a organização."),
