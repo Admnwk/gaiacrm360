@@ -628,6 +628,20 @@ pub(crate) async fn salvar_em(
     let hoje = tempo::data_local(agora, b.fuso());
     let ignorar_parecidas = e.ignorar_parecidas;
     let rev_carregada = e.rev;
+    let chave = std::mem::take(&mut e.chave_pedido);
+    let pedido = evento::pedido(if id.is_none() { &chave } else { "" }, &e)?;
+    // o evento da ficha nova nao tem alvo: quem volta e' ele
+    if let Some(evento_id) =
+        evento::ja_criado(&mut *tx, tipo::PESSOA_CADASTRADA, autor, &pedido).await?
+    {
+        let (id, rev) = sqlx::query_as(
+            "SELECT p.id, p.rev FROM evento e JOIN pessoa p ON p.id = e.pessoa_id WHERE e.id = ?",
+        )
+        .bind(evento_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        return Ok(Gravado { id, rev });
+    }
 
     let atual = match id {
         Some(id) => Some(
@@ -694,7 +708,11 @@ pub(crate) async fn salvar_em(
                 &mut *tx,
                 autor,
                 &em,
-                Novo::de_pessoa(tipo::PESSOA_CADASTRADA, id, dados),
+                Novo::de_pessoa(
+                    tipo::PESSOA_CADASTRADA,
+                    id,
+                    evento::com_chave(dados, &pedido),
+                ),
             )
             .await?;
             (id, 1)

@@ -464,7 +464,8 @@ fn proximo_prazo(i: &Incidente) -> Option<String> {
     })
 }
 
-/// O livro: os abertos primeiro, o conhecido mais recentemente antes.
+/// O livro: os abertos primeiro, o conhecido mais recentemente antes. O que nao se le aparece marcado, entre os abertos:
+/// os prazos dos outros nao podem sumir por causa dele.
 pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
     let mut c = b.pool().acquire().await?;
     let linhas: Vec<LinhaIncidente> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -479,16 +480,41 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
     .await?;
     let locais = datas_locais(&config_em(&mut c).await?)?;
     let mut por_incidente: std::collections::BTreeMap<i64, Vec<PassoGravado>> = Default::default();
+    let mut ilegiveis = BTreeSet::new();
     for p in passos {
-        let (id, p) = gravado(p)?;
-        por_incidente.entry(id).or_default().push(p);
+        let id = p.incidente_id;
+        match gravado(p) {
+            Ok((id, p)) => por_incidente.entry(id).or_default().push(p),
+            // o motivo ja' foi para o registro
+            Err(_) => {
+                ilegiveis.insert(id);
+            }
+        }
     }
     let hoje = tempo::data_local(agora, b.fuso());
     let mut itens: Vec<ResumoIncidente> = linhas
         .into_iter()
         .map(|l| {
             let passos = por_incidente.remove(&l.id).unwrap_or_default();
-            let i = montar(l, passos, &locais)?;
+            let so_o_nome = ResumoIncidente {
+                id: l.id,
+                titulo: l.titulo.clone(),
+                conhecido_em: l.conhecido_em.clone(),
+                estado: EstadoIncidente::Aberto,
+                relevante: None,
+                pendencias: Vec::new(),
+                proximo_prazo: None,
+                dias_restantes: None,
+                ilegivel: true,
+            };
+            if ilegiveis.contains(&l.id) {
+                return Ok(so_o_nome);
+            }
+            let i = match montar(l, passos, &locais) {
+                Ok(i) => i,
+                Err(Erro::Conflito(ILEGIVEL)) => return Ok(so_o_nome),
+                Err(e) => return Err(e),
+            };
             let proximo = proximo_prazo(&i);
             let dias_restantes = proximo
                 .as_deref()
@@ -503,6 +529,7 @@ pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Incidentes> {
                 pendencias: i.pendencias,
                 proximo_prazo: proximo,
                 dias_restantes,
+                ilegivel: false,
             })
         })
         .collect::<Resultado<_>>()?;

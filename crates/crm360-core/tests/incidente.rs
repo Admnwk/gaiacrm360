@@ -922,11 +922,14 @@ async fn passo_que_nao_se_le_e_erro_e_nao_some_do_livro() {
         matches!(r, Err(Erro::Conflito("incidente.ilegivel"))),
         "{r:?}"
     );
-    let r = incidente::listar(&b, AGORA).await;
-    assert!(
-        matches!(r, Err(Erro::Conflito("incidente.ilegivel"))),
-        "{r:?}"
-    );
+    // no livro ele aparece marcado, e os prazos dos outros continuam la'
+    let outro = registrar(&b, "2026-11-26").await;
+    let livro = incidente::listar(&b, AGORA).await.unwrap().itens;
+    let quais: Vec<_> = livro
+        .iter()
+        .map(|x| (x.id, x.ilegivel, x.proximo_prazo.is_some()))
+        .collect();
+    assert_eq!(quais, vec![(i.id, true, false), (outro.id, false, true)]);
 }
 
 /// O prazo do complemento conta do dia do comunicado: dia que nao se le e' erro, e nao um incidente sem esse prazo.

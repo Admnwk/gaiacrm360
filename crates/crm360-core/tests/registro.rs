@@ -292,3 +292,19 @@ async fn repetir_a_nota_sem_resposta_nao_grava_duas() {
             .is_err()
     );
 }
+
+/// A ficha so' com o nome nao tem contato que acuse a repetida: quem segura o segundo pedido e' a chave.
+#[tokio::test]
+async fn repetir_a_ficha_nova_sem_resposta_nao_cria_duas() {
+    let b = banco().await;
+    let maria = |chave: &str| PessoaEntrada {
+        nome: "Maria Souza".into(),
+        chave_pedido: chave.into(),
+        ..Default::default()
+    };
+    let eu = Autor::sistema();
+    let g = pessoa::salvar(&b, None, maria("k1"), &eu).await.unwrap();
+    assert_eq!(pessoa::salvar(&b, None, maria("k1"), &eu).await.unwrap(), g);
+    let outra = pessoa::salvar(&b, None, maria("k2"), &eu).await.unwrap();
+    assert_ne!(outra.id, g.id, "outra chave: outra Maria Souza");
+}

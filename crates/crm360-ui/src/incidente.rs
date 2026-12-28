@@ -157,7 +157,11 @@ pub(crate) fn Livro() -> Element {
                                     }
                                 }
                                 {
-                                    let (texto, classe) = pilula(i.estado, i.dias_restantes, i.relevante);
+                                    let (texto, classe) = if i.ilegivel {
+                                        (t("incidente.nao_se_le").to_string(), "p-parado")
+                                    } else {
+                                        pilula(i.estado, i.dias_restantes, i.relevante)
+                                    };
                                     rsx! { span { class: "pilula {classe}", "data-prazo": "{i.id}", "{texto}" } }
                                 }
                             }

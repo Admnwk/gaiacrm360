@@ -89,12 +89,16 @@ pub(crate) fn ConsultaExterna() -> Element {
     let eu = use_eu();
     let config =
         use_resource(move || async move { api.ler::<ConfigConsulta>("/consulta/config").await });
+    let pode = eu.perfil.pode(Permissao::IntegracaoGerir);
     let provedores = use_resource(move || async move {
+        if !pode {
+            return Ok(Vec::new());
+        }
         api.ler::<Vec<ProvedorConsulta>>("/consulta/provedores")
             .await
             .map_err(|e| api.faltou(e))
     });
-    if !eu.perfil.pode(Permissao::IntegracaoGerir) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
                 p { class: "suave", {t("consulta_cfg.sem_acesso")} }

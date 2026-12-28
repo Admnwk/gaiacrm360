@@ -330,7 +330,8 @@ impl Api {
     }
 
     /// Como [`Self::criar`], e chama `gravou` com o que foi criado mesmo que a tela ja' tenha saido. O rascunho que
-    /// sobrevive a folha se limpa ali: reabrir e salvar de novo criaria outro. So' mexa em sinal da raiz.
+    /// sobrevive a folha se limpa ali: reabrir e salvar de novo criaria outro. So' mexa em sinal da raiz,
+    /// e nao feche a tela ali: quem espera a resposta sumiria antes de seguir (abrir o que foi criado).
     pub(crate) async fn criar_e<T: DeserializeOwned + 'static, C: Serialize>(
         self,
         caminho: &str,

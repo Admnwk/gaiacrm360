@@ -7497,6 +7497,10 @@
             },
             "type": "object"
           },
+          "chave_pedido": {
+            "description": "So' na ficha nova: um texto novo a cada pedido (ate' 64 caracteres). Repetir o pedido com o mesmo texto, porque\na resposta se perdeu, devolve a ficha que ja' foi criada. Vazio = sem essa protecao.",
+            "type": "string"
+          },
           "contatos": {
             "description": "Contatos.",
             "items": {
@@ -8552,6 +8556,10 @@
             "description": "Id.",
             "format": "int64",
             "type": "integer"
+          },
+          "ilegivel": {
+            "description": "Um passo ou uma data deste incidente nao se le: estado, pendencias e prazo nao se sabem.",
+            "type": "boolean"
           },
           "pendencias": {
             "description": "O que falta.",

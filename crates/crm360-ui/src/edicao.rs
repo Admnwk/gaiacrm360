@@ -167,6 +167,8 @@ impl Edicao {
             campos: self.campos_mudados(),
             rev: self.rev,
             ignorar_parecidas,
+            // so' a ficha nova leva chave
+            chave_pedido: String::new(),
         }
     }
 

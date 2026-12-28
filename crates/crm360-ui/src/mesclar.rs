@@ -98,9 +98,10 @@ pub(crate) fn Mesclar(id: i64) -> Element {
     let mut enviando = use_signal(|| false);
     let ficha =
         use_resource(move || async move { api.ler::<DadosFicha>(&format!("/pessoas/{id}")).await });
+    let pode = eu.perfil.pode(Permissao::PessoaMesclar);
     // as parecidas da ficha (documento, contatos, nome) sao as primeiras sugestoes
     let sugeridas = use_resource(move || async move {
-        let Some(Ok(f)) = ficha.read().clone() else {
+        let Some(Ok(f)) = ficha.read().clone().filter(|_| pode) else {
             return Vec::new();
         };
         let pedido = PedidoParecidas {
@@ -149,7 +150,7 @@ pub(crate) fn Mesclar(id: i64) -> Element {
                 .await,
         )
     });
-    if !eu.perfil.pode(Permissao::PessoaMesclar) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px", p { class: "suave", {t("mesclar.sem_acesso")} } }
         };

@@ -12,7 +12,7 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
 * API: as configurações (controlador, prazo do titular, consulta de CNPJ, e-mail, uso pela rede e regra dos backups) têm
   `rev`. O `PUT` leva a revisão lida; se outra pessoa salvou no meio, volta 409 e nada é gravado. Antes o último apagava
   a mudança do outro sem aviso.
-* API: criar negócio, tarefa ou incidente e aplicar uma ação em lote aceitam `chave_pedido`. Repetir o pedido com a mesma
+* API: criar pessoa, negócio, tarefa ou incidente e aplicar uma ação em lote aceitam `chave_pedido`. Repetir o pedido com a mesma
   chave devolve o que já foi feito; a mesma chave para outra coisa volta 409. A tela usa isso quando a resposta se perde
   e a pessoa tenta de novo.
 * A tarefa de hoje com a hora vencida conta como atrasada no Hoje, no menu, no e-mail e na ficha. Antes só a ficha dizia.

@@ -555,8 +555,8 @@ pub async fn exportar(
     agora: OffsetDateTime,
 ) -> Resultado<String> {
     let em = tempo::texto(agora);
-    // a trava desde a primeira leitura: as tabelas saem todas do mesmo instante, e o evento entra junto
-    let mut c = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    // uma transacao de leitura: as tabelas saem todas do mesmo instante, e quem grava enquanto isso nao espera os anexos
+    let mut c = b.pool().begin().await?;
     let g = grupo(&mut c, pessoa_id).await?;
     let mut tabelas = serde_json::Map::new();
     for t in MAPA {
@@ -572,6 +572,7 @@ pub async fn exportar(
     )
     .fetch_all(&mut *c)
     .await?;
+    c.rollback().await?;
     let finalidades: Vec<Value> = finalidades
         .iter()
         .map(|f| serde_json::from_str(f))
@@ -587,6 +588,8 @@ pub async fn exportar(
         FormatoExportacao::Json => serde_json::to_string_pretty(&doc)?,
         FormatoExportacao::Csv => csv(&doc),
     };
+    // sem o evento gravado a exportacao nao sai
+    let mut c = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     evento::registrar(
         &mut c,
         autor,

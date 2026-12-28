@@ -406,7 +406,12 @@ pub(crate) fn Folha() -> Element {
         .unwrap_or_default()
     });
 
-    let mut fechar = move || folha.set(FolhaTarefa(false));
+    // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    let mut fechar = move || {
+        if !enviando() {
+            folha.set(FolhaTarefa(false));
+        }
+    };
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -435,13 +440,13 @@ pub(crate) fn Folha() -> Element {
                     let gravou = move |_: &Gravado| {
                         if *rascunho.peek() == r {
                             rascunho.set(RascunhoTarefa::default());
-                            folha.set(FolhaTarefa(false));
                         }
                         recarga.write().0 += 1;
                     };
                     let feito = api.criar_e::<Gravado, _>("/tarefas", &p, gravou).await;
-                    if let Err(e) = feito {
-                        erro.set(Some(e));
+                    match feito {
+                        Ok(_) => folha.set(FolhaTarefa(false)),
+                        Err(e) => erro.set(Some(e)),
                     }
                     enviando.set(false);
                     return;
@@ -503,6 +508,7 @@ pub(crate) fn Folha() -> Element {
     rsx! {
         div { class: "veu", onclick: move |_| fechar(),
             div { class: "folha", id: "folha-tarefa", role: "dialog", "aria-label": titulo_folha,
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {titulo_folha} }

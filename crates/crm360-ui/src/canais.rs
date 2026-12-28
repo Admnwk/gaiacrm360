@@ -92,10 +92,14 @@ pub(crate) fn Canais() -> Element {
         let _ = recarga();
         api.ler::<Vec<Origem>>("/canais").await
     });
+    let pode = eu.perfil.pode(Permissao::EntradaConfigurar);
     // a versao vigente do texto de marketing (o canal so' diz se pede; o texto e' o da finalidade)
     let finalidades = use_resource(move || async move {
         // rele junto com a lista: o texto pode ter sido publicado depois que a tela abriu
         let _ = recarga();
+        if !pode {
+            return Ok(Vec::new());
+        }
         api.ler::<Vec<crm360_tipos::consentimento::Finalidade>>("/finalidades")
             .await
             .map_err(|e| api.faltou(e))
@@ -106,7 +110,7 @@ pub(crate) fn Canais() -> Element {
         .and_then(|r| r.as_ref().ok())
         .and_then(|v| v.iter().find(|f| f.sistema.as_deref() == Some("marketing")))
         .and_then(|f| f.termo.as_ref().map(|t| t.versao));
-    if !eu.perfil.pode(Permissao::EntradaConfigurar) {
+    if !pode {
         return rsx! {
             div { class: "cartao estreito", style: "margin-top:24px",
                 p { class: "suave", {t("canais.sem_acesso")} }

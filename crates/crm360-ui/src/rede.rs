@@ -84,12 +84,15 @@ fn EditorRede(
     let mut porta = use_signal(|| e.config.porta);
     let mut erro = erro;
     let mut enviando = use_signal(|| false);
+    let mut refazendo = use_signal(|| refazer);
+    // o que esta gravado, com a revisao: salvar de novo antes de a tela reler nao briga com a propria gravacao
+    let mut gravada = use_signal(|| e.config);
     let pedido = move || ConfigRede {
         ligado: ligado(),
         porta: porta(),
-        rev: e.config.rev,
+        rev: gravada().rev,
     };
-    let mudou = refazer || pedido() != e.config;
+    let mudou = refazendo() || pedido() != gravada();
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -100,7 +103,11 @@ fn EditorRede(
             .enviar::<EstadoRede, _>(Metodo::Put, "/rede", &pedido())
             .await
         {
-            Ok(_) => recarga += 1,
+            Ok(g) => {
+                gravada.set(g.config);
+                refazendo.set(false);
+                recarga += 1;
+            }
             Err(x) => {
                 if x.status == 409 {
                     recarga += 1;

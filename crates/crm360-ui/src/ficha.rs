@@ -711,12 +711,15 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
+    // a pessoa mexeu na caixa enquanto gravava: diz que a anterior ja' foi, para nao gravar as duas
+    let mut sobrou = use_signal(|| false);
     let anotar = move || async move {
         if enviando() {
             return;
         }
         enviando.set(true);
         erro.set(None);
+        sobrou.set(false);
         let nota = NovaNota {
             texto: texto(),
             tipo: meio(),
@@ -731,6 +734,7 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
                 // o texto so' sai da caixa depois de gravado: falhou, continua la' para tentar de novo; e so' sai o
                 // que foi gravado, nao o que a pessoa digitou enquanto isso
                 let resto = o_que_falta_gravar(&texto.peek(), &nota.texto);
+                sobrou.set(!resto.is_empty());
                 texto.set(resto);
                 recarregar.call(());
             }
@@ -790,6 +794,7 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
                 }
                 if let Some(m) = erro_texto { small { class: "erro-campo", id: "erro-nota", "{m}" } }
             }
+            if sobrou() { div { class: "aviso", id: "nota-sobrou", role: "status", {t("ficha.nota_sobrou")} } }
             if let Some(e) = geral {
                 Falha { erro: e }
             }

@@ -169,7 +169,12 @@ pub(crate) fn Folha() -> Element {
         .unwrap_or_default()
     });
 
-    let mut fechar = move || folha.set(FolhaNegocio(false));
+    // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    let mut fechar = move || {
+        if !enviando() {
+            folha.set(FolhaNegocio(false));
+        }
+    };
     let salvar = move |_| async move {
         if enviando() {
             return;
@@ -189,7 +194,6 @@ pub(crate) fn Folha() -> Element {
         let gravou = move |_: &Gravado| {
             if *rascunho.peek() == enviado {
                 rascunho.set(RascunhoNegocio::default());
-                folha.set(FolhaNegocio(false));
             }
             recarga.write().0 += 1;
         };
@@ -198,6 +202,7 @@ pub(crate) fn Folha() -> Element {
             .await
         {
             Ok(g) => {
+                folha.set(FolhaNegocio(false));
                 navegador.push(Rota::Negocio { id: g.id });
             }
             Err(e) => erro.set(Some(e)),
@@ -239,6 +244,7 @@ pub(crate) fn Folha() -> Element {
     rsx! {
         div { class: "veu", onclick: move |_| fechar(),
             div { class: "folha", id: "folha-negocio", role: "dialog", "aria-label": t("negocio.novo"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("negocio.novo")} }

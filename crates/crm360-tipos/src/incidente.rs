@@ -485,6 +485,9 @@ pub struct ResumoIncidente {
     pub proximo_prazo: Option<String>,
     /// Dias corridos ate' esse prazo (0 = vence hoje; negativo = atrasado).
     pub dias_restantes: Option<i64>,
+    /// Um passo ou uma data deste incidente nao se le: estado, pendencias e prazo nao se sabem.
+    #[serde(default)]
+    pub ilegivel: bool,
 }
 
 /// O livro.
