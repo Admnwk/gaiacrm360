@@ -170,12 +170,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let mut enviando = use_signal(|| false);
     let busca = busca_do_filtro(&filtro);
     let busca_previa = busca.clone();
+    // so' a troca de acao conta de novo (a previa pede a permissao dela), nao cada letra do titulo
+    let tipo_da_acao = use_memo(move || r.read().acao);
     let mut previa = use_resource(move || {
         let busca = busca_previa.clone();
         async move {
-            // a previa pede a permissao da acao: troca de acao conta de novo
             let acao = AcaoLote {
-                acao: r.read().acao,
+                acao: tipo_da_acao(),
                 ..Default::default()
             };
             api.enviar::<PreviaLote, _>(
@@ -376,6 +377,8 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                     if let Some(g) = geral { Falha { erro: g } }
                     div { class: "acoes",
                         match &*previa.read() {
+                            // a conta de outra acao nao vale para esta
+                            _ if *previa.state().read() == UseResourceState::Pending => rsx! { button { class: "botao cheio", disabled: true, {t("segmento.contando")} } },
                             None => rsx! { button { class: "botao cheio", disabled: true, {t("segmento.contando")} } },
                             Some(Err(x)) => rsx! { Falha { erro: x.clone() } },
                             Some(Ok(p)) => {

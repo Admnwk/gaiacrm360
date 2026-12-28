@@ -12,6 +12,8 @@
 //! Soltar em "Ganhou" fecha com venda (com "Desfazer"); em "Perdeu" pede o motivo. O cartao muda de coluna na hora;
 //! se o servidor recusar (outra pessoa mexeu antes), o quadro recarrega e diz por que.
 
+use std::collections::BTreeMap;
+
 use crm360_tipos::acesso::{Perfil, Permissao};
 use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
 use crm360_tipos::pessoa::{Gravado, Revisao};
@@ -200,6 +202,32 @@ fn acertar_rev(q: &mut Quadro, id: i64, rev: i64) {
     }
 }
 
+/// O cartao pode mandar o movimento agora? Se outro dele ainda nao voltou, fica guardado o destino mais novo.
+fn entrar_na_vez(andando: &mut BTreeMap<i64, Option<i64>>, id: i64, etapa: i64) -> bool {
+    match andando.get_mut(&id) {
+        Some(proxima) => {
+            *proxima = Some(etapa);
+            false
+        }
+        None => {
+            andando.insert(id, None);
+            true
+        }
+    }
+}
+
+/// A resposta chegou: o destino que falta mandar, se o cartao foi solto noutro lugar no meio; senao, a vez acaba.
+fn proxima_etapa(andando: &mut BTreeMap<i64, Option<i64>>, id: i64, gravada: i64) -> Option<i64> {
+    let proxima = andando
+        .get_mut(&id)
+        .and_then(Option::take)
+        .filter(|e| *e != gravada);
+    if proxima.is_none() {
+        andando.remove(&id);
+    }
+    proxima
+}
+
 fn cartao_de(q: &Quadro, id: i64) -> Option<Cartao> {
     q.colunas
         .iter()
@@ -310,6 +338,8 @@ fn Vista(
     let mut anuncio = anuncio;
     let mut menu = use_signal(|| None::<i64>);
     let mut perda = use_signal(|| None::<Cartao>);
+    // os cartoes com um movimento sem resposta ainda, e o destino em que cada um foi solto de novo nesse meio
+    let mut andando = use_signal(BTreeMap::<i64, Option<i64>>::new);
     let meus = so_meus().0.unwrap_or(padrao_meus);
 
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
@@ -355,20 +385,47 @@ fn Vista(
                 .replace("{titulo}", &c.titulo)
                 .replace("{etapa}", &para),
         );
-        let pedido = PedidoMover {
+        // um pedido por cartao de cada vez: o destino novo segue com a revisao que a resposta trouxer
+        if !entrar_na_vez(&mut andando.write(), id, etapa) {
+            return;
+        }
+        let mut pedido = PedidoMover {
             etapa_id: etapa,
             rev: c.rev,
         };
-        match api
-            .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/mover"), &pedido)
-            .await
-        {
-            Ok(g) => acertar_rev(&mut vista.write(), id, g.rev),
-            Err(e) => recusado(e),
+        loop {
+            match api
+                .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/mover"), &pedido)
+                .await
+            {
+                Ok(g) => {
+                    acertar_rev(&mut vista.write(), id, g.rev);
+                    let Some(proxima) = proxima_etapa(&mut andando.write(), id, pedido.etapa_id)
+                    else {
+                        break;
+                    };
+                    pedido = PedidoMover {
+                        etapa_id: proxima,
+                        rev: g.rev,
+                    };
+                }
+                Err(e) => {
+                    andando.write().remove(&id);
+                    recusado(e);
+                    break;
+                }
+            }
         }
     };
 
     let ganhar = move |id: i64| async move {
+        // o movimento que ainda nao voltou muda a revisao: espera por ele (o pedido tem prazo, a espera tambem)
+        for _ in 0..600 {
+            if !andando.peek().contains_key(&id) {
+                break;
+            }
+            crate::api::esperar(100).await;
+        }
         let Some(c) = cartao_de(&vista.peek(), id) else {
             return;
         };
@@ -395,6 +452,9 @@ fn Vista(
     };
 
     let desfazer = move |id: i64, rev: i64| async move {
+        if aviso.peek().is_none() {
+            return;
+        }
         aviso.set(None);
         match api
             .enviar::<Gravado, _>(
@@ -718,7 +778,7 @@ fn Vista(
         if let Some(n) = perda() {
             FolhaPerda {
                 id: n.id,
-                rev: n.rev,
+                rev: cartao_de(&vista.read(), n.id).map_or(n.rev, |c| c.rev),
                 titulo: n.titulo.clone(),
                 ao_terminar: move |gravou: bool| {
                     perda.set(None);
@@ -807,6 +867,22 @@ fn capturar(negocio: i64, pointer: i32) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn o_cartao_solto_de_novo_antes_da_resposta_segue_para_o_ultimo_lugar() {
+        let mut a = BTreeMap::new();
+        assert!(entrar_na_vez(&mut a, 7, 1));
+        assert!(!entrar_na_vez(&mut a, 7, 2));
+        assert!(!entrar_na_vez(&mut a, 7, 3));
+        assert!(entrar_na_vez(&mut a, 8, 1), "outro cartao nao espera");
+        assert_eq!(proxima_etapa(&mut a, 7, 1), Some(3));
+        assert_eq!(proxima_etapa(&mut a, 7, 3), None);
+        assert!(entrar_na_vez(&mut a, 7, 1), "acabou: a vez abre de novo");
+        // solto noutro lugar e devolvido ao que ja' gravou: nada a mandar
+        assert!(!entrar_na_vez(&mut a, 7, 2));
+        assert!(!entrar_na_vez(&mut a, 7, 1));
+        assert_eq!(proxima_etapa(&mut a, 7, 1), None);
+    }
 
     #[test]
     fn o_atributo_sob_o_ponto_vira_o_alvo() {

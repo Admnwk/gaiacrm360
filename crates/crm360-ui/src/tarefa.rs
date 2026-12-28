@@ -453,6 +453,9 @@ pub(crate) fn Folha() -> Element {
         let Some((id, rev)) = rascunho.peek().editando else {
             return;
         };
+        if enviando() {
+            return;
+        }
         enviando.set(true);
         match api
             .fazer::<()>(Metodo::Delete, &format!("/tarefas/{id}?rev={rev}"), None)
@@ -645,6 +648,7 @@ pub(crate) fn LinhaTarefa(
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
     let mut concluindo = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut enviando = use_signal(|| false);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever)
         && (eu.perfil.pode(Permissao::TarefaDeTodos)
             || tarefa.responsavel_id == eu.id
@@ -661,6 +665,10 @@ pub(crate) fn LinhaTarefa(
     let rotulo_concluir = t("tarefa.concluir_rotulo").replace("{titulo}", &tarefa.titulo);
     let para_editar = tarefa.clone();
     let desfazer = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         match api
             .enviar::<Gravado, _>(
                 Metodo::Post,
@@ -672,6 +680,7 @@ pub(crate) fn LinhaTarefa(
             Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let marcada = selecao.is_some_and(|s| s.read().tem(id));
 
@@ -722,7 +731,7 @@ pub(crate) fn LinhaTarefa(
                 }
             }
             if feita && pode {
-                button { class: "botao pequeno", "data-desfazer": "{id}", onclick: desfazer, {t("tarefa.desfazer")} }
+                button { class: "botao pequeno", "data-desfazer": "{id}", disabled: enviando(), onclick: desfazer, {t("tarefa.desfazer")} }
             }
         }
         if concluindo() {

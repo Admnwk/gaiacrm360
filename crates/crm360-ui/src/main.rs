@@ -336,7 +336,9 @@ fn App() -> Element {
     // a primeira carga: o catalogo (sem sessao) e quem esta logado
     let mut tentativa = use_context_provider(|| Signal::new(Tentativa(0)));
     use_effect(move || {
-        let _ = tentativa();
+        let esta = tentativa();
+        // tocar de novo antes da resposta: so' a ultima tentativa decide a tela
+        let passou = move || *tentativa.peek() != esta;
         let mut situacao = situacao;
         if api::precisa_parear() {
             situacao.set(Situacao::Parear { aviso: None });
@@ -344,7 +346,11 @@ fn App() -> Element {
         }
         spawn(async move {
             // sem o catalogo a tela mostraria codigo no lugar de texto
-            match api.ler::<BTreeMap<String, String>>("/mensagens").await {
+            let textos = api.ler::<BTreeMap<String, String>>("/mensagens").await;
+            if passou() {
+                return;
+            }
+            match textos {
                 Ok(m) => catalogo.set(Catalogo(m)),
                 Err(e) => {
                     situacao.set(Situacao::SemServidor(e));
@@ -352,11 +358,19 @@ fn App() -> Element {
                 }
             }
             // "Sair" sem conexao da ultima vez: encerra a sessao antiga antes; sem isso, nao entra
-            if let Err(e) = api.refazer_saida().await {
+            let saida = api.refazer_saida().await;
+            if passou() {
+                return;
+            }
+            if let Err(e) = saida {
                 situacao.set(Situacao::SemServidor(e));
                 return;
             }
-            match api.ler::<Eu>("/eu").await {
+            let eu = api.ler::<Eu>("/eu").await;
+            if passou() {
+                return;
+            }
+            match eu {
                 Ok(eu) => api.entrou(eu),
                 Err(e) if e.status == 401 => situacao.set(Situacao::Fora { aviso: None }),
                 Err(e) => situacao.set(Situacao::SemServidor(e)),

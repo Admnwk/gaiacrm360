@@ -288,6 +288,10 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
         enviando.set(false);
     };
     let testar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         teste.set(None);
         match api
             .enviar::<TesteCanal, _>(Metodo::Post, &format!("/canais/{id}/testar"), &())
@@ -296,6 +300,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             Ok(r) => teste.set(Some(r)),
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let girar = move |_| async move {
         if enviando() {
@@ -413,7 +418,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-canal": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("canais.salvar")} }
-                button { class: "botao", "data-testar-canal": "{id}", onclick: testar, {t("canais.testar")} }
+                button { class: "botao", "data-testar-canal": "{id}", disabled: enviando(), onclick: testar, {t("canais.testar")} }
                 if !formulario {
                     button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado().is_some(), onclick: girar, {t("canais.girar")} }
                 }

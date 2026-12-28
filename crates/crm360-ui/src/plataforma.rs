@@ -511,6 +511,17 @@ pub(crate) fn escuro_do_sistema_depois(quando: impl FnOnce(bool) + 'static) {
     let _ = quando;
 }
 
+/// O nome antigo da preferencia no navegador, para quem ja' tinha escolhido nao perder a escolha.
+#[cfg(any(target_arch = "wasm32", test))]
+fn chave_antiga(chave: &str) -> Option<&'static str> {
+    match chave {
+        crate::casca::CHAVE_BARRA => Some("crm360.barra_recolhida"),
+        crate::hoje::CHAVE_PASSOS => Some("crm360.passos_dispensados"),
+        crate::pessoas::CHAVE_COLUNAS => Some("crm360.pessoas.colunas"),
+        _ => None,
+    }
+}
+
 /// O valor guardado neste navegador (ou na pasta privada do aplicativo), so' para conveniencia de quem usa: barra
 /// recolhida, cartao dispensado, colunas, tema. Pode faltar (janela privada, dado bloqueado): devolve `None` e a
 /// tela segue no padrao.
@@ -519,7 +530,11 @@ pub(crate) fn guardado(chave: &str) -> Option<String> {
     {
         web_sys::window()
             .and_then(|j| j.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(chave).ok().flatten())
+            .and_then(|s| {
+                let ler = |k: &str| s.get_item(k).ok().flatten();
+                // ate' a 0.7.1 o navegador guardava com ponto no nome, que a pasta do aplicativo recusa
+                ler(chave).or_else(|| ler(chave_antiga(chave)?))
+            })
     }
     #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
     {
@@ -1173,6 +1188,25 @@ mod testes {
         let a = agora();
         let depois = OffsetDateTime::now_utc();
         assert!(antes <= a && a <= depois);
+    }
+
+    #[cfg(feature = "nativo")]
+    #[test]
+    fn toda_preferencia_tem_nome_que_o_aplicativo_guarda() {
+        let p = std::env::temp_dir().join(format!("crm360_chaves_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        let g = crate::guarda::Guarda::em(&p);
+        for chave in [
+            crate::casca::CHAVE_BARRA,
+            crate::hoje::CHAVE_PASSOS,
+            crate::pessoas::CHAVE_COLUNAS,
+        ] {
+            g.gravar_preferencia(chave, "1").unwrap();
+            assert_eq!(g.preferencia(chave).as_deref(), Some("1"), "{chave}");
+            assert!(chave_antiga(chave).is_some(), "{chave}");
+        }
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     #[test]

@@ -32,6 +32,10 @@ aplicativo do celular juntos: o aplicativo 0.7.1 não salva configurações com 
   contar; o aviso de pedidos do titular diz quando não pôde conferir.
 * Tela: pedido sem resposta não prende mais o botão. A mensagem separa falta de conexão, demora, resposta ilegível e
   certificado que não é o da instalação.
+* Tela: dois toques seguidos em remover, desfazer, excluir, testar ou desbloquear não mandam dois pedidos. O cartão solto de
+  novo no quadro antes da resposta segue para o último lugar, sem erro.
+* Tela: o que se digita enquanto uma nota é gravada não se perde.
+* Aplicativo: a barra recolhida, os primeiros passos dispensados e as colunas da lista ficam guardados no celular.
 * Configuração gravada e ilegível (e-mail, consulta, controlador) pode ser refeita pela tela.
 
 ## 0.7.1 - 2026-12-27

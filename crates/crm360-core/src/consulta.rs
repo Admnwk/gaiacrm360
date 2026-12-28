@@ -234,6 +234,7 @@ pub async fn config(b: &Banco) -> Resultado<ConfigConsulta> {
         configuracao::ler_com_rev::<ConfigConsulta>(b, &mut c, CHAVE_CONFIG).await?;
     Ok(ConfigConsulta {
         rev,
+        // CALADO-OK: `None` = ninguem gravou ainda, e a tela mostra o padrao; o ilegivel ja' subiu como erro
         ..gravada.unwrap_or_default()
     })
 }

@@ -17,7 +17,7 @@ use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
 
 /// A chave, no armazenamento do navegador, da barra lateral recolhida.
-pub(crate) const CHAVE_BARRA: &str = "crm360.barra_recolhida";
+pub(crate) const CHAVE_BARRA: &str = "crm360_barra_recolhida";
 
 /// O que o "+ Novo" cria.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,11 +190,13 @@ pub(crate) fn Casca() -> Element {
             .map(|c| c.novas)
             .ok()
     });
+    // CALADO-OK: carregando = sem numero; a falha aparece como `?` logo abaixo
     let novas = entradas_novas.read().flatten().unwrap_or(0);
     let sem_contagem_entradas = matches!(*entradas_novas.read(), Some(None));
     // o aviso do que faltou e' da tela de agora
     let mut faltou = use_context::<Signal<api::Faltou>>();
     use_effect(use_reactive!(|rota| {
+        // CALADO-OK: so' liga o efeito a' troca de tela
         let _ = rota;
         faltou.set(api::Faltou::default());
     }));

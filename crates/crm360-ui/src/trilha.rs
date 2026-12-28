@@ -168,6 +168,9 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
                 label { class: "campo",
                     span { {t("trilha.ate")} }
                     input { r#type: "date", id: "filtro-ate", value: "{ate}", oninput: move |ev| ate.set(ev.value()) }
+                    if !desde().is_empty() && !ate().is_empty() && desde() > ate() {
+                        small { class: "erro-campo", id: "trilha-ao-contrario", {t("trilha.ao_contrario")} }
+                    }
                 }
             }
         }

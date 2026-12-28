@@ -408,10 +408,15 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
     let eu = use_eu();
     let mut confirmar = use_signal(|| false);
     let mut resultado = use_signal(|| None::<Desfeita>);
+    let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = l.id;
     let rev = l.rev;
     let desfazer = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
         match api
             .enviar::<Desfeita, _>(
                 Metodo::Post,
@@ -426,6 +431,7 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
             }
             Err(e) => erro.set(Some(e)),
         }
+        enviando.set(false);
     };
     let quando = format!(
         "{} {}",
@@ -454,7 +460,7 @@ fn Lote(l: Importacao, recarga: Signal<u32>) -> Element {
                     span { {t("importar.desfazer_explica")} }
                     div { class: "acoes",
                         button { class: "botao pequeno", onclick: move |_| confirmar.set(false), {t("geral.cancelar")} }
-                        button { class: "botao perigo pequeno", "data-confirmar-desfazer": "{id}", onclick: desfazer, {t("importar.desfazer_confirmar")} }
+                        button { class: "botao perigo pequeno", "data-confirmar-desfazer": "{id}", disabled: enviando(), onclick: desfazer, {t("importar.desfazer_confirmar")} }
                     }
                 }
             }

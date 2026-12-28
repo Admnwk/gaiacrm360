@@ -174,6 +174,7 @@ pub async fn config(b: &Banco) -> Resultado<ConfigIncidente> {
         configuracao::ler_com_rev::<ConfigIncidente>(b, &mut c, CHAVE_CONFIG).await?;
     Ok(ConfigIncidente {
         rev,
+        // CALADO-OK: `None` = ninguem gravou ainda, e a tela mostra o padrao; o ilegivel ja' subiu como erro
         ..gravada.unwrap_or_default()
     })
 }

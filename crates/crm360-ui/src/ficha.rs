@@ -694,6 +694,14 @@ pub(crate) fn linha_do_endereco(e: &crm360_tipos::pessoa::Endereco) -> String {
         .join(" - ")
 }
 
+/// O que ficou na caixa e a nota gravada nao levou.
+fn o_que_falta_gravar(agora: &str, gravado: &str) -> String {
+    agora
+        .strip_prefix(gravado)
+        .map_or(agora, str::trim_start)
+        .to_string()
+}
+
 #[component]
 fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let api = use_api();
@@ -718,8 +726,10 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
             .await
         {
             Ok(_) => {
-                // o texto so' sai da caixa depois de gravado: falhou, continua la' para tentar de novo
-                texto.set(String::new());
+                // o texto so' sai da caixa depois de gravado: falhou, continua la' para tentar de novo; e so' sai o
+                // que foi gravado, nao o que a pessoa digitou enquanto isso
+                let resto = o_que_falta_gravar(&texto.peek(), &nota.texto);
+                texto.set(resto);
                 recarregar.call(());
             }
             Err(e) => erro.set(Some(e)),
@@ -1142,6 +1152,13 @@ mod testes {
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect(),
         )
+    }
+
+    #[test]
+    fn a_nota_gravada_so_tira_da_caixa_o_que_levou() {
+        assert_eq!(o_que_falta_gravar("Ligou", "Ligou"), "");
+        assert_eq!(o_que_falta_gravar("Ligou\nPediu", "Ligou"), "Pediu");
+        assert_eq!(o_que_falta_gravar("Outra", "Ligou"), "Outra");
     }
 
     #[test]

@@ -116,6 +116,9 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
 
     let mut camera = use_signal(|| false);
     let subir = move |nome: String, conteudo: String| async move {
+        if enviando() {
+            return;
+        }
         enviando.set(true);
         let p = NovoAnexo { nome, conteudo };
         match api
@@ -213,7 +216,12 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                     button {
                                         class: "botao pequeno perigo",
                                         "data-confirmar-remover": "{anx.id}",
+                                        disabled: enviando(),
                                         onclick: move |_| async move {
+                                            if enviando() {
+                                                return;
+                                            }
+                                            enviando.set(true);
                                             erro.set(None);
                                             match api.fazer::<()>(Metodo::Delete, &format!("/anexos/{}", anx.id), None).await {
                                                 Ok(()) => {
@@ -224,6 +232,7 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                                 }
                                                 Err(e) => erro.set(Some(e)),
                                             }
+                                            enviando.set(false);
                                         },
                                         {t("anexo.confirmar_remover")}
                                     }

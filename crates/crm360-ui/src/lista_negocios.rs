@@ -272,16 +272,19 @@ pub(crate) fn Negocios() -> Element {
                 .ler::<Vec<Funil>>("/funis")
                 .await
                 .map_err(|e| api.faltou(e))
+                // CALADO-OK: a casca avisa que uma parte da tela nao carregou
                 .unwrap_or_default(),
             motivos: api
                 .ler::<Vec<MotivoPerda>>("/motivos-perda")
                 .await
                 .map_err(|e| api.faltou(e))
+                // CALADO-OK: a casca avisa que uma parte da tela nao carregou
                 .unwrap_or_default(),
             responsaveis: api
                 .ler::<Vec<Responsavel>>("/responsaveis")
                 .await
                 .map_err(|e| api.faltou(e))
+                // CALADO-OK: a casca avisa que uma parte da tela nao carregou
                 .unwrap_or_default(),
         }
     });

@@ -659,6 +659,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("trilha.quem", "Quem"),
     ("trilha.todos", "Todos"),
     ("trilha.desde", "Desde"),
+    ("trilha.ao_contrario", "O último dia vem antes do primeiro."),
     ("trilha.ate", "Até"),
     (
         "trilha.cortado",

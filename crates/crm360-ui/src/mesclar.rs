@@ -314,6 +314,7 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
     });
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut aviso = use_signal(|| None::<String>);
+    let mut enviando = use_signal(|| false);
     let v = lista.read().clone().unwrap_or_default();
     if v.is_empty() {
         return rsx! {};
@@ -335,7 +336,12 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                             button {
                                 class: "botao pequeno",
                                 "data-desfazer-mescla": "{m.id}",
+                                disabled: enviando(),
                                 onclick: move |_| async move {
+                                    if enviando() {
+                                        return;
+                                    }
+                                    enviando.set(true);
                                     erro.set(None);
                                     match api.enviar::<MesclaDesfeita, _>(Metodo::Post, &format!("/mescla/{}/desfazer", m.id), &Revisao { rev: m.rev }).await {
                                         Ok(d) => {
@@ -350,6 +356,7 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                                         }
                                         Err(e) => erro.set(Some(e)),
                                     }
+                                    enviando.set(false);
                                 },
                                 {t("mesclar.desfazer")}
                             }

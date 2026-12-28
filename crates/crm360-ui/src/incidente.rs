@@ -781,6 +781,7 @@ fn numeros<const N: usize>(campos: [(&str, String); N]) -> Result<[i64; N], Box<
         })
         .collect();
     if errados.is_empty() {
+        // CALADO-OK: nenhum vira 0 aqui, os que nao se leem ja' sairam como erro no campo
         Ok(campos.map(|(_, v)| numero(&v).unwrap_or_default()))
     } else {
         Err(Box::new(ErroApi {

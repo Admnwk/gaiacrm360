@@ -223,7 +223,7 @@ impl Filtro {
 /// Quantos campos cabem como coluna (o mesmo teto do servidor).
 pub(crate) const MAX_COLUNAS: usize = 3;
 /// Onde o navegador guarda as colunas escolhidas.
-const CHAVE_COLUNAS: &str = "crm360.pessoas.colunas";
+pub(crate) const CHAVE_COLUNAS: &str = "crm360_pessoas_colunas";
 
 /// As condicoes do filtro pelo tipo do campo: `(valor do seletor, texto)`. Sem dado pessoal (`ver_pii` falso), o
 /// campo sensivel so' filtra por ter ou nao ter valor (o servidor recusa o resto).
