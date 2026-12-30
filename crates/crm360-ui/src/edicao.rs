@@ -1453,6 +1453,8 @@ mod testes {
         // o acento separado da letra (texto copiado do macOS, por exemplo) e' o mesmo acento
         assert!(ed.adicionar_tag("Fam\u{ed}lia"));
         assert!(!ed.adicionar_tag("fami\u{301}lia"));
+        assert!(ed.adicionar_tag("tup\u{129}"));
+        assert!(!ed.adicionar_tag("tupi\u{303}"));
     }
 
     #[test]
