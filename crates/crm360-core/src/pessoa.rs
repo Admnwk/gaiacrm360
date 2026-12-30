@@ -63,7 +63,7 @@ pub(crate) fn etiqueta_limpa(t: &str) -> String {
     texto::espacos_simples(t).to_lowercase().nfc().collect()
 }
 
-/// Regrava pela [`etiqueta_limpa`] as etiquetas que uma versao anterior gravou com o acento separado da letra (NFD). A
+/// Regrava em NFC as etiquetas que uma versao anterior gravou com o acento separado da letra (NFD). A
 /// ficha que tinha as duas formas fica com uma. Roda ao abrir o banco; devolve quantas etiquetas acertou.
 pub async fn juntar_etiquetas(b: &Banco) -> Resultado<u64> {
     juntar_etiquetas_pool(b.pool()).await
