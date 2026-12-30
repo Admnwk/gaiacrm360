@@ -657,26 +657,31 @@ async fn juntar_etiquetas_deixa_como_esta_a_que_foi_tirada_e_veio_de_novo() {
 /// Desfazer a primeira mescla, cuja etiqueta a pessoa ja' tinha tirado, nao leva a que veio na segunda.
 #[tokio::test]
 async fn desfazer_a_mescla_da_etiqueta_ja_tirada_deixa_a_que_veio_depois() {
-    let b = banco().await;
-    let f = salvar(&b, entrada("Ana Souza")).await;
-    let s1 = salvar(&b, entrada("Ana S.")).await;
-    por_etiqueta(&b, s1, "fami\u{301}lia").await;
-    let primeira = mesclar(&b, f, s1, vec![]).await;
-    sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
-        .bind(f)
-        .execute(b.pool())
-        .await
-        .unwrap();
-    let s2 = salvar(&b, entrada("Ana So.")).await;
-    por_etiqueta(&b, s2, "fam\u{ed}lia").await;
-    mesclar(&b, f, s2, vec![]).await;
-    pessoa::juntar_etiquetas(&b).await.unwrap();
-    let m = mescla::da_ficha(&b, f).await.unwrap();
-    let rev = m.iter().find(|m| m.id == primeira).unwrap().rev;
-    mescla::desfazer(&b, primeira, rev, &Autor::sistema(), tempo::agora())
-        .await
-        .unwrap();
-    assert_eq!(ficha(&b, f).await.tags, ["fam\u{ed}lia"]);
+    for (tirada, veio) in [
+        ("fami\u{301}lia", "fam\u{ed}lia"),
+        ("fam\u{ed}lia", "fami\u{301}lia"),
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s1 = salvar(&b, entrada("Ana S.")).await;
+        por_etiqueta(&b, s1, tirada).await;
+        let primeira = mesclar(&b, f, s1, vec![]).await;
+        sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
+            .bind(f)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        let s2 = salvar(&b, entrada("Ana So.")).await;
+        por_etiqueta(&b, s2, veio).await;
+        mesclar(&b, f, s2, vec![]).await;
+        pessoa::juntar_etiquetas(&b).await.unwrap();
+        let m = mescla::da_ficha(&b, f).await.unwrap();
+        let rev = m.iter().find(|m| m.id == primeira).unwrap().rev;
+        mescla::desfazer(&b, primeira, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!(ficha(&b, f).await.tags, ["fam\u{ed}lia"], "{veio:?}");
+    }
 }
 
 #[tokio::test]
