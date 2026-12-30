@@ -100,36 +100,55 @@ pub(crate) async fn juntar_etiquetas_pool(pool: &SqlitePool) -> Resultado<u64> {
 }
 
 /// Desfazer uma mescla tira da ficha que ficou as etiquetas do registro, pelo texto: ele passa para a forma limpa junto
-/// com elas. A etiqueta que a ficha tem e nao esta' no registro e' dela, e sai do registro a que ficaria igual. Roda
-/// antes de as etiquetas mudarem.
+/// com elas. A etiqueta que a ficha tem e nenhum registro cita e' dela, e nao sai com mescla nenhuma; a que veio em
+/// duas mesclas fica no registro da primeira, como em qualquer mescla. Roda antes de as etiquetas mudarem.
 async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<()> {
-    let mesclas: Vec<(i64, i64, String)> =
-        sqlx::query_as("SELECT id, ficou_id, registro FROM mescla WHERE desfeita_em IS NULL")
-            .fetch_all(&mut *c)
-            .await?;
-    for (id, ficou, registro) in mesclas {
-        // o registro que nao se le fica como esta': desfazer essa mescla ja' para e avisa, e o banco tem de abrir
-        let Ok(mut registro) = serde_json::from_str::<Value>(&registro) else {
+    let linhas: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT id, ficou_id, registro FROM mescla WHERE desfeita_em IS NULL ORDER BY id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    // por ficha que ficou: (mescla, registro, etiquetas que passaram)
+    let mut por_ficha: BTreeMap<i64, Vec<(i64, Value, BTreeSet<String>)>> = BTreeMap::new();
+    for (id, ficou, registro) in linhas {
+        // o registro sem lista (ficha anonimizada) ou que nao se le fica como esta': desfazer essa mescla ja' para e
+        // avisa, e o banco tem de abrir
+        let Ok(registro) = serde_json::from_str::<Value>(&registro) else {
             continue;
         };
-        // sem a lista: ficha anonimizada (nao se desfaz)
-        let Some(lista) = registro.get("tags").and_then(Value::as_array) else {
-            continue;
-        };
-        let passadas: BTreeSet<&str> = lista.iter().filter_map(Value::as_str).collect();
-        let dela: BTreeSet<String> = tags_de(&mut *c, ficou)
+        let passadas = registro
+            .get("tags")
+            .and_then(Value::as_array)
+            .and_then(|l| {
+                l.iter()
+                    .map(|t| t.as_str().map(String::from))
+                    .collect::<Option<BTreeSet<String>>>()
+            });
+        if let Some(passadas) = passadas {
+            por_ficha
+                .entry(ficou)
+                .or_default()
+                .push((id, registro, passadas));
+        }
+    }
+    for (ficou, mesclas) in por_ficha {
+        let mut fora: BTreeSet<String> = tags_de(&mut *c, ficou)
             .await?
             .iter()
-            .filter(|t| !passadas.contains(t.as_str()))
+            .filter(|t| !mesclas.iter().any(|m| m.2.contains(*t)))
             .map(|t| etiqueta_limpa(t))
             .collect();
-        let limpas: BTreeSet<String> = passadas.iter().map(|t| etiqueta_limpa(t)).collect();
-        registro["tags"] = json!(limpas.difference(&dela).collect::<Vec<_>>());
-        sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
-            .bind(registro.to_string())
-            .bind(id)
-            .execute(&mut *c)
-            .await?;
+        for (id, mut registro, passadas) in mesclas {
+            let limpas: BTreeSet<String> = passadas.iter().map(|t| etiqueta_limpa(t)).collect();
+            let ficam: Vec<String> = limpas.difference(&fora).cloned().collect();
+            registro["tags"] = json!(&ficam);
+            fora.extend(ficam);
+            sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+                .bind(registro.to_string())
+                .bind(id)
+                .execute(&mut *c)
+                .await?;
+        }
     }
     Ok(())
 }

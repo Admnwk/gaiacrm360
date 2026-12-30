@@ -567,12 +567,7 @@ async fn desfazer_mescla_de_antes_das_etiquetas_se_juntarem_tira_so_a_que_veio_d
         let s = salvar(&b, entrada("Ana S.")).await;
         for (id, tags) in [(f, &dela), (s, &da_outra)] {
             for t in tags {
-                sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-                    .bind(id)
-                    .bind(*t)
-                    .execute(b.pool())
-                    .await
-                    .unwrap();
+                por_etiqueta(&b, id, t).await;
             }
         }
         let id = mesclar(&b, f, s, vec![]).await;
@@ -585,6 +580,60 @@ async fn desfazer_mescla_de_antes_das_etiquetas_se_juntarem_tira_so_a_que_veio_d
         assert_eq!(ficha(&b, f).await.tags, depois, "{dela:?} {da_outra:?}");
         assert!(ficha(&b, s).await.tags.contains(&JUNTO.to_string()));
     }
+}
+
+/// Poe na ficha a etiqueta direto no banco, na forma dada.
+async fn por_etiqueta(b: &Banco, id: i64, t: &str) {
+    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+        .bind(id)
+        .bind(t)
+        .execute(b.pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_etiqueta_que_veio_em_duas_mesclas_antigas_sai_com_a_primeira() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut feitas = Vec::new();
+    for t in ["fami\u{301}lia", "fam\u{ed}lia"] {
+        let s = salvar(&b, entrada("Ana S.")).await;
+        por_etiqueta(&b, s, t).await;
+        feitas.push(mesclar(&b, f, s, vec![]).await);
+    }
+    pessoa::juntar_etiquetas(&b).await.unwrap();
+    for (id, sobra) in [(feitas[1], 1), (feitas[0], 0)] {
+        let rev = mescla::da_ficha(&b, f)
+            .await
+            .unwrap()
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .rev;
+        mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!(ficha(&b, f).await.tags.len(), sobra);
+    }
+}
+
+#[tokio::test]
+async fn juntar_etiquetas_nao_mexe_no_registro_que_nao_se_le() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    por_etiqueta(&b, s, "fami\u{301}lia").await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    sqlx::query("UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(1, 'x')) WHERE id = ?")
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 1);
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    let r = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora()).await;
+    assert!(matches!(r, Err(Erro::Interno(_))), "{r:?}");
 }
 
 #[tokio::test]
