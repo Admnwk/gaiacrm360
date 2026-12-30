@@ -594,27 +594,61 @@ async fn por_etiqueta(b: &Banco, id: i64, t: &str) {
 
 #[tokio::test]
 async fn a_etiqueta_que_veio_em_duas_mesclas_antigas_sai_com_a_primeira() {
-    let b = banco().await;
-    let f = salvar(&b, entrada("Ana Souza")).await;
-    let mut feitas = Vec::new();
-    for t in ["fami\u{301}lia", "fam\u{ed}lia"] {
-        let s = salvar(&b, entrada("Ana S.")).await;
-        por_etiqueta(&b, s, t).await;
-        feitas.push(mesclar(&b, f, s, vec![]).await);
+    for formas in [
+        ["fami\u{301}lia", "fam\u{ed}lia"],
+        ["fam\u{ed}lia", "fami\u{301}lia"],
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let mut feitas = Vec::new();
+        for t in formas {
+            let s = salvar(&b, entrada("Ana S.")).await;
+            por_etiqueta(&b, s, t).await;
+            feitas.push(mesclar(&b, f, s, vec![]).await);
+        }
+        pessoa::juntar_etiquetas(&b).await.unwrap();
+        for (id, sobra) in [(feitas[1], 1), (feitas[0], 0)] {
+            let m = mescla::da_ficha(&b, f).await.unwrap();
+            let rev = m.iter().find(|m| m.id == id).unwrap().rev;
+            mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+                .await
+                .unwrap();
+            assert_eq!(ficha(&b, f).await.tags.len(), sobra, "{formas:?}");
+        }
     }
-    pessoa::juntar_etiquetas(&b).await.unwrap();
-    for (id, sobra) in [(feitas[1], 1), (feitas[0], 0)] {
-        let rev = mescla::da_ficha(&b, f)
+}
+
+/// A etiqueta que veio em duas mesclas, com a primeira ja' tirada da ficha pela pessoa: desfazer a segunda tira a dela.
+#[tokio::test]
+async fn juntar_etiquetas_deixa_como_esta_a_que_foi_tirada_e_veio_de_novo() {
+    for (primeira, segunda) in [
+        ("vip", "vip"),
+        ("fami\u{301}lia", "fam\u{ed}lia"),
+        ("fam\u{ed}lia", "fami\u{301}lia"),
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s1 = salvar(&b, entrada("Ana S.")).await;
+        por_etiqueta(&b, s1, primeira).await;
+        mesclar(&b, f, s1, vec![]).await;
+        sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
+            .bind(f)
+            .execute(b.pool())
             .await
-            .unwrap()
-            .iter()
-            .find(|m| m.id == id)
-            .unwrap()
-            .rev;
+            .unwrap();
+        let s2 = salvar(&b, entrada("Ana So.")).await;
+        por_etiqueta(&b, s2, segunda).await;
+        let id = mesclar(&b, f, s2, vec![]).await;
+        // o que faz o acerto rodar pode estar em outra ficha
+        let outra = salvar(&b, entrada("Bia Lima")).await;
+        por_etiqueta(&b, outra, "ac\u{327}a\u{303}o").await;
+        assert!(pessoa::juntar_etiquetas(&b).await.unwrap() > 0);
+        let m = mescla::da_ficha(&b, f).await.unwrap();
+        let rev = m.iter().find(|m| m.id == id).unwrap().rev;
         mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
             .await
             .unwrap();
-        assert_eq!(ficha(&b, f).await.tags.len(), sobra);
+        assert!(ficha(&b, f).await.tags.is_empty(), "{segunda:?}");
     }
 }
 
@@ -625,11 +659,14 @@ async fn juntar_etiquetas_nao_mexe_no_registro_que_nao_se_le() {
     let s = salvar(&b, entrada("Ana S.")).await;
     por_etiqueta(&b, s, "fami\u{301}lia").await;
     let id = mesclar(&b, f, s, vec![]).await;
-    sqlx::query("UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(1, 'x')) WHERE id = ?")
-        .bind(id)
-        .execute(b.pool())
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(1, ?)) WHERE id = ?",
+    )
+    .bind("fami\u{301}lia")
+    .bind(id)
+    .execute(b.pool())
+    .await
+    .unwrap();
     assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 1);
     let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
     let r = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora()).await;

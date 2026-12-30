@@ -132,17 +132,35 @@ async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<(
         }
     }
     for (ficou, mesclas) in por_ficha {
-        let mut fora: BTreeSet<String> = tags_de(&mut *c, ficou)
-            .await?
+        let na_ficha: BTreeSet<String> = tags_de(&mut *c, ficou).await?.into_iter().collect();
+        // so' mudam as etiquetas que tinham, na ficha ou num registro, a forma separada; as outras ficam como estao
+        let mudam: BTreeSet<String> = mesclas
+            .iter()
+            .flat_map(|m| &m.2)
+            .chain(&na_ficha)
+            .filter(|t| etiqueta_limpa(t) != **t)
+            .map(|t| etiqueta_limpa(t))
+            .collect();
+        let mut fora: BTreeSet<String> = na_ficha
             .iter()
             .filter(|t| !mesclas.iter().any(|m| m.2.contains(*t)))
             .map(|t| etiqueta_limpa(t))
             .collect();
         for (id, mut registro, passadas) in mesclas {
-            let limpas: BTreeSet<String> = passadas.iter().map(|t| etiqueta_limpa(t)).collect();
-            let ficam: Vec<String> = limpas.difference(&fora).cloned().collect();
-            registro["tags"] = json!(&ficam);
-            fora.extend(ficam);
+            // a que a ficha ja' nao tinha naquela forma nao tem o que desfazer
+            let ficam: BTreeSet<String> = passadas
+                .iter()
+                .map(|t| (t, etiqueta_limpa(t)))
+                .filter(|(t, limpa)| {
+                    !mudam.contains(limpa) || (na_ficha.contains(*t) && !fora.contains(limpa))
+                })
+                .map(|(_, limpa)| limpa)
+                .collect();
+            fora.extend(ficam.iter().cloned());
+            if ficam == passadas {
+                continue;
+            }
+            registro["tags"] = json!(ficam);
             sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
                 .bind(registro.to_string())
                 .bind(id)
