@@ -552,6 +552,36 @@ async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_dep
 }
 
 #[tokio::test]
+async fn etiqueta_antiga_com_o_acento_separado_passa_uma_vez_e_desfazer_tira() {
+    const JUNTO: &str = "fam\u{ed}lia";
+    let b = banco().await;
+    // como uma versao anterior gravava o texto copiado com o acento separado da letra
+    let antiga = |id: i64| {
+        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+            .bind(id)
+            .bind("fami\u{301}lia")
+    };
+    let mut com = entrada("Ana Souza");
+    com.tags = vec![JUNTO.into()];
+    let f = salvar(&b, com).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    antiga(s).execute(b.pool()).await.unwrap();
+    mesclar(&b, f, s, vec![]).await;
+    assert_eq!(ficha(&b, f).await.tags, [JUNTO], "a que fica ja' tinha");
+
+    let f = salvar(&b, entrada("Bia Lima")).await;
+    let s = salvar(&b, entrada("Bia L.")).await;
+    antiga(s).execute(b.pool()).await.unwrap();
+    let id = mesclar(&b, f, s, vec![]).await;
+    assert_eq!(ficha(&b, f).await.tags, [JUNTO]);
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    assert!(ficha(&b, f).await.tags.is_empty());
+}
+
+#[tokio::test]
 async fn campo_que_mudou_depois_da_mescla_fica_e_e_avisado() {
     let b = banco().await;
     let f = salvar(&b, entrada("Ana S.")).await;

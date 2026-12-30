@@ -34,7 +34,7 @@ use time::OffsetDateTime;
 use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
-use crate::pessoa::IDS_DA_FICHA;
+use crate::pessoa::{self, IDS_DA_FICHA};
 use crate::{acaso, tempo, texto};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -190,17 +190,17 @@ async fn o_que_passa(c: &mut SqliteConnection, f: i64, s: i64) -> Resultado<Pass
         .bind(f)
         .fetch_all(&mut *c)
         .await?
-        .into_iter()
+        .iter()
+        .map(|t: &String| pessoa::etiqueta_limpa(t))
         .collect();
-    p.tags = sqlx::query_scalar::<_, String>(
-        "SELECT tag FROM pessoa_tag WHERE pessoa_id = ? ORDER BY tag",
-    )
-    .bind(s)
-    .fetch_all(&mut *c)
-    .await?
-    .into_iter()
-    .filter(|t| !tf.contains(t))
-    .collect();
+    let ts: BTreeSet<String> = sqlx::query_scalar("SELECT tag FROM pessoa_tag WHERE pessoa_id = ?")
+        .bind(s)
+        .fetch_all(&mut *c)
+        .await?
+        .iter()
+        .map(|t: &String| pessoa::etiqueta_limpa(t))
+        .collect();
+    p.tags = ts.difference(&tf).cloned().collect();
     // vinculo da que sai com uma empresa: passa, menos com a propria ficha que fica (seria ela com ela mesma) ou com
     // empresa que a que fica ja' tem
     p.vinculos_pessoa = sqlx::query_scalar(
@@ -751,9 +751,11 @@ pub async fn desfazer(
         let tags = tags.as_array().ok_or_else(|| registro_ilegivel("tags"))?;
         for t in tags {
             let t = t.as_str().ok_or_else(|| registro_ilegivel("tags"))?;
-            sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag = ?")
+            let [limpa, separada] = pessoa::etiqueta_gravada(t);
+            sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag IN (?, ?)")
                 .bind(ficou)
-                .bind(t)
+                .bind(limpa)
+                .bind(separada)
                 .execute(&mut *tx)
                 .await?;
         }

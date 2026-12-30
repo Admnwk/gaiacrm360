@@ -34,7 +34,7 @@ use crate::campo::{self, Filtro, NomesFiltro, PedidoFiltro};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{self, Codigo, Idioma};
-use crate::pessoa::Visao;
+use crate::pessoa::{self, Visao};
 use crate::{tempo, texto};
 
 /// Tipos de evento do segmento.
@@ -231,8 +231,8 @@ async fn condicao(
             ("p.tipo = ?".into(), vec![Filtro::Texto(t.codigo().into())])
         }
         TipoCondicao::Etiqueta => {
-            // como a ficha grava: espacos simples, minuscula
-            let t = texto::espacos_simples(&x.valor).to_lowercase();
+            let formas = pessoa::etiqueta_gravada(&x.valor);
+            let t = &formas[0];
             if t.is_empty() {
                 return Err(Erro::campo(format!("{lugar}.valor"), "geral.obrigatorio"));
             }
@@ -240,8 +240,9 @@ async fn condicao(
                 return Err(Erro::campo(format!("{lugar}.valor"), "geral.muito_longo"));
             }
             (
-                "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
-                vec![Filtro::Texto(t)],
+                "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag IN (?, ?))"
+                    .into(),
+                formas.map(Filtro::Texto).into(),
             )
         }
         TipoCondicao::Responsavel => match x.usuario_id {

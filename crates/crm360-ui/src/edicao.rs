@@ -25,6 +25,7 @@ use crm360_tipos::pessoa::{
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::busca::dobrar;
 use crate::entrar::Falha;
 use crate::formato::{codificar, nome_da_origem, nome_do_contato, nome_do_estagio, ORIGENS};
 use crate::textos::t;
@@ -320,10 +321,10 @@ pub(crate) struct Rascunhos(pub(crate) BTreeMap<i64, RascunhoEdicao>);
 
 /// As etiquetas para sugerir: as em uso que a ficha ainda nao tem, que contem o digitado, no maximo 8.
 pub(crate) fn sugestoes(todas: &[Etiqueta], ed: &Edicao, digitado: &str) -> Vec<String> {
-    let d = digitado.trim().to_lowercase();
+    let d = dobrar(digitado.trim());
     todas
         .iter()
-        .filter(|e| !ed.tags.contains(&e.nome) && e.nome.contains(&d))
+        .filter(|e| !ed.tags.contains(&e.nome) && dobrar(&e.nome).contains(&d))
         .take(8)
         .map(|e| e.nome.clone())
         .collect()
@@ -1462,6 +1463,17 @@ mod testes {
             .collect();
         assert_eq!(sugestoes(&todas, &ed, ""), ["atacado", "varejo", "bairro"]);
         assert_eq!(sugestoes(&todas, &ed, " VA "), ["varejo"]);
+        let familia = [Etiqueta {
+            nome: "fam\u{ed}lia".into(),
+            pessoas: 1,
+        }];
+        for digitado in ["FAM\u{cd}", "fami\u{301}", "fami"] {
+            assert_eq!(
+                sugestoes(&familia, &ed, digitado),
+                ["fam\u{ed}lia"],
+                "{digitado:?}"
+            );
+        }
         let muitas: Vec<Etiqueta> = (0..20)
             .map(|i| Etiqueta {
                 nome: format!("t{i}"),

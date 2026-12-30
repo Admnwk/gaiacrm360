@@ -44,11 +44,13 @@ pub(crate) fn atalho_da_busca(
     tecla == "/" && !alvo_editavel && !meta && (altgr || (!ctrl && !alt))
 }
 
-/// Sem acento e minusculo, para casar o que se digita com o texto das acoes (que sao do proprio programa).
+/// Sem acento e minusculo, para casar o que se digita com o texto das acoes e das etiquetas. O acento que vem separado
+/// da letra (U+0300 a U+036F, texto copiado do macOS, por exemplo) sai tambem.
 pub(crate) fn dobrar(texto: &str) -> String {
     texto
         .to_lowercase()
         .chars()
+        .filter(|c| !matches!(c, '\u{300}'..='\u{36f}'))
         .map(|c| match c {
             'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
             'é' | 'è' | 'ê' | 'ë' => 'e',
@@ -605,6 +607,9 @@ mod testes {
         assert_eq!(dobrar("Configurações"), "configuracoes");
         assert_eq!(dobrar("NEGÓCIO"), "negocio");
         assert_eq!(dobrar("Ação"), "acao");
+        // o acento separado da letra (texto copiado do macOS, por exemplo) da' na mesma forma
+        assert_eq!(dobrar("Nego\u{301}cio"), "negocio");
+        assert_eq!(dobrar("CONFIGURAC\u{327}O\u{303}ES"), "configuracoes");
     }
 
     fn textos(v: &[Acao]) -> Vec<String> {

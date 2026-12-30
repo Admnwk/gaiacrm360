@@ -297,20 +297,27 @@ async fn aplicar_em(
 ) -> Resultado<bool> {
     let campo = match pronta {
         Pronta::EtiquetaPor(t) => {
-            let r = sqlx::query("INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-                .bind(id)
-                .bind(t)
-                .execute(&mut *c)
-                .await?;
+            let [limpa, separada] = pessoa::etiqueta_gravada(t);
+            let r = sqlx::query(
+                "INSERT INTO pessoa_tag (pessoa_id, tag) SELECT ?1, ?2
+                 WHERE NOT EXISTS (SELECT 1 FROM pessoa_tag WHERE pessoa_id = ?1 AND tag IN (?2, ?3))",
+            )
+            .bind(id)
+            .bind(limpa)
+            .bind(separada)
+            .execute(&mut *c)
+            .await?;
             (r.rows_affected() == 1).then_some("tags")
         }
         Pronta::EtiquetaTirar(t) => {
-            let r = sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag = ?")
+            let [limpa, separada] = pessoa::etiqueta_gravada(t);
+            let r = sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag IN (?, ?)")
                 .bind(id)
-                .bind(t)
+                .bind(limpa)
+                .bind(separada)
                 .execute(&mut *c)
                 .await?;
-            (r.rows_affected() == 1).then_some("tags")
+            (r.rows_affected() > 0).then_some("tags")
         }
         Pronta::Responsavel(u) => {
             let r = sqlx::query(

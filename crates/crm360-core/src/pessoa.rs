@@ -27,6 +27,7 @@ use crm360_tipos::pessoa::{
 use serde_json::{json, Value};
 use sqlx::{Row, SqliteConnection};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
@@ -57,9 +58,17 @@ mod limite {
 /// O tamanho maximo de uma etiqueta.
 pub(crate) const TAG_MAX: usize = limite::TAG;
 
-/// A etiqueta como se grava: espacos simples e minuscula (vazia = nenhuma).
+/// A etiqueta como se grava: espacos simples, minuscula e com o acento junto da letra, NFC (vazia = nenhuma).
 pub(crate) fn etiqueta_limpa(t: &str) -> String {
-    texto::espacos_simples(t).to_lowercase()
+    texto::espacos_simples(t).to_lowercase().nfc().collect()
+}
+
+/// A etiqueta nas duas formas em que pode estar no banco: a de [`etiqueta_limpa`] e a de acento separado da letra
+/// (NFD), que ate' a 0.8.0 se gravava como chegava. Quem procura ou tira uma etiqueta procura as duas.
+pub(crate) fn etiqueta_gravada(t: &str) -> [String; 2] {
+    let limpa = etiqueta_limpa(t);
+    let separada = limpa.nfd().collect();
+    [limpa, separada]
 }
 
 // ------------------------------------------------------------------ estado gravado
@@ -1552,9 +1561,10 @@ async fn onde_da_lista(
     }
     if let Some(tag) = &busca.tag {
         onde.push(
-            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
+            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag IN (?, ?))"
+                .into(),
         );
-        binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
+        binds.extend(etiqueta_gravada(tag).map(Valor::Texto));
     }
     if let Some(tp) = busca.tipo {
         onde.push("p.tipo = ?".into());

@@ -2,6 +2,15 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
+## Não lançado
+
+### Corrigido
+
+* A etiqueta copiada com o acento separado da letra (texto que vem do macOS, por exemplo) é a mesma etiqueta: antes
+  "família" podia aparecer duas vezes na ficha e na lista, e o filtro, o segmento, a ação em lote e a mescla achavam só
+  uma delas. As que já estão gravadas assim continuam sendo achadas.
+* Tela: a busca do topo e a sugestão de etiqueta também reconhecem esse texto, e a sugestão acha com ou sem acento.
+
 ## 0.8.0 - 2026-12-28
 
 O banco da 0.7.1 abre nesta versão sem passo extra, e a 0.7.1 abre o banco depois dela. Atualize o computador e o

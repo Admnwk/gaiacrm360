@@ -515,6 +515,55 @@ async fn etiquetas_ficam_minusculas_sem_repeticao() {
     );
 }
 
+/// "família" com o acento junto e com o acento separado da letra (texto copiado do macOS, por exemplo).
+const JUNTO: &str = "fam\u{ed}lia";
+const SEPARADO: &str = "fami\u{301}lia";
+
+#[tokio::test]
+async fn etiqueta_com_o_acento_separado_e_a_mesma_etiqueta() {
+    let b = banco().await;
+    let com = |nome: &str, tags: &[&str]| PessoaEntrada {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..pf(nome)
+    };
+    let g = pessoa::salvar(&b, None, com("Helena Prado", &[JUNTO, SEPARADO]), &eu())
+        .await
+        .unwrap();
+    assert_eq!(
+        pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap().tags,
+        [JUNTO]
+    );
+    pessoa::salvar(&b, None, com("Maria Lima", &[SEPARADO]), &eu())
+        .await
+        .unwrap();
+    let e = pessoa::etiquetas(&b).await.unwrap();
+    assert_eq!(e.len(), 1, "uma etiqueta so' na lista de etiquetas");
+    // a que uma versao anterior gravou com o acento separado continua achada, pelas duas grafias
+    let velha = pessoa::salvar(&b, None, pf("Ficha Antiga"), &eu())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+        .bind(velha.id)
+        .bind(SEPARADO)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    for t in [JUNTO, SEPARADO] {
+        let r = pessoa::listar(
+            &b,
+            &BuscaPessoas {
+                tag: Some(t.into()),
+                ..Default::default()
+            },
+            tudo(),
+            agora(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.itens.len(), 3, "{t:?}");
+    }
+}
+
 #[tokio::test]
 async fn um_principal_por_tipo_e_sem_marcar_o_primeiro_vira_o_principal() {
     let b = banco().await;
