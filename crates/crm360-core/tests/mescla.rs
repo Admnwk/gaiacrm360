@@ -552,6 +552,160 @@ async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_dep
 }
 
 #[tokio::test]
+async fn desfazer_mescla_de_antes_das_etiquetas_se_juntarem_tira_so_a_que_veio_da_outra() {
+    const JUNTO: &str = "fam\u{ed}lia";
+    const SEPARADO: &str = "fami\u{301}lia";
+    let b = banco().await;
+    // (as da que fica, as da que sai, as que a que fica tem depois de desfazer), como ate' a 0.8.0: cada forma era uma
+    for (dela, da_outra, depois) in [
+        (vec![], vec!["antiga", SEPARADO], vec![]),
+        (vec![JUNTO], vec!["antiga", SEPARADO], vec![JUNTO]),
+        (vec![SEPARADO], vec!["antiga", JUNTO], vec![JUNTO]),
+        (vec![], vec![JUNTO, SEPARADO], vec![]),
+    ] {
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s = salvar(&b, entrada("Ana S.")).await;
+        for (id, tags) in [(f, &dela), (s, &da_outra)] {
+            for t in tags {
+                por_etiqueta(&b, id, t).await;
+            }
+        }
+        let id = mesclar(&b, f, s, vec![]).await;
+        assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 1);
+        assert!(ficha(&b, f).await.tags.contains(&JUNTO.to_string()));
+        let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+        mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!(ficha(&b, f).await.tags, depois, "{dela:?} {da_outra:?}");
+        assert!(ficha(&b, s).await.tags.contains(&JUNTO.to_string()));
+    }
+}
+
+/// Poe na ficha a etiqueta direto no banco, na forma dada.
+async fn por_etiqueta(b: &Banco, id: i64, t: &str) {
+    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+        .bind(id)
+        .bind(t)
+        .execute(b.pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_etiqueta_que_veio_em_duas_mesclas_antigas_sai_com_a_primeira() {
+    for formas in [
+        ["fami\u{301}lia", "fam\u{ed}lia"],
+        ["fam\u{ed}lia", "fami\u{301}lia"],
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let mut feitas = Vec::new();
+        for t in formas {
+            let s = salvar(&b, entrada("Ana S.")).await;
+            por_etiqueta(&b, s, t).await;
+            feitas.push(mesclar(&b, f, s, vec![]).await);
+        }
+        pessoa::juntar_etiquetas(&b).await.unwrap();
+        for (id, sobra) in [(feitas[1], 1), (feitas[0], 0)] {
+            let m = mescla::da_ficha(&b, f).await.unwrap();
+            let rev = m.iter().find(|m| m.id == id).unwrap().rev;
+            mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+                .await
+                .unwrap();
+            assert_eq!(ficha(&b, f).await.tags.len(), sobra, "{formas:?}");
+        }
+    }
+}
+
+/// A etiqueta que veio em duas mesclas, com a primeira ja' tirada da ficha pela pessoa: desfazer a segunda tira a dela.
+#[tokio::test]
+async fn juntar_etiquetas_deixa_como_esta_a_que_foi_tirada_e_veio_de_novo() {
+    for (primeira, segunda) in [
+        ("vip", "vip"),
+        ("fami\u{301}lia", "fami\u{301}lia"),
+        ("fam\u{ed}lia", "fam\u{ed}lia"),
+        ("fami\u{301}lia", "fam\u{ed}lia"),
+        ("fam\u{ed}lia", "fami\u{301}lia"),
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s1 = salvar(&b, entrada("Ana S.")).await;
+        por_etiqueta(&b, s1, primeira).await;
+        mesclar(&b, f, s1, vec![]).await;
+        sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
+            .bind(f)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        let s2 = salvar(&b, entrada("Ana So.")).await;
+        por_etiqueta(&b, s2, segunda).await;
+        let id = mesclar(&b, f, s2, vec![]).await;
+        // o que faz o acerto rodar pode estar em outra ficha
+        let outra = salvar(&b, entrada("Bia Lima")).await;
+        por_etiqueta(&b, outra, "ac\u{327}a\u{303}o").await;
+        assert!(pessoa::juntar_etiquetas(&b).await.unwrap() > 0);
+        let m = mescla::da_ficha(&b, f).await.unwrap();
+        let rev = m.iter().find(|m| m.id == id).unwrap().rev;
+        mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert!(ficha(&b, f).await.tags.is_empty(), "{segunda:?}");
+    }
+}
+
+/// Desfazer a primeira mescla, cuja etiqueta a pessoa ja' tinha tirado, nao leva a que veio na segunda.
+#[tokio::test]
+async fn desfazer_a_mescla_da_etiqueta_ja_tirada_deixa_a_que_veio_depois() {
+    for (tirada, veio) in [
+        ("fami\u{301}lia", "fam\u{ed}lia"),
+        ("fam\u{ed}lia", "fami\u{301}lia"),
+    ] {
+        let b = banco().await;
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s1 = salvar(&b, entrada("Ana S.")).await;
+        por_etiqueta(&b, s1, tirada).await;
+        let primeira = mesclar(&b, f, s1, vec![]).await;
+        sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
+            .bind(f)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        let s2 = salvar(&b, entrada("Ana So.")).await;
+        por_etiqueta(&b, s2, veio).await;
+        mesclar(&b, f, s2, vec![]).await;
+        pessoa::juntar_etiquetas(&b).await.unwrap();
+        let m = mescla::da_ficha(&b, f).await.unwrap();
+        let rev = m.iter().find(|m| m.id == primeira).unwrap().rev;
+        mescla::desfazer(&b, primeira, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!(ficha(&b, f).await.tags, ["fam\u{ed}lia"], "{veio:?}");
+    }
+}
+
+#[tokio::test]
+async fn juntar_etiquetas_nao_mexe_no_registro_que_nao_se_le() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = salvar(&b, entrada("Ana S.")).await;
+    por_etiqueta(&b, s, "fami\u{301}lia").await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    sqlx::query(
+        "UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(1, ?)) WHERE id = ?",
+    )
+    .bind("fami\u{301}lia")
+    .bind(id)
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 1);
+    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+    let r = mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora()).await;
+    assert!(matches!(r, Err(Erro::Interno(_))), "{r:?}");
+}
+
+#[tokio::test]
 async fn campo_que_mudou_depois_da_mescla_fica_e_e_avisado() {
     let b = banco().await;
     let f = salvar(&b, entrada("Ana S.")).await;

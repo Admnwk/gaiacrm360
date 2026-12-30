@@ -5,6 +5,8 @@
 //! Cadastro de pessoa, duplicidade, linha do tempo e ficha 360, cada teste num banco novo em memoria.
 //! Documentos: os ficticios de `higiene_documentos.txt`. Telefones: ficticios.
 
+mod apoio;
+
 use crm360_core::banco::Banco;
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
@@ -513,6 +515,87 @@ async fn etiquetas_ficam_minusculas_sem_repeticao() {
         pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap().tags,
         ["feira 2026", "vip"]
     );
+}
+
+/// "família" com o acento junto e com o acento separado da letra (texto copiado do macOS, por exemplo).
+const JUNTO: &str = "fam\u{ed}lia";
+const SEPARADO: &str = "fami\u{301}lia";
+
+#[tokio::test]
+async fn etiqueta_com_o_acento_separado_e_a_mesma_etiqueta() {
+    let b = banco().await;
+    let com = |nome: &str, tags: &[&str]| PessoaEntrada {
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..pf(nome)
+    };
+    let g = pessoa::salvar(&b, None, com("Helena Prado", &[JUNTO, SEPARADO]), &eu())
+        .await
+        .unwrap();
+    assert_eq!(
+        pessoa::ficha(&b, g.id, tudo(), agora()).await.unwrap().tags,
+        [JUNTO]
+    );
+    pessoa::salvar(&b, None, com("Maria Lima", &[SEPARADO]), &eu())
+        .await
+        .unwrap();
+    let e = pessoa::etiquetas(&b).await.unwrap();
+    assert_eq!(e.len(), 1, "uma etiqueta so' na lista de etiquetas");
+    for t in [JUNTO, SEPARADO] {
+        assert_eq!(com_etiqueta(&b, t).await, 2, "{t:?}");
+    }
+}
+
+/// Quantas fichas a lista filtrada pela etiqueta traz.
+async fn com_etiqueta(b: &Banco, t: &str) -> usize {
+    let busca = BuscaPessoas {
+        tag: Some(t.into()),
+        ..Default::default()
+    };
+    let r = pessoa::listar(b, &busca, tudo(), agora()).await.unwrap();
+    r.itens.len()
+}
+
+#[tokio::test]
+async fn as_etiquetas_gravadas_com_o_acento_separado_se_juntam_ao_abrir_o_banco() {
+    let (p, b, chave) = apoio::em_arquivo("etiqueta-antiga").await;
+    let mut ids = Vec::new();
+    for nome in ["Ana Souza", "Bia Lima", "Caio Prado"] {
+        ids.push(pessoa::salvar(&b, None, pf(nome), &eu()).await.unwrap().id);
+    }
+    // a ultima forma mistura: um acento junto e o outro separado
+    for (id, t) in [
+        (ids[0], JUNTO),
+        (ids[0], SEPARADO),
+        (ids[1], SEPARADO),
+        (ids[2], "educa\u{e7}a\u{303}o"),
+    ] {
+        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+            .bind(id)
+            .bind(t)
+            .execute(b.pool())
+            .await
+            .unwrap();
+    }
+    b.fechar().await;
+    let b = Banco::abrir_cifrado(&p.arq("crm.db"), &chave)
+        .await
+        .unwrap();
+    let gravadas: Vec<(i64, String)> =
+        sqlx::query_as("SELECT pessoa_id, tag FROM pessoa_tag ORDER BY pessoa_id, tag")
+            .fetch_all(b.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        gravadas,
+        [
+            (ids[0], JUNTO.to_string()),
+            (ids[1], JUNTO.to_string()),
+            (ids[2], "educa\u{e7}\u{e3}o".to_string()),
+        ]
+    );
+    assert_eq!(com_etiqueta(&b, JUNTO).await, 2);
+    assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 0, "ja' feito");
+    b.fechar().await;
 }
 
 #[tokio::test]

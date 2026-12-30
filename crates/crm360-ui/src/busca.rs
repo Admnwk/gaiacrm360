@@ -10,6 +10,8 @@
 use crm360_tipos::acesso::{Perfil, Permissao};
 use crm360_tipos::busca::{AchadoTarefa, ResultadoBusca};
 use dioxus::prelude::*;
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::api::{esperar, use_api, ErroApi};
 use crate::casca::OpcaoNovo;
@@ -44,22 +46,16 @@ pub(crate) fn atalho_da_busca(
     tecla == "/" && !alvo_editavel && !meta && (altgr || (!ctrl && !alt))
 }
 
-/// Sem acento e minusculo, para casar o que se digita com o texto das acoes (que sao do proprio programa).
+/// Sem acento e minusculo, para casar o que se digita com o texto das acoes e das etiquetas. Vale tambem para o acento
+/// que vem separado da letra (texto copiado do macOS, por exemplo). A mesma regra da busca do servidor.
 pub(crate) fn dobrar(texto: &str) -> String {
-    texto
-        .to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            outro => outro,
-        })
-        .collect()
+    let sem_acento: String = texto.nfd().filter(|c| !is_combining_mark(*c)).collect();
+    sem_acento.to_lowercase()
+}
+
+/// Junta a' letra o acento que veio separado dela (NFC), como o servidor grava a etiqueta.
+pub(crate) fn compor(texto: &str) -> String {
+    texto.nfc().collect()
 }
 
 /// O que uma acao faz.
@@ -605,6 +601,10 @@ mod testes {
         assert_eq!(dobrar("Configurações"), "configuracoes");
         assert_eq!(dobrar("NEGÓCIO"), "negocio");
         assert_eq!(dobrar("Ação"), "acao");
+        // o acento separado da letra (texto copiado do macOS, por exemplo) da' na mesma forma
+        assert_eq!(dobrar("Nego\u{301}cio"), "negocio");
+        assert_eq!(compor("ac\u{327}a\u{303}o fami\u{301}lia"), "ação família");
+        assert_eq!(dobrar("CONFIGURAC\u{327}O\u{303}ES"), "configuracoes");
     }
 
     fn textos(v: &[Acao]) -> Vec<String> {

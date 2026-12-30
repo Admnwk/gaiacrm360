@@ -34,7 +34,7 @@ use crate::campo::{self, Filtro, NomesFiltro, PedidoFiltro};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{self, Codigo, Idioma};
-use crate::pessoa::Visao;
+use crate::pessoa::{self, Visao};
 use crate::{tempo, texto};
 
 /// Tipos de evento do segmento.
@@ -231,8 +231,7 @@ async fn condicao(
             ("p.tipo = ?".into(), vec![Filtro::Texto(t.codigo().into())])
         }
         TipoCondicao::Etiqueta => {
-            // como a ficha grava: espacos simples, minuscula
-            let t = texto::espacos_simples(&x.valor).to_lowercase();
+            let t = pessoa::etiqueta_limpa(&x.valor);
             if t.is_empty() {
                 return Err(Erro::campo(format!("{lugar}.valor"), "geral.obrigatorio"));
             }

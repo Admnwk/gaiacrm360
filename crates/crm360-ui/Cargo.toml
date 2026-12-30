@@ -29,6 +29,8 @@ dioxus = { version = "0.7.10", features = ["router"] }
 serde.workspace = true
 serde_json.workspace = true
 time = { workspace = true }
+# O acento de quem digita, comparado como o servidor compara.
+unicode-normalization = { workspace = true }
 # O QR de parear que a tela "Uso pela rede" desenha (so' a matriz: o desenho e' `svg` pelo rsx).
 qrcode = { version = "0.15.0", default-features = false }
 # A leitura do QR pela camera do aplicativo (a imagem chega em tons de cinza; sem decodificador de imagem).

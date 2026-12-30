@@ -17,7 +17,7 @@
 //!   mantem o gravado (o contato e' achado pelo id, nunca pela mascara);
 //! * toda mudanca grava o seu evento na mesma transacao.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crm360_tipos::pessoa::{
     BuscaPessoas, ContagemRegistro, Contato, ContatoGravado, Endereco, Estagio, Etiqueta, Evento,
@@ -25,8 +25,9 @@ use crm360_tipos::pessoa::{
     TipoContato, TipoPessoa, TipoRegistro, Vinculo,
 };
 use serde_json::{json, Value};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
@@ -57,9 +58,113 @@ mod limite {
 /// O tamanho maximo de uma etiqueta.
 pub(crate) const TAG_MAX: usize = limite::TAG;
 
-/// A etiqueta como se grava: espacos simples e minuscula (vazia = nenhuma).
+/// A etiqueta como se grava: espacos simples, minuscula e com o acento junto da letra, NFC (vazia = nenhuma).
 pub(crate) fn etiqueta_limpa(t: &str) -> String {
-    texto::espacos_simples(t).to_lowercase()
+    texto::espacos_simples(t).to_lowercase().nfc().collect()
+}
+
+/// Regrava pela [`etiqueta_limpa`] as etiquetas que uma versao anterior gravou com o acento separado da letra (NFD). A
+/// ficha que tinha as duas formas fica com uma. Roda ao abrir o banco; devolve quantas etiquetas acertou.
+pub async fn juntar_etiquetas(b: &Banco) -> Resultado<u64> {
+    juntar_etiquetas_pool(b.pool()).await
+}
+
+pub(crate) async fn juntar_etiquetas_pool(pool: &SqlitePool) -> Resultado<u64> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let velhas: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tag FROM pessoa_tag")
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .filter(|t: &String| etiqueta_limpa(t) != *t)
+        .collect();
+    if velhas.is_empty() {
+        return Ok(0);
+    }
+    juntar_no_registro_das_mesclas(&mut tx).await?;
+    for velha in &velhas {
+        sqlx::query(
+            "INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag)
+             SELECT pessoa_id, ? FROM pessoa_tag WHERE tag = ?",
+        )
+        .bind(etiqueta_limpa(velha))
+        .bind(velha)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM pessoa_tag WHERE tag = ?")
+            .bind(velha)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(velhas.len() as u64)
+}
+
+/// Desfazer uma mescla tira da ficha que ficou as etiquetas do registro, pelo texto: ele passa para a forma limpa junto
+/// com elas. A etiqueta que a ficha tem e nenhum registro cita e' dela, e nao sai com mescla nenhuma; a que veio em
+/// duas mesclas fica no registro da primeira, como em qualquer mescla. Roda antes de as etiquetas mudarem.
+async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<()> {
+    let linhas: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT id, ficou_id, registro FROM mescla WHERE desfeita_em IS NULL ORDER BY id",
+    )
+    .fetch_all(&mut *c)
+    .await?;
+    // por ficha que ficou: (mescla, registro, etiquetas que passaram)
+    let mut por_ficha: BTreeMap<i64, Vec<(i64, Value, BTreeSet<String>)>> = BTreeMap::new();
+    for (id, ficou, registro) in linhas {
+        // o registro sem lista (ficha anonimizada) ou que nao se le fica como esta': desfazer essa mescla ja' para e
+        // avisa, e o banco tem de abrir
+        let Ok(registro) = serde_json::from_str::<Value>(&registro) else {
+            continue;
+        };
+        let passadas = registro
+            .get("tags")
+            .and_then(Value::as_array)
+            .and_then(|l| {
+                l.iter()
+                    .map(|t| t.as_str().map(String::from))
+                    .collect::<Option<BTreeSet<String>>>()
+            });
+        if let Some(passadas) = passadas {
+            por_ficha
+                .entry(ficou)
+                .or_default()
+                .push((id, registro, passadas));
+        }
+    }
+    for (ficou, mesclas) in por_ficha {
+        let na_ficha: BTreeSet<String> = tags_de(&mut *c, ficou).await?.into_iter().collect();
+        // as formas que a ficha tem por conta propria e, a cada volta, as que vieram nas mesclas anteriores
+        let mut outras: BTreeSet<String> = na_ficha
+            .iter()
+            .filter(|t| !mesclas.iter().any(|m| m.2.contains(*t)))
+            .cloned()
+            .collect();
+        for (id, mut registro, passadas) in mesclas {
+            // sai do registro a etiqueta que a ficha tem tambem por outro caminho, com outra grafia, e a que a ficha ja'
+            // nao tem naquela grafia: desfazer nao tirava nada, e pelo nome novo tiraria a que veio depois
+            let ficam: BTreeSet<String> = passadas
+                .iter()
+                .filter(|t| na_ficha.contains(*t))
+                .map(|t| etiqueta_limpa(t))
+                .filter(|limpa| {
+                    !outras
+                        .iter()
+                        .any(|o| !passadas.contains(o) && etiqueta_limpa(o) == *limpa)
+                })
+                .collect();
+            outras.extend(passadas.intersection(&na_ficha).cloned());
+            if ficam == passadas {
+                continue;
+            }
+            registro["tags"] = json!(ficam);
+            sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+                .bind(registro.to_string())
+                .bind(id)
+                .execute(&mut *c)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ estado gravado
@@ -1554,7 +1659,7 @@ async fn onde_da_lista(
         onde.push(
             "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
         );
-        binds.push(Valor::Texto(texto::espacos_simples(tag).to_lowercase()));
+        binds.push(Valor::Texto(etiqueta_limpa(tag)));
     }
     if let Some(tp) = busca.tipo {
         onde.push("p.tipo = ?".into());

@@ -1101,6 +1101,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-rustls",
+ "unicode-normalization",
  "url",
  "wasm-bindgen",
  "web-sys",

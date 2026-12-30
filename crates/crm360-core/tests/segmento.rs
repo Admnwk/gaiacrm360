@@ -640,6 +640,21 @@ async fn configurar_fica_na_trilha_sem_a_pergunta() {
 // ------------------------------------------------------------------ rodar
 
 #[tokio::test]
+async fn etiqueta_atende_com_o_acento_junto_ou_separado_da_letra() {
+    let b = banco().await;
+    let q = como(usuario(&b, "ana").await);
+    pessoa(&b, "Bia Acento", |e| e.tags = vec!["fam\u{ed}lia".into()]).await;
+    pessoa(&b, "Sem nada", |_| {}).await;
+    for t in ["Fam\u{ed}lia", "Fami\u{301}lia"] {
+        assert_eq!(
+            quem_atende(&b, &q, todas(vec![com_valor(TipoCondicao::Etiqueta, t)])).await,
+            ["Bia Acento"],
+            "{t:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn estagio_tipo_etiqueta_e_responsavel_com_nao_e_alguma() {
     let b = banco().await;
     let u = usuario(&b, "ana").await;

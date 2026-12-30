@@ -25,6 +25,7 @@ use crm360_tipos::pessoa::{
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::busca::{compor, dobrar};
 use crate::entrar::Falha;
 use crate::formato::{codificar, nome_da_origem, nome_do_contato, nome_do_estagio, ORIGENS};
 use crate::textos::t;
@@ -212,6 +213,7 @@ impl Edicao {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
+        let tag = compor(&tag);
         if tag.is_empty() || self.tags.contains(&tag) {
             return false;
         }
@@ -320,10 +322,10 @@ pub(crate) struct Rascunhos(pub(crate) BTreeMap<i64, RascunhoEdicao>);
 
 /// As etiquetas para sugerir: as em uso que a ficha ainda nao tem, que contem o digitado, no maximo 8.
 pub(crate) fn sugestoes(todas: &[Etiqueta], ed: &Edicao, digitado: &str) -> Vec<String> {
-    let d = digitado.trim().to_lowercase();
+    let d = dobrar(digitado.trim());
     todas
         .iter()
-        .filter(|e| !ed.tags.contains(&e.nome) && e.nome.contains(&d))
+        .filter(|e| !ed.tags.contains(&e.nome) && dobrar(&e.nome).contains(&d))
         .take(8)
         .map(|e| e.nome.clone())
         .collect()
@@ -1448,6 +1450,11 @@ mod testes {
         assert!(!ed.adicionar_tag("VIP"));
         assert!(!ed.adicionar_tag("   "));
         assert_eq!(ed.tags, ["vip", "cliente antigo"]);
+        // o acento separado da letra (texto copiado do macOS, por exemplo) e' o mesmo acento
+        assert!(ed.adicionar_tag("Fam\u{ed}lia"));
+        assert!(!ed.adicionar_tag("fami\u{301}lia"));
+        assert!(ed.adicionar_tag("tup\u{129}"));
+        assert!(!ed.adicionar_tag("tupi\u{303}"));
     }
 
     #[test]
@@ -1462,6 +1469,17 @@ mod testes {
             .collect();
         assert_eq!(sugestoes(&todas, &ed, ""), ["atacado", "varejo", "bairro"]);
         assert_eq!(sugestoes(&todas, &ed, " VA "), ["varejo"]);
+        let familia = [Etiqueta {
+            nome: "fam\u{ed}lia".into(),
+            pessoas: 1,
+        }];
+        for digitado in ["FAM\u{cd}", "fami\u{301}", "fami"] {
+            assert_eq!(
+                sugestoes(&familia, &ed, digitado),
+                ["fam\u{ed}lia"],
+                "{digitado:?}"
+            );
+        }
         let muitas: Vec<Etiqueta> = (0..20)
             .map(|i| Etiqueta {
                 nome: format!("t{i}"),
