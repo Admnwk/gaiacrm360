@@ -2,7 +2,14 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não lançado
+## 0.8.1 - 2026-12-30
+
+O banco da 0.8.0 abre nesta versão sem passo extra, e a 0.8.0 abre o banco depois dela. O aplicativo 0.8.0 continua
+funcionando com este servidor.
+
+### Mudou
+
+* Bibliotecas: hyper 1.13.1 e hyper-util 0.1.22 (rede), lettre 0.11.27 (e-mail).
 
 ### Corrigido
 
