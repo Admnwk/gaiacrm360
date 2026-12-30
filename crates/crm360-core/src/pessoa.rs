@@ -17,7 +17,7 @@
 //!   mantem o gravado (o contato e' achado pelo id, nunca pela mascara);
 //! * toda mudanca grava o seu evento na mesma transacao.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crm360_tipos::pessoa::{
     BuscaPessoas, ContagemRegistro, Contato, ContatoGravado, Endereco, Estagio, Etiqueta, Evento,
@@ -71,47 +71,67 @@ pub async fn juntar_etiquetas(b: &Banco) -> Resultado<u64> {
 
 pub(crate) async fn juntar_etiquetas_pool(pool: &SqlitePool) -> Resultado<u64> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let gravadas: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tag FROM pessoa_tag")
+    let velhas: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tag FROM pessoa_tag")
         .fetch_all(&mut *tx)
-        .await?;
-    let mut acertadas = 0;
-    for velha in gravadas {
-        let limpa = etiqueta_limpa(&velha);
-        if limpa == velha || limpa.is_empty() {
-            continue;
-        }
-        // antes de juntar: desfazer uma mescla tira da ficha que ficou as etiquetas do registro. Se ela tinha tambem a
-        // forma limpa, essa era dela e fica; se nao, a que veio da outra sai pelo nome novo
-        sqlx::query(
-            "UPDATE mescla SET registro = json_set(registro, '$.tags', json((
-                 SELECT json_group_array(nova) FROM (
-                     SELECT DISTINCT CASE WHEN j.value = ?1 THEN ?2 ELSE j.value END AS nova
-                     FROM json_each(mescla.registro, '$.tags') j
-                     WHERE j.value <> ?1 OR NOT EXISTS (
-                         SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = mescla.ficou_id AND t.tag = ?2)))))
-             WHERE desfeita_em IS NULL
-               AND EXISTS (SELECT 1 FROM json_each(mescla.registro, '$.tags') j WHERE j.value = ?1)",
-        )
-        .bind(&velha)
-        .bind(&limpa)
-        .execute(&mut *tx)
-        .await?;
+        .await?
+        .into_iter()
+        .filter(|t: &String| etiqueta_limpa(t) != *t)
+        .collect();
+    if velhas.is_empty() {
+        return Ok(0);
+    }
+    juntar_no_registro_das_mesclas(&mut tx).await?;
+    for velha in &velhas {
         sqlx::query(
             "INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag)
              SELECT pessoa_id, ? FROM pessoa_tag WHERE tag = ?",
         )
-        .bind(&limpa)
-        .bind(&velha)
+        .bind(etiqueta_limpa(velha))
+        .bind(velha)
         .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM pessoa_tag WHERE tag = ?")
-            .bind(&velha)
+            .bind(velha)
             .execute(&mut *tx)
             .await?;
-        acertadas += 1;
     }
     tx.commit().await?;
-    Ok(acertadas)
+    Ok(velhas.len() as u64)
+}
+
+/// Desfazer uma mescla tira da ficha que ficou as etiquetas do registro, pelo texto: ele passa para a forma limpa junto
+/// com elas. A etiqueta que a ficha tem e nao esta' no registro e' dela, e sai do registro a que ficaria igual. Roda
+/// antes de as etiquetas mudarem.
+async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<()> {
+    let mesclas: Vec<(i64, i64, String)> =
+        sqlx::query_as("SELECT id, ficou_id, registro FROM mescla WHERE desfeita_em IS NULL")
+            .fetch_all(&mut *c)
+            .await?;
+    for (id, ficou, registro) in mesclas {
+        // o registro que nao se le fica como esta': desfazer essa mescla ja' para e avisa, e o banco tem de abrir
+        let Ok(mut registro) = serde_json::from_str::<Value>(&registro) else {
+            continue;
+        };
+        // sem a lista: ficha anonimizada (nao se desfaz)
+        let Some(lista) = registro.get("tags").and_then(Value::as_array) else {
+            continue;
+        };
+        let passadas: BTreeSet<&str> = lista.iter().filter_map(Value::as_str).collect();
+        let dela: BTreeSet<String> = tags_de(&mut *c, ficou)
+            .await?
+            .iter()
+            .filter(|t| !passadas.contains(t.as_str()))
+            .map(|t| etiqueta_limpa(t))
+            .collect();
+        let limpas: BTreeSet<String> = passadas.iter().map(|t| etiqueta_limpa(t)).collect();
+        registro["tags"] = json!(limpas.difference(&dela).collect::<Vec<_>>());
+        sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+            .bind(registro.to_string())
+            .bind(id)
+            .execute(&mut *c)
+            .await?;
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------ estado gravado

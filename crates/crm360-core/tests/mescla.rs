@@ -560,6 +560,7 @@ async fn desfazer_mescla_de_antes_das_etiquetas_se_juntarem_tira_so_a_que_veio_d
     for (dela, da_outra, depois) in [
         (vec![], vec!["antiga", SEPARADO], vec![]),
         (vec![JUNTO], vec!["antiga", SEPARADO], vec![JUNTO]),
+        (vec![SEPARADO], vec!["antiga", JUNTO], vec![JUNTO]),
         (vec![], vec![JUNTO, SEPARADO], vec![]),
     ] {
         let f = salvar(&b, entrada("Ana Souza")).await;
