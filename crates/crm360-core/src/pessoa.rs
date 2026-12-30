@@ -133,30 +133,24 @@ async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<(
     }
     for (ficou, mesclas) in por_ficha {
         let na_ficha: BTreeSet<String> = tags_de(&mut *c, ficou).await?.into_iter().collect();
-        // so' mudam as etiquetas que tinham, na ficha ou num registro, a forma separada; as outras ficam como estao
-        let mudam: BTreeSet<String> = mesclas
-            .iter()
-            .flat_map(|m| &m.2)
-            .chain(&na_ficha)
-            .filter(|t| etiqueta_limpa(t) != **t)
-            .map(|t| etiqueta_limpa(t))
-            .collect();
-        let mut fora: BTreeSet<String> = na_ficha
+        // as formas que a ficha tem por conta propria e, a cada volta, as que vieram nas mesclas anteriores
+        let mut outras: BTreeSet<String> = na_ficha
             .iter()
             .filter(|t| !mesclas.iter().any(|m| m.2.contains(*t)))
-            .map(|t| etiqueta_limpa(t))
+            .cloned()
             .collect();
         for (id, mut registro, passadas) in mesclas {
-            // a que a ficha ja' nao tinha naquela forma nao tem o que desfazer
+            // sai do registro a etiqueta que a ficha tem tambem por outro caminho, com outra grafia
             let ficam: BTreeSet<String> = passadas
                 .iter()
-                .map(|t| (t, etiqueta_limpa(t)))
-                .filter(|(t, limpa)| {
-                    !mudam.contains(limpa) || (na_ficha.contains(*t) && !fora.contains(limpa))
+                .map(|t| etiqueta_limpa(t))
+                .filter(|limpa| {
+                    !outras
+                        .iter()
+                        .any(|o| !passadas.contains(o) && etiqueta_limpa(o) == *limpa)
                 })
-                .map(|(_, limpa)| limpa)
                 .collect();
-            fora.extend(ficam.iter().cloned());
+            outras.extend(passadas.intersection(&na_ficha).cloned());
             if ficam == passadas {
                 continue;
             }

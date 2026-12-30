@@ -623,6 +623,8 @@ async fn a_etiqueta_que_veio_em_duas_mesclas_antigas_sai_com_a_primeira() {
 async fn juntar_etiquetas_deixa_como_esta_a_que_foi_tirada_e_veio_de_novo() {
     for (primeira, segunda) in [
         ("vip", "vip"),
+        ("fami\u{301}lia", "fami\u{301}lia"),
+        ("fam\u{ed}lia", "fam\u{ed}lia"),
         ("fami\u{301}lia", "fam\u{ed}lia"),
         ("fam\u{ed}lia", "fami\u{301}lia"),
     ] {
