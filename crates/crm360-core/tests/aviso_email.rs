@@ -5,6 +5,9 @@
 //! Os avisos por e-mail: quem recebe, a rajada do aviso de entradas, a janela do resumo da manha, a reserva sem envio
 //! dobrado, as retentativas, o texto montado no envio (sem dado de cliente) e o expurgo. A rede e' da borda.
 
+mod apoio;
+
+use apoio::{em_arquivo, simultaneo};
 use crm360_core::aviso_email::{self as aviso, codigo, Montagem, Resultado as Envio};
 use crm360_core::banco::Banco;
 use crm360_core::email::{self, codigo as cod_email};
@@ -365,20 +368,23 @@ async fn aviso_de_entradas_sem_comeco_nao_sai_com_o_total_da_fila() {
     assert!(aviso::montar(&b, &r[0], t0).await.is_err());
 }
 
-/// Duas rodadas ao mesmo tempo (dois processos no mesmo banco) criam um aviso de entradas so'.
-#[tokio::test]
-async fn duas_rodadas_juntas_criam_um_aviso_de_entradas_so() {
-    let b = banco().await;
+/// Oito rodadas ao mesmo tempo (processos no mesmo banco), cada uma no seu segundo, criam um aviso de entradas so'.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oito_rodadas_juntas_criam_um_aviso_de_entradas_so() {
+    let (_p, b, _) = em_arquivo("d-aviso").await;
     ligar(&b, true).await;
     pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
     let t0 = SETE - Duration::hours(3);
     entrada(&b, "Cliente Um", t0 - Duration::minutes(1)).await;
-    let (x, y) = tokio::join!(
-        aviso::enfileirar(&b, t0),
-        aviso::enfileirar(&b, t0 + Duration::seconds(1))
-    );
-    assert_eq!(x.unwrap() + y.unwrap(), 1);
+    let r = simultaneo(8, |i| {
+        let b = b.clone();
+        async move { aviso::enfileirar(&b, t0 + Duration::seconds(i as i64)).await }
+    })
+    .await;
+    let criados: u64 = r.into_iter().map(|x| x.unwrap()).sum();
+    assert_eq!(criados, 1);
     assert_eq!(avisos(&b).await, de(&[("lead", "ana", "pendente")]));
+    b.fechar().await;
 }
 
 #[tokio::test]

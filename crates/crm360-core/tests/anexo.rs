@@ -5,15 +5,15 @@
 //! Anexos da ficha: tipo pelos bytes, nome so' para mostrar, tetos contados na mesma transacao, mesmo arquivo uma
 //! vez, baixar so' com dado pessoal e o evento sem o nome.
 
-use std::path::PathBuf;
+mod apoio;
 
+use apoio::{em_arquivo, simultaneo};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use crm360_core::anexo::{
     self, nome_para_exibir, tipo_pelos_bytes, NOME_MAX, POR_FICHA, TETO_BYTES,
 };
 use crm360_core::banco::Banco;
-use crm360_core::cofre::{self, Segredo};
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
 use crm360_core::pessoa::{self, Visao};
@@ -310,24 +310,10 @@ async fn a_ficha_guarda_ate_25_e_o_mesmo_arquivo_nao_conta_de_novo() {
     assert_eq!(contar(&b, "SELECT count(*) FROM anexo").await, POR_FICHA);
 }
 
-struct Pasta(PathBuf);
-
-impl Drop for Pasta {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-#[tokio::test]
-async fn dois_envios_juntos_com_uma_vaga_so_um_passa() {
-    // banco em arquivo: o pool tem varias conexoes e os dois envios correm de verdade
-    let p = Pasta(std::env::temp_dir().join(format!("crm360-anexo-{}", std::process::id())));
-    let _ = std::fs::remove_dir_all(&p.0);
-    std::fs::create_dir_all(&p.0).unwrap();
-    let db = p.0.join("crm.db");
-    let s = Segredo::novo_em_arquivo(&p.0.join("crm.segredo")).unwrap();
-    let (chave, _) = cofre::criar(&db, &s).unwrap();
-    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+/// Oito arquivos diferentes para a ultima vaga: entra um, e os outros ouvem que a ficha encheu (nunca banco ocupado).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn oito_envios_juntos_com_uma_vaga_so_um_passa() {
+    let (_p, b, _) = em_arquivo("d-anexo").await;
     let id = ficha(&b, "Helena").await;
     for n in 0..(POR_FICHA - 1) as u32 {
         anexo::anexar(
@@ -339,14 +325,18 @@ async fn dois_envios_juntos_com_uma_vaga_so_um_passa() {
         .await
         .unwrap();
     }
-    let (n1, n2) = (novo("x.pdf", &pdf(500)), novo("y.pdf", &pdf(501)));
-    let sistema = Autor::sistema();
-    let (r1, r2) = tokio::join!(
-        anexo::anexar(&b, id, &n1, &sistema),
-        anexo::anexar(&b, id, &n2, &sistema)
-    );
-    let ok = [&r1, &r2].iter().filter(|r| r.is_ok()).count();
-    assert_eq!(ok, 1, "{r1:?} {r2:?}");
+    let r = simultaneo(8, |i| {
+        let b = b.clone();
+        async move {
+            let n = novo(&format!("vaga-{i}.pdf"), &pdf(500 + i as u32));
+            anexo::anexar(&b, id, &n, &Autor::sistema()).await
+        }
+    })
+    .await;
+    assert_eq!(r.iter().filter(|x| x.is_ok()).count(), 1, "{r:?}");
+    for x in r.iter().filter(|x| x.is_err()) {
+        assert!(matches!(x, Err(Erro::Conflito("anexo.limite"))), "{x:?}");
+    }
     assert_eq!(contar(&b, "SELECT count(*) FROM anexo").await, POR_FICHA);
     b.fechar().await;
 }
