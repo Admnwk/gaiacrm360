@@ -140,9 +140,11 @@ async fn juntar_no_registro_das_mesclas(c: &mut SqliteConnection) -> Resultado<(
             .cloned()
             .collect();
         for (id, mut registro, passadas) in mesclas {
-            // sai do registro a etiqueta que a ficha tem tambem por outro caminho, com outra grafia
+            // sai do registro a etiqueta que a ficha tem tambem por outro caminho, com outra grafia, e a de acento
+            // separado que a ficha ja' nao tem: desfazer nao tirava nada, e pelo nome novo tiraria a que veio depois
             let ficam: BTreeSet<String> = passadas
                 .iter()
+                .filter(|t| na_ficha.contains(*t) || etiqueta_limpa(t) == **t)
                 .map(|t| etiqueta_limpa(t))
                 .filter(|limpa| {
                     !outras
