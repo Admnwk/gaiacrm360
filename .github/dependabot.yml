@@ -10,6 +10,11 @@ updates:
       cargo:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # o aplicativo recebe o ambiente do Java pronto do wry, que usa o jni 0.21: com outra versao o Android nao compila, e
+      # o CI nao mostra, porque so' o `release.yml` compila o Android. Tirar quando o dioxus trouxer um wry com jni novo
+      - dependency-name: "jni"
+        versions: [">=0.22"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
