@@ -254,40 +254,6 @@ async fn tirar_etiqueta_so_de_quem_tem() {
 }
 
 #[tokio::test]
-async fn etiqueta_gravada_com_o_acento_separado_nao_dobra_e_sai() {
-    let b = banco().await;
-    let u = usuario(&b, "ana").await;
-    let velha = pessoa(&b, "Ficha Antiga", cliente).await;
-    // como uma versao anterior gravava o texto copiado com o acento separado da letra
-    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-        .bind(velha)
-        .bind("fami\u{301}lia")
-        .execute(b.pool())
-        .await
-        .unwrap();
-    let f = aplicar(
-        &b,
-        clientes(),
-        etiqueta(TipoAcaoLote::EtiquetaPor, "Fam\u{ed}lia"),
-        &como(u, false),
-    )
-    .await
-    .unwrap();
-    assert_eq!((f.alterados, f.sem_mudanca), (0, 1), "ja' tinha");
-    assert_eq!(tags(&b, velha).await.len(), 1);
-    let f = aplicar(
-        &b,
-        clientes(),
-        etiqueta(TipoAcaoLote::EtiquetaTirar, "Fam\u{ed}lia"),
-        &como(u, false),
-    )
-    .await
-    .unwrap();
-    assert_eq!((f.alterados, f.sem_mudanca), (1, 0));
-    assert!(tags(&b, velha).await.is_empty());
-}
-
-#[tokio::test]
 async fn etiqueta_vazia_longa_ou_com_campo_de_outra_acao_e_recusada() {
     let b = banco().await;
     let u = usuario(&b, "ana").await;

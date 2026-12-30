@@ -25,7 +25,7 @@ use crm360_tipos::pessoa::{
     TipoContato, TipoPessoa, TipoRegistro, Vinculo,
 };
 use serde_json::{json, Value};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use time::{Date, Duration, OffsetDateTime, UtcOffset};
 use unicode_normalization::UnicodeNormalization;
 
@@ -63,12 +63,39 @@ pub(crate) fn etiqueta_limpa(t: &str) -> String {
     texto::espacos_simples(t).to_lowercase().nfc().collect()
 }
 
-/// A etiqueta nas duas formas em que pode estar no banco: a de [`etiqueta_limpa`] e a de acento separado da letra
-/// (NFD), que ate' a 0.8.0 se gravava como chegava. Quem procura ou tira uma etiqueta procura as duas.
-pub(crate) fn etiqueta_gravada(t: &str) -> [String; 2] {
-    let limpa = etiqueta_limpa(t);
-    let separada = limpa.nfd().collect();
-    [limpa, separada]
+/// Regrava pela [`etiqueta_limpa`] as etiquetas que uma versao anterior gravou com o acento separado da letra (NFD). A
+/// ficha que tinha as duas formas fica com uma. Roda ao abrir o banco; devolve quantas etiquetas acertou.
+pub async fn juntar_etiquetas(b: &Banco) -> Resultado<u64> {
+    juntar_etiquetas_pool(b.pool()).await
+}
+
+pub(crate) async fn juntar_etiquetas_pool(pool: &SqlitePool) -> Resultado<u64> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let gravadas: Vec<String> = sqlx::query_scalar("SELECT DISTINCT tag FROM pessoa_tag")
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut acertadas = 0;
+    for velha in gravadas {
+        let limpa = etiqueta_limpa(&velha);
+        if limpa == velha || limpa.is_empty() {
+            continue;
+        }
+        sqlx::query(
+            "INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag)
+             SELECT pessoa_id, ? FROM pessoa_tag WHERE tag = ?",
+        )
+        .bind(&limpa)
+        .bind(&velha)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM pessoa_tag WHERE tag = ?")
+            .bind(&velha)
+            .execute(&mut *tx)
+            .await?;
+        acertadas += 1;
+    }
+    tx.commit().await?;
+    Ok(acertadas)
 }
 
 // ------------------------------------------------------------------ estado gravado
@@ -1561,10 +1588,9 @@ async fn onde_da_lista(
     }
     if let Some(tag) = &busca.tag {
         onde.push(
-            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag IN (?, ?))"
-                .into(),
+            "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
         );
-        binds.extend(etiqueta_gravada(tag).map(Valor::Texto));
+        binds.push(Valor::Texto(etiqueta_limpa(tag)));
     }
     if let Some(tp) = busca.tipo {
         onde.push("p.tipo = ?".into());

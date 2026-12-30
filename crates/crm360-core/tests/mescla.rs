@@ -552,33 +552,28 @@ async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_dep
 }
 
 #[tokio::test]
-async fn etiqueta_antiga_com_o_acento_separado_passa_uma_vez_e_desfazer_tira() {
+async fn desfazer_com_a_etiqueta_antiga_no_registro_nao_tira_a_da_que_ficou() {
     const JUNTO: &str = "fam\u{ed}lia";
     let b = banco().await;
-    // como uma versao anterior gravava o texto copiado com o acento separado da letra
-    let antiga = |id: i64| {
-        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-            .bind(id)
-            .bind("fami\u{301}lia")
-    };
     let mut com = entrada("Ana Souza");
     com.tags = vec![JUNTO.into()];
     let f = salvar(&b, com).await;
     let s = salvar(&b, entrada("Ana S.")).await;
-    antiga(s).execute(b.pool()).await.unwrap();
-    mesclar(&b, f, s, vec![]).await;
-    assert_eq!(ficha(&b, f).await.tags, [JUNTO], "a que fica ja' tinha");
-
-    let f = salvar(&b, entrada("Bia Lima")).await;
-    let s = salvar(&b, entrada("Bia L.")).await;
-    antiga(s).execute(b.pool()).await.unwrap();
     let id = mesclar(&b, f, s, vec![]).await;
-    assert_eq!(ficha(&b, f).await.tags, [JUNTO]);
+    // como ate' a 0.8.0: a da que saiu, com o acento separado, passava por ser outra
+    sqlx::query(
+        "UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(?)) WHERE id = ?",
+    )
+    .bind("fami\u{301}lia")
+    .bind(id)
+    .execute(b.pool())
+    .await
+    .unwrap();
     let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
     mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
         .await
         .unwrap();
-    assert!(ficha(&b, f).await.tags.is_empty());
+    assert_eq!(ficha(&b, f).await.tags, [JUNTO]);
 }
 
 #[tokio::test]

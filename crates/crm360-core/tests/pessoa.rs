@@ -5,6 +5,8 @@
 //! Cadastro de pessoa, duplicidade, linha do tempo e ficha 360, cada teste num banco novo em memoria.
 //! Documentos: os ficticios de `higiene_documentos.txt`. Telefones: ficticios.
 
+mod apoio;
+
 use crm360_core::banco::Banco;
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
@@ -538,30 +540,62 @@ async fn etiqueta_com_o_acento_separado_e_a_mesma_etiqueta() {
         .unwrap();
     let e = pessoa::etiquetas(&b).await.unwrap();
     assert_eq!(e.len(), 1, "uma etiqueta so' na lista de etiquetas");
-    // a que uma versao anterior gravou com o acento separado continua achada, pelas duas grafias
-    let velha = pessoa::salvar(&b, None, pf("Ficha Antiga"), &eu())
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-        .bind(velha.id)
-        .bind(SEPARADO)
-        .execute(b.pool())
-        .await
-        .unwrap();
     for t in [JUNTO, SEPARADO] {
-        let r = pessoa::listar(
-            &b,
-            &BuscaPessoas {
-                tag: Some(t.into()),
-                ..Default::default()
-            },
-            tudo(),
-            agora(),
-        )
+        assert_eq!(com_etiqueta(&b, t).await, 2, "{t:?}");
+    }
+}
+
+/// Quantas fichas a lista filtrada pela etiqueta traz.
+async fn com_etiqueta(b: &Banco, t: &str) -> usize {
+    let busca = BuscaPessoas {
+        tag: Some(t.into()),
+        ..Default::default()
+    };
+    let r = pessoa::listar(b, &busca, tudo(), agora()).await.unwrap();
+    r.itens.len()
+}
+
+#[tokio::test]
+async fn as_etiquetas_gravadas_com_o_acento_separado_se_juntam_ao_abrir_o_banco() {
+    let (p, b, chave) = apoio::em_arquivo("etiqueta-antiga").await;
+    let mut ids = Vec::new();
+    for nome in ["Ana Souza", "Bia Lima", "Caio Prado"] {
+        ids.push(pessoa::salvar(&b, None, pf(nome), &eu()).await.unwrap().id);
+    }
+    // a ultima forma mistura: um acento junto e o outro separado
+    for (id, t) in [
+        (ids[0], JUNTO),
+        (ids[0], SEPARADO),
+        (ids[1], SEPARADO),
+        (ids[2], "educa\u{e7}a\u{303}o"),
+    ] {
+        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+            .bind(id)
+            .bind(t)
+            .execute(b.pool())
+            .await
+            .unwrap();
+    }
+    b.fechar().await;
+    let b = Banco::abrir_cifrado(&p.arq("crm.db"), &chave)
         .await
         .unwrap();
-        assert_eq!(r.itens.len(), 3, "{t:?}");
-    }
+    let gravadas: Vec<(i64, String)> =
+        sqlx::query_as("SELECT pessoa_id, tag FROM pessoa_tag ORDER BY pessoa_id, tag")
+            .fetch_all(b.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        gravadas,
+        [
+            (ids[0], JUNTO.to_string()),
+            (ids[1], JUNTO.to_string()),
+            (ids[2], "educa\u{e7}\u{e3}o".to_string()),
+        ]
+    );
+    assert_eq!(com_etiqueta(&b, JUNTO).await, 2);
+    assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 0, "ja' feito");
+    b.fechar().await;
 }
 
 #[tokio::test]

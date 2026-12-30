@@ -231,8 +231,7 @@ async fn condicao(
             ("p.tipo = ?".into(), vec![Filtro::Texto(t.codigo().into())])
         }
         TipoCondicao::Etiqueta => {
-            let formas = pessoa::etiqueta_gravada(&x.valor);
-            let t = &formas[0];
+            let t = pessoa::etiqueta_limpa(&x.valor);
             if t.is_empty() {
                 return Err(Erro::campo(format!("{lugar}.valor"), "geral.obrigatorio"));
             }
@@ -240,9 +239,8 @@ async fn condicao(
                 return Err(Erro::campo(format!("{lugar}.valor"), "geral.muito_longo"));
             }
             (
-                "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag IN (?, ?))"
-                    .into(),
-                formas.map(Filtro::Texto).into(),
+                "EXISTS (SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = p.id AND t.tag = ?)".into(),
+                vec![Filtro::Texto(t)],
             )
         }
         TipoCondicao::Responsavel => match x.usuario_id {

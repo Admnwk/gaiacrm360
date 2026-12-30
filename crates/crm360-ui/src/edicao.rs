@@ -25,7 +25,7 @@ use crm360_tipos::pessoa::{
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
-use crate::busca::dobrar;
+use crate::busca::{compor, dobrar};
 use crate::entrar::Falha;
 use crate::formato::{codificar, nome_da_origem, nome_do_contato, nome_do_estagio, ORIGENS};
 use crate::textos::t;
@@ -213,6 +213,7 @@ impl Edicao {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
+        let tag = compor(&tag);
         if tag.is_empty() || self.tags.contains(&tag) {
             return false;
         }
@@ -1449,6 +1450,9 @@ mod testes {
         assert!(!ed.adicionar_tag("VIP"));
         assert!(!ed.adicionar_tag("   "));
         assert_eq!(ed.tags, ["vip", "cliente antigo"]);
+        // o acento separado da letra (texto copiado do macOS, por exemplo) e' o mesmo acento
+        assert!(ed.adicionar_tag("Fam\u{ed}lia"));
+        assert!(!ed.adicionar_tag("fami\u{301}lia"));
     }
 
     #[test]
