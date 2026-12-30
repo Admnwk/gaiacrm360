@@ -552,28 +552,38 @@ async fn desfazer_devolve_o_que_ainda_esta_na_que_ficou_e_mantem_o_que_mudou_dep
 }
 
 #[tokio::test]
-async fn desfazer_com_a_etiqueta_antiga_no_registro_nao_tira_a_da_que_ficou() {
+async fn desfazer_mescla_de_antes_das_etiquetas_se_juntarem_tira_so_a_que_veio_da_outra() {
     const JUNTO: &str = "fam\u{ed}lia";
+    const SEPARADO: &str = "fami\u{301}lia";
     let b = banco().await;
-    let mut com = entrada("Ana Souza");
-    com.tags = vec![JUNTO.into()];
-    let f = salvar(&b, com).await;
-    let s = salvar(&b, entrada("Ana S.")).await;
-    let id = mesclar(&b, f, s, vec![]).await;
-    // como ate' a 0.8.0: a da que saiu, com o acento separado, passava por ser outra
-    sqlx::query(
-        "UPDATE mescla SET registro = json_set(registro, '$.tags', json_array(?)) WHERE id = ?",
-    )
-    .bind("fami\u{301}lia")
-    .bind(id)
-    .execute(b.pool())
-    .await
-    .unwrap();
-    let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
-    mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
-        .await
-        .unwrap();
-    assert_eq!(ficha(&b, f).await.tags, [JUNTO]);
+    // (as da que fica, as da que sai, as que a que fica tem depois de desfazer), como ate' a 0.8.0: cada forma era uma
+    for (dela, da_outra, depois) in [
+        (vec![], vec!["antiga", SEPARADO], vec![]),
+        (vec![JUNTO], vec!["antiga", SEPARADO], vec![JUNTO]),
+        (vec![], vec![JUNTO, SEPARADO], vec![]),
+    ] {
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s = salvar(&b, entrada("Ana S.")).await;
+        for (id, tags) in [(f, &dela), (s, &da_outra)] {
+            for t in tags {
+                sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+                    .bind(id)
+                    .bind(*t)
+                    .execute(b.pool())
+                    .await
+                    .unwrap();
+            }
+        }
+        let id = mesclar(&b, f, s, vec![]).await;
+        assert_eq!(pessoa::juntar_etiquetas(&b).await.unwrap(), 1);
+        assert!(ficha(&b, f).await.tags.contains(&JUNTO.to_string()));
+        let rev = mescla::da_ficha(&b, f).await.unwrap()[0].rev;
+        mescla::desfazer(&b, id, rev, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert_eq!(ficha(&b, f).await.tags, depois, "{dela:?} {da_outra:?}");
+        assert!(ficha(&b, s).await.tags.contains(&JUNTO.to_string()));
+    }
 }
 
 #[tokio::test]

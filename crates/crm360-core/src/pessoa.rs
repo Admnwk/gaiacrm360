@@ -80,6 +80,22 @@ pub(crate) async fn juntar_etiquetas_pool(pool: &SqlitePool) -> Resultado<u64> {
         if limpa == velha || limpa.is_empty() {
             continue;
         }
+        // antes de juntar: desfazer uma mescla tira da ficha que ficou as etiquetas do registro. Se ela tinha tambem a
+        // forma limpa, essa era dela e fica; se nao, a que veio da outra sai pelo nome novo
+        sqlx::query(
+            "UPDATE mescla SET registro = json_set(registro, '$.tags', json((
+                 SELECT json_group_array(nova) FROM (
+                     SELECT DISTINCT CASE WHEN j.value = ?1 THEN ?2 ELSE j.value END AS nova
+                     FROM json_each(mescla.registro, '$.tags') j
+                     WHERE j.value <> ?1 OR NOT EXISTS (
+                         SELECT 1 FROM pessoa_tag t WHERE t.pessoa_id = mescla.ficou_id AND t.tag = ?2)))))
+             WHERE desfeita_em IS NULL
+               AND EXISTS (SELECT 1 FROM json_each(mescla.registro, '$.tags') j WHERE j.value = ?1)",
+        )
+        .bind(&velha)
+        .bind(&limpa)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag)
              SELECT pessoa_id, ? FROM pessoa_tag WHERE tag = ?",
