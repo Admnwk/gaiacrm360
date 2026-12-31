@@ -53,6 +53,9 @@ pub enum Erro {
     /// Com sessao, mas sem permissao para isto.
     #[error("sem permissao")]
     SemPermissao,
+    /// Outra gravacao segurou o banco alem da espera. Nada foi gravado; tentar de novo em instantes resolve.
+    #[error("banco ocupado")]
+    Ocupado,
     /// Falha que nao e' da pessoa: banco, disco. O texto vai so' para o registro do servidor.
     #[error("interno: {0}")]
     Interno(String),
@@ -67,6 +70,7 @@ impl Erro {
             Erro::Conflito(c) | Erro::NaoAutenticado(c) => c,
             Erro::Duplicidade(_) => "geral.duplicidade",
             Erro::SemPermissao => "geral.sem_permissao",
+            Erro::Ocupado => "geral.ocupado",
             Erro::Interno(_) => "geral.interno",
         }
     }
@@ -79,8 +83,23 @@ impl Erro {
 
 impl From<sqlx::Error> for Erro {
     fn from(e: sqlx::Error) -> Self {
-        Erro::Interno(e.to_string())
+        if ocupado(&e) {
+            Erro::Ocupado
+        } else {
+            Erro::Interno(e.to_string())
+        }
     }
+}
+
+/// SQLITE_BUSY (5) e SQLITE_LOCKED (6), com os codigos estendidos deles (o byte de baixo), e a espera por uma conexao.
+pub(crate) fn ocupado(e: &sqlx::Error) -> bool {
+    if matches!(e, sqlx::Error::PoolTimedOut) {
+        return true;
+    }
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .and_then(|c| c.parse::<i64>().ok())
+        .is_some_and(|c| matches!(c & 0xff, 5 | 6))
 }
 
 impl From<sqlx::migrate::MigrateError> for Erro {

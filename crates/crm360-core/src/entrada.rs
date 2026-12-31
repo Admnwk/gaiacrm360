@@ -513,7 +513,7 @@ async fn recebida_com_id_cortado(
     }
     let cortado: String = r.chars().take(limite::REF).collect();
     Ok(sqlx::query_scalar(
-        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND nome = ? AND documento = ?
+        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND ref_externa <> '' AND nome = ? AND documento = ?
                 AND telefone = ? AND email = ? AND mensagem = ?",
     )
     .bind(origem_id)
@@ -547,12 +547,13 @@ pub async fn receber(
     .await?
     .ok_or(Erro::NaoEncontrado)?;
     if !referencia.is_empty() {
-        let ja: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ?")
-                .bind(origem_id)
-                .bind(&referencia)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let ja: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND ref_externa <> ''",
+        )
+        .bind(origem_id)
+        .bind(&referencia)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(id) = ja {
             return Ok(Recebida { id, repetida: true });
         }
@@ -1433,7 +1434,7 @@ pub async fn juntar(b: &Banco, id: i64, j: &Juntar, autor: &Autor) -> Resultado<
             return Err(Erro::Conflito("entrada.documento_divergente"));
         }
         let outra: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL",
+            "SELECT id FROM pessoa WHERE documento = ? AND documento <> '' AND id <> ? AND excluido_em IS NULL",
         )
         .bind(&l.documento)
         .bind(j.pessoa_id)

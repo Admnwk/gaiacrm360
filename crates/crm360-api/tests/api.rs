@@ -6651,3 +6651,61 @@ async fn os_envios_do_titular_pela_api_pedem_permissao_e_conferem_o_que_chega() 
         assert_eq!(r.status.as_u16(), status, "{envios:?}");
     }
 }
+
+/// Outra gravacao segura o banco (uma importacao grande): ler continua, e gravar diz "tente de novo", nao "erro interno".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
+    use crm360_core::cofre::{self, Segredo};
+    let pasta = std::env::temp_dir().join(format!("crm360-api-ocupado-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&pasta);
+    std::fs::create_dir_all(&pasta).unwrap();
+    let db = pasta.join("crm.db");
+    let segredo = Segredo::novo_em_arquivo(&pasta.join("crm.segredo")).unwrap();
+    let (chave, _) = cofre::criar(&db, &segredo).unwrap();
+    // em memoria ha' uma conexao so': o banco nunca estaria ocupado
+    let banco = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    let api = Api {
+        app: roteador(Estado::novo(banco.clone(), Config::default())),
+        banco,
+    };
+    let t = api.logado("ana", Perfil::Administrador).await;
+    let ficha = json!({ "nome": "Helena Prado" });
+    let r = api
+        .enviar("POST", "/api/v1/pessoas", Some(&t), ficha.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.corpo);
+    let uri = format!("/api/v1/pessoas/{}", r.corpo["id"]);
+    // o uso da sessao tambem se anota: a de 2 minutos atras grava neste pedido
+    sqlx::query("UPDATE sessao SET usada_em = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 minutes')")
+        .execute(api.banco.pool())
+        .await
+        .unwrap();
+    let trava = api
+        .banco
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .unwrap();
+    for uri in [uri.as_str(), "/api/v1/pessoas"] {
+        let r = api.get(uri, Some(&t)).await;
+        assert_eq!(r.status, StatusCode::OK, "{uri}: {}", r.corpo);
+    }
+    let r = api
+        .enviar("POST", "/api/v1/pessoas", Some(&t), ficha.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{}", r.corpo);
+    assert_eq!(r.corpo["erro"]["codigo"], "geral.ocupado");
+    assert_eq!(r.headers[header::RETRY_AFTER], "5");
+    drop(trava);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&t),
+            json!({ "nome": "Rita Alves" }),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.corpo);
+    api.banco.fechar().await;
+    let _ = std::fs::remove_dir_all(&pasta);
+}

@@ -10,11 +10,13 @@
 //! banco recusa diminuir as contas, mudar o usuario, a ficha ou o dia e apagar antes de um ano (gatilhos da migracao 11). O
 //! primeiro registro de cada dia leva os de mais de um ano.
 //!
-//! Quem chama registra DEPOIS de ler e ANTES de responder: se o registro falha, a resposta nao sai.
+//! Quem chama registra DEPOIS de ler e ANTES de responder: se o registro falha, a resposta nao sai. Com o banco so' ocupado,
+//! a resposta sai e o registro entra em seguida ([`crate::anotacao`]).
 
 use crm360_tipos::acesso::{BuscaVistos, VistoEntrada, VistoFicha, VistoLista, Vistos};
 use time::OffsetDateTime;
 
+use crate::anotacao::anotar;
 use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
 use crate::pessoa::IDS_DA_FICHA;
@@ -28,6 +30,20 @@ const LIMITE: i64 = 500;
 
 /// A ficha `pessoa_id` foi aberta sem mascara por `usuario_id` em `agora`.
 pub async fn ficha(
+    b: &Banco,
+    usuario_id: i64,
+    pessoa_id: i64,
+    agora: OffsetDateTime,
+) -> Resultado<()> {
+    let b = b.clone();
+    anotar("quem viu", move || {
+        let b = b.clone();
+        async move { gravar_ficha(&b, usuario_id, pessoa_id, agora).await }
+    })
+    .await
+}
+
+async fn gravar_ficha(
     b: &Banco,
     usuario_id: i64,
     pessoa_id: i64,
@@ -56,6 +72,20 @@ pub async fn ficha(
 
 /// Uma pagina da lista de pessoas com `linhas` linhas sem mascara foi pedida por `usuario_id` em `agora`.
 pub async fn lista(
+    b: &Banco,
+    usuario_id: i64,
+    linhas: i64,
+    agora: OffsetDateTime,
+) -> Resultado<()> {
+    let b = b.clone();
+    anotar("quem viu", move || {
+        let b = b.clone();
+        async move { gravar_lista(&b, usuario_id, linhas, agora).await }
+    })
+    .await
+}
+
+async fn gravar_lista(
     b: &Banco,
     usuario_id: i64,
     linhas: i64,
@@ -94,6 +124,20 @@ pub async fn entradas(
     if ids.is_empty() {
         return Ok(());
     }
+    let (b, ids) = (b.clone(), ids.to_vec());
+    anotar("quem viu", move || {
+        let (b, ids) = (b.clone(), ids.clone());
+        async move { gravar_entradas(&b, usuario_id, &ids, agora).await }
+    })
+    .await
+}
+
+async fn gravar_entradas(
+    b: &Banco,
+    usuario_id: i64,
+    ids: &[i64],
+    agora: OffsetDateTime,
+) -> Resultado<()> {
     let dia = tempo::data_texto(tempo::data_local(agora, b.fuso()));
     let em = tempo::texto(agora);
     let lista = format!(

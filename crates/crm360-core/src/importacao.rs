@@ -653,8 +653,8 @@ async fn ler_pedido(c: &mut SqliteConnection, p: &PedidoImportacao) -> Resultado
     })
 }
 
-/// A conta de cada linha, dentro da transacao de quem chama (que confirma ou desfaz). `lote` = as fichas criadas
-/// apontam para ele.
+/// A conta de cada linha, dentro da transacao de quem chama. `lote` = grava as fichas, que apontam para ele; sem lote, so'
+/// confere (a simulacao): a repetida dentro do arquivo quem acha e' a propria conta, nao o banco.
 async fn rodar(
     c: &mut SqliteConnection,
     b: &Banco,
@@ -739,15 +739,12 @@ async fn rodar(
             }
         }
         // o obrigatorio vale na coluna mapeada; o campo que nao veio fica pendente na ficha importada
-        match pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Enviados, autor).await {
-            Ok(g) => {
-                if let Some(l) = lote {
-                    sqlx::query("UPDATE pessoa SET importacao_id = ? WHERE id = ?")
-                        .bind(l)
-                        .bind(g.id)
-                        .execute(&mut *c)
-                        .await?;
-                }
+        let feita = match lote {
+            Some(l) => criar_do_lote(&mut *c, b, e, autor, l).await,
+            None => pessoa::conferir_nova(&mut *c, b, e, Obrigatorio::Enviados).await,
+        };
+        match feita {
+            Ok(()) => {
                 for k in minhas {
                     vistos.insert(k, *n);
                 }
@@ -773,6 +770,23 @@ async fn rodar(
         }
     }
     Ok((linhas, contas))
+}
+
+/// Grava a ficha da linha, apontando para o lote.
+async fn criar_do_lote(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    e: PessoaEntrada,
+    autor: &Autor,
+    lote: i64,
+) -> Resultado<()> {
+    let g = pessoa::salvar_em(&mut *c, b, None, e, Obrigatorio::Enviados, autor).await?;
+    sqlx::query("UPDATE pessoa SET importacao_id = ? WHERE id = ?")
+        .bind(lote)
+        .bind(g.id)
+        .execute(c)
+        .await?;
+    Ok(())
 }
 
 fn origem_padrao(arquivo: &str) -> String {
@@ -852,18 +866,13 @@ fn simulacao(
     }
 }
 
-/// Simula: a mesma conta da importacao, numa transacao que e' desfeita no fim. Nada fica gravado.
+/// Simula: a mesma conta da importacao, so' lendo. Quem grava enquanto isso nao espera.
 pub async fn simular(b: &Banco, p: &PedidoImportacao, autor: &Autor) -> Resultado<Simulacao> {
-    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let mut tx = b.pool().begin().await?;
     let lido = ler_pedido(&mut tx, p).await?;
     let ja = ja_importado(&mut tx, &hash_hex(&lido.bytes)).await?;
-    let autor = Autor {
-        origem: Origem::Importacao,
-        ..*autor
-    };
     let (linhas, contas) =
-        rodar(&mut tx, b, &lido, &autor, &origem_padrao(&p.arquivo), None).await?;
-    tx.rollback().await?;
+        rodar(&mut tx, b, &lido, autor, &origem_padrao(&p.arquivo), None).await?;
     Ok(simulacao(p, lido, linhas, contas, ja))
 }
 
@@ -1010,12 +1019,14 @@ pub async fn desfazer(
     if rev_atual != rev {
         return Err(Erro::Conflito("geral.conflito"));
     }
+    // as listas inteiras, uma vez: perguntar ficha por ficha lia as tabelas todas para cada uma, com a trava na mao. O
+    // excluido conta como movimento, e por isso os indices (so' dos ativos) nao servem
     let fichas: Vec<(i64, String, bool)> = sqlx::query_as(
         "SELECT p.id, p.nome,
-                EXISTS (SELECT 1 FROM negocio n WHERE n.pessoa_id = p.id)
-                OR EXISTS (SELECT 1 FROM tarefa t WHERE t.pessoa_id = p.id)
-                OR EXISTS (SELECT 1 FROM entrada e WHERE e.pessoa_id = p.id)
-                OR EXISTS (SELECT 1 FROM vinculo v WHERE v.empresa_id = p.id)
+                p.id IN (SELECT pessoa_id FROM negocio)
+                OR p.id IN (SELECT pessoa_id FROM tarefa WHERE pessoa_id IS NOT NULL)
+                OR p.id IN (SELECT pessoa_id FROM entrada WHERE pessoa_id IS NOT NULL)
+                OR p.id IN (SELECT empresa_id FROM vinculo)
                 OR EXISTS (SELECT 1 FROM evento ev WHERE ev.pessoa_id = p.id AND ev.tipo <> 'pessoa.cadastrada')
          FROM pessoa p WHERE p.importacao_id = ? AND p.excluido_em IS NULL ORDER BY p.id",
     )

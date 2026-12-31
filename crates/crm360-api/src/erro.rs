@@ -77,6 +77,7 @@ fn status(e: &Erro) -> StatusCode {
             StatusCode::TOO_MANY_REQUESTS
         }
         Erro::NaoAutenticado(_) => StatusCode::UNAUTHORIZED,
+        Erro::Ocupado => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -112,7 +113,11 @@ impl IntoResponse for ErroHttp {
             Erro::Duplicidade(ps) => corpo.parecidas = ps,
             _ => {}
         }
-        (st, Json(Envelope { erro: corpo })).into_response()
+        let r = (st, Json(Envelope { erro: corpo })).into_response();
+        if st == StatusCode::SERVICE_UNAVAILABLE {
+            return crate::limite::com_espera(r, std::time::Duration::from_secs(5));
+        }
+        r
     }
 }
 
