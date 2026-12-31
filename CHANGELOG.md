@@ -2,7 +2,10 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não publicado
+## 0.9.0 - 2026-12-31
+
+O banco da 0.8.1 abre nesta versão sem passo extra, e a 0.8.1 abre o banco depois dela; só as mesclas feitas antes não se
+desfazem mais na 0.8.1. O aplicativo 0.8.1 continua funcionando com este servidor.
 
 ### Mudou
 
@@ -26,6 +29,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   antigo não passa por cima de uma recusa mais nova.
 * Desfazer a mescla devolve endereços, vínculos, campos e etiquetas mesmo quando a ficha foi editada no meio, e não traz de
   volta o que alguém apagou depois. A ficha fica com um contato e um endereço principal só.
+* LGPD: desfeita a mescla, a cópia dos dados de uma pessoa não leva o nome, o documento nem os campos da outra. Nas mesclas
+  desfeitas antes, isso sai ao abrir o banco.
 * O número de um anexo apagado não é dado a outro.
 * "Sem contato há N dias" conta o contato das fichas mescladas e dá o mesmo resultado no segmento e na ficha.
 * LGPD: a eliminação que não chegou a gravar não fica na lista ao lado do banco (a próxima abertura a faria sozinha), e a
