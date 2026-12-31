@@ -380,6 +380,7 @@ impl Principal {
                AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.pessoa_id = {t}.pessoa_id AND x.principal = 1 {entre})"
         );
         for id in ids {
+            // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
             sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
                 .bind(ficha)
                 .bind(id)

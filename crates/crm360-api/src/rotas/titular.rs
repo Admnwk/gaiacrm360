@@ -213,6 +213,7 @@ async fn exportar_pessoa(
     let confirmados = b
         .envios
         .as_deref()
+        // CALADO-OK: sem o parametro, nenhum envio em duvida entra; a tela lista os que ficaram de fora
         .unwrap_or_default()
         .split(',')
         .map(str::trim)

@@ -895,6 +895,7 @@ fn GuardaForm() -> Element {
     let api = use_api();
     let mut recarga = use_signal(|| 0_u32);
     let lida = use_resource(move || async move {
+        // CALADO-OK: nao e' erro: ler o sinal faz a consulta se repetir quando ele muda
         let _ = recarga();
         api.ler::<GuardaDeEnvios>("/titular/guarda-de-envios").await
     });
@@ -906,7 +907,7 @@ fn GuardaForm() -> Element {
     let (na_caixa, rev, falhou) = match lida.read().clone() {
         None => return rsx! {},
         Some(Ok(g)) => (texto().unwrap_or_else(|| g.dias.to_string()), g.rev, None),
-        // o gravado que nao se le: a caixa vem vazia, com o erro, e salvar conserta
+        // CALADO-OK: o gravado que nao se le: a caixa vem vazia, com o erro na tela, e salvar conserta
         Some(Err(e)) => (texto().unwrap_or_default(), 0, Some(e)),
     };
     let dias = na_caixa

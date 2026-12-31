@@ -1061,6 +1061,7 @@ async fn gravar_enderecos(
         }
     }
     for (velho, _) in sobram {
+        // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
         sqlx::query("DELETE FROM pessoa_endereco WHERE id = ?")
             .bind(velho)
             .execute(&mut *c)
