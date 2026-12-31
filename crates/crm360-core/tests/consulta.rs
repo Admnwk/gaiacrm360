@@ -894,9 +894,19 @@ async fn anonimizar_o_empresario_individual_apaga_a_memoria_do_cnpj_dele() {
         .unwrap()
         .id;
     let hash = titular::previa(&b, id).await.unwrap().hash;
-    titular::anonimizar(&b, id, &PedidoAnonimizacao { pedido_id, hash }, &eu, agora)
-        .await
-        .unwrap();
+    titular::anonimizar(
+        &b,
+        id,
+        &PedidoAnonimizacao {
+            pedido_id,
+            hash,
+            ..Default::default()
+        },
+        &eu,
+        agora,
+    )
+    .await
+    .unwrap();
     assert_eq!(titular::varrer(&b, "MARIA EXEMPLO").await.unwrap(), vec![]);
     assert_eq!(titular::varrer(&b, ALFA).await.unwrap(), vec![]);
     let ficou: Vec<String> = sqlx::query_scalar("SELECT assunto FROM consulta_cache")

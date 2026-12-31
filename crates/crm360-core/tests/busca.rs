@@ -454,6 +454,7 @@ async fn anonimizado_nao_aparece_nem_pelo_titulo_antigo() {
         &PedidoAnonimizacao {
             pedido_id: pedido,
             hash,
+            ..Default::default()
         },
         &eu(),
         tempo::agora(),

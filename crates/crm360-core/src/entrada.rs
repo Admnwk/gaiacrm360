@@ -1257,19 +1257,8 @@ async fn marcar(
     )
 }
 
-/// Aceita a entrada como ficha nova (e abre o negocio, se pedido), tudo numa transacao. Ficha parecida (mesmo
-/// documento, telefone ou e-mail) devolve [`Erro::Duplicidade`], salvo `ignorar_parecidas`; documento ja' cadastrado
-/// nunca cria outra ficha.
-pub async fn aceitar(b: &Banco, id: i64, a: &Aceitar, autor: &Autor) -> Resultado<Decidida> {
-    let em = tempo::agora_texto();
-    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    let l = para_decidir(&mut tx, id, a.rev, EstadoEntrada::Nova).await?;
-    if !a.ignorar_parecidas {
-        let p = pessoa::parecidas_em(&mut tx, &l.documento, &l.chaves(), None).await?;
-        if !p.is_empty() {
-            return Err(Erro::Duplicidade(p));
-        }
-    }
+/// A ficha com o que o envio trouxe.
+fn ficha_nova(b: &Banco, l: &Linha, estagio: Estagio, autor: &Autor) -> PessoaEntrada {
     let pais = b.pais();
     let mut contatos = Vec::new();
     if !l.telefone_chave.is_empty() {
@@ -1305,18 +1294,74 @@ pub async fn aceitar(b: &Banco, id: i64, a: &Aceitar, autor: &Autor) -> Resultad
     } else {
         format!("Empresa informada: {}", l.empresa)
     };
-    let nova = PessoaEntrada {
+    PessoaEntrada {
         tipo: tipo_pessoa,
         nome: l.nome.clone(),
         documento: l.documento.clone(),
-        estagio: Estagio::Interessado,
+        estagio,
         origem: l.origem_nome.chars().take(100).collect(),
         responsavel_id: autor.usuario_id,
         observacao,
         contatos,
         ignorar_parecidas: true,
         ..PessoaEntrada::default()
-    };
+    }
+}
+
+/// A ficha de quem so' mandou o envio, para atender um pedido dele (ver [`crate::titular::ficha_do_envio`]). O envio que ja'
+/// tem ficha se atende por ela.
+pub(crate) async fn ficha_para_o_titular(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    id: i64,
+    ignorar_parecidas: bool,
+    autor: &Autor,
+) -> Resultado<i64> {
+    let sql = format!("{SELECAO} WHERE e.id = ?");
+    let l: Linha = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await?
+        .ok_or(Erro::NaoEncontrado)?;
+    let anonimizada: bool =
+        sqlx::query_scalar("SELECT anonimizada_em IS NOT NULL FROM entrada WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *c)
+            .await?;
+    if anonimizada {
+        return Err(Erro::Conflito("entrada.anonimizada"));
+    }
+    if let Some(ficha) = l.pessoa_id {
+        return Ok(ficha);
+    }
+    if !ignorar_parecidas {
+        let p = pessoa::parecidas_em(&mut *c, &l.documento, &l.chaves(), None).await?;
+        if !p.is_empty() {
+            return Err(Erro::Duplicidade(p));
+        }
+    }
+    let nova = ficha_nova(b, &l, Estagio::Inativo, autor);
+    Ok(
+        pessoa::salvar_em(c, b, None, nova, Obrigatorio::Pendente, autor)
+            .await?
+            .id,
+    )
+}
+
+/// Aceita a entrada como ficha nova (e abre o negocio, se pedido), tudo numa transacao. Ficha parecida (mesmo
+/// documento, telefone ou e-mail) devolve [`Erro::Duplicidade`], salvo `ignorar_parecidas`; documento ja' cadastrado
+/// nunca cria outra ficha.
+pub async fn aceitar(b: &Banco, id: i64, a: &Aceitar, autor: &Autor) -> Resultado<Decidida> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let l = para_decidir(&mut tx, id, a.rev, EstadoEntrada::Nova).await?;
+    if !a.ignorar_parecidas {
+        let p = pessoa::parecidas_em(&mut tx, &l.documento, &l.chaves(), None).await?;
+        if !p.is_empty() {
+            return Err(Erro::Duplicidade(p));
+        }
+    }
+    let nova = ficha_nova(b, &l, Estagio::Interessado, autor);
     // quem preencheu o formulario de fora nao ve campo interno: a ficha nasce com o obrigatorio pendente
     let pessoa_id = pessoa::salvar_em(&mut tx, b, None, nova, Obrigatorio::Pendente, autor)
         .await?

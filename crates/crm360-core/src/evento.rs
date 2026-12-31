@@ -150,12 +150,13 @@ pub mod tipo {
         &[PESSOA_NOTA, TAREFA_FEITA, crate::mensagem::tipo::ENVIADA];
 
     /// O que tira dado pessoal do sistema ou o troca inteiro (o filtro `sensivel` da trilha): exportar a planilha ou
-    /// o titular, anonimizar, reaplicar a anonimizacao, fazer e restaurar backup.
+    /// o titular, anonimizar, reaplicar a anonimizacao, apagar os envios velhos, fazer e restaurar backup.
     pub const SENSIVEIS: &[Codigo] = &[
         PESSOAS_EXPORTADAS,
         crate::titular::tipo::EXPORTADO,
         crate::titular::tipo::ANONIMIZADA,
         crate::titular::tipo::REAPLICADA,
+        crate::titular::tipo::EXPURGO,
         crate::backup::tipo::FEITO,
         crate::backup::tipo::RESTAURADO,
     ];
@@ -182,6 +183,7 @@ pub mod tipo {
         crate::anexo::tipo::REMOVIDO,
         crate::consentimento::tipo::CONCEDIDO,
         crate::consentimento::tipo::REVOGADO,
+        crate::titular::tipo::FICHA_DO_ENVIO,
         crate::titular::tipo::PEDIDO_ABERTO,
         crate::titular::tipo::PEDIDO_ATENDIDO,
         crate::titular::tipo::PEDIDO_RECUSADO,
@@ -277,6 +279,9 @@ pub mod tipo {
         crate::titular::tipo::REAPLICADA,
         crate::titular::tipo::SUPRESSAO_ILEGIVEL,
         crate::titular::tipo::PRAZO,
+        crate::titular::tipo::FICHA_DO_ENVIO,
+        crate::titular::tipo::GUARDA,
+        crate::titular::tipo::EXPURGO,
         crate::incidente::tipo::REGISTRADO,
         crate::incidente::tipo::PASSO,
         crate::incidente::tipo::CONFIGURADO,

@@ -493,6 +493,36 @@ fn rotina_do_painel(banco: Banco) {
     });
 }
 
+/// O que venceu sai do banco: ao subir e a cada 10 minutos. Uma limpeza que falha nao impede as outras.
+fn rotina_de_limpeza(banco: Banco) {
+    tokio::spawn(async move {
+        let mut relogio = tokio::time::interval(std::time::Duration::from_secs(600));
+        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            relogio.tick().await;
+            crm360_core::panico::volta("limpeza", limpar_vencidos(&banco)).await;
+        }
+    });
+}
+
+async fn limpar_vencidos(banco: &Banco) {
+    let agora = crm360_core::tempo::agora();
+    let falhou = |o_que: &str, e: crm360_core::erro::Erro| {
+        tracing::error!(codigo = e.codigo(), causa = %e, "limpeza: {o_que} falhou");
+    };
+    if let Err(e) = crm360_core::sessao::limpar_vencidas(banco, agora).await {
+        falhou("sessoes vencidas", e);
+    }
+    if let Err(e) = crm360_core::consulta::limpar_vencidas(banco, agora).await {
+        falhou("consultas de CNPJ e CEP vencidas", e);
+    }
+    match crm360_core::titular::expurgar_envios(banco, agora).await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(envios = n, "envios descartados perderam os dados pessoais"),
+        Err(e) => falhou("envios descartados", e),
+    }
+}
+
 async fn servir(o: Opcoes) -> Result<(), String> {
     let caminho = o.banco.clone().unwrap_or_else(banco_padrao);
     if let Some(pasta) = caminho.parent() {
@@ -521,6 +551,7 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     ));
     rotina_de_backup(banco.clone(), agenda.clone(), o.backup_horas);
     rotina_do_painel(banco.clone());
+    rotina_de_limpeza(banco.clone());
     let envio = Arc::new(crm360_saida::Saida::nova(o.saida_local)?);
     if o.saida_local {
         tracing::warn!(

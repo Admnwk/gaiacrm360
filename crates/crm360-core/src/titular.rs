@@ -26,9 +26,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crm360_tipos::titular::{
-    AcaoPedido, Anonimizacao, CanalPedido, EstadoPedido, FichaDoTitular, FormatoExportacao,
-    MotivoRecusa, NovoPedido, Pedido, PedidoAnonimizacao, Pedidos, PrazoTitular,
-    PreviaAnonimizacao, RespostaPedido, TipoPedido,
+    AcaoPedido, Anonimizacao, CanalPedido, EnvioEmDuvida, EstadoPedido, FichaDoTitular,
+    FormatoExportacao, GuardaDeEnvios, MotivoRecusa, NovoPedido, Pedido, PedidoAnonimizacao,
+    Pedidos, PrazoTitular, PreviaAnonimizacao, RespostaPedido, TipoPedido,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -39,7 +39,7 @@ use crate::banco::{aspas, Banco};
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{texto as msg, Idioma};
-use crate::{acaso, arquivo_ao_lado, configuracao, importacao, tempo};
+use crate::{acaso, arquivo_ao_lado, configuracao, entrada, importacao, tempo, texto};
 
 /// Tipos de evento.
 pub mod tipo {
@@ -59,6 +59,12 @@ pub mod tipo {
     pub const REAPLICADA: Codigo = "titular.reaplicada";
     /// O arquivo da lista de supressao tem linhas que nao se leem (trilha); `dados.linhas`.
     pub const SUPRESSAO_ILEGIVEL: Codigo = "titular.supressao_ilegivel";
+    /// A ficha foi aberta a partir de um envio, para atender o pedido de quem o mandou; `dados`: nenhum.
+    pub const FICHA_DO_ENVIO: Codigo = "titular.ficha_do_envio";
+    /// Por quanto tempo guardar os envios descartados mudou (trilha); `dados.dias`.
+    pub const GUARDA: Codigo = "titular.guarda_de_envios";
+    /// Os envios descartados ha' mais tempo que o prazo perderam o que identifica a pessoa (trilha); `dados.quantos`.
+    pub const EXPURGO: Codigo = "titular.envios_expurgados";
     /// O prazo para responder mudou (trilha); `dados.dias`.
     pub const PRAZO: Codigo = "titular.prazo";
 }
@@ -80,8 +86,11 @@ pub use mapa::{Destino, Tabela, MAPA};
 pub struct Grupo {
     /// As fichas.
     pub pessoas: Vec<i64>,
-    /// Os envios: os das fichas e os sem ficha com o mesmo documento, telefone ou e-mail.
+    /// Os envios: os das fichas e os sem ficha com o mesmo documento, ou com o mesmo contato e o mesmo nome.
     pub entradas: Vec<i64>,
+    /// Os envios sem ficha com o contato da pessoa e outro nome: a casa, a empresa e a familia dividem telefone e e-mail.
+    /// Quem atende diz quais sao dela.
+    pub em_duvida: Vec<i64>,
     /// As mesclas de que alguma das fichas participou (valendo ou desfeitas).
     pub mesclas: Vec<i64>,
     /// Os valores que identificam a pessoa e vao para a lista de supressao (`doc:`, `contato:`).
@@ -102,8 +111,14 @@ async fn fichas(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<i64>> {
     .await?)
 }
 
-/// O grupo da ficha `id` (que pode estar excluida ou anonimizada).
+/// O grupo da ficha `id` (que pode estar excluida ou anonimizada), sem os envios em duvida.
 pub async fn grupo(c: &mut SqliteConnection, id: i64) -> Resultado<Grupo> {
+    grupo_com(c, id, &[]).await
+}
+
+/// O grupo da ficha `id` com os envios em duvida que quem atende confirmou. Um que nao esta' (mais) em duvida e' conflito:
+/// a tela mostrou outra coisa.
+async fn grupo_com(c: &mut SqliteConnection, id: i64, confirmados: &[i64]) -> Resultado<Grupo> {
     let existe: Option<i64> = sqlx::query_scalar("SELECT id FROM pessoa WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut *c)
@@ -123,20 +138,55 @@ pub async fn grupo(c: &mut SqliteConnection, id: i64) -> Resultado<Grupo> {
     )))
     .fetch_all(&mut *c)
     .await?;
+    let nomes: BTreeSet<String> = sqlx::query_as::<_, (String, String)>(sqlx::AssertSqlSafe(
+        format!("SELECT nome, fantasia FROM pessoa WHERE id IN {p} AND anonimizada_em IS NULL"),
+    ))
+    .fetch_all(&mut *c)
+    .await?
+    .into_iter()
+    .flat_map(|(n, f)| [texto::comparavel(&n), texto::comparavel(&f)])
+    .filter(|n| !n.is_empty())
+    .collect();
+    let ficha_do_envio = tipo::FICHA_DO_ENVIO;
     let sql = format!(
-        "SELECT id FROM entrada
+        "SELECT id, documento, nome,
+                pessoa_id IS NOT NULL OR id IN (SELECT alvo_id FROM evento WHERE alvo = 'entrada' AND tipo = '{ficha_do_envio}'
+                                                AND pessoa_id IN {p}) AS dela
+         FROM entrada
          WHERE pessoa_id IN {p}
             OR (pessoa_id IS NULL AND (
                    (telefone_chave <> '' AND telefone_chave IN (SELECT value FROM json_each(?1)))
                 OR (email_chave <> '' AND email_chave IN (SELECT value FROM json_each(?1)))
-                OR (documento <> '' AND documento IN (SELECT value FROM json_each(?2)))))
+                OR (documento <> '' AND documento IN (SELECT value FROM json_each(?2)))
+                OR id IN (SELECT alvo_id FROM evento WHERE alvo = 'entrada' AND tipo = '{ficha_do_envio}'
+                          AND pessoa_id IN {p}))
+                -- quem mandou ja' tem a ficha dele, aberta para um pedido: nao e' desta
+                AND NOT EXISTS (SELECT 1 FROM evento v JOIN pessoa o ON o.id = v.pessoa_id
+                                WHERE v.alvo = 'entrada' AND v.alvo_id = entrada.id AND v.tipo = '{ficha_do_envio}'
+                                  AND o.id NOT IN {p} AND o.excluido_em IS NULL))
          ORDER BY id"
     );
-    let entradas: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    let achados: Vec<(i64, String, String, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(serde_json::to_string(&contatos)?)
         .bind(serde_json::to_string(&docs)?)
         .fetch_all(&mut *c)
         .await?;
+    let mut entradas = Vec::new();
+    let mut em_duvida = Vec::new();
+    for (envio, doc, nome, dela) in achados {
+        if dela || docs.contains(&doc) {
+            entradas.push(envio);
+        } else if !doc.is_empty() && !docs.is_empty() {
+            // o documento diz que e' outra pessoa, que divide o telefone ou o e-mail
+        } else if nomes.contains(&texto::comparavel(&nome)) || confirmados.contains(&envio) {
+            entradas.push(envio);
+        } else {
+            em_duvida.push(envio);
+        }
+    }
+    if confirmados.iter().any(|e| !entradas.contains(e)) {
+        return Err(Erro::Conflito("titular.previa_mudou"));
+    }
     let mesclas: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM mescla WHERE ficou_id IN {p} OR saiu_id IN {p} ORDER BY id"
     )))
@@ -162,6 +212,7 @@ pub async fn grupo(c: &mut SqliteConnection, id: i64) -> Resultado<Grupo> {
     Ok(Grupo {
         pessoas,
         entradas,
+        em_duvida,
         mesclas,
         chaves,
     })
@@ -546,18 +597,20 @@ pub async fn da_pessoa(b: &Banco, pessoa_id: i64, agora: OffsetDateTime) -> Resu
 // ------------------------------------------------------------------ exportar
 
 /// Tudo o que o sistema tem da pessoa (o grupo inteiro), tabela por tabela, e o registro das finalidades (para que,
-/// com que base, por quanto tempo, com quem: art. 19 II). Grava o evento na trilha.
+/// com que base, por quanto tempo, com quem: art. 19 II). Dos envios em duvida, so' os `confirmados`. Grava o evento na
+/// trilha.
 pub async fn exportar(
     b: &Banco,
     pessoa_id: i64,
     formato: FormatoExportacao,
+    confirmados: &[i64],
     autor: &Autor,
     agora: OffsetDateTime,
 ) -> Resultado<String> {
     let em = tempo::texto(agora);
     // uma transacao de leitura: as tabelas saem todas do mesmo instante, e quem grava enquanto isso nao espera os anexos
     let mut c = b.pool().begin().await?;
-    let g = grupo(&mut c, pessoa_id).await?;
+    let g = grupo_com(&mut c, pessoa_id, confirmados).await?;
     let mut tabelas = serde_json::Map::new();
     for t in MAPA {
         let linhas = t.linhas(&mut c, &g).await?;
@@ -599,7 +652,8 @@ pub async fn exportar(
             pessoa_id: Some(pessoa_id),
             alvo: "",
             alvo_id: None,
-            dados: json!({ "formato": formato.codigo(), "fichas": g.pessoas.len() }),
+            dados: json!({ "formato": formato.codigo(), "fichas": g.pessoas.len(),
+                           "envios_confirmados": confirmados.len(), "envios_em_duvida": g.em_duvida.len() }),
         },
     )
     .await?;
@@ -659,6 +713,33 @@ fn csv(doc: &Value) -> String {
 }
 
 // ------------------------------------------------------------------ previa e anonimizacao
+
+/// Os envios que podem ser da pessoa ou de quem divide o contato com ela.
+pub async fn envios_em_duvida(b: &Banco, pessoa_id: i64) -> Resultado<Vec<EnvioEmDuvida>> {
+    let mut c = b.pool().acquire().await?;
+    let g = grupo(&mut c, pessoa_id).await?;
+    descrever_envios(&mut c, &g.em_duvida).await
+}
+
+async fn descrever_envios(c: &mut SqliteConnection, ids: &[i64]) -> Resultado<Vec<EnvioEmDuvida>> {
+    let sql = format!(
+        "SELECT e.id, e.nome, e.recebida_em, o.nome FROM entrada e JOIN origem_entrada o ON o.id = e.origem_id
+         WHERE e.id IN {} ORDER BY e.id DESC",
+        lista(ids)
+    );
+    let linhas: Vec<(i64, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .fetch_all(c)
+        .await?;
+    Ok(linhas
+        .into_iter()
+        .map(|(id, nome, recebida_em, origem_nome)| EnvioEmDuvida {
+            id,
+            nome,
+            recebida_em,
+            origem_nome,
+        })
+        .collect())
+}
 
 async fn contar(c: &mut SqliteConnection, sql: String) -> Resultado<i64> {
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
@@ -726,6 +807,7 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
         )
         .await?,
         entradas: g.entradas.len() as i64,
+        envios_em_duvida: descrever_envios(c, &g.em_duvida).await?,
         mesclas: contar(
             c,
             format!("SELECT count(*) FROM mescla WHERE id IN {m} AND registro <> '{{}}'"),
@@ -755,6 +837,7 @@ async fn previa_em(c: &mut SqliteConnection, g: &Grupo) -> Resultado<PreviaAnoni
     let base = json!({
         "fichas": revs,
         "entradas": g.entradas,
+        "em_duvida": g.em_duvida,
         "mesclas": g.mesclas,
         "chaves": g.chaves,
         "contas": [v.contatos, v.enderecos, v.etiquetas, v.vinculos, v.eventos, v.negocios_fechados,
@@ -772,20 +855,38 @@ pub async fn previa(b: &Banco, pessoa_id: i64) -> Resultado<PreviaAnonimizacao> 
     previa_em(&mut c, &g).await
 }
 
-/// Anonimiza o grupo dentro da transacao de quem chama e poe na lista de supressao (no banco e no arquivo ao lado,
-/// antes do commit: se o arquivo nao grava, nada e' feito). Devolve a marca da lista.
+/// O envio perde tudo o que identifica quem mandou: ?1 o marcador, ?2 a data, ?3 o usuario. O novo sai da fila como
+/// descartado; os outros guardam a decisao.
+fn sql_do_envio(onde: &str) -> String {
+    format!(
+        "UPDATE entrada SET nome = ?1, documento = '', telefone = '', telefone_chave = '', email = '',
+             email_chave = '', empresa = '', mensagem = '', utm_source = '', utm_medium = '',
+             utm_campaign = '', utm_term = '', utm_content = '', pagina = '', referencia = '',
+             motivo_texto = '',
+             motivo = CASE WHEN estado = 'nova' THEN 'outro' ELSE motivo END,
+             decidida_em = CASE WHEN estado = 'nova' THEN ?2 ELSE decidida_em END,
+             decidida_por = CASE WHEN estado = 'nova' THEN ?3 ELSE decidida_por END,
+             estado = CASE WHEN estado = 'nova' THEN 'descartada' ELSE estado END,
+             rev = rev + 1, anonimizada_em = ?2
+         WHERE {onde}"
+    )
+}
+
+/// Anonimiza o grupo dentro da transacao de quem chama e poe na lista de supressao do banco. Devolve o registro, que quem
+/// chama leva ao arquivo ao lado DEPOIS do commit ([`espelhar`]): antes, um commit que falhasse deixaria no arquivo uma
+/// eliminacao que nao houve, e a proxima abertura a faria sozinha.
 async fn anonimizar_em(
     c: &mut SqliteConnection,
     b: &Banco,
     g: &Grupo,
     autor: &Autor,
     em: &str,
-) -> Resultado<String> {
+) -> Resultado<Supressao> {
     let p = lista(&g.pessoas);
     let e = lista(&g.entradas);
     let m = lista(&g.mesclas);
     // cada comando usa os primeiros N parametros: ?1 o marcador, ?2 a data, ?3 o usuario
-    let comandos: [(usize, String); 14] = [
+    let comandos: [(usize, String); 13] = [
         // os eventos primeiro: os desta anonimizacao vem depois e ficam
         (
             0,
@@ -819,22 +920,7 @@ async fn anonimizar_em(
                  WHERE pessoa_id IN {p}"
             ),
         ),
-        // o envio novo sai da fila como descartado; os outros guardam a decisao
-        (
-            3,
-            format!(
-                "UPDATE entrada SET nome = ?1, documento = '', telefone = '', telefone_chave = '', email = '',
-                     email_chave = '', empresa = '', mensagem = '', utm_source = '', utm_medium = '',
-                     utm_campaign = '', utm_term = '', utm_content = '', pagina = '', referencia = '',
-                     motivo_texto = '',
-                     motivo = CASE WHEN estado = 'nova' THEN 'outro' ELSE motivo END,
-                     decidida_em = CASE WHEN estado = 'nova' THEN ?2 ELSE decidida_em END,
-                     decidida_por = CASE WHEN estado = 'nova' THEN ?3 ELSE decidida_por END,
-                     estado = CASE WHEN estado = 'nova' THEN 'descartada' ELSE estado END,
-                     rev = rev + 1, anonimizada_em = ?2
-                 WHERE id IN {e}"
-            ),
-        ),
+        (3, sql_do_envio(&format!("id IN {e}"))),
         (0, format!("UPDATE mescla SET registro = '{{}}' WHERE id IN {m}")),
         // os anexos: os bytes e a linha
         (
@@ -848,14 +934,6 @@ async fn anonimizar_em(
             format!(
                 "DELETE FROM campo_valor WHERE pessoa_id IN {p}
                  OR negocio_id IN (SELECT id FROM negocio WHERE pessoa_id IN {p})"
-            ),
-        ),
-        // a memoria da consulta do CNPJ da ficha, antes de o documento sumir dela
-        (
-            0,
-            format!(
-                "DELETE FROM consulta_cache WHERE assunto = 'cnpj'
-                     AND chave IN (SELECT documento FROM pessoa WHERE id IN {p} AND documento <> '')"
             ),
         ),
         (
@@ -881,21 +959,55 @@ async fn anonimizar_em(
         }
         q.execute(&mut *c).await?;
     }
+    // a memoria da consulta do CNPJ: da ficha e dos envios (o empresario individual leva o nome da pessoa)
+    let docs: Vec<&str> = g
+        .chaves
+        .iter()
+        .filter_map(|k| k.strip_prefix("doc:"))
+        .collect();
+    sqlx::query(
+        "DELETE FROM consulta_cache WHERE assunto = 'cnpj' AND chave IN (SELECT value FROM json_each(?))",
+    )
+    .bind(serde_json::to_string(&docs)?)
+    .execute(&mut *c)
+    .await?;
     let mut marca = [0u8; 16];
     acaso::encher(&mut marca)?;
     let marca = acaso::hex(&marca);
     let impressoes: Vec<String> = g.chaves.iter().map(|k| impressao(b, k)).collect();
+    let criadas = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT criado_em FROM pessoa WHERE id IN {p} ORDER BY id"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    let envios = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, recebida_em FROM entrada WHERE id IN {e} ORDER BY id"
+    )))
+    .fetch_all(&mut *c)
+    .await?;
     let r = Supressao {
-        marca: marca.clone(),
+        marca,
         em: em.to_string(),
         pessoas: g.pessoas.clone(),
         impressoes,
+        criadas,
+        envios,
     };
     gravar_supressao(c, &r).await?;
-    if let Some((banco, _)) = b.arquivo() {
-        acrescentar_no_arquivo(&caminho_da_supressao(banco), &impressao_do_banco(b), &r)?;
+    Ok(r)
+}
+
+/// Leva o registro ao arquivo ao lado. Falhar aqui nao desfaz a eliminacao, que ja' esta' no banco: a proxima abertura
+/// ([`sincronizar`]) acrescenta o que faltar. O registro do servidor diz que falhou: ate' la', um backup de antes
+/// restaurado traria a pessoa de volta.
+fn espelhar(b: &Banco, r: &Supressao) {
+    let Some((banco, _)) = b.arquivo() else {
+        return;
+    };
+    if let Err(e) = acrescentar_no_arquivo(&caminho_da_supressao(banco), &impressao_do_banco(b), r)
+    {
+        tracing::error!("a lista de supressao ao lado do banco nao recebeu a linha: {e}");
     }
-    Ok(marca)
 }
 
 /// Anonimiza a pessoa (o grupo inteiro da ficha `pessoa_id`) para atender o pedido de eliminacao aberto, conforme a
@@ -928,7 +1040,13 @@ pub async fn anonimizar(
     if v.hash != p.hash {
         return Err(Erro::Conflito("titular.previa_mudou"));
     }
-    anonimizar_em(&mut tx, b, &g, autor, &em).await?;
+    // a previa e' a de agora: os envios que quem atende confirmou entram na conta
+    let g = if p.envios.is_empty() {
+        g
+    } else {
+        grupo_com(&mut tx, pessoa_id, &p.envios).await?
+    };
+    let supressao = anonimizar_em(&mut tx, b, &g, autor, &em).await?;
     for ficha in &g.pessoas {
         evento::registrar(
             &mut tx,
@@ -958,6 +1076,7 @@ pub async fn anonimizar(
         resolver(&mut tx, &l, AcaoPedido::Atender, None, autor, &em).await?;
     }
     tx.commit().await?;
+    espelhar(b, &supressao);
     Ok(Anonimizacao {
         fichas: g.pessoas,
         em,
@@ -973,6 +1092,28 @@ struct Supressao {
     em: String,
     pessoas: Vec<i64>,
     impressoes: Vec<String>,
+    /// Quando cada uma das `pessoas` (por id) foi cadastrada. Vazio no registro de versao anterior e no refeito a partir do
+    /// banco, que nao guarda isto.
+    #[serde(default)]
+    criadas: Vec<String>,
+    /// Os envios: o id e quando chegou.
+    #[serde(default)]
+    envios: Vec<(i64, String)>,
+}
+
+impl Supressao {
+    /// A ficha de id `id`, cadastrada em `criado_em`, e' uma das eliminadas? O id sozinho nao basta: num banco que voltou
+    /// atras, ele pode ter ido para outra pessoa.
+    fn e_a_mesma(&self, id: i64, criado_em: &str) -> bool {
+        let Some(k) = self.pessoas.iter().position(|p| *p == id) else {
+            return false;
+        };
+        match self.criadas.get(k) {
+            Some(c) => c == criado_em,
+            // sem a data guardada: quem nasceu depois da eliminacao nao e'
+            None => criado_em <= self.em.as_str(),
+        }
+    }
 }
 
 /// Uma linha do arquivo: o registro e a impressao do banco (o arquivo de outro banco nao vale aqui).
@@ -1064,6 +1205,8 @@ async fn registros(c: &mut SqliteConnection) -> Resultado<Vec<Supressao>> {
                 em: r.get(2),
                 pessoas: serde_json::from_str(r.get::<&str, _>(3))?,
                 impressoes: serde_json::from_str(r.get::<&str, _>(4))?,
+                criadas: Vec::new(),
+                envios: Vec::new(),
             })
         })
         .collect()
@@ -1121,22 +1264,34 @@ pub async fn sincronizar(b: &Banco) -> Resultado<usize> {
         .filter(|r| !ja.contains(&r.marca))
         .collect();
     let mut refeitas = 0;
+    let mut a_espelhar = Vec::new();
     for r in &novos {
         gravar_supressao(&mut tx, r).await?;
         for id in &r.pessoas {
-            let volta: Option<i64> =
-                sqlx::query_scalar("SELECT id FROM pessoa WHERE id = ? AND anonimizada_em IS NULL")
-                    .bind(id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            if volta.is_none() {
+            let criado_em: Option<String> = sqlx::query_scalar(
+                "SELECT criado_em FROM pessoa WHERE id = ? AND anonimizada_em IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if !criado_em.is_some_and(|c| r.e_a_mesma(*id, &c)) {
                 continue;
             }
             let em = tempo::agora_texto();
-            let g = grupo(&mut tx, *id).await?;
+            let mut g = grupo(&mut tx, *id).await?;
+            // os envios em duvida que quem atendeu confirmou voltam a ser dela; os outros continuam como estavam
+            let em_duvida = std::mem::take(&mut g.em_duvida);
+            let confirmados: Vec<i64> = envios_do_registro(&mut tx, r)
+                .await?
+                .into_iter()
+                .filter(|e| em_duvida.contains(e))
+                .collect();
+            if !confirmados.is_empty() {
+                g = grupo_com(&mut tx, *id, &confirmados).await?;
+            }
             let autor = Autor::sistema();
             // a lista ja' tem este registro: o novo so' acrescenta o que mudou no grupo
-            anonimizar_em(&mut tx, b, &g, &autor, &em).await?;
+            a_espelhar.push(anonimizar_em(&mut tx, b, &g, &autor, &em).await?);
             for ficha in &g.pessoas {
                 evento::registrar(
                     &mut tx,
@@ -1156,7 +1311,172 @@ pub async fn sincronizar(b: &Banco) -> Resultado<usize> {
         }
     }
     tx.commit().await?;
+    for r in &a_espelhar {
+        espelhar(b, r);
+    }
     Ok(refeitas)
+}
+
+/// Os envios do registro que estao neste banco com o conteudo de volta.
+async fn envios_do_registro(c: &mut SqliteConnection, r: &Supressao) -> Resultado<Vec<i64>> {
+    let mut v = Vec::new();
+    for (id, recebida_em) in &r.envios {
+        let achou: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM entrada WHERE id = ? AND recebida_em = ? AND anonimizada_em IS NULL",
+        )
+        .bind(id)
+        .bind(recebida_em)
+        .fetch_optional(&mut *c)
+        .await?;
+        v.extend(achou);
+    }
+    Ok(v)
+}
+
+// ------------------------------------------------------------------ quem so' mandou um envio
+
+/// Abre a ficha de quem so' mandou um envio e agora faz um pedido (acesso, eliminacao...): os pedidos, a exportacao e a
+/// eliminacao partem da ficha. Nasce inativa, para nao entrar na conta de quem vende. O envio nao muda de estado. Pedida de
+/// novo, devolve a mesma ficha; se ja' ha' ficha com o documento ou o contato, devolve [`Erro::Duplicidade`]: o pedido e'
+/// por ela, salvo `ignorar_parecidas`.
+pub async fn ficha_do_envio(
+    b: &Banco,
+    entrada_id: i64,
+    ignorar_parecidas: bool,
+    autor: &Autor,
+) -> Resultado<i64> {
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let ja: Option<i64> = sqlx::query_scalar(
+        "SELECT p.id FROM evento e JOIN pessoa p ON p.id = e.pessoa_id
+         WHERE e.alvo = 'entrada' AND e.alvo_id = ? AND e.tipo = ? AND p.excluido_em IS NULL ORDER BY e.id DESC",
+    )
+    .bind(entrada_id)
+    .bind(tipo::FICHA_DO_ENVIO)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = ja {
+        return Ok(id);
+    }
+    let id =
+        entrada::ficha_para_o_titular(&mut tx, b, entrada_id, ignorar_parecidas, autor).await?;
+    evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo {
+            tipo: tipo::FICHA_DO_ENVIO,
+            pessoa_id: Some(id),
+            alvo: "entrada",
+            alvo_id: Some(entrada_id),
+            dados: json!({}),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+const CHAVE_GUARDA: &str = "titular.guarda_de_envios";
+const GUARDA_FAIXA: std::ops::RangeInclusive<i64> = 0..=3650;
+
+/// Por quanto tempo guardar os envios descartados (0 = sempre, o padrao). O gravado que nao se le e' erro.
+pub async fn guarda_de_envios(b: &Banco) -> Resultado<GuardaDeEnvios> {
+    let mut c = b.pool().acquire().await?;
+    let (gravado, rev) = configuracao::ler_com_rev::<PrazoGravado>(b, &mut c, CHAVE_GUARDA).await?;
+    match gravado {
+        None => Ok(GuardaDeEnvios { dias: 0, rev }),
+        Some(g) if GUARDA_FAIXA.contains(&g.dias) => Ok(GuardaDeEnvios { dias: g.dias, rev }),
+        Some(_) => Err(configuracao::ilegivel(CHAVE_GUARDA, "fora da faixa")),
+    }
+}
+
+/// Muda por quanto tempo guardar, com o registro na trilha. `rev` velha = conflito.
+pub async fn salvar_guarda_de_envios(
+    b: &Banco,
+    g: GuardaDeEnvios,
+    autor: &Autor,
+) -> Resultado<GuardaDeEnvios> {
+    if !GUARDA_FAIXA.contains(&g.dias) {
+        return Err(Erro::campo("dias", "titular.guarda_invalida"));
+    }
+    let em = tempo::agora_texto();
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    configuracao::conferir_rev::<PrazoGravado>(b, &mut tx, CHAVE_GUARDA, g.rev, |x| {
+        GUARDA_FAIXA.contains(&x.dias)
+    })
+    .await?;
+    let novo = PrazoGravado { dias: g.dias };
+    let rev = configuracao::gravar(b, &mut tx, CHAVE_GUARDA, &novo, &em, autor.usuario_id).await?;
+    evento::registrar(
+        &mut tx,
+        autor,
+        &em,
+        Novo {
+            tipo: tipo::GUARDA,
+            pessoa_id: None,
+            alvo: "",
+            alvo_id: None,
+            dados: json!({ "dias": g.dias }),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(GuardaDeEnvios { dias: g.dias, rev })
+}
+
+/// Apaga o que identifica a pessoa nos envios descartados ha' mais dias que o combinado, e nos eventos deles. O envio com
+/// ficha ou com a ficha de um pedido do titular aberta por ele fica: quem cuida e' a ficha. Roda na rotina de 10 em 10
+/// minutos; devolve quantos.
+pub async fn expurgar_envios(b: &Banco, agora: OffsetDateTime) -> Resultado<usize> {
+    let dias = guarda_de_envios(b).await?.dias;
+    if dias == 0 {
+        return Ok(0);
+    }
+    let em = tempo::texto(agora);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM entrada e WHERE estado = 'descartada' AND anonimizada_em IS NULL AND pessoa_id IS NULL
+           AND decidida_em < ?1
+           AND NOT EXISTS (SELECT 1 FROM evento v JOIN pessoa p ON p.id = v.pessoa_id WHERE v.alvo = 'entrada'
+                           AND v.alvo_id = e.id AND v.tipo = ?2 AND p.excluido_em IS NULL)
+         ORDER BY id LIMIT 1000",
+    )
+    .bind(tempo::texto(agora - Duration::days(dias)))
+    .bind(tipo::FICHA_DO_ENVIO)
+    .fetch_all(&mut *tx)
+    .await?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let e = lista(&ids);
+    sqlx::query(sqlx::AssertSqlSafe(sql_do_envio(&format!("id IN {e}"))))
+        .bind(MARCADOR)
+        .bind(&em)
+        .bind(None::<i64>)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE evento SET dados = '{{}}', anonimizado = 1
+         WHERE anonimizado = 0 AND alvo = 'entrada' AND alvo_id IN {e}"
+    )))
+    .execute(&mut *tx)
+    .await?;
+    evento::registrar(
+        &mut tx,
+        &Autor::sistema(),
+        &em,
+        Novo {
+            tipo: tipo::EXPURGO,
+            pessoa_id: None,
+            alvo: "",
+            alvo_id: None,
+            dados: json!({ "quantos": ids.len() }),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(ids.len())
 }
 
 // ------------------------------------------------------------------ varredura

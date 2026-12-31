@@ -17,6 +17,7 @@ use crm360_tipos::entrada::{
     Juntar, MotivoDescarte,
 };
 use crm360_tipos::pessoa::{Pagina, Parecida, PessoaResumo, Revisao};
+use crm360_tipos::titular::{FichaDoEnvio, PedidoDoEnvio};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
@@ -267,6 +268,7 @@ fn CartaoEntrada(
     let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
+    let navegador = use_navigator();
     let mut recarga = use_context::<Signal<RecargaEntradas>>();
     let pode_negocio = eu.perfil.pode(Permissao::NegocioEscrever);
     let mut abrir_negocio = use_signal(move || pode_negocio);
@@ -380,6 +382,34 @@ fn CartaoEntrada(
                 feito.set(None);
                 recarga.write().0 += 1;
             }
+            Err(x) => erro.set(Some(x)),
+        }
+        enviando.set(false);
+    };
+
+    // quem so' mandou o envio tambem pede para ver ou apagar os dados: o pedido se registra numa ficha
+    let atende = e.pessoa_id.is_none()
+        && eu.perfil.pode(Permissao::TitularAtender)
+        && eu.perfil.pode(Permissao::EntradaTriar);
+    let mut parecidas_do_pedido = use_signal(Vec::<Parecida>::new);
+    let pedir = move |ignorar_parecidas: bool| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<FichaDoEnvio, _>(
+                Metodo::Post,
+                &format!("/entradas/{id}/ficha-do-titular"),
+                &PedidoDoEnvio { ignorar_parecidas },
+            )
+            .await
+        {
+            Ok(f) => {
+                navegador.push(Rota::Ficha { id: f.pessoa_id });
+            }
+            Err(x) if x.codigo == "geral.duplicidade" => parecidas_do_pedido.set(x.parecidas),
             Err(x) => erro.set(Some(x)),
         }
         enviando.set(false);
@@ -598,6 +628,32 @@ fn CartaoEntrada(
                         span { class: "legenda", "{e.decidida_por}" }
                     }
                 },
+            }
+            if atende && marcadas.is_none() {
+                if parecidas_do_pedido.read().is_empty() {
+                    button {
+                        class: "link",
+                        "data-pedido-do-titular": "{id}",
+                        title: t("entradas.pedido_do_titular_explica"),
+                        disabled: enviando(),
+                        onclick: move |_| pedir(false),
+                        {t("entradas.pedido_do_titular")}
+                    }
+                } else {
+                    div { class: "parecidas destaque", id: "parecidas-do-pedido-{id}",
+                        b { {t("entradas.pedido_parecidas")} }
+                        for p in parecidas_do_pedido() {
+                            Link { class: "link", to: Rota::Ficha { id: p.id }, "{p.nome}" }
+                        }
+                        button {
+                            class: "botao contorno pequeno",
+                            "data-pedido-outra-pessoa": "{id}",
+                            disabled: enviando(),
+                            onclick: move |_| pedir(true),
+                            {t("entradas.e_outra_pessoa")}
+                        }
+                    }
+                }
             }
         }
     }
