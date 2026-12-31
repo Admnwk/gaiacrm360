@@ -2,7 +2,10 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não publicado
+## 0.10.0 - 2026-12-31
+
+O banco da 0.9.0 abre nesta versão sem passo extra, e a 0.9.0 abre o banco depois dela: o formato não mudou. O aplicativo 0.9.0
+continua funcionando com este servidor.
 
 ### Adicionado
 
