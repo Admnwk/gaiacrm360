@@ -947,9 +947,10 @@ async fn interessados_novos_sao_os_da_semana_sem_tarefa_e_do_responsavel() {
     let antigo = pessoa(&b, "Antigo", Some(ana)).await;
     let da_bia = pessoa(&b, "Da Bia", Some(bia)).await;
     let cliente = pessoa(&b, "Cliente", Some(ana)).await;
-    let ha_8 = tempo::texto(agora() - Duration::days(8));
+    // a semana e' de 7 dias com hoje, como o segmento "criada nos ultimos 7 dias": o de 7 dias atras ja' saiu
+    let ha_7 = tempo::texto(agora() - Duration::days(7));
     sqlx::query("UPDATE pessoa SET criado_em = ? WHERE id = ?")
-        .bind(&ha_8)
+        .bind(&ha_7)
         .bind(antigo)
         .execute(b.pool())
         .await

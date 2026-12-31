@@ -950,7 +950,7 @@ pub(crate) async fn conferir(
     Ok(mudancas)
 }
 
-/// Grava as mudancas na ficha (ou no negocio) `id_alvo`, na transacao de quem chama.
+/// Grava as mudancas na ficha (ou no negocio) `id_alvo`, na transacao de quem chama. O valor que muda mantem o id.
 pub(crate) async fn gravar(
     c: &mut SqliteConnection,
     alvo: AlvoCampo,
@@ -959,31 +959,132 @@ pub(crate) async fn gravar(
 ) -> Resultado<()> {
     let coluna = coluna_do_alvo(alvo);
     for m in mudancas {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM campo_valor WHERE campo_id = ? AND {coluna} = ?"
-        )))
-        .bind(m.campo_id)
-        .bind(id_alvo)
-        .execute(&mut *c)
-        .await?;
-        let (texto_v, inteiro, numero) = match &m.novo {
-            None => continue,
-            Some(Valor::Texto(t)) => (Some(t.clone()), None, None),
-            Some(Valor::Inteiro(i)) => (None, Some(*i), None),
-            Some(Valor::Numero(n)) => (None, None, Some(*n)),
+        let Some(novo) = &m.novo else {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM campo_valor WHERE campo_id = ? AND {coluna} = ?"
+            )))
+            .bind(m.campo_id)
+            .bind(id_alvo)
+            .execute(&mut *c)
+            .await?;
+            continue;
         };
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO campo_valor (campo_id, {coluna}, texto, inteiro, numero) VALUES (?, ?, ?, ?, ?)"
-        )))
-        .bind(m.campo_id)
-        .bind(id_alvo)
-        .bind(texto_v)
-        .bind(inteiro)
-        .bind(numero)
-        .execute(&mut *c)
-        .await?;
+        gravar_valor(&mut *c, coluna, m.campo_id, id_alvo, novo).await?;
     }
     Ok(())
+}
+
+async fn gravar_valor(
+    c: &mut SqliteConnection,
+    coluna: &'static str,
+    campo_id: i64,
+    id_alvo: i64,
+    valor: &Valor,
+) -> Resultado<()> {
+    let (texto_v, inteiro, numero) = match valor {
+        Valor::Texto(t) => (Some(t.clone()), None, None),
+        Valor::Inteiro(i) => (None, Some(*i), None),
+        Valor::Numero(n) => (None, None, Some(*n)),
+    };
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO campo_valor (campo_id, {coluna}, texto, inteiro, numero) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (campo_id, {coluna}) DO UPDATE SET texto = excluded.texto, inteiro = excluded.inteiro,
+             numero = excluded.numero"
+    )))
+    .bind(campo_id)
+    .bind(id_alvo)
+    .bind(texto_v)
+    .bind(inteiro)
+    .bind(numero)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------ a mescla de fichas
+
+/// O valor que passou de uma ficha a outra numa mescla, como o registro dela o guarda: desfazer devolve este, mesmo que
+/// a ficha que ficou o tenha trocado.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Passado {
+    campo_id: i64,
+    chave: String,
+    tipo: String,
+    valor: String,
+}
+
+impl Valor {
+    /// O valor em texto, sem perda.
+    fn bruto(&self) -> String {
+        match self {
+            Valor::Texto(t) => t.clone(),
+            Valor::Inteiro(i) => i.to_string(),
+            Valor::Numero(n) => n.to_string(),
+        }
+    }
+
+    fn do_bruto(tipo: TipoCampo, t: &str) -> Option<Self> {
+        match tipo {
+            TipoCampo::Texto | TipoCampo::Data | TipoCampo::Opcao => {
+                Some(Valor::Texto(t.to_string()))
+            }
+            TipoCampo::Moeda | TipoCampo::SimNao => t.parse().ok().map(Valor::Inteiro),
+            TipoCampo::Numero => t.parse().ok().map(Valor::Numero),
+        }
+    }
+}
+
+/// Os valores das linhas `ids` de `campo_valor`.
+pub(crate) async fn passados(c: &mut SqliteConnection, ids: &[i64]) -> Resultado<Vec<Passado>> {
+    Ok(sqlx::query(
+        "SELECT v.campo_id, d.chave, d.tipo, v.texto, v.inteiro, v.numero
+         FROM campo_valor v JOIN campo_def d ON d.id = v.campo_id
+         WHERE v.id IN (SELECT value FROM json_each(?)) ORDER BY v.id",
+    )
+    .bind(serde_json::to_string(ids)?)
+    .fetch_all(c)
+    .await?
+    .iter()
+    .map(|r| Passado {
+        campo_id: r.get(0),
+        chave: r.get(1),
+        tipo: r.get(2),
+        valor: valor_da_linha(r, 3).bruto(),
+    })
+    .collect())
+}
+
+/// Devolve a ficha `para` o valor que passou dela para a ficha `de`. O que a `de` trocou depois fica com ela. `false` =
+/// nao da' para devolver: o campo foi apagado, mudou de tipo ou perdeu a opcao.
+pub(crate) async fn devolver(
+    c: &mut SqliteConnection,
+    p: &Passado,
+    de: i64,
+    para: i64,
+) -> Resultado<bool> {
+    let def = defs_em(&mut *c, AlvoCampo::Pessoa, false)
+        .await?
+        .into_iter()
+        .find(|d| d.id == p.campo_id && d.chave == p.chave && d.tipo.codigo() == p.tipo);
+    let Some(def) = def else {
+        return Ok(false);
+    };
+    if def.tipo == TipoCampo::Opcao && !def.opcoes.iter().any(|o| o.chave == p.valor) {
+        return Ok(false);
+    }
+    let Some(valor) = Valor::do_bruto(def.tipo, &p.valor) else {
+        return Ok(false);
+    };
+    let atual = valores_de(&mut *c, AlvoCampo::Pessoa, de).await?;
+    if atual.get(&def.id) == Some(&valor) {
+        sqlx::query("DELETE FROM campo_valor WHERE campo_id = ? AND pessoa_id = ?")
+            .bind(def.id)
+            .bind(de)
+            .execute(&mut *c)
+            .await?;
+    }
+    gravar_valor(c, "pessoa_id", def.id, para, &valor).await?;
+    Ok(true)
 }
 
 /// Os campos ativos do `alvo` para a ficha (ou o negocio) `id_alvo`, na ordem, com o valor inteiro (a opcao arquivada que o valor usa vem na

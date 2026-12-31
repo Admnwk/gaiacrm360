@@ -30,7 +30,7 @@ use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::Codigo;
 use crate::pessoa::Visao;
-use crate::{acaso, tempo};
+use crate::{acaso, mescla, tempo};
 
 /// Tipos de evento do anexo.
 pub mod tipo {
@@ -222,10 +222,19 @@ pub async fn anexar(
             return Err(Erro::Conflito("anexo.sem_espaco"));
         }
     }
-    let id = sqlx::query(
-        "INSERT INTO anexo (pessoa_id, nome, tipo, bytes, sha256, criado_em, criado_por)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    // o banco reaproveita o maior id apagado; a trilha guarda todos os que existiram. O id de um anexo removido nunca
+    // vira outro arquivo: a tela velha e o desfazer da mescla acertariam o arquivo de outra ficha
+    let id: i64 = sqlx::query_scalar(
+        "SELECT 1 + max(COALESCE((SELECT max(id) FROM anexo), 0),
+                        COALESCE((SELECT max(alvo_id) FROM evento WHERE alvo = 'anexo'), 0))",
     )
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO anexo (id, pessoa_id, nome, tipo, bytes, sha256, criado_em, criado_por)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
     .bind(pessoa_id)
     .bind(&nome)
     .bind(tipo_arquivo.codigo())
@@ -234,8 +243,7 @@ pub async fn anexar(
     .bind(&em)
     .bind(autor.usuario_id)
     .execute(&mut *tx)
-    .await?
-    .last_insert_rowid();
+    .await?;
     sqlx::query("INSERT INTO anexo_conteudo (anexo_id, dados) VALUES (?, ?)")
         .bind(id)
         .bind(&dados)
@@ -281,6 +289,7 @@ pub async fn remover(b: &Banco, id: i64, autor: &Autor) -> Resultado<()> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    mescla::esquecer(&mut tx, pessoa_id, "anexos", id).await?;
     evento::registrar(
         &mut tx,
         autor,

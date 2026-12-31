@@ -300,6 +300,29 @@ fn Plano(
     }
 }
 
+/// O que dizer depois de desfazer: os campos que ficaram como estao e o que nao voltou para a outra ficha.
+fn aviso_de_desfeita(d: &MesclaDesfeita) -> String {
+    let mantidos: Vec<&str> = d
+        .campos_mantidos
+        .iter()
+        .map(|c| nome_do_campo(*c))
+        .collect();
+    let mut a = if mantidos.is_empty() {
+        t("mesclar.desfeita_ok").to_string()
+    } else {
+        t("mesclar.desfeita_mantidos").replace("{campos}", &mantidos.join(", "))
+    };
+    if d.faltaram > 0 {
+        a.push(' ');
+        a.push_str(&if d.faltaram == 1 {
+            t("mesclar.faltou_um").to_string()
+        } else {
+            t("mesclar.faltaram").replace("{n}", &d.faltaram.to_string())
+        });
+    }
+    a
+}
+
 /// As mesclas em que a ficha ficou, com "Desfazer" (para quem mescla).
 #[component]
 pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
@@ -346,12 +369,7 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                                     erro.set(None);
                                     match api.enviar::<MesclaDesfeita, _>(Metodo::Post, &format!("/mescla/{}/desfazer", m.id), &Revisao { rev: m.rev }).await {
                                         Ok(d) => {
-                                            let mantidos: Vec<&str> = d.campos_mantidos.iter().map(|c| nome_do_campo(*c)).collect();
-                                            aviso.set(Some(if mantidos.is_empty() {
-                                                t("mesclar.desfeita_ok").to_string()
-                                            } else {
-                                                t("mesclar.desfeita_mantidos").replace("{campos}", &mantidos.join(", "))
-                                            }));
+                                            aviso.set(Some(aviso_de_desfeita(&d)));
                                             recarga += 1;
                                             recarregar.call(());
                                         }
@@ -408,6 +426,30 @@ mod testes {
             bloqueio: None,
             hash: "h".into(),
         }
+    }
+
+    #[test]
+    fn desfazer_diz_o_que_ficou_e_o_que_nao_voltou() {
+        let d = |campos_mantidos: Vec<CampoMescla>, faltaram| {
+            aviso_de_desfeita(&MesclaDesfeita {
+                saiu_id: 2,
+                campos_mantidos,
+                faltaram,
+            })
+        };
+        assert_eq!(d(vec![], 0), "Mescla desfeita: a outra ficha voltou.");
+        assert_eq!(
+            d(vec![], 1),
+            "Mescla desfeita: a outra ficha voltou. Um item que veio dela não voltou: confira as duas fichas."
+        );
+        let com_os_dois = d(vec![CampoMescla::Nome], 3);
+        assert!(
+            com_os_dois.contains("ficaram como estão: "),
+            "{com_os_dois}"
+        );
+        assert!(
+            com_os_dois.ends_with("3 itens que vieram dela não voltaram: confira as duas fichas.")
+        );
     }
 
     #[test]

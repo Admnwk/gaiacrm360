@@ -20,7 +20,7 @@ use time::OffsetDateTime;
 use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo as ev, Autor, Novo};
-use crate::{pessoa, segmento, tarefa, tempo, texto};
+use crate::{mescla, pessoa, segmento, tarefa, tempo, texto};
 
 /// Quantas pessoas um lote mexe de uma vez. Acima disso, estreite o filtro.
 pub const LOTE_MAX: i64 = 500;
@@ -310,6 +310,7 @@ async fn aplicar_em(
                 .bind(t)
                 .execute(&mut *c)
                 .await?;
+            mescla::esquecer_etiqueta(&mut *c, id, t).await?;
             (r.rows_affected() == 1).then_some("tags")
         }
         Pronta::Responsavel(u) => {

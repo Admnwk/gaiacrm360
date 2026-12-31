@@ -932,7 +932,7 @@ async fn interessados_novos(
     hoje: Date,
     fuso: UtcOffset,
 ) -> Resultado<Bloco<PessoaDoDia>> {
-    let desde = inicio_do_dia(hoje - Duration::days(INTERESSADO_NOVO_DIAS), fuso);
+    let desde = inicio_do_dia(hoje - Duration::days(INTERESSADO_NOVO_DIAS - 1), fuso);
     let onde = "p.estagio = 'interessado' AND p.excluido_em IS NULL AND p.criado_em >= ?2
          AND (?1 IS NULL OR p.responsavel_id = ?1)
          AND NOT EXISTS (SELECT 1 FROM tarefa t WHERE t.pessoa_id = p.id AND t.estado = 'aberta'

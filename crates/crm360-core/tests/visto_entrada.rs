@@ -258,3 +258,47 @@ async fn registro_da_entrada_vista_so_cresce_e_guarda_um_ano() {
     assert_eq!(r.entradas.len(), 1, "{:?}", r.entradas);
     assert_eq!(r.entradas[0].dia, "2026-11-26");
 }
+
+/// Quem viu a ficha que depois se juntou a outra viu a mesma pessoa: o filtro pela que ficou mostra.
+#[tokio::test]
+async fn filtro_por_ficha_traz_quem_viu_a_que_se_juntou_a_ela() {
+    use crm360_core::{mescla, pessoa};
+    let b = banco().await;
+    let ana = usuario(&b, "ana").await;
+    let mut fichas = Vec::new();
+    for nome in ["Helena Prado", "Helena P."] {
+        let e = crm360_tipos::pessoa::PessoaEntrada {
+            nome: nome.into(),
+            ignorar_parecidas: true,
+            ..Default::default()
+        };
+        fichas.push(
+            pessoa::salvar(&b, None, e, &Autor::sistema())
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let agora = datetime!(2026-11-26 12:00 UTC);
+    visto::ficha(&b, ana, fichas[1], agora).await.unwrap();
+    let mut p = crm360_tipos::mescla::PedidoMescla {
+        ficou_id: fichas[0],
+        saiu_id: fichas[1],
+        ..Default::default()
+    };
+    p.hash = mescla::planejar(&b, &p).await.unwrap().hash;
+    mescla::mesclar(&b, &p, &Autor::sistema(), agora)
+        .await
+        .unwrap();
+    let r = visto::relatorio(
+        &b,
+        &BuscaVistos {
+            pessoa_id: Some(fichas[0]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let vistas: Vec<i64> = r.fichas.iter().map(|v| v.pessoa_id).collect();
+    assert_eq!(vistas, [fichas[1]]);
+}

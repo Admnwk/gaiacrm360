@@ -11,13 +11,17 @@
 //! * o termo e' o texto que a pessoa le. Cada versao fica para sempre (o banco recusa mudar ou apagar): o controlador
 //!   prova o que a pessoa viu (art. 8 par. 2). Publicar texto novo cria outra versao; `pede_renovar` = a mudanca
 //!   altera a finalidade e quem consentiu antes precisa consentir de novo (art. 8 par. 6);
-//! * o consentimento e' so' de insercao: conceder e revogar sao registros e o estado de agora e' o mais novo (maior
-//!   id). Revogar sem ter concedido vale (recusa explicita, art. 8 par. 5). Conceder pede o termo VIGENTE que a
+//! * o consentimento e' so' de insercao: conceder e revogar sao registros e o estado de agora e' o mais novo. O aceite
+//!   que veio num envio vale da hora em que o envio chegou, nao da hora em que alguem o aceitou: a recusa registrada
+//!   nesse meio tempo prevalece. Revogar sem ter concedido vale (recusa explicita, art. 8 par. 5). Conceder pede o termo VIGENTE que a
 //!   pessoa ouviu ou leu: se outro texto foi publicado no meio, e' conflito;
 //! * ficha excluida (inclusive a mesclada noutra) nao recebe registro, e a mescla nao leva o consentimento para a
-//!   ficha que fica: quem consentiu foi o cadastro, e o conservador e' perguntar de novo;
+//!   ficha que fica: quem consentiu foi o cadastro, e o conservador e' perguntar de novo. A recusa vai: a pessoa e' a
+//!   mesma, e a recusa mais nova em qualquer ficha dela vale ate' ela consentir de novo (arts. 8 par. 5 e 18 IX);
 //! * quem chega pela planilha nunca entra como "consentiu" (a planilha nao prova o aceite); quem chega pelo
 //!   formulario com a caixa marcada ganha o registro quando a entrada e' aceita ou juntada, com o termo que viu.
+
+use std::collections::BTreeMap;
 
 use crm360_tipos::consentimento::{
     Acao, AlteraFinalidade, BaseLegal, Canal, CartaoConsentimento, ConsentimentosDaPessoa,
@@ -34,6 +38,7 @@ use crate::banco::Banco;
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, Autor, Novo};
 use crate::mensagens::{texto as msg, Idioma};
+use crate::pessoa::IDS_DA_FICHA;
 use crate::{acaso, tempo, texto};
 
 /// Tipos de evento.
@@ -527,6 +532,7 @@ pub async fn publicar_termo(
 #[derive(sqlx::FromRow)]
 struct LinhaRegistro {
     id: i64,
+    pessoa_id: i64,
     finalidade_id: i64,
     finalidade_nome: String,
     acao: String,
@@ -535,20 +541,42 @@ struct LinhaRegistro {
     termo_id: Option<i64>,
     termo_versao: Option<i64>,
     entrada_id: Option<i64>,
+    /// Quando o envio chegou (o aceite que veio num envio).
+    recebida_em: Option<String>,
     em: String,
     usuario_nome: String,
 }
 
-const SELECAO_REGISTRO: &str = "SELECT c.id, c.finalidade_id, f.nome AS finalidade_nome, c.acao, c.canal, c.motivo,
-        c.termo_id, t.versao AS termo_versao, c.entrada_id, c.em, COALESCE(u.nome, '') AS usuario_nome
+const SELECAO_REGISTRO: &str =
+    "SELECT c.id, c.pessoa_id, c.finalidade_id, f.nome AS finalidade_nome, c.acao, c.canal,
+        c.motivo, c.termo_id, t.versao AS termo_versao, c.entrada_id, e.recebida_em, c.em,
+        COALESCE(u.nome, '') AS usuario_nome
     FROM consentimento c
     JOIN finalidade f ON f.id = c.finalidade_id
     LEFT JOIN termo t ON t.id = c.termo_id
+    LEFT JOIN entrada e ON e.id = c.entrada_id
     LEFT JOIN usuario u ON u.id = c.usuario_id";
 
 impl LinhaRegistro {
     fn acao(&self) -> Acao {
         Acao::do_codigo(&self.acao).unwrap_or(Acao::Revoga)
+    }
+
+    /// Este registro e' mais novo que o aceite de um envio que chegou em `recebida`? No mesmo segundo, a recusa ganha.
+    fn depois_do_envio(&self, recebida: &str) -> bool {
+        match self.acao() {
+            Acao::Revoga => self.em.as_str() >= recebida,
+            Acao::Concede => self.recebida_em.as_ref().unwrap_or(&self.em).as_str() > recebida,
+        }
+    }
+
+    /// Dos dois registros, `novo` gravado depois: este continua valendo?
+    fn vale_sobre(&self, novo: &LinhaRegistro) -> bool {
+        novo.acao() == Acao::Concede
+            && novo
+                .recebida_em
+                .as_deref()
+                .is_some_and(|r| self.depois_do_envio(r))
     }
 
     fn registro(self) -> Registro {
@@ -567,20 +595,40 @@ impl LinhaRegistro {
     }
 }
 
-/// O registro mais novo da pessoa na finalidade.
+/// O registro que vale para a ficha na finalidade: o mais novo dela ou, se for mais nova, a recusa de uma ficha que ela
+/// absorveu (em cadeia). O aceite da absorvida nao vem.
 async fn ultimo(
     c: &mut SqliteConnection,
     pessoa_id: i64,
     finalidade_id: i64,
 ) -> Resultado<Option<LinhaRegistro>> {
     let sql = format!(
-        "{SELECAO_REGISTRO} WHERE c.pessoa_id = ? AND c.finalidade_id = ? ORDER BY c.id DESC LIMIT 1"
+        "{SELECAO_REGISTRO} WHERE c.pessoa_id IN {IDS_DA_FICHA} AND c.finalidade_id = ?2 ORDER BY c.id"
     );
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let todos: Vec<LinhaRegistro> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(pessoa_id)
         .bind(finalidade_id)
-        .fetch_optional(c)
-        .await?)
+        .fetch_all(c)
+        .await?;
+    // o que vale em cada ficha, por ela so'
+    let mut por_ficha: BTreeMap<i64, LinhaRegistro> = BTreeMap::new();
+    for l in todos {
+        if !por_ficha
+            .get(&l.pessoa_id)
+            .is_some_and(|atual| atual.vale_sobre(&l))
+        {
+            por_ficha.insert(l.pessoa_id, l);
+        }
+    }
+    let dela = por_ficha.remove(&pessoa_id);
+    let recusa = por_ficha
+        .into_values()
+        .filter(|l| l.acao() == Acao::Revoga)
+        .max_by_key(|l| l.id);
+    Ok(match (dela, recusa) {
+        (Some(d), Some(r)) if r.id < d.id && !r.vale_sobre(&d) => Some(d),
+        (d, r) => r.or(d),
+    })
 }
 
 /// O estado pelo registro mais novo: revogado, nunca, ou concedido, que vira "renovar" se depois da versao aceita
@@ -652,7 +700,7 @@ pub async fn da_pessoa(b: &Banco, pessoa_id: i64) -> Resultado<ConsentimentosDaP
     let sql = format!(
         "{SELECAO_FINALIDADE}
          WHERE (ativo = 1 AND base_legal = 'consentimento')
-            OR id IN (SELECT finalidade_id FROM consentimento WHERE pessoa_id = ?)
+            OR id IN (SELECT finalidade_id FROM consentimento WHERE pessoa_id IN {IDS_DA_FICHA})
          ORDER BY sistema IS NULL, id"
     );
     let linhas: Vec<LinhaFinalidade> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -673,7 +721,7 @@ pub async fn da_pessoa(b: &Banco, pessoa_id: i64) -> Resultado<ConsentimentosDaP
             termo,
         });
     }
-    let sql = format!("{SELECAO_REGISTRO} WHERE c.pessoa_id = ? ORDER BY c.id DESC");
+    let sql = format!("{SELECAO_REGISTRO} WHERE c.pessoa_id IN {IDS_DA_FICHA} ORDER BY c.id DESC");
     let historico: Vec<LinhaRegistro> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(pessoa_id)
         .fetch_all(&mut *c)
@@ -866,8 +914,8 @@ pub(crate) async fn termo_de_marketing(
     Ok(linha.map(|r| (r.get(0), r.get(1))))
 }
 
-/// O consentimento que veio com a entrada aceita ou juntada, com o termo que a pessoa viu. Se o registro mais novo
-/// ja' e' este mesmo aceite, nada novo.
+/// O consentimento que veio com a entrada aceita ou juntada, com o termo que a pessoa viu. Se o registro que vale ja' e'
+/// este mesmo aceite, ou e' mais novo que o envio (a pessoa recusou, ou aceitou outro texto, depois de mandar), nada novo.
 pub(crate) async fn conceder_pela_entrada(
     c: &mut SqliteConnection,
     pessoa_id: i64,
@@ -887,8 +935,14 @@ pub(crate) async fn conceder_pela_entrada(
     let finalidade_id: i64 = r.get(0);
     let versao: i64 = r.get(1);
     let nome: String = r.get(2);
+    let recebida: String = sqlx::query_scalar("SELECT recebida_em FROM entrada WHERE id = ?")
+        .bind(entrada_id)
+        .fetch_one(&mut *c)
+        .await?;
     let u = ultimo(c, pessoa_id, finalidade_id).await?;
-    if u.is_some_and(|u| u.acao() == Acao::Concede && u.termo_id == Some(termo_id)) {
+    if u.is_some_and(|u| {
+        (u.acao() == Acao::Concede && u.termo_id == Some(termo_id)) || u.depois_do_envio(&recebida)
+    }) {
         return Ok(());
     }
     gravar(

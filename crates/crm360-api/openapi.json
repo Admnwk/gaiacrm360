@@ -4995,6 +4995,11 @@
             },
             "type": "array"
           },
+          "faltaram": {
+            "description": "Quantas linhas que vieram na mescla (contatos, enderecos, vinculos, anexos, campos) nao voltaram: foram tiradas da\nficha que ficou, ou nao da' para saber se ainda sao as mesmas.",
+            "format": "int64",
+            "type": "integer"
+          },
           "saiu_id": {
             "description": "A ficha que volta.",
             "format": "int64",

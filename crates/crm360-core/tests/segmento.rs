@@ -1111,3 +1111,37 @@ async fn o_contato_da_ficha_mesclada_conta_para_a_que_ficou() {
         "a nota da que saiu e' contato da que ficou, como na lista"
     );
 }
+
+/// A ficha nova que absorveu uma antiga, sem contato ha' tempo, esfriou: a lista, a faixa da ficha e o segmento dizem igual.
+#[tokio::test]
+async fn a_ficha_nova_com_o_ultimo_contato_antigo_da_que_saiu_esta_sem_contato() {
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let q = como(u);
+    let antiga = pessoa(&b, "Ana S.", |_| {}).await;
+    b.registrar_nota_em_para_teste(antiga, &tempo::texto(agora() - Duration::days(40)))
+        .await
+        .unwrap();
+    let mut ficou = antiga;
+    for nome in ["Ana Souza", "Ana Souza Lima"] {
+        let nova = pessoa(&b, nome, |_| {}).await;
+        let mut p = crm360_tipos::mescla::PedidoMescla {
+            ficou_id: nova,
+            saiu_id: ficou,
+            ..Default::default()
+        };
+        p.hash = crm360_core::mescla::planejar(&b, &p).await.unwrap().hash;
+        crm360_core::mescla::mesclar(&b, &p, &Autor::sistema(), agora())
+            .await
+            .unwrap();
+        ficou = nova;
+        for (n, quantas) in [(30, 1), (40, 1), (41, 0)] {
+            let d = todas(vec![dias(TipoCondicao::SemContato, n)]);
+            assert_eq!(
+                segmento::contar(&b, &d, &q, agora()).await.unwrap(),
+                quantas,
+                "{nome}: {n} dias"
+            );
+        }
+    }
+}

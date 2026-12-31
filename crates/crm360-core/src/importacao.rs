@@ -1150,7 +1150,8 @@ pub async fn exportar(b: &Banco, autor: &Autor, agora: OffsetDateTime) -> Result
                       ORDER BY tag)), ''),
             p.origem, COALESCE(u.nome, ''), p.criado_em, p.id
          FROM pessoa p
-         LEFT JOIN pessoa_endereco e ON e.pessoa_id = p.id AND e.principal = 1
+         LEFT JOIN pessoa_endereco e ON e.id = (SELECT x.id FROM pessoa_endereco x WHERE x.pessoa_id = p.id
+                                                ORDER BY x.principal DESC, x.id LIMIT 1)
          LEFT JOIN usuario u ON u.id = p.responsavel_id
          WHERE p.excluido_em IS NULL AND p.exemplo = 0
          ORDER BY p.nome_busca, p.id",

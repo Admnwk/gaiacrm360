@@ -1013,6 +1013,8 @@ const PT_BR: &[(&str, &str)] = &[
     ("mesclar.desfazer", "Desfazer"),
     ("mesclar.desfeita_ok", "Mescla desfeita: a outra ficha voltou."),
     ("mesclar.desfeita_mantidos", "Mescla desfeita. Mudaram depois e ficaram como estão: {campos}."),
+    ("mesclar.faltou_um", "Um item que veio dela não voltou: confira as duas fichas."),
+    ("mesclar.faltaram", "{n} itens que vieram dela não voltaram: confira as duas fichas."),
     ("mesclar.campo.nome", "Nome"),
     ("mesclar.campo.fantasia", "Fantasia"),
     ("mesclar.campo.documento", "CPF ou CNPJ"),
