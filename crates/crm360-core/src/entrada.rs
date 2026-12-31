@@ -1046,15 +1046,18 @@ impl Linha {
     }
 }
 
-/// Outras entradas novas com o mesmo telefone ou e-mail.
+/// Outras entradas novas com o mesmo telefone ou e-mail. Sao duas buscas, e nao um OU, porque so' assim cada uma usa o seu
+/// indice.
 async fn repetidas(c: &mut SqliteConnection, l: &Linha) -> Resultado<i64> {
     if l.telefone_chave.is_empty() && l.email_chave.is_empty() {
         return Ok(0);
     }
     Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM entrada
-         WHERE estado = 'nova' AND id <> ?1
-           AND ((?2 <> '' AND telefone_chave = ?2) OR (?3 <> '' AND email_chave = ?3))",
+        "SELECT count(*) FROM (
+             SELECT id FROM entrada WHERE estado = 'nova' AND telefone_chave = ?2 AND telefone_chave <> ''
+             UNION
+             SELECT id FROM entrada WHERE estado = 'nova' AND email_chave = ?3 AND email_chave <> ''
+         ) WHERE id <> ?1",
     )
     .bind(l.id)
     .bind(&l.telefone_chave)

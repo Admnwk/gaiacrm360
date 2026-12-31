@@ -146,14 +146,19 @@ async fn as_buscas_por_documento_contato_e_envio_usam_o_indice() {
     for arquivo in ["pessoa.rs", "entrada.rs", "mescla.rs"] {
         let fonte = std::fs::read_to_string(raiz.join(arquivo)).unwrap();
         for trecho in fonte.split('"').skip(1).step_by(2) {
-            let busca = [
-                "WHERE documento = ?",
-                "WHERE c.chave = ?",
-                "ref_externa = ?",
+            // o pedaco da consulta e o indice que tem de servir a ela
+            let indices: Vec<&str> = [
+                ("WHERE documento = ?", "pessoa_documento"),
+                ("WHERE c.chave = ?", "pessoa_contato_chave"),
+                ("ref_externa = ?", "entrada_ref"),
+                ("telefone_chave = ?", "entrada_telefone"),
+                ("email_chave = ?", "entrada_email"),
             ]
             .iter()
-            .any(|x| trecho.contains(x));
-            if !busca || !trecho.starts_with("SELECT") {
+            .filter(|(pedaco, _)| trecho.contains(pedaco))
+            .map(|(_, indice)| *indice)
+            .collect();
+            if indices.is_empty() || !trecho.starts_with("SELECT") {
                 continue;
             }
             achadas += 1;
@@ -162,13 +167,18 @@ async fn as_buscas_por_documento_contato_e_envio_usam_o_indice() {
                     .fetch_all(b.pool())
                     .await
                     .unwrap();
-            for (.., passo) in plano {
-                assert!(!passo.starts_with("SCAN"), "{arquivo}: {passo}\n{trecho}");
+            for indice in indices {
+                assert!(
+                    plano
+                        .iter()
+                        .any(|(.., passo)| passo.contains(&format!("INDEX {indice} "))),
+                    "{arquivo}: sem {indice}: {plano:?}\n{trecho}"
+                );
             }
         }
     }
     assert_eq!(
-        achadas, 7,
+        achadas, 8,
         "consulta nova por documento, contato ou envio: confira o indice dela"
     );
 }
