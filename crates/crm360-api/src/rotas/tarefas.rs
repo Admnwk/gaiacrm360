@@ -4,7 +4,7 @@
 
 //! Tarefas, a tela "Hoje" e reprogramar em lote.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{mascara, tarefa, tempo};
@@ -18,6 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::Consulta;
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -101,7 +102,7 @@ async fn reprogramar_tarefas(
 async fn uma_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Tarefa>> {
     s.exigir(Permissao::PessoaLer)?;
     let mut t = tarefa::por_id(&e.banco, id, tempo::agora()).await?;
@@ -127,7 +128,7 @@ fn tarefas_para(s: &crm360_core::sessao::Sessao, mut v: Vec<Tarefa>) -> Vec<Tare
 async fn alterar_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraTarefa>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::TarefaEscrever)?;
@@ -145,7 +146,7 @@ async fn alterar_tarefa(
 async fn excluir_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::TarefaEscrever)?;
@@ -162,7 +163,7 @@ async fn excluir_tarefa(
 async fn concluir_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(c): Corpo<Concluir>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::TarefaEscrever)?;
@@ -180,7 +181,7 @@ async fn concluir_tarefa(
 async fn reabrir_tarefa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::TarefaEscrever)?;
@@ -197,7 +198,7 @@ async fn reabrir_tarefa(
 async fn tarefas_da_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Tarefa>>> {
     s.exigir(Permissao::PessoaLer)?;
     let v = tarefa::da_pessoa(&e.banco, id, tempo::agora()).await?;
@@ -212,7 +213,7 @@ async fn tarefas_da_pessoa(
 async fn tarefas_do_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Tarefa>>> {
     s.exigir(Permissao::NegocioLer)?;
     let v = tarefa::do_negocio(&e.banco, id, tempo::agora()).await?;

@@ -1732,6 +1732,23 @@ fn com_binds<'q>(
     q
 }
 
+/// O documento, telefone ou e-mail inteiro que o texto da busca e' (na forma de comparar), se for um: a busca por ele diz de
+/// quem e' o numero, ate' para quem ve os contatos mascarados.
+pub fn dado_inteiro(b: &Banco, texto: &str) -> Option<String> {
+    let t = texto.trim();
+    let doc = documento::normalizar(t);
+    let pais = b.pais();
+    let achados: Vec<String> = [
+        (doc.len() >= 11).then_some(doc),
+        pais.telefone_chave(t),
+        pais.email_chave(t),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!achados.is_empty()).then(|| achados.join("|"))
+}
+
 /// O WHERE da lista (texto, estagio, etiqueta, tipo, responsavel, campo e segmento), sem o cursor.
 async fn onde_da_lista(
     c: &mut SqliteConnection,

@@ -5,7 +5,7 @@
 //! Mensagem pelo WhatsApp: os modelos (gestor e administrador mudam) e, na ficha, a previa, abrir a conversa e
 //! marcar como enviada. O servidor nao envia nada: devolve o link `wa.me` depois de registrar.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{mensagem, tempo, visto};
@@ -18,6 +18,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -63,7 +64,7 @@ async fn criar_modelo(
 async fn alterar_modelo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraModelo>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::ModeloGerir)?;
@@ -80,7 +81,7 @@ async fn alterar_modelo(
 async fn previa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(q): Consulta<BuscaPrevia>,
 ) -> Res<Json<Previa>> {
     s.exigir(Permissao::PessoaEscrever)?;
@@ -102,7 +103,7 @@ async fn previa(
 async fn abrir(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(a): Corpo<AbrirConversa>,
 ) -> Res<(StatusCode, Json<ConversaAberta>)> {
     s.exigir(Permissao::PessoaEscrever)?;
@@ -121,7 +122,7 @@ async fn abrir(
 async fn enviada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path((id, evento)): Path<(i64, i64)>,
+    Caminho((id, evento)): Caminho<(i64, i64)>,
 ) -> Res<(StatusCode, Json<Criado>)> {
     s.exigir(Permissao::PessoaEscrever)?;
     let r = mensagem::marcar_enviada(&e.banco, id, evento, &s.autor()).await?;

@@ -15,8 +15,8 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::Consulta;
-use crate::erro::Res;
+use super::{limitar_busca_inteira, Consulta};
+use crate::erro::ResLimitada;
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -31,12 +31,15 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, body = ResultadoBusca),
         (status = 422, body = Envelope, description = "busca.termo_curto"),
-        (status = 401, body = Envelope)))]
+        (status = 429, body = Envelope, description = "pessoa.muitas_buscas"),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn buscar(
     State(e): State<Estado>,
     Logado(s): Logado,
     Consulta(b): Consulta<BuscaGlobal>,
-) -> Res<Json<ResultadoBusca>> {
+) -> ResLimitada<Json<ResultadoBusca>> {
+    s.exigir_senha_propria()?;
+    limitar_busca_inteira(&e, &s, &b.q)?;
     let perfil = s.eu.perfil;
     let fontes = Fontes {
         pessoas: perfil.pode(Permissao::PessoaLer),

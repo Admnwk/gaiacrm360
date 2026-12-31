@@ -10518,6 +10518,15 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -10527,6 +10536,16 @@
               }
             },
             "description": "busca.termo_curto"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "pessoa.muitas_buscas"
           }
         },
         "security": [
@@ -13229,6 +13248,15 @@
                 }
               }
             }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13267,6 +13295,15 @@
             }
           },
           "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17246,6 +17283,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "pessoa.muitas_buscas"
           }
         },
         "security": [
@@ -17563,6 +17610,16 @@
               }
             },
             "description": "pessoa.data_invalida, .periodo_invertido; filtro de campo"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "pessoa.muitas_buscas"
           }
         },
         "security": [

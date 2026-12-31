@@ -168,6 +168,17 @@ impl Cliente {
         caminho: &str,
         corpo: Option<String>,
     ) -> Result<(u16, String), ErroApi> {
+        self.pedir_de(metodo, caminho, corpo, false).await
+    }
+
+    /// [`Self::pedir`]; com `sem_uso`, o que a tela faz sozinha, que nao segura a sessao aberta.
+    async fn pedir_de(
+        &self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: Option<String>,
+        sem_uso: bool,
+    ) -> Result<(u16, String), ErroApi> {
         let url = format!("{}{caminho}", self.base);
         let pedido = match metodo {
             Metodo::Get => self.http.get(url),
@@ -177,6 +188,11 @@ impl Cliente {
         };
         let prazo = super::prazo_do_pedido(caminho, corpo.as_ref().map_or(0, String::len));
         let pedido = pedido.timeout(prazo);
+        let pedido = if sem_uso {
+            pedido.header(crm360_tipos::acesso::CABECALHO_SEM_USO, "1")
+        } else {
+            pedido
+        };
         let pedido = match corpo {
             Some(c) => pedido.header("content-type", "application/json").body(c),
             None => pedido,
@@ -470,6 +486,7 @@ pub(super) async fn pedir(
     metodo: Metodo,
     url: &str,
     corpo: Option<String>,
+    sem_uso: bool,
 ) -> Result<(u16, String), ErroApi> {
     let c = ATUAL
         .read()
@@ -477,7 +494,7 @@ pub(super) async fn pedir(
         .cliente
         .clone();
     match c {
-        Some(c) => c.pedir(metodo, url, corpo).await,
+        Some(c) => c.pedir_de(metodo, url, corpo, sem_uso).await,
         None => Err(ErroApi::rede()),
     }
 }

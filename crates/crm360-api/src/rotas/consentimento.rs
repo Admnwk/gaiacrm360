@@ -4,7 +4,7 @@
 
 //! Finalidades (base legal e registro da operacao), o texto de cada uma e o consentimento da pessoa.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::consentimento;
@@ -18,6 +18,7 @@ use crm360_tipos::pessoa::Gravado;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -66,7 +67,7 @@ async fn criar_finalidade(
 async fn alterar_finalidade(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraFinalidade>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::FinalidadeGerir)?;
@@ -84,7 +85,7 @@ async fn alterar_finalidade(
 async fn termos_da_finalidade(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Termo>>> {
     s.exigir(Permissao::PessoaLer)?;
     Ok(Json(consentimento::termos(&e.banco, id).await?))
@@ -100,7 +101,7 @@ async fn termos_da_finalidade(
 async fn publicar_termo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovoTermo>,
 ) -> Res<(StatusCode, Json<Termo>)> {
     s.exigir(Permissao::FinalidadeGerir)?;
@@ -117,7 +118,7 @@ async fn publicar_termo(
 async fn consentimentos_da_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<ConsentimentosDaPessoa>> {
     s.exigir(Permissao::PessoaLer)?;
     Ok(Json(consentimento::da_pessoa(&e.banco, id).await?))
@@ -132,7 +133,7 @@ async fn consentimentos_da_pessoa(
 async fn registrar_consentimento(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovoConsentimento>,
 ) -> Res<(StatusCode, Json<Registro>)> {
     s.exigir(Permissao::PessoaEscrever)?;

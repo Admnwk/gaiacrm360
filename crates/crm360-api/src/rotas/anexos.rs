@@ -7,7 +7,7 @@
 //! O arquivo chega em base64 dentro do JSON, como na importacao; so' a rota de anexar aceita corpo maior (o arquivo
 //! de 10 MB em base64 passa de 13 MB). Baixar entrega sempre como download, nunca para abrir no navegador.
 
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -18,6 +18,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -77,7 +78,7 @@ pub(crate) fn disposicao(nome: &str) -> HeaderValue {
 async fn anexos_da_ficha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Anexos>> {
     s.exigir(Permissao::PessoaLer)?;
     Ok(Json(anexo::listar(&e.banco, id, s.visao()).await?))
@@ -96,7 +97,7 @@ async fn anexos_da_ficha(
 async fn anexar(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovoAnexo>,
 ) -> Res<(StatusCode, Json<Anexado>)> {
     s.exigir(Permissao::PessoaEscrever)?;
@@ -117,7 +118,7 @@ async fn anexar(
 async fn baixar_anexo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Response> {
     s.exigir(Permissao::PessoaLer)?;
     s.exigir(Permissao::DadoPessoalVer)?;
@@ -148,7 +149,7 @@ async fn baixar_anexo(
 async fn remover_anexo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::PessoaEscrever)?;
     anexo::remover(&e.banco, id, &s.autor()).await?;

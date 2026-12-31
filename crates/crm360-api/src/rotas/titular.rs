@@ -5,7 +5,7 @@
 //! Direitos do titular: os pedidos com prazo, a exportacao de tudo o que o sistema tem da pessoa e a anonimizacao
 //! (previa e confirmacao).
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -21,6 +21,7 @@ use crm360_tipos::titular::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::rotas::Consulta;
@@ -87,7 +88,7 @@ async fn salvar_prazo(
 async fn pedidos_da_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Pedido>>> {
     s.exigir(Permissao::TitularAtender)?;
     Ok(Json(
@@ -104,7 +105,7 @@ async fn pedidos_da_pessoa(
 async fn abrir_pedido(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovoPedido>,
 ) -> Res<(StatusCode, Json<Pedido>)> {
     s.exigir(Permissao::TitularAtender)?;
@@ -121,7 +122,7 @@ async fn abrir_pedido(
 async fn responder_pedido(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<RespostaPedido>,
 ) -> Res<Json<Pedido>> {
     s.exigir(Permissao::TitularAtender)?;
@@ -167,7 +168,7 @@ async fn salvar_guarda(
 async fn ficha_do_envio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(p): Corpo<PedidoDoEnvio>,
 ) -> Res<Json<FichaDoEnvio>> {
     s.exigir(Permissao::TitularAtender)?;
@@ -186,7 +187,7 @@ async fn ficha_do_envio(
 async fn envios_em_duvida(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<EnvioEmDuvida>>> {
     s.exigir(Permissao::TitularAtender)?;
     s.exigir(Permissao::DadoPessoalVer)?;
@@ -204,7 +205,7 @@ async fn envios_em_duvida(
 async fn exportar_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(b): Consulta<BuscaExportacao>,
 ) -> Res<Response> {
     s.exigir(Permissao::TitularAtender)?;
@@ -255,7 +256,7 @@ async fn exportar_pessoa(
 async fn previa_anonimizacao(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<PreviaAnonimizacao>> {
     s.exigir(Permissao::TitularAnonimizar)?;
     Ok(Json(titular::previa(&e.banco, id).await?))
@@ -270,7 +271,7 @@ async fn previa_anonimizacao(
 async fn anonimizar_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(p): Corpo<PedidoAnonimizacao>,
 ) -> Res<Json<Anonimizacao>> {
     s.exigir(Permissao::TitularAnonimizar)?;

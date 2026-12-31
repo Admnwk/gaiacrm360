@@ -308,6 +308,17 @@ impl Api {
         serde_json::from_str(&corpo).map_err(|_| ErroApi::ilegivel(200, Metodo::Get))
     }
 
+    /// GET que a tela faz sozinha, a cada minuto. Com `sem_uso` (ninguem mexeu desde o anterior), ele nao segura a sessao
+    /// aberta.
+    pub(crate) async fn ler_sozinha<T: DeserializeOwned>(
+        self,
+        caminho: &str,
+        sem_uso: bool,
+    ) -> Result<T, ErroApi> {
+        let corpo = self.pedir_de(Metodo::Get, caminho, None, sem_uso).await?;
+        serde_json::from_str(&corpo).map_err(|_| ErroApi::ilegivel(200, Metodo::Get))
+    }
+
     /// O que a tela pediu para se completar nao chegou: a casca avisa que falta uma parte, em vez de a lista aparecer
     /// vazia como se nao houvesse nada. Sessao que terminou ja' leva a' entrada.
     pub(crate) fn faltou(mut self, e: ErroApi) -> ErroApi {
@@ -405,13 +416,23 @@ impl Api {
     }
 
     async fn pedir(
-        mut self,
+        self,
         metodo: Metodo,
         caminho: &str,
         corpo: Option<String>,
     ) -> Result<String, ErroApi> {
+        self.pedir_de(metodo, caminho, corpo, false).await
+    }
+
+    async fn pedir_de(
+        mut self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: Option<String>,
+        sem_uso: bool,
+    ) -> Result<String, ErroApi> {
         let (status, texto) =
-            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo).await?;
+            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo, sem_uso).await?;
         if (200..300).contains(&status) {
             return Ok(texto);
         }
@@ -433,6 +454,7 @@ impl Api {
 
 #[cfg(target_arch = "wasm32")]
 mod transporte {
+    use crm360_tipos::acesso::CABECALHO_SEM_USO;
     use gloo_net::http::Request;
 
     use super::{ErroApi, Metodo};
@@ -441,6 +463,7 @@ mod transporte {
         metodo: Metodo,
         url: &str,
         corpo: Option<String>,
+        sem_uso: bool,
     ) -> Result<(u16, String), ErroApi> {
         let b = match metodo {
             Metodo::Get => Request::get(url),
@@ -459,6 +482,11 @@ mod transporte {
             }
         };
         let b = b.abort_signal(Some(&prazo.sinal()));
+        let b = if sem_uso {
+            b.header(CABECALHO_SEM_USO, "1")
+        } else {
+            b
+        };
         let r = match corpo {
             Some(c) => {
                 b.header("content-type", "application/json")
@@ -490,6 +518,7 @@ mod transporte {
         _: Metodo,
         _: &str,
         _: Option<String>,
+        _: bool,
     ) -> Result<(u16, String), ErroApi> {
         Err(ErroApi::rede())
     }

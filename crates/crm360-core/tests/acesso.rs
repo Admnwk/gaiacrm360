@@ -949,6 +949,27 @@ async fn sessao_vence_por_ociosidade_e_por_tempo_total() {
     ));
 }
 
+/// O pedido que a tela faz sozinha, a cada minuto, nao segura a sessao aberta; o da pessoa, sim.
+#[tokio::test]
+async fn a_aba_esquecida_vence_mesmo_pedindo_a_cada_minuto() {
+    let b = banco().await;
+    pronto(&b, "ana", Perfil::Vendedor).await;
+    let t0 = agora();
+    let e = sessao::entrar(&b, &entrar("ana", OUTRA), t0).await.unwrap();
+    let minutos = sessao::OCIOSIDADE_MAXIMA.whole_minutes();
+    // o banco guarda segundos inteiros: o minuto exato do prazo ja' pode ter passado
+    for m in 1..minutos {
+        sessao::validar_sem_uso(&b, &e.token, t0 + Duration::minutes(m))
+            .await
+            .unwrap();
+    }
+    let r = sessao::validar_sem_uso(&b, &e.token, t0 + Duration::minutes(minutos + 1)).await;
+    assert!(
+        matches!(r, Err(Erro::NaoAutenticado("sessao.expirada"))),
+        "{r:?}"
+    );
+}
+
 #[tokio::test]
 async fn usuario_desativado_por_qualquer_caminho_perde_a_sessao_no_proximo_pedido() {
     // sem passar por `usuario::alterar` (que ja' apaga as sessoes): a conferencia do `validar` e' a que vale

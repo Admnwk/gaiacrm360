@@ -4,7 +4,7 @@
 
 //! Pessoas, a ficha 360, a linha do tempo e a conferencia de duplicidade.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::tempo;
@@ -19,8 +19,9 @@ use crm360_tipos::pessoa::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::{Consulta, Criado};
-use crate::erro::{Corpo, CorpoInteiro, Res};
+use super::{limitar_busca_inteira, Consulta, Criado};
+use crate::caminho::Caminho;
+use crate::erro::{Corpo, CorpoInteiro, Res, ResLimitada};
 use crate::logado::Logado;
 use crate::Estado;
 
@@ -64,14 +65,16 @@ async fn responsaveis(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<Ve
     responses((status = 200, body = Pagina<PessoaResumo>),
         (status = 409, body = Envelope, description = "segmento.orfao ou segmento.oculto"),
         (status = 404, body = Envelope, description = "segmento que quem pede nao ve"),
+        (status = 429, body = Envelope, description = "pessoa.muitas_buscas"),
         (status = 422, body = Envelope),
         (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn listar_pessoas(
     State(e): State<Estado>,
     Logado(s): Logado,
     Consulta(busca): Consulta<BuscaPessoas>,
-) -> Res<Json<Pagina<PessoaResumo>>> {
+) -> ResLimitada<Json<Pagina<PessoaResumo>>> {
     s.exigir(Permissao::PessoaLer)?;
+    limitar_busca_inteira(&e, &s, &busca.texto)?;
     let agora = tempo::agora();
     let p = pessoa::listar_de(&e.banco, &busca, &s.quem(), agora).await?;
     if s.visao().ver_pii {
@@ -87,14 +90,16 @@ async fn listar_pessoas(
     responses((status = 200, body = ContagemPessoas),
         (status = 409, body = Envelope, description = "segmento.orfao ou segmento.oculto"),
         (status = 404, body = Envelope, description = "segmento que quem pede nao ve"),
+        (status = 429, body = Envelope, description = "pessoa.muitas_buscas"),
         (status = 422, body = Envelope, description = "pessoa.data_invalida, .periodo_invertido; filtro de campo"),
         (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn contar_pessoas(
     State(e): State<Estado>,
     Logado(s): Logado,
     Consulta(busca): Consulta<BuscaPessoas>,
-) -> Res<Json<ContagemPessoas>> {
+) -> ResLimitada<Json<ContagemPessoas>> {
     s.exigir(Permissao::PessoaLer)?;
+    limitar_busca_inteira(&e, &s, &busca.texto)?;
     let pessoas = pessoa::contar_de(&e.banco, &busca, &s.quem(), tempo::agora()).await?;
     Ok(Json(ContagemPessoas { pessoas }))
 }
@@ -126,7 +131,7 @@ async fn criar_pessoa(
 async fn ficha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Ficha>> {
     s.exigir(Permissao::PessoaLer)?;
     let agora = tempo::agora();
@@ -145,7 +150,7 @@ async fn ficha(
 async fn atencao_da_ficha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Atencao>> {
     s.exigir(Permissao::PessoaLer)?;
     let com_negocios = s.eu.perfil.pode(Permissao::NegocioLer);
@@ -166,7 +171,7 @@ async fn atencao_da_ficha(
 async fn alterar_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(entrada): CorpoInteiro<PessoaEntrada>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::PessoaEscrever)?;
@@ -184,7 +189,7 @@ async fn alterar_pessoa(
 async fn excluir_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::PessoaExcluir)?;
@@ -200,7 +205,7 @@ async fn excluir_pessoa(
 async fn eventos(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(b): Consulta<BuscaEventos>,
 ) -> Res<Json<Pagina<Evento>>> {
     s.exigir(Permissao::PessoaLer)?;
@@ -230,7 +235,7 @@ async fn eventos(
 async fn nota(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovaNota>,
 ) -> Res<(StatusCode, Json<Criado>)> {
     s.exigir(Permissao::PessoaEscrever)?;

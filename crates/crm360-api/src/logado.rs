@@ -13,6 +13,7 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, Method};
 use crm360_core::erro::Erro;
 use crm360_core::sessao::{self, Sessao};
+use crm360_tipos::acesso::CABECALHO_SEM_USO;
 
 use crate::erro::ErroHttp;
 use crate::Estado;
@@ -111,7 +112,12 @@ impl FromRequestParts<Estado> for Logado {
         if muda && matches!(t, Token::Cookie(_)) && !mesma_origem(&parts.headers) {
             return Err(ErroHttp(Erro::SemPermissao));
         }
-        let s = sessao::validar(&estado.banco, t.texto(), crm360_core::tempo::agora()).await?;
+        let agora = crm360_core::tempo::agora();
+        let s = if parts.headers.contains_key(CABECALHO_SEM_USO) {
+            sessao::validar_sem_uso(&estado.banco, t.texto(), agora).await?
+        } else {
+            sessao::validar(&estado.banco, t.texto(), agora).await?
+        };
         Ok(Logado(s))
     }
 }

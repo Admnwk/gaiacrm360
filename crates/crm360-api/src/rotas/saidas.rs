@@ -5,7 +5,7 @@
 //! Avisos para outro sistema (webhook de saida): destinos, segredo, Testar, tentativas e reenvio. So' o
 //! administrador. O endereco e' conferido aqui antes de gravar (a rede segura da borda) e de novo a cada envio.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::erro::Erro;
@@ -23,6 +23,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::Consulta;
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -95,7 +96,7 @@ async fn criar_destino(
 async fn um_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Destino>> {
     s.exigir(Permissao::IntegracaoGerir)?;
     Ok(Json(saida::por_id(&e.banco, id, tempo::agora()).await?))
@@ -110,7 +111,7 @@ async fn um_destino(
 async fn alterar_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraDestino>,
 ) -> Res<Json<Destino>> {
     s.exigir(Permissao::IntegracaoGerir)?;
@@ -129,7 +130,7 @@ async fn alterar_destino(
 async fn excluir_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::IntegracaoGerir)?;
@@ -146,7 +147,7 @@ async fn excluir_destino(
 async fn girar_segredo_do_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<SegredoGirado>> {
     s.exigir(Permissao::IntegracaoGerir)?;
@@ -164,7 +165,7 @@ async fn girar_segredo_do_destino(
 async fn testar_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<TesteSaida>> {
     s.exigir(Permissao::IntegracaoGerir)?;
     let envio = e.saida.as_ref().ok_or(Erro::Conflito("saida.sem_rede"))?;
@@ -185,7 +186,7 @@ async fn testar_destino(
 async fn tentativas_do_destino(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Tentativa>>> {
     s.exigir(Permissao::IntegracaoGerir)?;
     saida::por_id(&e.banco, id, tempo::agora()).await?;
@@ -203,7 +204,7 @@ async fn tentativas_do_destino(
 async fn reenviar_entrega(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::IntegracaoGerir)?;
     saida::reenviar(&e.banco, id, tempo::agora()).await?;

@@ -7,7 +7,7 @@
 //! O arquivo chega em base64 dentro do JSON; estas rotas aceitam corpo maior que as outras (o arquivo vai ate'
 //! 10 MB, que em base64 passa de 13 MB).
 
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -19,6 +19,7 @@ use crm360_tipos::pessoa::Revisao;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -88,7 +89,7 @@ async fn lotes_importados(
 async fn desfazer_importacao(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<Desfeita>> {
     s.exigir(Permissao::PessoaImportar)?;

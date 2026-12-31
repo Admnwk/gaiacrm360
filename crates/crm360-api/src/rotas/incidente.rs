@@ -5,7 +5,7 @@
 //! Livro de incidentes de seguranca: registrar, acrescentar os passos, ver os prazos e montar os 12 itens do
 //! comunicado a ANPD; e os dados do controlador que entram nele.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{incidente, tempo};
@@ -17,6 +17,7 @@ use crm360_tipos::incidente::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -63,7 +64,7 @@ async fn registrar(
 async fn ler(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Incidente>> {
     s.exigir(Permissao::IncidenteGerir)?;
     Ok(Json(incidente::ler(&e.banco, id).await?))
@@ -79,7 +80,7 @@ async fn ler(
 async fn acrescentar(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovoPasso>,
 ) -> Res<Json<Incidente>> {
     s.exigir(Permissao::IncidenteGerir)?;
@@ -98,7 +99,7 @@ async fn acrescentar(
 async fn formulario(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<FormularioAnpd>> {
     s.exigir(Permissao::IncidenteGerir)?;
     Ok(Json(

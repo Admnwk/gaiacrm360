@@ -120,20 +120,23 @@ fn eu_id(s: &crm360_core::sessao::Sessao) -> Result<i64, Erro> {
 /// Os avisos por e-mail de quem esta logado (o de entradas so' para quem tria a fila).
 #[utoipa::path(get, path = "/eu/avisos", tag = "email",
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = PreferenciaAvisos), (status = 401, body = Envelope)))]
+    responses((status = 200, body = PreferenciaAvisos), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn meus_avisos(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<PreferenciaAvisos>> {
+    s.exigir_senha_propria()?;
     Ok(Json(aviso_email::preferencia(&e.banco, eu_id(&s)?).await?))
 }
 
 /// Liga ou desliga os proprios avisos por e-mail.
 #[utoipa::path(put, path = "/eu/avisos", tag = "email", request_body = SalvaPreferenciaAvisos,
     security(("cookie" = []), ("token" = [])),
-    responses((status = 200, body = PreferenciaAvisos), (status = 422, body = Envelope), (status = 401, body = Envelope)))]
+    responses((status = 200, body = PreferenciaAvisos), (status = 422, body = Envelope), (status = 401, body = Envelope),
+        (status = 403, body = Envelope)))]
 async fn salvar_meus_avisos(
     State(e): State<Estado>,
     Logado(s): Logado,
     CorpoInteiro(p): CorpoInteiro<SalvaPreferenciaAvisos>,
 ) -> Res<Json<PreferenciaAvisos>> {
+    s.exigir_senha_propria()?;
     Ok(Json(
         aviso_email::salvar_preferencia(&e.banco, eu_id(&s)?, &p).await?,
     ))

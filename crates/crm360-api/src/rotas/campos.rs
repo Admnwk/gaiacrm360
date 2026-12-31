@@ -5,7 +5,7 @@
 //! Campos customizados: a configuracao (so' o administrador muda). O valor vai e volta com a ficha
 //! (`PessoaEntrada.campos`, `Ficha.campos`).
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::campo;
@@ -17,6 +17,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -80,7 +81,7 @@ async fn ordenar_campos(
 async fn alterar_campo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraCampo>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::CampoConfigurar)?;
@@ -97,7 +98,7 @@ async fn alterar_campo(
 async fn apagar_campo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::CampoConfigurar)?;
