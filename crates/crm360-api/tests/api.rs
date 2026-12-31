@@ -6680,7 +6680,9 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
         .execute(api.banco.pool())
         .await
         .unwrap();
-    let canal = api.formulario(&t, "Site", "", &[]).await;
+    let canal = api
+        .formulario(&t, "Site", "", &["https://loja.exemplo.com.br"])
+        .await;
     let carimbo = carimbo_de(&api, &canal).await;
     let campos = [
         ("nome", "Rita Alves"),
@@ -6712,6 +6714,11 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
     assert_eq!(h[header::RETRY_AFTER], "5");
     assert!(html.contains("Quero um orcamento") && html.contains(&carimbo));
     assert!(html.contains("tente de novo"), "{html}");
+    let csp = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(
+        csp.ends_with("frame-ancestors https://loja.exemplo.com.br"),
+        "{csp}"
+    );
     drop(trava);
     let (st, _, html) = api
         .pedir_texto(envio_do_formulario(&canal, &campos, "192.0.2.1:1"))

@@ -282,12 +282,13 @@ fn indisponivel() -> Response {
     )
 }
 
-fn falha_interna(e: &Erro) -> Response {
+/// `sites` = os que podem embutir a pagina, quando ja' se sabe de que canal e'.
+fn falha_interna(e: &Erro, sites: &[String]) -> Response {
     if let Erro::Ocupado(causa) = e {
         tracing::warn!(pedido = %crate::borda::id_do_pedido(), causa, "formulario recusado: banco ocupado");
         let pagina = pagina_simples(&t("formulario.falhou"), &t("geral.ocupado"), "ocupado");
         return crate::limite::com_espera(
-            html(StatusCode::SERVICE_UNAVAILABLE, pagina, &[]),
+            html(StatusCode::SERVICE_UNAVAILABLE, pagina, sites),
             crate::erro::ESPERA_DO_OCUPADO,
         );
     }
@@ -295,7 +296,21 @@ fn falha_interna(e: &Erro) -> Response {
     html(
         StatusCode::INTERNAL_SERVER_ERROR,
         pagina_simples(&t("formulario.falhou"), &t("geral.interno"), "falhou"),
-        &[],
+        sites,
+    )
+}
+
+/// O envio que nao entrou. Com o banco so' ocupado nada foi gravado: a pagina volta com o que a pessoa escreveu, e o mesmo
+/// carimbo vale na segunda tentativa.
+fn falha_no_envio(e: &Erro, o: &OrigemPublica, v: &Valores) -> Response {
+    let Erro::Ocupado(causa) = e else {
+        return falha_interna(e, &o.sites);
+    };
+    tracing::warn!(pedido = %crate::borda::id_do_pedido(), causa, "envio recusado: banco ocupado");
+    let pagina = pagina_do_formulario(o, v.get("carimbo"), v, &[], Some("geral.ocupado"));
+    crate::limite::com_espera(
+        html(StatusCode::SERVICE_UNAVAILABLE, pagina, &o.sites),
+        crate::erro::ESPERA_DO_OCUPADO,
     )
 }
 
@@ -303,7 +318,7 @@ async fn canal(e: &Estado, chave: &str) -> Result<OrigemPublica, Box<Response>> 
     match entrada::origem_publica(&e.banco, chave, tempo::agora()).await {
         Ok(Some(o)) if o.tipo == TipoOrigem::Formulario => Ok(o),
         Ok(_) => Err(Box::new(indisponivel())),
-        Err(x) => Err(Box::new(falha_interna(&x))),
+        Err(x) => Err(Box::new(falha_interna(&x, &[]))),
     }
 }
 
@@ -332,7 +347,7 @@ pub(crate) async fn mostrar(
     };
     let carimbo = match entrada::carimbo(&e.banco, &chave, tempo::agora()).await {
         Ok(c) => c,
-        Err(x) => return falha_interna(&x),
+        Err(x) => return falha_interna(&x, &o.sites),
     };
     let v = do_endereco(consulta.as_deref(), &h);
     html(
@@ -397,7 +412,7 @@ pub(crate) async fn receber(
     let carimbo_ok =
         match entrada::conferir_carimbo(&e.banco, &chave, v.get("carimbo"), agora).await {
             Ok(ok) => ok,
-            Err(x) => return falha_interna(&x),
+            Err(x) => return falha_no_envio(&x, &o, &v),
         };
     if !carimbo_ok {
         return refazer(
@@ -421,16 +436,7 @@ pub(crate) async fn receber(
                 .collect();
             refazer(&e, &o, &chave, &v, &erros, None, agora).await
         }
-        // nada foi gravado: a pagina volta com o que a pessoa escreveu, e o mesmo carimbo vale na segunda tentativa
-        Err(Erro::Ocupado(causa)) => {
-            tracing::warn!(pedido = %crate::borda::id_do_pedido(), causa, "envio recusado: banco ocupado");
-            let pagina = pagina_do_formulario(&o, v.get("carimbo"), &v, &[], Some("geral.ocupado"));
-            crate::limite::com_espera(
-                html(StatusCode::SERVICE_UNAVAILABLE, pagina, &o.sites),
-                crate::erro::ESPERA_DO_OCUPADO,
-            )
-        }
-        Err(x) => falha_interna(&x),
+        Err(x) => falha_no_envio(&x, &o, &v),
     }
 }
 
@@ -446,7 +452,7 @@ async fn refazer(
 ) -> Response {
     let carimbo = match entrada::carimbo(&e.banco, chave, agora).await {
         Ok(c) => c,
-        Err(x) => return falha_interna(&x),
+        Err(x) => return falha_no_envio(&x, o, v),
     };
     html(
         StatusCode::UNPROCESSABLE_ENTITY,

@@ -17,6 +17,7 @@ use crm360_tipos::pessoa::PessoaEntrada;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use sha2::Digest as _;
 
 struct Pasta(PathBuf);
 
@@ -271,4 +272,63 @@ async fn o_registro_e_o_expurgo_entram_juntos() {
         .await
         .unwrap();
     assert_eq!(vezes, [1], "uma vez, e o de mais de um ano saiu");
+}
+
+/// A hora de uso da sessao so' ajuda: com o banco ocupado, centenas de pedidos nao enchem fila nenhuma, a sessao boa segue
+/// valendo e a vencida segue recusada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn com_o_banco_ocupado_a_sessao_continua_valendo() {
+    use crm360_core::sessao;
+    let (_p, b) = banco_em_arquivo("sessao").await;
+    let u = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    // o banco guarda o SHA-256 do token, em hexadecimal
+    let hash = |t: &str| -> String {
+        sha2::Sha256::digest(t.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let agora = tempo::agora();
+    for (token, atras) in [
+        ("boa", time::Duration::minutes(2)),
+        ("velha", time::Duration::days(300)),
+    ] {
+        sqlx::query(
+            "INSERT INTO sessao (token_hash, usuario_id, criada_em, usada_em, expira_em) VALUES (?, ?, ?3, ?3, ?4)",
+        )
+        .bind(hash(token))
+        .bind(u)
+        .bind(tempo::texto(agora - atras))
+        .bind(tempo::texto(agora - atras + time::Duration::days(30)))
+        .execute(b.pool())
+        .await
+        .unwrap();
+    }
+    let trava = b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let t0 = Instant::now();
+    for _ in 0..600 {
+        sessao::validar(&b, "boa", agora).await.unwrap();
+    }
+    let r = sessao::validar(&b, "velha", agora).await;
+    assert!(matches!(r, Err(Erro::NaoAutenticado(_))), "{r:?}");
+    assert!(t0.elapsed() < Duration::from_secs(8), "{:?}", t0.elapsed());
+    drop(trava);
+    // com o banco livre, o pedido seguinte carimba
+    let mut usada = String::new();
+    for _ in 0..50 {
+        sessao::validar(&b, "boa", agora).await.unwrap();
+        usada = sqlx::query_scalar(
+            "SELECT usada_em FROM sessao WHERE usuario_id = ? ORDER BY usada_em DESC",
+        )
+        .bind(u)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+        if usada == tempo::texto(agora) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(usada, tempo::texto(agora));
+    b.fechar().await;
 }

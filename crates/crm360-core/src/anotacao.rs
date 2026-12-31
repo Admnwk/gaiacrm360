@@ -2,13 +2,15 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Gravacao que acompanha uma leitura (quem viu o dado, quando a sessao foi usada). Com o banco ocupado por outra
+//! Gravacao que acompanha uma leitura (quem viu o dado). Com o banco ocupado por outra
 //! gravacao, a leitura responde assim mesmo e a anotacao espera a vez na fila: quem abre uma ficha nao espera a importacao
 //! do colega acabar.
 //!
 //! O dado pessoal nao sai sem o registro de quem viu: a falha que nao e' de espera sobe, a fila cheia recusa, e fechar o
-//! banco espera a fila ([`Banco::fechar`]). Se o processo cai no meio, ou a anotacao da fila falha, o registro do servidor
-//! diz o que faltou gravar.
+//! banco espera a fila ([`Banco::fechar`]). Quando a resposta sai antes da gravacao, o registro do servidor guarda na hora
+//! quem viu o que: se o processo cair com a fila no meio, e' la' que esta'.
+//!
+//! O que so' ajuda (a hora do ultimo uso da sessao) nao entra na fila: ver [`tentar`].
 
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,6 +36,8 @@ const TETO: usize = 500;
 pub(crate) struct Fila {
     vez: Semaphore,
     esperando: AtomicUsize,
+    /// Uma tentativa por vez do que nao precisa de fila.
+    tentativa: Arc<Semaphore>,
 }
 
 impl Default for Fila {
@@ -41,6 +45,7 @@ impl Default for Fila {
         Self {
             vez: Semaphore::const_new(1),
             esperando: AtomicUsize::new(0),
+            tentativa: Arc::new(Semaphore::const_new(1)),
         }
     }
 }
@@ -87,6 +92,7 @@ where
 {
     let fila = Arc::clone(b.fila());
     let lugar = Lugar::pegar(&fila)?;
+    let descricao = o_que.clone();
     let mut tarefa = tokio::spawn(async move {
         let _lugar = lugar;
         let _vez = fila.vez.acquire().await;
@@ -105,7 +111,35 @@ where
         Ok(Ok(r)) => r,
         Ok(Err(e)) => Err(Erro::Interno(format!("anotacao: {e}"))),
         // segue na fila: soltar o `JoinHandle` nao cancela a tarefa
-        Err(_) => Ok(()),
+        Err(_) => {
+            tracing::warn!(
+                o_que = descricao,
+                "banco ocupado: a anotacao espera na fila"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Grava se der: uma tentativa, sem fila. Com o banco ocupado, ou com outra tentativa em andamento, desiste calado: o pedido
+/// seguinte tenta de novo. Nenhuma falha daqui muda a resposta.
+pub(crate) async fn tentar<F>(b: &Banco, o_que: &'static str, gravar: F)
+where
+    F: Future<Output = Resultado<()>> + Send + 'static,
+{
+    let Ok(vez) = Arc::clone(&b.fila().tentativa).try_acquire_owned() else {
+        return;
+    };
+    let tarefa = tokio::spawn(async move {
+        match gravar.await {
+            Ok(()) | Err(Erro::Ocupado(_)) => {}
+            Err(e) => tracing::error!(o_que, causa = %e, "nao gravou"),
+        }
+        drop(vez);
+    });
+    // no caso comum ja' esta' gravado quando a resposta sai; o estouro do prazo so' deixa a tarefa terminar sozinha
+    if let Ok(Err(e)) = tokio::time::timeout(ESPERA, tarefa).await {
+        tracing::error!(o_que, causa = %e, "nao gravou");
     }
 }
 
