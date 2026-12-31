@@ -22,6 +22,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions as _, Connection as _};
 use time::{OffsetDateTime, UtcOffset};
 
+use crate::arquivo_ao_lado;
 use crate::banco::{self, Banco};
 use crate::cofre::{self, Chave, ErroCofre, Segredo};
 use crate::configuracao;
@@ -80,9 +81,18 @@ pub enum ErroBackup {
     /// Uma restauracao parou no meio da troca: o banco nao esta no lugar e o resto dela (o nome) esta ao lado.
     #[error("restauracao interrompida: {0}")]
     Interrompida(String),
+    /// O cofre esta no lugar e o banco dele nao: falta o arquivo, ou ele tem zero byte.
+    #[error("o banco sumiu")]
+    BancoSumiu,
+    /// O backup que se faz antes de atualizar o banco nao saiu.
+    #[error("copia antes de atualizar: {0}")]
+    AntesDeAtualizar(String),
     /// O cofre.
     #[error("cofre: {0}")]
     Cofre(#[from] ErroCofre),
+    /// O disco da copia encheu.
+    #[error("disco cheio")]
+    DiscoCheio,
     /// Disco.
     #[error("disco: {0}")]
     Disco(String),
@@ -103,7 +113,10 @@ impl ErroBackup {
             ErroBackup::PoliticaInvalida => "backup.politica_invalida",
             ErroBackup::EmAndamento => "backup.em_andamento",
             ErroBackup::Interrompida(_) => "backup.interrompida",
+            ErroBackup::BancoSumiu => "backup.banco_sumiu",
+            ErroBackup::AntesDeAtualizar(_) => "backup.antes_de_atualizar",
             ErroBackup::Cofre(e) => e.codigo(),
+            ErroBackup::DiscoCheio => "backup.disco_cheio",
             ErroBackup::Disco(_) => "backup.disco",
             ErroBackup::Interno(_) => "geral.interno",
         }
@@ -112,6 +125,9 @@ impl ErroBackup {
 
 impl From<std::io::Error> for ErroBackup {
     fn from(e: std::io::Error) -> Self {
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            return ErroBackup::DiscoCheio;
+        }
         ErroBackup::Disco(e.to_string())
     }
 }
@@ -318,7 +334,10 @@ pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &A
     let (nome, destino) = reservar(pasta, agora)?;
     // Daqui em diante o nome e' deste processo: se a copia falhar, apagar so' apaga o que ele mesmo reservou.
     let mut metade = PelaMetade(Some(&destino));
-    let laudo = copiar_e_conferir(banco, caminho, chave, &destino).await?;
+    let laudo = {
+        let mut c = banco.pool().acquire().await.map_err(falha_da_copia)?;
+        copiar_e_conferir(&mut c, caminho, chave, &destino).await?
+    };
     metade.0 = None;
     let mut copia = Copia {
         nome,
@@ -365,16 +384,16 @@ async fn anotar_feito(
 }
 
 async fn copiar_e_conferir(
-    banco: &Banco,
+    c: &mut sqlx::SqliteConnection,
     caminho: &Path,
     chave: &Chave,
     destino: &Path,
 ) -> R<Laudo> {
     sqlx::query("VACUUM INTO ?")
         .bind(destino.to_string_lossy().to_string())
-        .execute(banco.pool())
+        .execute(c)
         .await
-        .map_err(|e| ErroBackup::Invalido(e.to_string()))?;
+        .map_err(falha_da_copia)?;
     let cofre_do_banco = std::fs::read(cofre::caminho_do_cofre(caminho))?;
     let cofre_da_copia = cofre::caminho_do_cofre(destino);
     std::fs::write(&cofre_da_copia, &cofre_do_banco)?;
@@ -382,6 +401,15 @@ async fn copiar_e_conferir(
         return Err(ErroBackup::Disco("o cofre copiado nao confere".into()));
     }
     conferir(destino, chave).await
+}
+
+/// Por que o SQLite nao fez a copia: disco cheio e banco danificado tem conserto diferente, e a tela diz qual.
+fn falha_da_copia(e: sqlx::Error) -> ErroBackup {
+    match crate::erro::codigo_do_sqlite(&e) {
+        Some(11 | 26) => ErroBackup::Cofre(ErroCofre::Danificado(e.to_string())),
+        Some(13) => ErroBackup::DiscoCheio,
+        _ => ErroBackup::Invalido(e.to_string()),
+    }
 }
 
 /// Confere uma copia: abre com a chave, so' leitura, e roda as conferencias do SQLite e do SQLCipher.
@@ -485,7 +513,35 @@ pub const RECENTES: time::Duration = time::Duration::hours(24);
 /// no fuso da organizacao. A copia sem cofre nao abre sozinha: tem as vagas dela e nunca toma a de uma boa. A vazia (o
 /// programa morreu no comeco da copia) sai passadas as 24 horas.
 pub fn expurgar(pasta: &Path, politica: &Politica, fuso: UtcOffset) -> R<Vec<String>> {
-    let itens = listar(pasta)?;
+    rodizio(pasta, listar(pasta)?, politica, fuso)
+}
+
+/// [`expurgar`] so' das copias deste banco: duas instalacoes podem dividir a pasta do espelho, e a conta de uma nao pode
+/// apagar as copias da outra. A copia e' deste banco se a chave dele a abre; a vazia nao e' de ninguem.
+async fn expurgar_as_minhas(banco: &Banco, pasta: &Path, politica: &Politica) -> R<Vec<String>> {
+    let (_, chave) = banco.arquivo().ok_or(ErroBackup::SemArquivo)?;
+    let mut minhas = Vec::new();
+    for i in listar(pasta)? {
+        if i.bytes == 0 || abre_com(&pasta.join(&i.nome), chave).await {
+            minhas.push(i);
+        }
+    }
+    rodizio(pasta, minhas, politica, banco.fuso())
+}
+
+/// A chave abre o arquivo? So' le a primeira pagina.
+async fn abre_com(arquivo: &Path, chave: &Chave) -> bool {
+    let o = banco::com_chave(SqliteConnectOptions::new().filename(arquivo), chave).read_only(true);
+    let Ok(mut c) = o.connect().await else {
+        return false;
+    };
+    let r = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sqlite_master")
+        .fetch_one(&mut c)
+        .await;
+    c.close().await.is_ok() && r.is_ok()
+}
+
+fn rodizio(pasta: &Path, itens: Vec<Item>, politica: &Politica, fuso: UtcOffset) -> R<Vec<String>> {
     let mut fica: HashSet<String> = HashSet::new();
     let referencia = itens
         .iter()
@@ -573,6 +629,51 @@ fn iguais(a: &Path, b: &Path) -> std::io::Result<bool> {
         a.consume(n);
         b.consume(n);
     }
+}
+
+/// Os arquivos ao lado do banco que a restauracao soma aos dela: a lista de eliminacoes e o livro de incidentes.
+const AO_LADO: [&str; 2] = [".supressao", ".incidentes"];
+
+/// Leva para a pasta dos backups os arquivos ao lado do banco: restaurar em outro computador sem eles traria de volta quem
+/// pediu a eliminacao. E' um de cada por banco (`gaiacrm360_<marca do banco>.supressao`), que so' cresce: as linhas que ja'
+/// estao la' ficam.
+fn levar_ao_lado(banco: &Path, marca: &str, pasta: &Path) -> Resultado<()> {
+    for sufixo in AO_LADO {
+        let de = com_sufixo(banco, sufixo);
+        somar_linhas(&de, &pasta.join(format!("{PREFIXO}{marca}{sufixo}")))?;
+    }
+    Ok(())
+}
+
+/// Traz da pasta do backup as linhas que faltam nos arquivos ao lado do banco. As de outro banco, se a pasta e' dividida,
+/// a leitura ignora.
+fn trazer_ao_lado(backup: &Path, banco: &Path) -> Resultado<()> {
+    let pasta = backup
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let disco = |e: std::io::Error| Erro::Interno(format!("pasta do backup: {e}"));
+    for e in std::fs::read_dir(pasta).map_err(disco)? {
+        let e = e.map_err(disco)?;
+        let nome = e.file_name().to_string_lossy().to_string();
+        for sufixo in AO_LADO {
+            if nome.starts_with(PREFIXO) && nome.ends_with(sufixo) {
+                somar_linhas(&e.path(), &com_sufixo(banco, sufixo))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Acrescenta em `para` as linhas de `de` que ainda nao estao la'.
+fn somar_linhas(de: &Path, para: &Path) -> Resultado<()> {
+    const NOME: &str = "arquivo ao lado do banco";
+    let ja: HashSet<String> = arquivo_ao_lado::linhas(para, NOME)?.into_iter().collect();
+    let faltam: Vec<String> = arquivo_ao_lado::linhas(de, NOME)?
+        .into_iter()
+        .filter(|l| !ja.contains(l))
+        .collect();
+    arquivo_ao_lado::acrescentar(para, NOME, &faltam)
 }
 
 /// Copia o backup e o cofre dele para outra pasta (outro disco, pasta de rede) e confere byte a byte. O cofre ganha o
@@ -720,6 +821,14 @@ pub struct Rodada {
     pub removidos: usize,
 }
 
+/// Ha' na pasta um backup, com o cofre, a menos de `intervalo` de agora? A pasta que nao se le conta como sem.
+fn tem_recente(pasta: &Path, agora: OffsetDateTime, intervalo: time::Duration) -> bool {
+    listar(pasta).is_ok_and(|l| {
+        l.iter()
+            .any(|i| i.com_cofre && (agora - i.em).abs() < intervalo)
+    })
+}
+
 /// A rotina de backup do servidor: a pasta, o espelho opcional e a ultima rodada. Uma rodada de cada vez.
 #[derive(Debug)]
 pub struct Agenda {
@@ -758,15 +867,20 @@ impl Agenda {
         listar(&self.pasta)
     }
 
-    /// O backup mais novo tem mais de `intervalo` (ou nao ha nenhum). Copia sem cofre nao abre e nao conta.
+    /// Nenhum backup a menos de `intervalo` de agora. Copia sem cofre nao abre e nao conta; a de data la' na frente (feita
+    /// com o relogio do computador errado) tambem nao: contando, nenhum backup sairia ate' aquele dia.
     pub fn vencida(&self, agora: OffsetDateTime, intervalo: time::Duration) -> bool {
-        match self.listar() {
-            Ok(l) => l
-                .iter()
-                .find(|i| i.com_cofre)
-                .is_none_or(|i| agora - i.em >= intervalo),
-            Err(_) => true,
+        !tem_recente(&self.pasta, agora, intervalo)
+    }
+
+    /// O que esta' errado com os backups, para quem gere o sistema ver sem abrir a tela deles: ha' mais de dois intervalos
+    /// sem backup novo na pasta, ou no espelho. Olha os arquivos, e nao a ultima rodada: vale tambem logo ao abrir.
+    pub fn em_falta(&self, agora: OffsetDateTime, intervalo: time::Duration) -> Option<Codigo> {
+        if !tem_recente(&self.pasta, agora, intervalo * 2) {
+            return Some("backup.atrasado");
         }
+        let espelho = self.espelho.as_ref()?;
+        (!tem_recente(espelho, agora, intervalo * 2)).then_some("backup.espelho_atrasado")
     }
 
     /// Uma rodada: backup conferido, espelho e rotacao das duas pastas. A falha do espelho ou da rotacao nao desfaz
@@ -813,13 +927,40 @@ impl Agenda {
     }
 
     async fn rodar_uma(&self, banco: &Banco, agora: OffsetDateTime, autor: &Autor) -> R<Rodada> {
-        let copia = fazer(banco, &self.pasta, agora, autor).await?;
+        let mut removidos = 0;
+        let copia = match fazer(banco, &self.pasta, agora, autor).await {
+            // o disco encheu: as copias que a regra ja' nao guarda saem, e tenta mais uma vez
+            Err(ErroBackup::DiscoCheio) => {
+                removidos += liberar(banco, &self.pasta).await?;
+                fazer(banco, &self.pasta, agora, autor).await?
+            }
+            r => r?,
+        };
         let mut aviso = None;
         let sem_registro = (!copia.registrada).then_some("backup.sem_registro");
-        let mut removidos = 0;
+        let marca = crate::titular::impressao_do_banco(banco);
+        if let Some((arquivo, _)) = banco.arquivo() {
+            for pasta in std::iter::once(&self.pasta).chain(&self.espelho) {
+                if let Err(e) = levar_ao_lado(arquivo, &marca, pasta) {
+                    tracing::error!(causa = %e, "backup: a lista de eliminacoes e o livro de incidentes nao foram");
+                    aviso = Some("backup.sem_ao_lado");
+                }
+            }
+        }
         let mut pastas = vec![&self.pasta];
         if let Some(espelho) = &self.espelho {
-            match espelhar(&self.pasta.join(&copia.nome), espelho) {
+            let feita = self.pasta.join(&copia.nome);
+            let r = match espelhar(&feita, espelho) {
+                Err(ErroBackup::DiscoCheio) => match liberar(banco, espelho).await {
+                    Ok(n) => {
+                        removidos += n;
+                        espelhar(&feita, espelho)
+                    }
+                    Err(e) => Err(e),
+                },
+                r => r,
+            };
+            match r {
                 Ok(()) => pastas.push(espelho),
                 // sem a copia nova, o espelho nao perde as antigas
                 Err(e) => {
@@ -831,7 +972,7 @@ impl Agenda {
         match politica(banco).await {
             Ok(p) => {
                 for pasta in pastas {
-                    match expurgar(pasta, &p, banco.fuso()) {
+                    match expurgar_as_minhas(banco, pasta, &p).await {
                         Ok(r) => removidos += r.len(),
                         Err(e) => {
                             tracing::error!(causa = %e, "backup: a rotacao falhou");
@@ -856,6 +997,15 @@ impl Agenda {
             aviso: aviso.or(sem_registro),
             removidos,
         })
+    }
+}
+
+/// Tira as copias que a regra ja' nao guarda, para caber a nova. Nada a tirar = o disco continua cheio.
+async fn liberar(banco: &Banco, pasta: &Path) -> R<usize> {
+    let p = politica(banco).await.map_err(|_| ErroBackup::DiscoCheio)?;
+    match expurgar_as_minhas(banco, pasta, &p).await?.len() {
+        0 => Err(ErroBackup::DiscoCheio),
+        n => Ok(n),
     }
 }
 
@@ -903,6 +1053,10 @@ pub async fn restaurar(
     segredo: &Segredo,
     agora: OffsetDateTime,
 ) -> R<Restauracao> {
+    // computador novo: a pasta do banco ainda nao existe
+    if let Some(pasta) = banco.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(pasta)?;
+    }
     let _trava = Trava::tomar(banco)?;
     if !cofre::caminho_do_cofre(backup).exists() {
         return Err(ErroBackup::SemCofre);
@@ -950,7 +1104,11 @@ pub async fn restaurar(
             return Err(e);
         }
     };
-    if let Err(e) = abrir_restaurado(backup, banco, &chave, &guardado, laudo.versao, agora).await {
+    let abriu = match trazer_ao_lado(backup, banco) {
+        Ok(()) => abrir_restaurado(backup, banco, &chave, &guardado, laudo.versao, agora).await,
+        Err(e) => Err(ErroBackup::Disco(e.to_string())),
+    };
+    if let Err(e) = abriu {
         // o banco de antes ja' saiu inteiro: o que esta no lugar dele e' so' o restaurado
         apagar_copia(banco);
         let sobra = encolher(&ao_lado);
@@ -1014,7 +1172,7 @@ fn encolher(ao_lado: &[(PathBuf, Option<u64>)]) -> Vec<String> {
 /// dele tambem parou no meio.
 pub fn conferir_no_lugar(banco: &Path) -> R<()> {
     let restaurando = com_sufixo(banco, ".restaurando");
-    if banco.try_exists()? {
+    if banco.try_exists()? && !sem_conteudo(banco)? {
         let cofre_novo = cofre::caminho_do_cofre(&restaurando);
         if cofre_novo.try_exists()? && !cofre::caminho_do_cofre(banco).try_exists()? {
             return Err(ErroBackup::Interrompida(cofre_novo.display().to_string()));
@@ -1037,7 +1195,54 @@ pub fn conferir_no_lugar(banco: &Path) -> R<()> {
             return Err(ErroBackup::Interrompida(nome));
         }
     }
+    if cofre::caminho_do_cofre(banco).try_exists()? {
+        return Err(ErroBackup::BancoSumiu);
+    }
     Ok(())
+}
+
+/// O banco tem zero byte e nada esperando no `-wal` (o banco novo, ate' o primeiro acerto do SQLite, mora la').
+fn sem_conteudo(banco: &Path) -> std::io::Result<bool> {
+    let bytes = |p: &Path| match std::fs::metadata(p) {
+        Ok(m) => Ok(m.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    };
+    Ok(bytes(banco)? == 0 && bytes(&com_sufixo(banco, "-wal"))? == 0)
+}
+
+/// O programa novo vai mudar o banco (ha' migracao por aplicar)? Guarda antes uma copia conferida na `pasta`, com o nome
+/// de um backup comum: depois de atualizado, o programa anterior nao abre mais o banco. Banco novo ou em dia: nada a fazer.
+/// Se a copia nao sai, quem chama nao abre o banco. Devolve o nome da copia.
+pub async fn antes_de_atualizar(
+    banco: &Path,
+    chave: &Chave,
+    pasta: &Path,
+    agora: OffsetDateTime,
+) -> R<Option<String>> {
+    if !banco.try_exists()? || cofre::esta_em_claro(banco)? {
+        return Ok(None);
+    }
+    let falhou = |e: &dyn std::fmt::Display| ErroBackup::AntesDeAtualizar(e.to_string());
+    let mut c = banco::com_chave(SqliteConnectOptions::new().filename(banco), chave)
+        .connect()
+        .await
+        .map_err(banco::chave_nao_abre)?;
+    let versao = banco::versao_aplicada(&mut c).await;
+    if !matches!(versao, Ok(Some(v)) if v < banco::versao_do_programa()) {
+        // CALADO-OK: o banco que nao se le quem explica e' a abertura, logo em seguida
+        let _ = c.close().await;
+        return Ok(None);
+    }
+    std::fs::create_dir_all(pasta).map_err(|e| falhou(&e))?;
+    let (nome, destino) = reservar(pasta, agora).map_err(|e| falhou(&e))?;
+    let mut metade = PelaMetade(Some(&destino));
+    let r = copiar_e_conferir(&mut c, banco, chave, &destino).await;
+    let fechou = c.close().await;
+    r.map_err(|e| falhou(&e))?;
+    fechou.map_err(|e| falhou(&e))?;
+    metade.0 = None;
+    Ok(Some(nome))
 }
 
 /// Copia o backup e o cofre dele para `novo`, ate' o disco.

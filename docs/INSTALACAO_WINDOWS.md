@@ -61,8 +61,10 @@ O cartão "Primeiros passos", na tela Hoje, guia o começo. Em resumo:
 ## 5. Backup
 
 O programa faz um backup sozinho a cada 24 horas em `dados\backup`. Cada backup sai cifrado, é conferido e leva o
-cofre da chave ao lado. Para ter uma cópia em outro lugar (outro disco, pendrive, pasta de rede), abra o programa com
-`--backup-espelho PASTA`. Quantos backups guardar e o botão "Fazer backup agora" ficam em **Configurações > Backup**.
+cofre da chave ao lado. Vão para a mesma pasta a lista de eliminações e o livro de incidentes. Para ter uma cópia em outro lugar (outro disco, pendrive, pasta de rede), abra o programa com
+`--backup-espelho PASTA`. Quantos backups guardar e o botão "Fazer backup agora" ficam em **Configurações > Backup**. Se o backup parar de sair, quem é administrador vê o aviso na tela Hoje.
+
+### Restaurar neste computador
 
 Restaurar é com o programa fechado. Abra um PowerShell na pasta do programa:
 
@@ -74,6 +76,33 @@ O banco de antes fica guardado em `dados\antes_da_restauracao_<data>`; se a rest
 segredo que vale é o que abria o banco quando o backup foi feito.
 
 Se o computador desligar no meio da restauração, o programa avisa ao abrir: rode o mesmo comando de novo.
+
+O programa não abre, e diz por quê, quando o arquivo do banco sumiu, ficou vazio ou está danificado. Nada é criado nem
+gravado por cima: restaure o backup mais novo com o comando acima.
+
+### Restaurar em outro computador
+
+Você precisa da pasta dos backups (`dados\backup` ou a do espelho) e da cópia do `gaiacrm360.segredo`.
+
+1. Ponha o `gaiacrm360.exe` numa pasta, como na seção 2, e **ainda não o abra**.
+2. Crie ali a pasta `dados` e ponha nela só a cópia do `gaiacrm360.segredo`.
+3. Num PowerShell na pasta do programa, troque `PASTA` pela pasta dos backups:
+
+   ```
+   .\gaiacrm360.exe restaurar --de PASTA\gaiacrm360_AAAAMMDD-HHMMSSZ.db
+   ```
+
+4. Abra o programa com dois cliques. Os usuários e as senhas são os do backup.
+
+### Restaurar só com a frase de recuperação
+
+Sem o segredo, a frase cria outro. Siga os passos acima, mas deixe a pasta `dados` vazia e, antes do `restaurar`, rode:
+
+```
+.\gaiacrm360.exe cofre recuperar --novo dados\gaiacrm360.segredo --banco PASTA\gaiacrm360_AAAAMMDD-HHMMSSZ.db
+```
+
+O programa pede a frase. O segredo novo abre só o backup indicado no comando: guarde uma cópia dele fora do computador.
 
 ## 6. Abrir com opções (atalho)
 
@@ -109,6 +138,7 @@ O certificado só vale para endereços da rede interna e para o próprio computa
 passar por nenhum site da internet. Se o roteador der outro número a este computador, o endereço muda (o certificado
 é refeito sozinho ao abrir o programa); para não mudar, fixe o número no roteador ("reserva de IP"). O uso pela
 internet, fora da loja, não está nesta versão.
+
 ## 8. Senha esquecida
 
 Com o programa fechado, num PowerShell na pasta dele:
@@ -122,7 +152,9 @@ Com o programa fechado, num PowerShell na pasta dele:
 1. Faça um backup (**Configurações > Backup**, "Fazer backup agora").
 2. Feche o programa.
 3. Troque o `gaiacrm360.exe` pelo novo (conferido como na seção 1), na mesma pasta.
-4. Abra de novo. Na primeira partida da versão nova o banco é atualizado sozinho.
+4. Abra de novo. Na primeira partida da versão nova o banco é atualizado sozinho. Quando a versão nova
+   muda o banco, o programa guarda antes uma cópia em `dados\backup` e mostra o nome dela na janela: é a que serve para
+   voltar à versão anterior.
 
 ## 10. Desinstalar
 

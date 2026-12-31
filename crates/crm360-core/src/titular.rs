@@ -1217,7 +1217,7 @@ fn impressao(b: &Banco, valor: &str) -> String {
 }
 
 /// O que diz que o arquivo e' deste banco: a impressao de um texto fixo com a chave da lista.
-fn impressao_do_banco(b: &Banco) -> String {
+pub(crate) fn impressao_do_banco(b: &Banco) -> String {
     impressao(b, "banco")[..16].to_string()
 }
 

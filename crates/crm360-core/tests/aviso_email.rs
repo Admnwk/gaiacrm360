@@ -793,3 +793,30 @@ fn todo_codigo_de_cancelamento_tem_texto() {
     assert!(!aviso::de_configuracao(cod_email::TEMPORARIO));
     assert!(!aviso::de_configuracao(cod_email::CONEXAO));
 }
+
+/// O relogio do servidor esteve um ano adiantado e voltou: o aviso que esperava sai, o que estava saindo volta, e o ja'
+/// enviado nao segura os proximos.
+#[tokio::test]
+async fn relogio_que_esteve_adiantado_nao_prende_os_avisos() {
+    let b = banco().await;
+    ligar(&b, true).await;
+    pessoa_da_equipe(&b, "ana", Perfil::Vendedor, "ana@exemplo.com.br").await;
+    let t0 = SETE - Duration::hours(3);
+    let adiantado = t0 + Duration::days(365);
+    entrada(&b, "Cliente Um", adiantado).await;
+    assert_eq!(aviso::enfileirar(&b, adiantado).await.unwrap(), 1);
+    let r = aviso::reservar(&b, t0, 10).await.unwrap();
+    assert_eq!(r.len(), 1, "o que esperava");
+    assert!(aviso::reservar(&b, t0, 10).await.unwrap().is_empty());
+    let depois = t0 + aviso::RESERVA + Duration::seconds(1);
+    let r = aviso::reservar(&b, adiantado, 10).await.unwrap();
+    assert_eq!(r.len(), 1);
+    let r = aviso::reservar(&b, depois, 10).await.unwrap();
+    assert_eq!(r.len(), 1, "o que estava saindo");
+    aviso::registrar(&b, &r[0], &ok("<1@x>"), depois)
+        .await
+        .unwrap();
+    // o enviado tem a data de criacao la' na frente
+    entrada(&b, "Cliente Dois", depois).await;
+    assert_eq!(aviso::enfileirar(&b, depois).await.unwrap(), 1);
+}

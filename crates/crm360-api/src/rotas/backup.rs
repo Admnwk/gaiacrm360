@@ -11,6 +11,7 @@ use axum::Json;
 use crm360_core::backup::{self, Copia, ErroBackup, Item, Politica, Rodada};
 use crm360_core::configuracao;
 use crm360_core::erro::Erro;
+use crm360_core::mensagens::{texto, Idioma};
 use crm360_core::tempo;
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::backup::{CopiaFeita, ItemBackup, PoliticaBackup, RodadaBackup, SituacaoBackup};
@@ -82,9 +83,17 @@ async fn situacao_do_backup(
         Err(Erro::Conflito(configuracao::ILEGIVEL)) => (Politica::default(), 0, true),
         Err(outro) => return Err(outro.into()),
     };
+    let ultima = agenda.ultima();
+    let intervalo = time::Duration::hours(i64::from(e.intervalo_backup_horas));
+    // acabou de subir: a primeira rodada ainda esta' saindo
+    let em_falta = if e.intervalo_backup_horas == 0 || ultima.is_none() {
+        None
+    } else {
+        agenda.em_falta(tempo::agora(), intervalo)
+    };
     Ok(Json(SituacaoBackup {
         itens: agenda.listar().map_err(erro)?.iter().map(item).collect(),
-        ultima: agenda.ultima().as_ref().map(rodada),
+        ultima: ultima.as_ref().map(rodada),
         espelho: agenda.tem_espelho(),
         intervalo_horas: e.intervalo_backup_horas,
         politica: PoliticaBackup {
@@ -94,6 +103,7 @@ async fn situacao_do_backup(
             rev,
         },
         politica_ilegivel,
+        em_falta: em_falta.map_or_else(String::new, |c| texto(c, Idioma::PtBr).to_string()),
     }))
 }
 

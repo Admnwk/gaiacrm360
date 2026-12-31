@@ -13,7 +13,7 @@ use crate::api::{use_api, ErroApi, Metodo};
 use crate::entrar::Falha;
 use crate::formato::{data, hora};
 use crate::textos::t;
-use crate::{use_eu, Catalogo};
+use crate::{use_eu, Catalogo, Rota};
 
 /// O tamanho para ler: `512 bytes`, `12 KB`, `1,5 MB`.
 pub(crate) fn tamanho(bytes: u64) -> String {
@@ -92,6 +92,31 @@ pub(crate) fn Backup() -> Element {
                 Painel { s, recarga }
             },
         }
+    }
+}
+
+/// No Hoje de quem cuida do backup: ele parou de sair. A tela de backup ninguem abre todo dia.
+#[component]
+pub(crate) fn AvisoDoBackup() -> Element {
+    let api = use_api();
+    let eu = use_eu();
+    let gere = eu.perfil.pode(Permissao::BackupGerir);
+    let lido = use_resource(move || async move {
+        if !gere {
+            return None;
+        }
+        Some(api.ler::<SituacaoBackup>("/backups").await)
+    });
+    let texto = match lido.read().as_ref().and_then(Option::as_ref) {
+        Some(Ok(s)) => s.em_falta.clone(),
+        Some(Err(e)) if e.codigo != "backup.sem_pasta" => e.mensagem.clone(),
+        _ => String::new(),
+    };
+    if texto.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        Link { class: "aviso perigo", id: "aviso-backup", to: Rota::Backup {}, "{texto}" }
     }
 }
 

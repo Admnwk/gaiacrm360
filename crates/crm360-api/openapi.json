@@ -9144,6 +9144,10 @@
       "SituacaoBackup": {
         "description": "A tela de backup.",
         "properties": {
+          "em_falta": {
+            "description": "O que esta' errado com o backup automatico, em palavras: nao ha' copia nova na pasta, ou no espelho, ha' mais de dois\nintervalos. Vazio = em dia (ou o automatico esta' desligado).",
+            "type": "string"
+          },
           "espelho": {
             "description": "O servidor copia cada backup tambem para uma segunda pasta (outro disco, pasta de rede).",
             "type": "boolean"

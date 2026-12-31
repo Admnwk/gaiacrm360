@@ -357,7 +357,11 @@ fn texto_do_erro(e: &ErroCofre) -> String {
         ErroCofre::SemSegredo(d)
         | ErroCofre::Disco(d)
         | ErroCofre::Banco(d)
+        | ErroCofre::Danificado(d)
         | ErroCofre::CopiaDiferente(d) => format!("{base} ({d})"),
+        ErroCofre::VersaoMaisNova { banco, programa } => {
+            format!("{base} (banco {banco}, programa {programa})")
+        }
         _ => base,
     }
 }
@@ -376,6 +380,7 @@ fn mostrar_frase(frase: &str) {
 async fn abrir(
     banco: Option<PathBuf>,
     segredo: Option<PathBuf>,
+    copias: Option<PathBuf>,
     primeira_partida: bool,
 ) -> Result<Banco, String> {
     let caminho = banco.unwrap_or_else(banco_padrao);
@@ -405,6 +410,17 @@ async fn abrir(
         let s = Segredo::de_arquivo(&seg).map_err(erro)?;
         cofre::abrir(&caminho, &s).map_err(erro)?
     };
+    let copias = pasta_de_backup(copias, &caminho);
+    let agora = crm360_core::tempo::agora();
+    if let Some(nome) = backup::antes_de_atualizar(&caminho, &chave, &copias, agora)
+        .await
+        .map_err(|e| texto_do_backup(&e))?
+    {
+        eprintln!(
+            "O banco vai ser atualizado para esta versao. O backup anterior ficou em {}.",
+            copias.join(nome).display()
+        );
+    }
     Banco::abrir_cifrado(&caminho, &chave).await.map_err(erro)
 }
 
@@ -414,6 +430,7 @@ fn texto_do_backup(e: &ErroBackup) -> String {
         ErroBackup::Invalido(d)
         | ErroBackup::Disco(d)
         | ErroBackup::Interrompida(d)
+        | ErroBackup::AntesDeAtualizar(d)
         | ErroBackup::Interno(d) => {
             format!("{} ({d})", mensagens::texto(e.codigo(), Idioma::PtBr))
         }
@@ -541,11 +558,19 @@ async fn servir(o: Opcoes) -> Result<(), String> {
             abrir_navegador(&endereco_para_abrir(o.endereco));
             return Ok(());
         }
+        Err(ErroBackup::EmUso) => {
+            return Err(mensagens::texto("backup.ja_aberto", Idioma::PtBr).to_string())
+        }
         Err(e) => return Err(texto_do_backup(&e)),
     };
-    let banco = abrir(Some(caminho.clone()), o.segredo, true)
-        .await?
-        .com_teto_de_anexos(i64::from(o.anexos_gb) * 1024 * 1024 * 1024);
+    let banco = abrir(
+        Some(caminho.clone()),
+        o.segredo,
+        o.backup_pasta.clone(),
+        true,
+    )
+    .await?
+    .com_teto_de_anexos(i64::from(o.anexos_gb) * 1024 * 1024 * 1024);
     let agenda = Arc::new(Agenda::nova(
         pasta_de_backup(o.backup_pasta, &caminho),
         o.backup_espelho,
@@ -780,7 +805,7 @@ async fn uso_pela_rede(
 
 async fn redefinir(o: Opcoes) -> Result<(), String> {
     let login = o.login.ok_or("falta o login")?;
-    let banco = abrir(o.banco, o.segredo, false).await?;
+    let banco = abrir(o.banco, o.segredo, o.backup_pasta, false).await?;
     let senha = usuario::redefinir_pela_console(&banco, &login)
         .await
         .map_err(|e| match e {
@@ -920,7 +945,7 @@ async fn cifrar(o: Opcoes) -> Result<(), String> {
 async fn comando_backup(o: Opcoes) -> Result<(), String> {
     let caminho = o.banco.clone().unwrap_or_else(banco_padrao);
     let pasta = pasta_de_backup(o.backup_pasta, &caminho);
-    let banco = abrir(Some(caminho), o.segredo, false).await?;
+    let banco = abrir(Some(caminho), o.segredo, Some(pasta.clone()), false).await?;
     let r = backup::fazer(
         &banco,
         &pasta,
@@ -1072,14 +1097,22 @@ mod testes {
             if com_cofre {
                 cofre::criar(&db, &s).unwrap();
             }
-            let Err(e) = abrir(Some(db.clone()), Some(seg.clone()), true).await else {
+            let Err(e) = abrir(Some(db.clone()), Some(seg.clone()), None, true).await else {
                 panic!("abriu um banco vazio");
             };
             assert!(e.contains(resto), "{e}");
             assert!(!db.exists());
-            // tirado o resto, a primeira partida segue
             std::fs::remove_dir_all(pasta.join(resto)).unwrap();
-            let b = abrir(Some(db), Some(seg), true).await.unwrap();
+            // tirado o resto, o cofre sozinho ainda diz que houve um banco ali; sem ele, a primeira partida segue
+            if com_cofre {
+                let Err(e) = abrir(Some(db.clone()), Some(seg.clone()), None, true).await else {
+                    panic!("abriu um banco vazio ao lado do cofre");
+                };
+                assert!(e.contains("sumiu"), "{e}");
+                assert!(!db.exists());
+                std::fs::remove_file(cofre::caminho_do_cofre(&db)).unwrap();
+            }
+            let b = abrir(Some(db), Some(seg), None, true).await.unwrap();
             b.fechar().await;
             std::fs::remove_dir_all(&pasta).unwrap();
         }
@@ -1091,7 +1124,7 @@ mod testes {
         let pasta = std::env::temp_dir().join(format!("crm360-pressa-{}", std::process::id()));
         std::fs::create_dir_all(&pasta).unwrap();
         let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
-        let b = abrir(Some(db.clone()), Some(seg.clone()), true)
+        let b = abrir(Some(db.clone()), Some(seg.clone()), None, true)
             .await
             .unwrap();
         b.criar_usuario_para_teste("ana", true).await.unwrap();
@@ -1102,7 +1135,7 @@ mod testes {
         assert!(t0.elapsed() < std::time::Duration::from_secs(2));
         drop(preso);
         assert!(fechar_ate(&b, std::time::Duration::from_secs(10)).await);
-        let b = abrir(Some(db), Some(seg), true).await.unwrap();
+        let b = abrir(Some(db), Some(seg), None, true).await.unwrap();
         let n: i64 = sqlx::query_scalar("SELECT count(*) FROM usuario WHERE login = 'ana'")
             .fetch_one(b.pool())
             .await
@@ -1121,7 +1154,7 @@ mod testes {
         let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
         std::fs::write(&db, b"restaurado").unwrap();
         std::fs::write(pasta.join("crm.db.restaurando.cofre"), b"{}").unwrap();
-        let Err(e) = abrir(Some(db), Some(seg), true).await else {
+        let Err(e) = abrir(Some(db), Some(seg), None, true).await else {
             panic!("abriu sem o cofre");
         };
         assert!(e.contains("crm.db.restaurando.cofre"), "{e}");

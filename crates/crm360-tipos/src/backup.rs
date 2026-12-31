@@ -83,4 +83,8 @@ pub struct SituacaoBackup {
     /// salvar a regra de novo.
     #[serde(default)]
     pub politica_ilegivel: bool,
+    /// O que esta' errado com o backup automatico, em palavras: nao ha' copia nova na pasta, ou no espelho, ha' mais de dois
+    /// intervalos. Vazio = em dia (ou o automatico esta' desligado).
+    #[serde(default)]
+    pub em_falta: String,
 }

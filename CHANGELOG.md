@@ -4,8 +4,18 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não publicado
 
+### Adicionado
+
+* Aviso na tela Hoje, para quem gere o backup, quando faz mais de dois intervalos que não sai uma cópia nova na pasta ou no
+  espelho. API: `em_falta` em `GET /backups`.
+* A versão que muda o banco guarda antes uma cópia dele na pasta dos backups; se a cópia não sai, o banco não é mudado.
+* A lista de eliminações e o livro de incidentes vão junto com os backups, e a restauração em outro computador os traz de volta:
+  quem pediu a eliminação continua eliminado.
+* Guia do Windows: restaurar em outro computador e só com a frase de recuperação.
+
 ### Mudou
 
+* API: com o disco do servidor cheio, a resposta é 507 com o código `geral.disco_cheio`, em vez de 500. Nada foi gravado.
 * O registro do servidor vai também para a pasta `registro`, ao lado do banco (até 25 MB): fechada a janela, o código do erro que
   a tela mostrou ainda se acha.
 * Simular uma importação só lê: não espera quem está gravando nem faz os outros esperarem.
@@ -19,6 +29,15 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
   ficha: enquanto isso ninguém mais gravava. Agora o tempo cresce só com o tamanho da planilha.
 * Com o banco ocupado, abrir uma ficha, uma lista ou as entradas não falha mais: o registro de quem viu entra em seguida.
 * O formulário do site, com o banco ocupado, volta com o que a pessoa escreveu e pede para tentar de novo.
+* Banco que sumiu ou ficou com zero byte não vira mais um CRM vazio: o programa não abre e ensina a trazer o banco de volta.
+* Banco danificado não sobe mais como se estivesse bom: o programa confere o arquivo ao abrir e diz o que fazer.
+* Banco de uma versão mais nova, ou só para leitura, e programa já aberto em outra janela têm mensagem própria.
+* Um backup com data no futuro, feito com o relógio errado, não desliga mais o automático. O mesmo vale para as filas de avisos
+  por e-mail e de webhooks.
+* Com o disco cheio, o backup tira as cópias que a regra já não guarda e tenta de novo.
+* Duas instalações com a mesma pasta espelho não apagam mais uma as cópias da outra.
+* Restaurar num computador novo cria a pasta do banco.
+* O segredo salvo pelo Bloco de Notas como "UTF-8 com BOM" abre o banco.
 
 ## 0.9.0 - 2026-12-31
 

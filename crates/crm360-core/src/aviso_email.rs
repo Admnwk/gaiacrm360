@@ -66,6 +66,8 @@ pub const ESPERAS: [Duration; 4] = [
     Duration::minutes(30),
     Duration::minutes(120),
 ];
+/// A maior das esperas.
+const ESPERA_MAXIMA: Duration = Duration::minutes(120);
 /// Tentativas ate' desistir.
 pub const TENTATIVAS: i64 = 5;
 /// A espera depois de erro de configuracao (sem gastar tentativa).
@@ -286,14 +288,15 @@ async fn lead_de(
     if estado == "pendente" || estado == "enviando" {
         return Ok(None);
     }
-    if tempo::ler(&criado_em).is_some_and(|c| agora - c < RAJADA) {
+    // a distancia para os dois lados: o aviso com data la' na frente (relogio que esteve adiantado) nao segura os novos
+    if tempo::ler(&criado_em).is_some_and(|c| (agora - c).abs() < RAJADA) {
         return Ok(None);
     }
     // o que saiu (ou foi cancelado vazio) cobriu ate' a ultima entrada que contou (o de antes do numero: ate' o
     // envio); o que falhou cobre de novo a mesma janela
     Ok(Some(if estado == "falhou" {
         Janela {
-            desde: Some(desde.unwrap_or(criado_em)),
+            desde: Some(desde.unwrap_or(criado_em).min(tempo::texto(agora - RAJADA))),
             desde_id,
         }
     } else {
@@ -377,23 +380,29 @@ pub struct Reserva {
 /// enviou e nao gravou); na ultima, o aviso desiste com [`codigo::SEM_RESULTADO`] em vez de reenviar sem fim.
 pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Reserva>> {
     let em = tempo::texto(agora);
+    let teto = tempo::teto_da_espera(agora, ESPERA_MAXIMA);
+    let teto_da_reserva = tempo::teto_da_espera(agora, RESERVA);
     sqlx::query(
         "UPDATE aviso_email SET estado = 'falhou', tentativas = tentativas + 1, reservado_ate = NULL, codigo = ?1,
              atualizado_em = ?2
-         WHERE estado = 'enviando' AND reservado_ate <= ?2 AND tentativas + 1 >= ?3",
+         WHERE estado = 'enviando' AND (reservado_ate <= ?2 OR reservado_ate > ?4) AND tentativas + 1 >= ?3",
     )
     .bind(codigo::SEM_RESULTADO)
     .bind(&em)
     .bind(TENTATIVAS)
+    .bind(&teto_da_reserva)
     .execute(b.pool())
     .await?;
     let candidatos: Vec<i64> = sqlx::query_scalar(
         "SELECT id FROM aviso_email
-         WHERE (estado = 'pendente' AND proxima_em <= ?1) OR (estado = 'enviando' AND reservado_ate <= ?1)
+         WHERE (estado = 'pendente' AND (proxima_em <= ?1 OR proxima_em > ?3))
+            OR (estado = 'enviando' AND (reservado_ate <= ?1 OR reservado_ate > ?4))
          ORDER BY proxima_em, id LIMIT ?2",
     )
     .bind(&em)
     .bind(limite)
+    .bind(&teto)
+    .bind(&teto_da_reserva)
     .fetch_all(b.pool())
     .await?;
     let ate = tempo::texto(agora + RESERVA);
@@ -405,12 +414,15 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> R<Vec<Re
             "UPDATE aviso_email SET tentativas = tentativas + (estado = 'enviando'), estado = 'enviando',
                  reservado_ate = ?1, atualizado_em = ?2
              WHERE id = ?3
-               AND ((estado = 'pendente' AND proxima_em <= ?2) OR (estado = 'enviando' AND reservado_ate <= ?2))
+               AND ((estado = 'pendente' AND (proxima_em <= ?2 OR proxima_em > ?4))
+                 OR (estado = 'enviando' AND (reservado_ate <= ?2 OR reservado_ate > ?5)))
              RETURNING tipo, usuario_id, chave, desde, desde_id",
         )
         .bind(&ate)
         .bind(&em)
         .bind(id)
+        .bind(&teto)
+        .bind(&teto_da_reserva)
         .fetch_optional(b.pool())
         .await?;
         if let Some((tipo, usuario_id, chave, desde, desde_id)) = r {
