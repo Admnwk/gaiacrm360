@@ -17,7 +17,10 @@ const ANTERIORES: u32 = 4;
 /// O arquivo do registro de um banco: `registro/<nome do banco>.log`, ao lado dele. O nome do banco vai junto porque dois
 /// bancos podem morar na mesma pasta, cada um com o seu servidor.
 pub(crate) fn caminho(banco: &Path) -> PathBuf {
-    let nome = banco.file_name().unwrap_or_default().to_string_lossy();
+    // caminho sem nome de arquivo nao abre como banco; o registro de por que nao abriu ainda precisa de um nome
+    let nome = banco
+        .file_name()
+        .map_or("gaiacrm360".into(), |n| n.to_string_lossy());
     banco
         .parent()
         .unwrap_or(Path::new(""))
@@ -150,6 +153,7 @@ mod testes {
         assert_eq!(std::fs::read_dir(p.join("registro")).unwrap().count(), 6);
         // o de outro banco na mesma pasta e' outro arquivo
         assert_ne!(caminho(&p.join("outro.db")), c);
+        assert!(caminho(Path::new("..")).ends_with("registro/gaiacrm360.log"));
         drop(r);
         std::fs::remove_dir_all(&p).unwrap();
     }
