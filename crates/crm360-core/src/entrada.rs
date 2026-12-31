@@ -513,7 +513,7 @@ async fn recebida_com_id_cortado(
     }
     let cortado: String = r.chars().take(limite::REF).collect();
     Ok(sqlx::query_scalar(
-        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND nome = ? AND documento = ?
+        "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND ref_externa <> '' AND nome = ? AND documento = ?
                 AND telefone = ? AND email = ? AND mensagem = ?",
     )
     .bind(origem_id)
@@ -547,12 +547,13 @@ pub async fn receber(
     .await?
     .ok_or(Erro::NaoEncontrado)?;
     if !referencia.is_empty() {
-        let ja: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ?")
-                .bind(origem_id)
-                .bind(&referencia)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let ja: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM entrada WHERE origem_id = ? AND ref_externa = ? AND ref_externa <> ''",
+        )
+        .bind(origem_id)
+        .bind(&referencia)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(id) = ja {
             return Ok(Recebida { id, repetida: true });
         }
@@ -1045,15 +1046,18 @@ impl Linha {
     }
 }
 
-/// Outras entradas novas com o mesmo telefone ou e-mail.
+/// Outras entradas novas com o mesmo telefone ou e-mail. Sao duas buscas, e nao um OU, porque so' assim cada uma usa o seu
+/// indice.
 async fn repetidas(c: &mut SqliteConnection, l: &Linha) -> Resultado<i64> {
     if l.telefone_chave.is_empty() && l.email_chave.is_empty() {
         return Ok(0);
     }
     Ok(sqlx::query_scalar(
-        "SELECT count(*) FROM entrada
-         WHERE estado = 'nova' AND id <> ?1
-           AND ((?2 <> '' AND telefone_chave = ?2) OR (?3 <> '' AND email_chave = ?3))",
+        "SELECT count(*) FROM (
+             SELECT id FROM entrada WHERE estado = 'nova' AND telefone_chave = ?2 AND telefone_chave <> ''
+             UNION
+             SELECT id FROM entrada WHERE estado = 'nova' AND email_chave = ?3 AND email_chave <> ''
+         ) WHERE id <> ?1",
     )
     .bind(l.id)
     .bind(&l.telefone_chave)
@@ -1433,7 +1437,7 @@ pub async fn juntar(b: &Banco, id: i64, j: &Juntar, autor: &Autor) -> Resultado<
             return Err(Erro::Conflito("entrada.documento_divergente"));
         }
         let outra: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL",
+            "SELECT id FROM pessoa WHERE documento = ? AND documento <> '' AND id <> ? AND excluido_em IS NULL",
         )
         .bind(&l.documento)
         .bind(j.pessoa_id)

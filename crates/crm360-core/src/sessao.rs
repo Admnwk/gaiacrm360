@@ -21,6 +21,7 @@ use crm360_tipos::acesso::{Entrar, Eu, Perfil, Permissao};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
 
+use crate::anotacao::tentar;
 use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, Autor, Novo};
@@ -312,7 +313,7 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
     let expira =
         tempo::ler(&expira).ok_or_else(|| Erro::Interno("sessao com data ilegivel".into()))?;
     if agora >= expira || agora - usada > OCIOSIDADE_MAXIMA {
-        apagar(b, &h).await?;
+        apagar_por_tras(b, &h).await;
         return Err(Erro::NaoAutenticado("sessao.expirada"));
     }
     let u: Option<LinhaUsuario> = sqlx::query_as(
@@ -322,20 +323,32 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
     .fetch_optional(b.pool())
     .await?;
     let Some(u) = u.filter(|u| u.ativo == 1) else {
-        apagar(b, &h).await?;
+        apagar_por_tras(b, &h).await;
         return Err(Erro::NaoAutenticado("sessao.expirada"));
     };
     if agora - usada >= REGRAVAR_USO {
-        sqlx::query("UPDATE sessao SET usada_em = ? WHERE token_hash = ?")
-            .bind(tempo::texto(agora))
-            .bind(&h)
-            .execute(b.pool())
-            .await?;
+        let (c, h) = (b.clone(), h.clone());
+        tentar(b, "uso da sessao", async move {
+            // a tentativa atrasada nao volta a hora de um uso mais novo
+            sqlx::query("UPDATE sessao SET usada_em = max(usada_em, ?) WHERE token_hash = ?")
+                .bind(tempo::texto(agora))
+                .bind(&h)
+                .execute(c.pool())
+                .await?;
+            Ok(())
+        })
+        .await;
     }
     Ok(Sessao {
         eu: u.eu(b.fuso()),
         token_hash: h,
     })
+}
+
+/// Apaga a sessao que nao vale mais. Ela ja' foi recusada: se nao der agora, a limpeza das vencidas tira.
+async fn apagar_por_tras(b: &Banco, token_hash: &str) {
+    let (c, h) = (b.clone(), token_hash.to_string());
+    tentar(b, "sessao vencida", async move { apagar(&c, &h).await }).await;
 }
 
 async fn apagar(b: &Banco, token_hash: &str) -> Resultado<()> {

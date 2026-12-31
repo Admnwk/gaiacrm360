@@ -40,6 +40,7 @@ pub fn codigos() -> impl Iterator<Item = Codigo> {
 // O texto e' para a pessoa ler: com acento (o teste `catalogo` reprova a grafia sem acento e o apostrofo no lugar).
 const PT_BR: &[(Codigo, &str)] = &[
     // geral
+    ("geral.ocupado", "O sistema está ocupado com outra gravação. Nada foi gravado: tente de novo em instantes."),
     ("geral.interno", "Erro interno. Tente de novo; se repetir, informe o código do erro."),
     ("geral.nao_encontrado", "Registro não encontrado."),
     ("geral.campos", "Há campos para corrigir."),

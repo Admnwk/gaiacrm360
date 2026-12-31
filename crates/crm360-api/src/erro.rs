@@ -63,6 +63,9 @@ impl IntoResponse for Recusa {
 /// O resultado de uma rota com limite de taxa.
 pub(crate) type ResLimitada<T> = Result<T, Recusa>;
 
+/// Quanto se pede para esperar quando outra gravacao segura o banco.
+pub(crate) const ESPERA_DO_OCUPADO: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn status(e: &Erro) -> StatusCode {
     match e {
         Erro::Campos(_) => StatusCode::UNPROCESSABLE_ENTITY,
@@ -77,6 +80,7 @@ fn status(e: &Erro) -> StatusCode {
             StatusCode::TOO_MANY_REQUESTS
         }
         Erro::NaoAutenticado(_) => StatusCode::UNAUTHORIZED,
+        Erro::Ocupado(_) => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -89,6 +93,9 @@ impl IntoResponse for ErroHttp {
         if st == StatusCode::INTERNAL_SERVER_ERROR {
             // o detalhe vai so' para o registro do servidor, com o mesmo id da resposta
             tracing::error!(pedido = %id, erro = %e, "erro interno");
+        }
+        if st == StatusCode::SERVICE_UNAVAILABLE {
+            tracing::warn!(pedido = %id, causa = %e, "pedido recusado");
         }
         let codigo = e.codigo();
         let mut corpo = CorpoErro {
@@ -112,7 +119,11 @@ impl IntoResponse for ErroHttp {
             Erro::Duplicidade(ps) => corpo.parecidas = ps,
             _ => {}
         }
-        (st, Json(Envelope { erro: corpo })).into_response()
+        let r = (st, Json(Envelope { erro: corpo })).into_response();
+        if st == StatusCode::SERVICE_UNAVAILABLE {
+            return crate::limite::com_espera(r, ESPERA_DO_OCUPADO);
+        }
+        r
     }
 }
 

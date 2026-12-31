@@ -50,6 +50,7 @@ mod atendimento;
 #[cfg(test)]
 mod compactar;
 mod rede;
+mod registro;
 
 const AJUDA: &str = "uso:
   gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
@@ -620,25 +621,94 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     if o.duplo_clique && !FACE.is_empty() {
         abrir_navegador(&url);
     }
-    atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
-    // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
-    if let Some(t) = da_rede {
-        if let Err(e) = t.await {
-            tracing::error!(erro = %e, "uso pela rede nao parou direito");
+    let atender = async {
+        atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
+        // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
+        if let Some(t) = da_rede {
+            if let Err(e) = t.await {
+                tracing::error!(erro = %e, "uso pela rede nao parou direito");
+            }
         }
-    }
+    };
+    let com_pressa = tokio::select! {
+        () = atender => false,
+        () = prazo_da_janela() => true,
+    };
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
-    banco.fechar().await;
+    if com_pressa {
+        tracing::warn!("a janela fechou com pedido em andamento: ele nao termina");
+        fechar_ate(&banco, PRAZO_DA_JANELA).await;
+    } else {
+        banco.fechar().await;
+    }
+    tracing::info!("gaiacrm360 parou");
     Ok(())
 }
 
-/// Termina no Ctrl+C. Serve a varios ouvintes: cada um ouve o seu.
-async fn pedido_de_parar() {
-    if let Err(e) = tokio::signal::ctrl_c().await {
-        // sem o sinal, o Ctrl+C nao para com calma, mas o servidor nao pode cair por isso
-        tracing::warn!(erro = %e, "Ctrl+C nao sera' ouvido: para parar, feche a janela");
+/// Fechada a janela, o Windows da' uns 5 segundos ao processo: este tanto para os pedidos em andamento, e outro tanto para o
+/// banco.
+const PRAZO_DA_JANELA: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Termina quando os pedidos em andamento ja' nao podem mais esperar. So' o Windows tem essa pressa.
+async fn prazo_da_janela() {
+    if cfg!(windows) {
+        janela_fechada().await;
+        tokio::time::sleep(PRAZO_DA_JANELA).await;
+    } else {
         std::future::pending::<()>().await;
     }
+}
+
+/// Fecha o banco, ou desiste em `prazo`: um pedido que ainda segura uma conexao nao pode levar o processo a morrer no meio.
+/// O que ele nao confirmou o SQLite desfaz na proxima abertura. Devolve se fechou.
+async fn fechar_ate(banco: &Banco, prazo: std::time::Duration) -> bool {
+    let fechou = tokio::time::timeout(prazo, banco.fechar()).await.is_ok();
+    if !fechou {
+        tracing::warn!("o banco nao fechou a tempo: a proxima abertura desfaz o que ficou no meio");
+    }
+    fechou
+}
+
+/// Termina no Ctrl+C e, no Windows, quando a janela fecha ou o computador desliga (o sistema da' uns 5 segundos, e o processo
+/// so' cai antes se eles acabarem). Serve a varios ouvintes: cada um ouve o seu.
+async fn pedido_de_parar() {
+    tokio::select! {
+        () = ouvir("Ctrl+C", tokio::signal::ctrl_c()) => {}
+        () = janela_fechada() => {}
+    }
+}
+
+/// Espera o sinal. Sem conseguir ouvi-lo, espera para sempre: o servidor nao pode cair por isso.
+async fn ouvir(nome: &str, sinal: impl std::future::Future<Output = std::io::Result<()>>) {
+    if let Err(e) = sinal.await {
+        tracing::warn!(erro = %e, "{nome} nao sera' ouvido");
+        std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(windows)]
+async fn janela_fechada() {
+    use tokio::signal::windows::{ctrl_close, ctrl_shutdown};
+    tokio::select! {
+        () = ouvir("o fechar da janela", async {
+            ctrl_close()?.recv().await;
+            Ok(())
+        }) => {}
+        () = ouvir("o desligar do computador", async {
+            ctrl_shutdown()?.recv().await;
+            Ok(())
+        }) => {}
+    }
+}
+
+#[cfg(unix)]
+async fn janela_fechada() {
+    use tokio::signal::unix::{signal, SignalKind};
+    ouvir("o pedido de terminar", async {
+        signal(SignalKind::terminate())?.recv().await;
+        Ok(())
+    })
+    .await;
 }
 
 /// O uso pela rede, quando o administrador ligou: o certificado para o IP de agora, o ouvinte HTTPS e o roteador dele
@@ -889,15 +959,35 @@ async fn comando_restaurar(o: Opcoes) -> Result<(), String> {
     Ok(())
 }
 
+/// O registro vai para a janela e, no servidor, tambem para `registro/gaiacrm360.log`, ao lado do banco.
+fn iniciar_registro(o: &Opcoes) {
+    use tracing_subscriber::fmt::writer::MakeWriterExt as _;
+    let nivel = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // sem cor: os codigos dela sujariam o arquivo
+    let base = tracing_subscriber::fmt()
+        .with_env_filter(nivel)
+        .with_ansi(false);
+    if o.comando != "servir" {
+        base.with_writer(std::io::stderr).init();
+        return;
+    }
+    let arquivo = registro::caminho(&o.banco.clone().unwrap_or_else(banco_padrao));
+    match registro::Registro::abrir(arquivo) {
+        Ok(r) => base
+            .with_writer(std::io::stderr.and(std::sync::Mutex::new(r)))
+            .init(),
+        Err(e) => {
+            base.with_writer(std::io::stderr).init();
+            tracing::warn!(erro = %e, "o registro em arquivo nao abriu: ele fica so' nesta janela");
+        }
+    }
+    // o panico tambem fica no arquivo; a janela mostra a mesma linha
+    std::panic::set_hook(Box::new(|p| tracing::error!("{p}")));
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let o = match ler_opcoes(&args) {
         Ok(o) => o,
@@ -906,6 +996,8 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    iniciar_registro(&o);
+    let servindo = o.comando == "servir";
     let r = match o.comando.as_str() {
         "servir" => servir(o).await,
         "redefinir-senha" => redefinir(o).await,
@@ -925,6 +1017,10 @@ async fn main() -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if servindo {
+                // fechada a janela, o arquivo ainda diz por que o servidor nao subiu
+                tracing::error!("{e}");
+            }
             eprintln!("erro: {e}");
             if args.is_empty() {
                 // a janela do duplo clique fecha ao sair: o erro fica na tela ate' a pessoa ler
@@ -987,6 +1083,33 @@ mod testes {
             b.fechar().await;
             std::fs::remove_dir_all(&pasta).unwrap();
         }
+    }
+
+    /// A janela fechou com um pedido segurando o banco: fechar desiste no prazo, e o gravado antes esta' la'.
+    #[tokio::test]
+    async fn fechar_o_banco_desiste_no_prazo() {
+        let pasta = std::env::temp_dir().join(format!("crm360-pressa-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
+        let b = abrir(Some(db.clone()), Some(seg.clone()), true)
+            .await
+            .unwrap();
+        b.criar_usuario_para_teste("ana", true).await.unwrap();
+        let preso = b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let t0 = std::time::Instant::now();
+        let prazo = std::time::Duration::from_millis(300);
+        assert!(!fechar_ate(&b, prazo).await);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2));
+        drop(preso);
+        assert!(fechar_ate(&b, std::time::Duration::from_secs(10)).await);
+        let b = abrir(Some(db), Some(seg), true).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM usuario WHERE login = 'ana'")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        b.fechar().await;
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     /// A energia caiu entre o banco restaurado entrar e o cofre dele entrar.

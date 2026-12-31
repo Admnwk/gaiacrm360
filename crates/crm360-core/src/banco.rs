@@ -16,6 +16,7 @@ use sqlx::sqlite::{
 use sqlx::{AssertSqlSafe, ConnectOptions as _, Connection as _};
 use time::UtcOffset;
 
+use crate::anotacao::Fila;
 use crate::cofre::{self, Chave, ErroCofre};
 use crate::erro::Resultado;
 use crate::pais::{Brasil, RegrasDoPais};
@@ -36,6 +37,8 @@ pub struct Banco {
     /// A chave das impressoes da lista de supressao: derivada da chave do banco (o backup restaurado tem a mesma);
     /// sorteada no banco em memoria.
     chave_supressao: Arc<[u8; 32]>,
+    /// As anotacoes (quem viu, uso da sessao) que esperam o banco desocupar.
+    fila: Arc<Fila>,
 }
 
 impl std::fmt::Debug for Banco {
@@ -45,6 +48,9 @@ impl std::fmt::Debug for Banco {
             .finish_non_exhaustive()
     }
 }
+
+/// Quanto fechar o banco espera as anotacoes que faltam.
+const ESPERA_PARA_FECHAR: Duration = Duration::from_secs(15);
 
 /// O uso da chave derivada para a lista de supressao.
 const ROTULO_SUPRESSAO: &str = "gaiacrm360 supressao v1";
@@ -168,6 +174,7 @@ impl Banco {
             teto_de_anexos: 0,
             arquivo: None,
             chave_supressao: Arc::new(chave_supressao),
+            fila: Arc::default(),
         })
     }
 
@@ -193,6 +200,10 @@ impl Banco {
         self
     }
 
+    pub(crate) fn fila(&self) -> &Arc<Fila> {
+        &self.fila
+    }
+
     /// O limite dos anexos somados, em bytes; 0 = sem limite.
     pub(crate) fn teto_de_anexos(&self) -> i64 {
         self.teto_de_anexos
@@ -215,6 +226,10 @@ impl Banco {
 
     /// Fecha as conexoes.
     pub async fn fechar(&self) {
+        let sobraram = self.fila.esvaziar(ESPERA_PARA_FECHAR).await;
+        if sobraram > 0 {
+            tracing::error!(sobraram, "o banco fechou com anotacoes por gravar");
+        }
         self.pool.close().await;
     }
 

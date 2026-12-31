@@ -587,7 +587,7 @@ async fn conferir_no_banco(
     }
     if !l.documento.is_empty() {
         let outro: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL",
+            "SELECT id FROM pessoa WHERE documento = ? AND documento <> '' AND id <> ? AND excluido_em IS NULL",
         )
         .bind(&l.documento)
         .bind(id.unwrap_or(0))
@@ -610,7 +610,7 @@ async fn com_chaves(
     for (chave, t) in chaves {
         let linhas: Vec<(i64, String)> = sqlx::query_as(
             "SELECT DISTINCT p.id, p.nome FROM pessoa_contato c JOIN pessoa p ON p.id = c.pessoa_id
-             WHERE c.chave = ? AND p.excluido_em IS NULL AND p.id <> ? ORDER BY p.id",
+             WHERE c.chave = ? AND c.chave <> '' AND p.excluido_em IS NULL AND p.id <> ? ORDER BY p.id",
         )
         .bind(chave)
         .bind(excluir.unwrap_or(0))
@@ -718,6 +718,65 @@ pub async fn salvar(
     Ok(g)
 }
 
+/// A ficha limpa e conferida, com os campos customizados que mudam: tudo o que se faz antes de gravar.
+async fn preparar(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    atual: Option<&LinhaPessoa>,
+    atuais: &[LinhaContato],
+    mut e: PessoaEntrada,
+    regra: Obrigatorio,
+    hoje: time::Date,
+) -> Resultado<(Limpa, Vec<campo::Mudanca>)> {
+    let id = atual.map(|a| a.id);
+    let ignorar_parecidas = e.ignorar_parecidas;
+    let mut problemas = Vec::new();
+    let enviados = std::mem::take(&mut e.campos);
+    let extras = campo::conferir(
+        &mut *c,
+        AlvoCampo::Pessoa,
+        id,
+        &enviados,
+        regra,
+        &mut problemas,
+    )
+    .await?;
+    let nova = limpar(b, e, atual, atuais, hoje, &mut problemas);
+    let responsavel_gravado = atual.and_then(|a| a.responsavel_id);
+    conferir_no_banco(&mut *c, id, responsavel_gravado, &nova, &mut problemas).await?;
+    if !problemas.is_empty() {
+        return Err(Erro::Campos(problemas));
+    }
+
+    // telefone ou e-mail que esta ficha ainda nao tinha e outra ja' tem
+    if !ignorar_parecidas {
+        let ja_tinha: HashSet<&str> = atuais.iter().map(|c| c.chave.as_str()).collect();
+        let novas: Vec<(String, TipoContato)> = nova
+            .contatos
+            .iter()
+            .filter(|c| !c.chave.is_empty() && !ja_tinha.contains(c.chave.as_str()))
+            .map(|c| (c.chave.clone(), c.tipo))
+            .collect();
+        let mut achou = BTreeMap::new();
+        com_chaves(&mut *c, &novas, id, &mut achou).await?;
+        if !achou.is_empty() {
+            return Err(Erro::Duplicidade(achou.into_values().collect()));
+        }
+    }
+    Ok((nova, extras))
+}
+
+/// A ficha nova passaria em [`salvar_em`]? As mesmas conferencias, sem gravar nada.
+pub(crate) async fn conferir_nova(
+    c: &mut SqliteConnection,
+    b: &Banco,
+    e: PessoaEntrada,
+    regra: Obrigatorio,
+) -> Resultado<()> {
+    let hoje = tempo::data_local(tempo::agora(), b.fuso());
+    preparar(c, b, None, &[], e, regra, hoje).await.map(|_| ())
+}
+
 /// O mesmo que [`salvar`], dentro da transacao de quem chama (que ja' tem a trava de escrita). `regra` diz se o campo
 /// customizado obrigatorio barra a ficha nova.
 pub(crate) async fn salvar_em(
@@ -731,7 +790,6 @@ pub(crate) async fn salvar_em(
     let agora = tempo::agora();
     let em = tempo::texto(agora);
     let hoje = tempo::data_local(agora, b.fuso());
-    let ignorar_parecidas = e.ignorar_parecidas;
     let rev_carregada = e.rev;
     let chave = std::mem::take(&mut e.chave_pedido);
     let pedido = evento::pedido(if id.is_none() { &chave } else { "" }, &e)?;
@@ -766,39 +824,7 @@ pub(crate) async fn salvar_em(
         None => Vec::new(),
     };
 
-    let mut problemas = Vec::new();
-    let enviados = std::mem::take(&mut e.campos);
-    let extras = campo::conferir(
-        &mut *tx,
-        AlvoCampo::Pessoa,
-        id,
-        &enviados,
-        regra,
-        &mut problemas,
-    )
-    .await?;
-    let nova = limpar(b, e, atual.as_ref(), &atuais, hoje, &mut problemas);
-    let responsavel_gravado = atual.as_ref().and_then(|a| a.responsavel_id);
-    conferir_no_banco(&mut *tx, id, responsavel_gravado, &nova, &mut problemas).await?;
-    if !problemas.is_empty() {
-        return Err(Erro::Campos(problemas));
-    }
-
-    // telefone ou e-mail que esta ficha ainda nao tinha e outra ja' tem
-    if !ignorar_parecidas {
-        let ja_tinha: HashSet<&str> = atuais.iter().map(|c| c.chave.as_str()).collect();
-        let novas: Vec<(String, TipoContato)> = nova
-            .contatos
-            .iter()
-            .filter(|c| !c.chave.is_empty() && !ja_tinha.contains(c.chave.as_str()))
-            .map(|c| (c.chave.clone(), c.tipo))
-            .collect();
-        let mut achou = BTreeMap::new();
-        com_chaves(&mut *tx, &novas, id, &mut achou).await?;
-        if !achou.is_empty() {
-            return Err(Erro::Duplicidade(achou.into_values().collect()));
-        }
-    }
+    let (nova, extras) = preparar(&mut *tx, b, atual.as_ref(), &atuais, e, regra, hoje).await?;
 
     let (id, rev) = match atual {
         None => {
@@ -1224,7 +1250,7 @@ pub(crate) async fn parecidas_em(
     let mut achou = BTreeMap::new();
     if !doc.is_empty() {
         let linhas: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT id, nome FROM pessoa WHERE documento = ? AND id <> ? AND excluido_em IS NULL ORDER BY id",
+            "SELECT id, nome FROM pessoa WHERE documento = ? AND documento <> '' AND id <> ? AND excluido_em IS NULL ORDER BY id",
         )
         .bind(doc)
         .bind(excluir.unwrap_or(0))

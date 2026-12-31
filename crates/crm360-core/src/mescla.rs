@@ -929,7 +929,7 @@ pub async fn desfazer(
         .await?;
     if !doc_saiu.is_empty() {
         let outra: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM pessoa WHERE documento = ? AND excluido_em IS NULL AND id <> ?",
+            "SELECT id FROM pessoa WHERE documento = ? AND documento <> '' AND excluido_em IS NULL AND id <> ?",
         )
         .bind(&doc_saiu)
         .bind(saiu)
