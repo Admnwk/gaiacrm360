@@ -97,6 +97,8 @@ pub struct Grupo {
     pub mesclas: Vec<i64>,
     /// Os valores que identificam a pessoa e vao para a lista de supressao (`doc:`, `contato:`).
     pub chaves: BTreeSet<String>,
+    /// Os documentos das fichas e dos envios, para limpar a consulta de CNPJ guardada.
+    documentos: BTreeSet<String>,
 }
 
 /// As fichas mescladas com `id` nos dois sentidos, em cadeia, so' pelas mesclas que valem.
@@ -205,17 +207,28 @@ async fn grupo_com(c: &mut SqliteConnection, id: i64, confirmados: &[i64]) -> Re
     )))
     .fetch_all(&mut *c)
     .await?;
+    let mut documentos: BTreeSet<String> = docs.iter().cloned().collect();
     let mut chaves: BTreeSet<String> = docs.iter().map(|d| format!("doc:{d}")).collect();
     chaves.extend(contatos.iter().map(|k| format!("contato:{k}")));
     let dos_envios = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT documento, telefone_chave, email_chave FROM entrada WHERE id IN {}",
+        "SELECT documento, telefone_chave, email_chave,
+                documento <> '' AND EXISTS (SELECT 1 FROM pessoa x WHERE x.documento = entrada.documento
+                                            AND x.excluido_em IS NULL AND x.id NOT IN {p})
+         FROM entrada WHERE id IN {}",
         lista(&entradas)
     )))
     .fetch_all(&mut *c)
     .await?;
     for r in dos_envios {
         let (d, t, e): (String, String, String) = (r.get(0), r.get(1), r.get(2));
+        let de_outra_ficha: bool = r.get(3);
         if !d.is_empty() {
+            documentos.insert(d.clone());
+            // o documento nao e' o dela (a empresa em que trabalha): quem pediu foi a pessoa, e a empresa continua podendo
+            // ser cadastrada
+            if !docs.contains(&d) && (!docs.is_empty() || de_outra_ficha) {
+                continue;
+            }
             chaves.insert(format!("doc:{d}"));
         }
         for k in [t, e].into_iter().filter(|k| !k.is_empty()) {
@@ -228,6 +241,7 @@ async fn grupo_com(c: &mut SqliteConnection, id: i64, confirmados: &[i64]) -> Re
         em_duvida,
         mesclas,
         chaves,
+        documentos,
     })
 }
 
@@ -631,6 +645,30 @@ pub async fn exportar(
             tabelas.insert(t.nome.into(), Value::Array(linhas));
         }
     }
+    // desfeita a mescla, a outra ficha e' de outra pessoa: o nome dela nao vai
+    let separadas: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM mescla WHERE desfeita_em IS NOT NULL AND id IN {} AND NOT (ficou_id IN {p} AND saiu_id IN {p})",
+        lista(&g.mesclas),
+        p = lista(&g.pessoas)
+    )))
+    .fetch_all(&mut *c)
+    .await?;
+    for e in tabelas
+        .get_mut("evento")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let separada = e["alvo_id"]
+            .as_i64()
+            .is_some_and(|m| separadas.contains(&m));
+        if e["alvo"] == "mescla" && separada {
+            if let Some(d) = e["dados"].as_object_mut() {
+                d.remove("saiu_nome");
+                d.remove("ficou_nome");
+            }
+        }
+    }
     let finalidades: Vec<String> = sqlx::query_scalar(
         "SELECT json_object('nome', nome, 'descricao', descricao, 'dados', dados, 'base_legal', base_legal,
                 'retencao', retencao, 'acesso', acesso, 'compartilhamento', compartilhamento, 'ativo', ativo)
@@ -989,15 +1027,10 @@ async fn anonimizar_em(
         q.execute(&mut *c).await?;
     }
     // a memoria da consulta do CNPJ: da ficha e dos envios (o empresario individual leva o nome da pessoa)
-    let docs: Vec<&str> = g
-        .chaves
-        .iter()
-        .filter_map(|k| k.strip_prefix("doc:"))
-        .collect();
     sqlx::query(
         "DELETE FROM consulta_cache WHERE assunto = 'cnpj' AND chave IN (SELECT value FROM json_each(?))",
     )
-    .bind(serde_json::to_string(&docs)?)
+    .bind(serde_json::to_string(&g.documentos)?)
     .execute(&mut *c)
     .await?;
     let mut marca = [0u8; 16];

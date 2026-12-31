@@ -690,7 +690,7 @@ async fn o_grupo_sobe_e_desce_a_mescla_e_a_desfeita_separa() {
         .unwrap();
     assert_eq!(grupo(&b, a3).await.pessoas, vec![a3]);
     assert_eq!(grupo(&b, a2).await.pessoas, vec![a, a2]);
-    // mas a mescla desfeita ainda e' do grupo das duas (o registro dela tem o dado das duas)
+    // mas a mescla desfeita ainda e' do grupo das duas (a linha do tempo dela tem o nome das duas)
     assert!(grupo(&b, a3).await.mesclas.contains(&m.0));
 }
 
@@ -2016,4 +2016,55 @@ async fn o_vinculo_que_sumiu_com_a_eliminacao_sai_da_mescla_dos_outros() {
         .await
         .unwrap();
     assert_eq!(de_quem, fica);
+}
+
+/// A pessoa mandou o formulario com o CNPJ da empresa: eliminada a pessoa, a empresa continua podendo ser cadastrada.
+#[tokio::test]
+async fn o_documento_de_outro_no_envio_confirmado_nao_vai_para_a_lista_de_supressao() {
+    const CNPJ: &str = "11222333000181";
+    let b = banco().await;
+    let eu = usuario(&b, "admin").await;
+    let id = helena(&b).await;
+    let origem = canal(&b).await;
+    let e = Envio {
+        nome: "Padaria Prado".into(),
+        documento: CNPJ.into(),
+        email: EMAIL.into(),
+        telefone: "(34) 3333-4444".into(),
+        ..Default::default()
+    };
+    let da_empresa = entrada::receber(&b, origem, "", &e, tempo::agora())
+        .await
+        .unwrap()
+        .id;
+    eliminar_com(&b, id, &eu, vec![da_empresa]).await;
+    assert_eq!(
+        entrada::por_id(&b, da_empresa).await.unwrap().nome,
+        MARCADOR
+    );
+    let planilha =
+        "Nome;CNPJ;Telefone\nPadaria;11.222.333/0001-81;\nBalcao da padaria;;34 3333-4444\n";
+    let p = PedidoImportacao {
+        arquivo: "clientes.csv".into(),
+        conteudo: BASE64.encode(planilha.as_bytes()),
+        mapa: None,
+        campos: None,
+    };
+    let (_, s) = importacao::importar(&b, &p, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(s.criar, 2, "{:?}", s.linhas);
+
+    // a ficha sem documento, com o mesmo nome: o CNPJ e' dela, a nao ser que outra ficha ja' o tenha
+    let e = PessoaEntrada {
+        nome: "Rita Alves".into(),
+        contatos: vec![contato(TipoContato::Email, "rita@exemplo.com.br")],
+        ..Default::default()
+    };
+    let rita = pessoa::salvar(&b, None, e, &eu).await.unwrap().id;
+    for (doc, vai) in [(CNPJ, false), (OUTRO_CPF, true)] {
+        enviar_com(&b, origem, "Rita Alves", doc, "rita@exemplo.com.br").await;
+        let g = grupo(&b, rita).await;
+        assert_eq!(g.chaves.contains(&format!("doc:{doc}")), vai, "{g:?}");
+    }
 }

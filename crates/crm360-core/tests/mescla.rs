@@ -1602,25 +1602,67 @@ async fn o_endereco_trocado_por_outro_do_mesmo_predio_fica_na_que_ficou() {
     }
 }
 
-/// O registro da mescla vai na copia dos dados do titular: desfeita, o valor do campo e' so' da outra pessoa.
+/// O registro da mescla e a linha do tempo vao na copia dos dados do titular: desfeita, o dado da outra nao vai.
 #[tokio::test]
-async fn desfeita_a_mescla_a_copia_de_uma_nao_leva_o_campo_da_outra() {
+async fn desfeita_a_mescla_a_copia_de_uma_nao_leva_o_dado_da_outra() {
     use crm360_tipos::titular::FormatoExportacao;
     let b = banco().await;
     campo_texto(&b, "Time").await;
     let f = salvar(&b, entrada("Ana Souza")).await;
     let s = com_campos(&b, "Bia Lima", &[("time", "Galo")]).await;
+    editar(&b, s, |e| {
+        e.documento = "12345678909".into();
+        e.observacao = "Prefere a tarde".into();
+        e.tags = vec!["feirante".into()];
+    })
+    .await;
     let id = mesclar(&b, f, s, vec![]).await;
+    let registro: String = sqlx::query_scalar("SELECT registro FROM mescla WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert!(registro.contains("12345678909"), "{registro}");
     desfazer(&b, id).await;
-    let copia = crm360_core::titular::exportar(
-        &b,
-        f,
-        FormatoExportacao::Json,
-        &[],
-        &Autor::sistema(),
-        tempo::agora(),
-    )
-    .await
-    .unwrap();
-    assert!(!copia.contains("Galo"), "{copia}");
+    let copia = |pessoa: i64| {
+        let b = b.clone();
+        async move {
+            crm360_core::titular::exportar(
+                &b,
+                pessoa,
+                FormatoExportacao::Json,
+                &[],
+                &Autor::sistema(),
+                tempo::agora(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let confere = |ana: String, bia: String| {
+        for dela in [
+            "Galo",
+            "Bia Lima",
+            "12345678909",
+            "Prefere a tarde",
+            "feirante",
+        ] {
+            assert!(bia.contains(dela), "{dela}");
+            assert!(!ana.contains(dela), "{dela}: {ana}");
+        }
+        assert!(
+            ana.contains("Ana Souza") && !bia.contains("Ana Souza"),
+            "{bia}"
+        );
+    };
+    confere(copia(f).await, copia(s).await);
+    // a desfeita ate' a 0.8.1 guardava o registro: abrir o banco o tira
+    sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+        .bind(&registro)
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    mescla::completar_registros(&b).await.unwrap();
+    confere(copia(f).await, copia(s).await);
 }

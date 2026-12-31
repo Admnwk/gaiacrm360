@@ -700,6 +700,12 @@ pub async fn completar_registros(b: &Banco) -> Resultado<u64> {
 
 pub(crate) async fn completar_registros_pool(pool: &SqlitePool) -> Resultado<u64> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // a desfeita ate' a 0.8.1 guardava o dado das duas pessoas, e nao ha' mais o que devolver
+    sqlx::query(
+        "UPDATE mescla SET registro = '{}' WHERE desfeita_em IS NOT NULL AND registro <> '{}'",
+    )
+    .execute(&mut *tx)
+    .await?;
     // a anonimizada (`{}`) nao tem o que completar
     let velhas: Vec<(i64, i64, String)> = sqlx::query_as(
         "SELECT id, ficou_id, registro FROM mescla
@@ -1028,10 +1034,10 @@ pub async fn desfazer(
                 .await?;
         }
     }
-    // os valores dos campos ja' voltaram: guardados aqui, sairiam na copia dos dados da outra pessoa
+    // tudo ja' voltou: guardado aqui, o dado de uma sairia na copia dos dados da outra
     let r = sqlx::query(
-        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1,
-                registro = json_remove(registro, '$.campos_valores') WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
+        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1, registro = '{}'
+         WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
     )
     .bind(&em)
     .bind(autor.usuario_id)
