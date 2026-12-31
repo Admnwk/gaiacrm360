@@ -16,11 +16,14 @@
 //!   fica nao tem valor (havendo nas duas, fica o da que fica); tudo numa transacao, e o que passou fica registrado;
 //! * a que sai e' excluida (logicamente) e aponta para a que fica; os eventos nao mudam de ficha (sao imutaveis): a
 //!   linha do tempo da que fica le tambem os da que saiu enquanto a mescla vale;
-//! * desfazer devolve so' o que ainda esta na ficha que ficou (o que chegou depois fica), volta os campos que nao
-//!   mudaram depois da mescla e lista os que mudaram; em cadeia (A absorveu B, depois C absorveu A), desfaz-se a
-//!   mais nova primeiro.
+//! * desfazer devolve so' o que ainda esta na ficha que ficou (o que chegou depois fica) e conta o que nao voltou, volta
+//!   os campos que nao mudaram depois da mescla e lista os que mudaram; em cadeia (A absorveu B, depois C absorveu A),
+//!   desfaz-se a mais nova primeiro. A que ficou pode ter sido excluida: a outra volta assim mesmo;
+//! * o registro aponta as linhas pelo id, e o banco reaproveita o id apagado: quem apaga uma linha da ficha a tira tambem
+//!   do registro ([`esquecer`]), senao a que entrasse no lugar iria para a ficha errada. O valor de campo customizado
+//!   vai inteiro no registro.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crm360_tipos::mescla::{
     CampoMescla, Lado, Mescla, MesclaDesfeita, PedidoMescla, PlanoMescla, ValorMescla,
@@ -28,14 +31,14 @@ use crm360_tipos::mescla::{
 use crm360_tipos::pessoa::Estagio;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
 
 use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
 use crate::pessoa::IDS_DA_FICHA;
-use crate::{acaso, tempo, texto};
+use crate::{acaso, anexo, campo, tempo, texto};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 struct Lida {
@@ -54,17 +57,23 @@ struct Lida {
     exemplo: i64,
 }
 
+const SELECAO: &str =
+    "SELECT p.id, p.tipo, p.nome, p.fantasia, p.documento, p.nascimento, p.estagio, p.origem,
+        p.responsavel_id, COALESCE(u.nome, '') AS responsavel_nome, p.observacao, p.rev, p.exemplo
+    FROM pessoa p LEFT JOIN usuario u ON u.id = p.responsavel_id";
+
+async fn lida(c: &mut SqliteConnection, id: i64, onde: &'static str) -> Resultado<Option<Lida>> {
+    let sql = format!("{SELECAO} WHERE p.id = ? AND {onde}");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(c)
+        .await?)
+}
+
 async fn viva(c: &mut SqliteConnection, id: i64) -> Resultado<Lida> {
-    sqlx::query_as(
-        "SELECT p.id, p.tipo, p.nome, p.fantasia, p.documento, p.nascimento, p.estagio, p.origem, p.responsavel_id,
-                COALESCE(u.nome, '') AS responsavel_nome, p.observacao, p.rev, p.exemplo
-         FROM pessoa p LEFT JOIN usuario u ON u.id = p.responsavel_id
-         WHERE p.id = ? AND p.excluido_em IS NULL",
-    )
-    .bind(id)
-    .fetch_optional(c)
-    .await?
-    .ok_or(Erro::NaoEncontrado)
+    lida(c, id, "p.excluido_em IS NULL")
+        .await?
+        .ok_or(Erro::NaoEncontrado)
 }
 
 /// O valor gravado do campo (o responsavel, pelo id).
@@ -333,6 +342,64 @@ pub async fn planejar(b: &Banco, pedido: &PedidoMescla) -> Resultado<PlanoMescla
     Ok(plano_em(&mut c, pedido).await?.0)
 }
 
+/// O principal: um por tipo de contato, um por ficha no endereco.
+struct Principal {
+    tabela: &'static str,
+    /// O que mais tem de ser igual, alem da ficha, entre a linha `x` e a da tabela.
+    entre: &'static str,
+}
+
+const CONTATO: Principal = Principal {
+    tabela: "pessoa_contato",
+    entre: "AND x.tipo = pessoa_contato.tipo",
+};
+const ENDERECO: Principal = Principal {
+    tabela: "pessoa_endereco",
+    entre: "",
+};
+
+impl Principal {
+    /// Quais das linhas `ids` sao principais.
+    async fn marcados(&self, c: &mut SqliteConnection, ids: &[i64]) -> Resultado<Vec<i64>> {
+        let sql = format!(
+            "SELECT id FROM {} WHERE principal = 1 AND id IN (SELECT value FROM json_each(?)) ORDER BY id",
+            self.tabela
+        );
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(serde_json::to_string(ids)?)
+            .fetch_all(c)
+            .await?)
+    }
+
+    /// Marca as linhas `ids`, da ficha, onde ela ainda nao tem principal, e deixa um so' por tipo: o marcado ou, sem
+    /// nenhum, o primeiro (a regra de quando se salva a ficha).
+    async fn promover(&self, c: &mut SqliteConnection, ficha: i64, ids: &[i64]) -> Resultado<()> {
+        let (t, entre) = (self.tabela, self.entre);
+        let sql = format!(
+            "UPDATE {t} SET principal = 1 WHERE pessoa_id = ? AND id = ?
+               AND NOT EXISTS (SELECT 1 FROM {t} x WHERE x.pessoa_id = {t}.pessoa_id AND x.principal = 1 {entre})"
+        );
+        for id in ids {
+            // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
+            sqlx::query(sqlx::AssertSqlSafe(sql.clone()))
+                .bind(ficha)
+                .bind(id)
+                .execute(&mut *c)
+                .await?;
+        }
+        let sql = format!(
+            "UPDATE {t} SET principal = (id = (SELECT x.id FROM {t} x WHERE x.pessoa_id = {t}.pessoa_id {entre}
+                                               ORDER BY x.principal DESC, x.id LIMIT 1))
+             WHERE pessoa_id = ?"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(ficha)
+            .execute(c)
+            .await?;
+        Ok(())
+    }
+}
+
 async fn mover(
     c: &mut SqliteConnection,
     sql: &'static str,
@@ -392,6 +459,11 @@ pub async fn mesclar(
         }
     }
     gravar_campos(&mut tx, &depois, &em).await?;
+    let mut principais = Vec::new();
+    for (p, ids) in [(&CONTATO, &passa.contatos), (&ENDERECO, &passa.enderecos)] {
+        principais.push(p.marcados(&mut tx, ids).await?);
+    }
+    let campos_valores = campo::passados(&mut tx, &passa.campos_extras).await?;
     mover(
         &mut tx,
         "UPDATE pessoa_contato SET pessoa_id = ?, principal = 0 WHERE id = ?",
@@ -406,6 +478,8 @@ pub async fn mesclar(
         &passa.enderecos,
     )
     .await?;
+    CONTATO.promover(&mut tx, f.id, &principais[0]).await?;
+    ENDERECO.promover(&mut tx, f.id, &principais[1]).await?;
     for t in &passa.tags {
         sqlx::query("INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
             .bind(f.id)
@@ -463,12 +537,14 @@ pub async fn mesclar(
     )
     .await?;
     let registro = json!({
+        "versao": VERSAO_DO_REGISTRO,
         "antes": campos_json(&f),
         "depois": campos_json(&depois),
         "contatos": passa.contatos, "enderecos": passa.enderecos, "tags": passa.tags,
         "vinculos_pessoa": passa.vinculos_pessoa, "vinculos_empresa": passa.vinculos_empresa,
         "negocios": passa.negocios, "tarefas": passa.tarefas, "entradas": passa.entradas,
-        "anexos": passa.anexos, "campos_extras": passa.campos_extras,
+        "anexos": passa.anexos, "campos_valores": campos_valores,
+        "principais": { "contatos": principais[0], "enderecos": principais[1] },
     });
     let id = sqlx::query(
         "INSERT INTO mescla (ficou_id, saiu_id, registro, feita_em, feita_por) VALUES (?, ?, ?, ?, ?)",
@@ -566,6 +642,191 @@ pub async fn da_ficha(b: &Banco, pessoa_id: i64) -> Resultado<Vec<Mescla>> {
         .collect())
 }
 
+// ------------------------------------------------------------------ o registro do que passou
+
+/// O registro completo: com os valores dos campos customizados, e so' com linhas que ainda sao as que passaram.
+const VERSAO_DO_REGISTRO: i64 = 2;
+
+/// A linha `linha` saiu da ficha (apagada): deixa a lista do registro das mesclas que a trouxeram, da ficha e das que ela
+/// absorveu, e entra na conta do que nao volta. Na transacao de quem apaga.
+pub(crate) async fn esquecer(
+    c: &mut SqliteConnection,
+    ficha: i64,
+    lista: &'static str,
+    linha: i64,
+) -> Resultado<()> {
+    let sql = format!(
+        "UPDATE mescla SET registro = json_set(registro,
+             '$.{lista}', json((SELECT json_group_array(value) FROM json_each(registro, '$.{lista}')
+                                WHERE value <> ?2)),
+             '$.tirados', COALESCE(json_extract(registro, '$.tirados'), 0) + 1)
+         WHERE desfeita_em IS NULL AND ficou_id IN {IDS_DA_FICHA}
+           AND EXISTS (SELECT 1 FROM json_each(registro, '$.{lista}') WHERE value = ?2)"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(ficha)
+        .bind(linha)
+        .execute(c)
+        .await?;
+    Ok(())
+}
+
+/// A etiqueta saiu da ficha: se alguem a puser de novo, e' dela, e desfazer a mescla nao a tira. A ficha que saiu nunca
+/// perdeu a sua: nao entra na conta do que falta.
+pub(crate) async fn esquecer_etiqueta(
+    c: &mut SqliteConnection,
+    ficha: i64,
+    tag: &str,
+) -> Resultado<()> {
+    sqlx::query(
+        "UPDATE mescla SET registro = json_set(registro, '$.tags',
+             json((SELECT json_group_array(value) FROM json_each(registro, '$.tags') WHERE value <> ?2)))
+         WHERE desfeita_em IS NULL AND ficou_id = ?1
+           AND EXISTS (SELECT 1 FROM json_each(registro, '$.tags') WHERE value = ?2)",
+    )
+    .bind(ficha)
+    .bind(tag)
+    .execute(c)
+    .await?;
+    Ok(())
+}
+
+/// Completa o registro das mesclas feitas ate' a versao 0.8.1. Nelas, salvar a ficha trocava o id dos enderecos, dos
+/// vinculos e dos campos, e o id livre podia ir para outra linha: o que nao da' para garantir que ainda e' a mesma linha
+/// fica na ficha que ficou, contado no que nao volta. Roda ao abrir o banco; devolve quantas completou.
+pub async fn completar_registros(b: &Banco) -> Resultado<u64> {
+    completar_registros_pool(b.pool()).await
+}
+
+pub(crate) async fn completar_registros_pool(pool: &SqlitePool) -> Resultado<u64> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // a desfeita ate' a 0.8.1 guardava o dado das duas pessoas, e nao ha' mais o que devolver
+    sqlx::query(
+        "UPDATE mescla SET registro = '{}' WHERE desfeita_em IS NOT NULL AND registro <> '{}'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    // a anonimizada (`{}`) nao tem o que completar
+    let velhas: Vec<(i64, i64, String)> = sqlx::query_as(
+        "SELECT id, ficou_id, registro FROM mescla
+         WHERE desfeita_em IS NULL AND json_type(registro, '$.antes') IS NOT NULL
+           AND json_type(registro, '$.versao') IS NULL ORDER BY id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut prontas = 0;
+    for (id, ficou, registro) in velhas {
+        let mut registro: Value = serde_json::from_str(&registro)?;
+        // o que nao se le fica como esta': o banco tem de abrir, e desfazer essa mescla para e avisa
+        if completar(&mut tx, id, ficou, &mut registro)
+            .await?
+            .is_none()
+        {
+            tracing::warn!("mescla {id}: o registro do que passou nao se le");
+            continue;
+        }
+        sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+            .bind(registro.to_string())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        prontas += 1;
+    }
+    tx.commit().await?;
+    Ok(prontas)
+}
+
+/// `None` = alguma lista nao se le.
+async fn completar(
+    c: &mut SqliteConnection,
+    id: i64,
+    ficou: i64,
+    registro: &mut Value,
+) -> Resultado<Option<()>> {
+    let mut listas = BTreeMap::new();
+    for chave in [
+        "contatos",
+        "enderecos",
+        "vinculos_pessoa",
+        "vinculos_empresa",
+        "anexos",
+        "campos_extras",
+    ] {
+        let Ok(l) = ids_do(registro, chave) else {
+            return Ok(None);
+        };
+        listas.insert(chave, l);
+    }
+    let antes: usize = listas.values().map(Vec::len).sum();
+    let feita: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(id), 0) FROM evento WHERE alvo = 'mescla' AND alvo_id = ? AND tipo = ?",
+    )
+    .bind(id)
+    .bind(tipo::PESSOA_MESCLADA)
+    .fetch_one(&mut *c)
+    .await?;
+    // as edicoes depois dela, na ficha que ficou e nas que depois a absorveram: (alguma, alguma nos contatos). A acao em lote
+    // so' muda a etiqueta e o responsavel: nao regravava o resto
+    let (editada, nos_contatos): (bool, bool) = sqlx::query_as(
+        "WITH RECURSIVE f(id) AS (SELECT ?1 UNION SELECT m.ficou_id FROM mescla m JOIN f ON m.saiu_id = f.id)
+         SELECT count(*) > 0,
+                COALESCE(sum(EXISTS (SELECT 1 FROM json_each(e.dados, '$.campos') WHERE value = 'contatos')), 0) > 0
+         FROM evento e WHERE e.pessoa_id IN (SELECT id FROM f) AND e.id > ?2 AND e.tipo = ?3
+           AND json_extract(e.dados, '$.lote_id') IS NULL",
+    )
+    .bind(ficou)
+    .bind(feita)
+    .bind(tipo::PESSOA_ALTERADA)
+    .fetch_one(&mut *c)
+    .await?;
+    if editada {
+        for chave in ["enderecos", "vinculos_pessoa", "campos_extras"] {
+            listas.insert(chave, Vec::new());
+        }
+    }
+    if nos_contatos {
+        listas.insert("contatos", Vec::new());
+    }
+    // o vinculo de quem trabalha na empresa trocava de id quando se salvava a ficha DA PESSOA
+    let sobram = sqlx::query_scalar(
+        "SELECT v.id FROM vinculo v WHERE v.id IN (SELECT value FROM json_each(?1))
+           AND NOT EXISTS (SELECT 1 FROM evento e WHERE e.pessoa_id = v.pessoa_id AND e.id > ?2
+                           AND e.tipo IN (?3, ?4) AND json_extract(e.dados, '$.lote_id') IS NULL) ORDER BY v.id",
+    )
+    .bind(serde_json::to_string(&listas["vinculos_empresa"])?)
+    .bind(feita)
+    .bind(tipo::PESSOA_ALTERADA)
+    .bind(tipo::PESSOA_CADASTRADA)
+    .fetch_all(&mut *c)
+    .await?;
+    listas.insert("vinculos_empresa", sobram);
+    // o anexo removido depois da mescla deixou o fato na trilha
+    let sobram = sqlx::query_scalar(
+        "SELECT value FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM evento e WHERE e.alvo = 'anexo'
+             AND e.alvo_id = value AND e.id > ?2 AND e.tipo = ?3)",
+    )
+    .bind(serde_json::to_string(&listas["anexos"])?)
+    .bind(feita)
+    .bind(anexo::tipo::REMOVIDO)
+    .fetch_all(&mut *c)
+    .await?;
+    listas.insert("anexos", sobram);
+    let valores = campo::passados(&mut *c, &listas["campos_extras"]).await?;
+    let ficaram: usize = listas.values().map(Vec::len).sum();
+    let Some(r) = registro.as_object_mut() else {
+        return Ok(None);
+    };
+    r.remove("campos_extras");
+    listas.remove("campos_extras");
+    for (chave, l) in listas {
+        r.insert(chave.into(), json!(l));
+    }
+    r.insert("campos_valores".into(), json!(valores));
+    r.insert("tirados".into(), json!(antes - ficaram));
+    r.insert("versao".into(), json!(VERSAO_DO_REGISTRO));
+    Ok(Some(()))
+}
+
 /// O registro do que a mescla fez nao se le: desfazer pela metade perderia o responsavel e linhas dizendo que deu certo.
 fn registro_ilegivel(chave: &str) -> Erro {
     Erro::Interno(format!("registro da mescla: `{chave}` nao se le"))
@@ -628,12 +889,10 @@ pub async fn desfazer(
     if registro.get("antes").is_none() {
         return Err(Erro::Conflito("mescla.anonimizada"));
     }
-    // a que ficou saiu depois numa outra mescla (ou foi excluida): desfaz-se a mais nova primeiro
-    let f = match viva(&mut tx, ficou).await {
-        Ok(f) => f,
-        Err(Erro::NaoEncontrado) => return Err(Erro::Conflito("mescla.desfazer_a_mais_nova")),
-        Err(e) => return Err(e),
-    };
+    // a que ficou saiu depois numa outra mescla: desfaz-se a mais nova primeiro. Excluida, continua excluida
+    let f = lida(&mut tx, ficou, "p.mesclada_em IS NULL")
+        .await?
+        .ok_or(Erro::Conflito("mescla.desfazer_a_mais_nova"))?;
     // os campos: volta o que ainda esta como a mescla deixou; o que mudou depois fica
     let mut volta = f.clone();
     let mut mantidos = Vec::new();
@@ -687,16 +946,21 @@ pub async fn desfazer(
     .bind(saiu)
     .execute(&mut *tx)
     .await?;
+    // o que nao volta: o que a ficha que ficou apagou, e o que ja' nao esta' nela
+    let mut faltaram = match registro.get("tirados") {
+        None => 0,
+        Some(n) => n.as_i64().ok_or_else(|| registro_ilegivel("tirados"))?,
+    };
     // devolve so' o que ainda esta na que ficou
     let devolver =
         |tabela_sql: &'static str, chave: &'static str| (tabela_sql, ids_do(&registro, chave));
     for (sql, lista) in [
         devolver(
-            "UPDATE pessoa_contato SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
+            "UPDATE pessoa_contato SET pessoa_id = ?1, principal = 0 WHERE id = ?2 AND pessoa_id = ?3",
             "contatos",
         ),
         devolver(
-            "UPDATE pessoa_endereco SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
+            "UPDATE pessoa_endereco SET pessoa_id = ?1, principal = 0 WHERE id = ?2 AND pessoa_id = ?3",
             "enderecos",
         ),
         devolver(
@@ -723,19 +987,31 @@ pub async fn desfazer(
             "UPDATE anexo SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
             "anexos",
         ),
-        devolver(
-            "UPDATE campo_valor SET pessoa_id = ?1 WHERE id = ?2 AND pessoa_id = ?3",
-            "campos_extras",
-        ),
     ] {
         for i in lista? {
-            sqlx::query(sql)
+            let r = sqlx::query(sql)
                 .bind(saiu)
                 .bind(i)
                 .bind(ficou)
                 .execute(&mut *tx)
                 .await?;
+            faltaram += i64::from(r.rows_affected() == 0);
         }
+    }
+    for (p, chave) in [(&CONTATO, "contatos"), (&ENDERECO, "enderecos")] {
+        let marcados = match registro.get("principais") {
+            None => Vec::new(),
+            Some(r) => ids_do(r, chave)?,
+        };
+        p.promover(&mut tx, saiu, &marcados).await?;
+        p.promover(&mut tx, ficou, &[]).await?;
+    }
+    let valores: Vec<campo::Passado> = registro
+        .get("campos_valores")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .ok_or_else(|| registro_ilegivel("campos_valores"))?;
+    for v in &valores {
+        faltaram += i64::from(!campo::devolver(&mut tx, v, ficou, saiu).await?);
     }
     // tarefa criada depois na que ficou para um negocio que volta acompanha o negocio
     let negocios = ids_do(&registro, "negocios")?;
@@ -758,8 +1034,10 @@ pub async fn desfazer(
                 .await?;
         }
     }
+    // tudo ja' voltou: guardado aqui, o dado de uma sairia na copia dos dados da outra
     let r = sqlx::query(
-        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1 WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
+        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1, registro = '{}'
+         WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
     )
     .bind(&em)
     .bind(autor.usuario_id)
@@ -790,5 +1068,6 @@ pub async fn desfazer(
     Ok(MesclaDesfeita {
         saiu_id: saiu,
         campos_mantidos: mantidos,
+        faltaram,
     })
 }

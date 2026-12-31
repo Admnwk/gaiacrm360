@@ -25,6 +25,7 @@ use crm360_tipos::consulta::{
     EstadoConsulta, ProvedorConsulta, Situacao,
 };
 use serde_json::{json, Value};
+use sqlx::SqliteConnection;
 use time::{Duration, OffsetDateTime};
 
 use crate::banco::Banco;
@@ -699,6 +700,21 @@ pub fn decidir(leituras: &[Leitura]) -> Situacao {
     }
 }
 
+/// Apaga da memoria as consultas vencidas: o CNPJ do empresario individual leva o nome da pessoa. Devolve quantas.
+pub async fn limpar_vencidas(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
+    limpar_vencidas_em(&mut *b.pool().acquire().await?, agora).await
+}
+
+async fn limpar_vencidas_em(c: &mut SqliteConnection, agora: OffsetDateTime) -> Resultado<u64> {
+    Ok(
+        sqlx::query("DELETE FROM consulta_cache WHERE valido_ate <= ?")
+            .bind(tempo::texto(agora))
+            .execute(c)
+            .await?
+            .rows_affected(),
+    )
+}
+
 async fn guardar(
     b: &Banco,
     assunto: Assunto,
@@ -714,10 +730,7 @@ async fn guardar(
         Situacao::Limite | Situacao::Indisponivel => return Ok(()),
     };
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("DELETE FROM consulta_cache WHERE valido_ate <= ?")
-        .bind(tempo::texto(agora))
-        .execute(&mut *tx)
-        .await?;
+    limpar_vencidas_em(&mut tx, agora).await?;
     sqlx::query(
         "INSERT INTO consulta_cache (assunto, chave, situacao, dados, provedor, consultado_em, valido_ate)
          VALUES (?, ?, ?, ?, ?, ?, ?)

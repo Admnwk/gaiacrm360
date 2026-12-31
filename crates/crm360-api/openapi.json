@@ -3253,6 +3253,39 @@
         },
         "type": "object"
       },
+      "EnvioEmDuvida": {
+        "description": "Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome ou outro documento: pode ser dela ou de quem divide o contato\ncom ela (a casa, a empresa). So' quem atende o pedido sabe.",
+        "properties": {
+          "id": {
+            "description": "O id do envio.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "nome": {
+            "description": "O nome de quem mandou.",
+            "type": "string"
+          },
+          "origem_nome": {
+            "description": "O canal por onde chegou.",
+            "type": "string"
+          },
+          "outro_documento": {
+            "description": "Veio com um documento que nao e' o da ficha (de outra pessoa, ou o CNPJ dela).",
+            "type": "boolean"
+          },
+          "recebida_em": {
+            "description": "Quando chegou (UTC).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nome",
+          "recebida_em",
+          "origem_nome"
+        ],
+        "type": "object"
+      },
       "ErroCampo": {
         "description": "Um campo a corrigir.",
         "properties": {
@@ -3878,6 +3911,20 @@
         ],
         "type": "object"
       },
+      "FichaDoEnvio": {
+        "description": "A ficha por onde o pedido se atende.",
+        "properties": {
+          "pessoa_id": {
+            "description": "A ficha.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pessoa_id"
+        ],
+        "type": "object"
+      },
       "FichaDoTitular": {
         "description": "Uma ficha da pessoa (ela e as mescladas com ela).",
         "properties": {
@@ -4230,6 +4277,26 @@
         "required": [
           "itens",
           "mais"
+        ],
+        "type": "object"
+      },
+      "GuardaDeEnvios": {
+        "description": "Por quanto tempo guardar o envio descartado, que nunca virou ficha.",
+        "properties": {
+          "dias": {
+            "description": "Dias depois do descarte ate' apagar o que identifica a pessoa, de 1 a 3650; 0 = guardar sempre (o padrao).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dias",
+          "rev"
         ],
         "type": "object"
       },
@@ -4994,6 +5061,11 @@
               "$ref": "#/components/schemas/CampoMescla"
             },
             "type": "array"
+          },
+          "faltaram": {
+            "description": "Quantas linhas que vieram na mescla (contatos, enderecos, vinculos, anexos, campos) nao voltaram: foram tiradas da\nficha que ficou, ou nao da' para saber se ainda sao as mesmas.",
+            "format": "int64",
+            "type": "integer"
           },
           "saiu_id": {
             "description": "A ficha que volta.",
@@ -7086,6 +7158,15 @@
       "PedidoAnonimizacao": {
         "description": "A confirmacao da anonimizacao.",
         "properties": {
+          "envios": {
+            "default": [],
+            "description": "Dos `envios_em_duvida` da previa, os que quem atende confirmou serem da pessoa.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "hash": {
             "default": "",
             "description": "O `hash` da previa que a pessoa viu.",
@@ -7107,6 +7188,17 @@
             "default": "",
             "description": "O CNPJ ou o CEP.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PedidoDoEnvio": {
+        "description": "Abrir a ficha de quem so' mandou um envio, para registrar o pedido.",
+        "properties": {
+          "ignorar_parecidas": {
+            "default": false,
+            "description": "Abrir mesmo havendo ficha com o mesmo documento, telefone ou e-mail (e' outra pessoa, que divide o contato).",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -8041,6 +8133,13 @@
             "description": "Envios do formulario ou de outro sistema que perdem o conteudo (os novos saem da fila).",
             "format": "int64",
             "type": "integer"
+          },
+          "envios_em_duvida": {
+            "description": "Envios com o contato da pessoa e outro nome: ficam como estao, salvo os que a confirmacao trouxer em `envios`.",
+            "items": {
+              "$ref": "#/components/schemas/EnvioEmDuvida"
+            },
+            "type": "array"
           },
           "etiquetas": {
             "description": "Etiquetas que somem.",
@@ -10075,7 +10174,7 @@
       "name": "MPL-2.0"
     },
     "title": "gaiacrm360",
-    "version": "0.8.1"
+    "version": "0.9.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -12558,6 +12657,101 @@
         "summary": "Descarta com motivo (\"outro\" pede texto). Pode ser reaberta.",
         "tags": [
           "entradas"
+        ]
+      }
+    },
+    "/entradas/{id}/ficha-do-titular": {
+      "post": {
+        "operationId": "ficha_do_envio",
+        "parameters": [
+          {
+            "description": "O envio",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDoEnvio"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FichaDoEnvio"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Abre a ficha de quem so' mandou um envio, para registrar e atender o pedido dele. O envio que ja' tem ficha devolve ela.\nHavendo ficha com o mesmo documento, telefone ou e-mail, volta 409 com as parecidas.",
+        "tags": [
+          "titular"
         ]
       }
     },
@@ -18450,6 +18644,76 @@
         ]
       }
     },
+    "/pessoas/{id}/envios-em-duvida": {
+      "get": {
+        "operationId": "envios_em_duvida",
+        "parameters": [
+          {
+            "description": "A pessoa",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EnvioEmDuvida"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Os envios sem ficha com o telefone ou o e-mail da pessoa e outro nome: quem atende diz quais sao dela, na exportacao e\nna eliminacao.",
+        "tags": [
+          "titular"
+        ]
+      }
+    },
     "/pessoas/{id}/eventos": {
       "get": {
         "operationId": "eventos",
@@ -18560,6 +18824,15 @@
             }
           },
           {
+            "description": "Os envios em duvida (de `GET /pessoas/{id}/envios-em-duvida`) que quem atende confirmou serem da pessoa: os ids,\nseparados por virgula. Sem isso, ficam de fora.",
+            "in": "query",
+            "name": "envios",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "A pessoa",
             "in": "path",
             "name": "id",
@@ -18596,6 +18869,24 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -21320,6 +21611,133 @@
         "summary": "Desfaz a conclusao.",
         "tags": [
           "tarefas"
+        ]
+      }
+    },
+    "/titular/guarda-de-envios": {
+      "get": {
+        "operationId": "ler_guarda",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardaDeEnvios"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Quantos dias guardar os envios descartados (0 = sempre).",
+        "tags": [
+          "titular"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_guarda",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardaDeEnvios"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardaDeEnvios"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda quantos dias guardar os envios descartados (1 a 3650; 0 = sempre). Passado o prazo, o envio perde o que\nidentifica quem mandou, sem volta. So' o administrador.",
+        "tags": [
+          "titular"
         ]
       }
     },

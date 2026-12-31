@@ -186,6 +186,8 @@ input.codigo-digitado{font-family:ui-monospace,Consolas,monospace;letter-spacing
 .aviso{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;margin:0 0 14px;border-radius:var(--r-m);
   background:var(--atencao-suave);color:var(--sobre-atencao-suave);font-size:13px;font-weight:600}
 .aviso .link{color:inherit}
+.aviso.em-bloco{display:block}
+.aviso.em-bloco .marcar{display:flex}
 .atencao-agora{margin-top:12px;border-left:4px solid var(--atencao)}
 .titulo-atencao{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:15px;color:var(--atencao)}
 .avisos-atencao{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -352,7 +354,7 @@ button.item{width:100%;text-align:left}
 .linha-campo .campo{flex:1;min-width:200px}
 .linha-campo .botao{margin-top:26px}
 .marcar{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:600;font-size:13px;cursor:pointer}
-.marcar input{width:18px;height:18px;accent-color:var(--primaria)}
+.marcar input{flex:none;width:18px;height:18px;accent-color:var(--primaria)}
 .motivo-config{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 0}
 .motivo-config .campo{flex:1 1 220px;margin:0}
 .motivo-config .campo input{min-height:44px}

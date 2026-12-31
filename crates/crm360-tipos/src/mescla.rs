@@ -181,4 +181,8 @@ pub struct MesclaDesfeita {
     pub saiu_id: i64,
     /// Campos da ficha que ficou que mudaram depois da mescla e por isso ficaram como estao.
     pub campos_mantidos: Vec<CampoMescla>,
+    /// Quantas linhas que vieram na mescla (contatos, enderecos, vinculos, anexos, campos) nao voltaram: foram tiradas da
+    /// ficha que ficou, ou nao da' para saber se ainda sao as mesmas.
+    #[serde(default)]
+    pub faltaram: i64,
 }

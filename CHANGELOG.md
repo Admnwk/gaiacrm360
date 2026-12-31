@@ -2,6 +2,42 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
+## 0.9.0 - 2026-12-31
+
+O banco da 0.8.1 abre nesta versão sem passo extra, e a 0.8.1 abre o banco depois dela; só as mesclas feitas antes não se
+desfazem mais na 0.8.1. O aplicativo 0.8.1 continua funcionando com este servidor.
+
+### Mudou
+
+* LGPD: o envio do formulário com o telefone ou o e-mail de uma ficha e **outro nome** não entra mais sozinho na cópia nem
+  na eliminação dessa pessoa: a casa, a empresa e a família dividem contato. A tela mostra esses envios e quem atende marca
+  os que são dela (`GET /pessoas/{id}/envios-em-duvida`; `envios` na exportação e na anonimização). O envio com outro
+  documento também aparece ali.
+* API: desfazer a mescla devolve também `faltaram`, quantas coisas não puderam voltar.
+* "Interessado novo" conta 7 dias no Hoje, como no segmento.
+
+### Novo
+
+* LGPD: quem só mandou um formulário também pode pedir para ver ou apagar os dados. Na entrada, "Atender pedido da pessoa"
+  abre a ficha por onde o pedido se registra.
+* LGPD: prazo para apagar os dados pessoais dos envios descartados (Direitos do titular). Vem em 0 = guardar sempre; a
+  sugestão é 180 dias.
+
+### Corrigido
+
+* Consentimento: a recusa registrada numa ficha que depois foi mesclada continua valendo, e o aceite que veio num envio
+  antigo não passa por cima de uma recusa mais nova.
+* Desfazer a mescla devolve endereços, vínculos, campos e etiquetas mesmo quando a ficha foi editada no meio, e não traz de
+  volta o que alguém apagou depois. A ficha fica com um contato e um endereço principal só.
+* LGPD: desfeita a mescla, a cópia dos dados de uma pessoa não leva o nome, o documento nem os campos da outra. Nas mesclas
+  desfeitas antes, isso sai ao abrir o banco.
+* O número de um anexo apagado não é dado a outro.
+* "Sem contato há N dias" conta o contato das fichas mescladas e dá o mesmo resultado no segmento e na ficha.
+* LGPD: a eliminação que não chegou a gravar não fica na lista ao lado do banco (a próxima abertura a faria sozinha), e a
+  eliminação refeita depois de restaurar um backup não alcança outra pessoa que tenha ficado com o mesmo número.
+* A consulta de CNPJ guardada some também quando o documento veio num envio, e as vencidas e as sessões vencidas saem a cada
+  10 minutos.
+
 ## 0.8.1 - 2026-12-30
 
 O banco da 0.8.0 abre nesta versão sem passo extra, e a 0.8.0 abre o banco depois dela. O aplicativo 0.8.0 continua

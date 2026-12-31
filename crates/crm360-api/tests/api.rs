@@ -6574,3 +6574,80 @@ async fn criar_de_novo_com_a_mesma_chave_devolve_o_mesmo_registro() {
         .await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+// ------------------------------------------------------------------ quem so' mandou um envio, e quem divide o contato
+
+#[tokio::test]
+async fn os_envios_do_titular_pela_api_pedem_permissao_e_conferem_o_que_chega() {
+    let api = Api::nova().await;
+    let admin = api.logado("ana", Perfil::Administrador).await;
+    let consulta = api.logado("cris", Perfil::Consulta).await;
+    let vendedor = api.logado("vera", Perfil::Vendedor).await;
+    let id = api
+        .enviar(
+            "POST",
+            "/api/v1/pessoas",
+            Some(&admin),
+            json!({"nome": "Helena Prado"}),
+        )
+        .await
+        .corpo["id"]
+        .as_i64()
+        .unwrap();
+    for (caminho, quem) in [
+        (format!("/api/v1/pessoas/{id}/envios-em-duvida"), &consulta),
+        ("/api/v1/titular/guarda-de-envios".to_string(), &consulta),
+    ] {
+        let r = api.get(&caminho, Some(quem)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{caminho}");
+    }
+    let corpo = json!({ "dias": 180, "rev": 0 });
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/titular/guarda-de-envios",
+            Some(&vendedor),
+            corpo.clone(),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "PUT",
+            "/api/v1/titular/guarda-de-envios",
+            Some(&admin),
+            corpo,
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.corpo["dias"].as_i64()),
+        (StatusCode::OK, Some(180))
+    );
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/entradas/999/ficha-do-titular",
+            Some(&consulta),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/entradas/999/ficha-do-titular",
+            Some(&admin),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    for (envios, status) in [("", 200), ("abc", 422), ("7", 409)] {
+        let r = api
+            .get(
+                &format!("/api/v1/pessoas/{id}/exportacao?envios={envios}"),
+                Some(&admin),
+            )
+            .await;
+        assert_eq!(r.status.as_u16(), status, "{envios:?}");
+    }
+}

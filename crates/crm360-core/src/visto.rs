@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 
 use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
+use crate::pessoa::IDS_DA_FICHA;
 use crate::tempo;
 
 /// Quantos dias o registro fica, no minimo (e no maximo: o expurgo tira o resto).
@@ -154,33 +155,47 @@ fn dia_do_filtro(campo: &str, v: &Option<String>) -> Resultado<Option<String>> {
 pub async fn relatorio(b: &Banco, busca: &BuscaVistos) -> Resultado<Vistos> {
     let desde = dia_do_filtro("desde", &busca.desde)?;
     let ate = dia_do_filtro("ate", &busca.ate)?;
-    let mut fichas: Vec<VistoFicha> = sqlx::query_as::<_, (String, i64, String, i64, String, i64, String, String)>(
-        "SELECT v.dia, v.usuario_id, COALESCE(u.nome, ''), v.pessoa_id, COALESCE(p.nome, ''), v.vezes,
+    // quem viu a ficha que se juntou a ela numa mescla tambem viu a pessoa
+    let da_pessoa = IDS_DA_FICHA.replace("?1", "?2");
+    let sql = format!("SELECT v.dia, v.usuario_id, COALESCE(u.nome, ''), v.pessoa_id, COALESCE(p.nome, ''), v.vezes,
                 v.primeiro_em, v.ultimo_em
          FROM visto_ficha v LEFT JOIN usuario u ON u.id = v.usuario_id LEFT JOIN pessoa p ON p.id = v.pessoa_id
-         WHERE (?1 IS NULL OR v.usuario_id = ?1) AND (?2 IS NULL OR v.pessoa_id = ?2)
+         WHERE (?1 IS NULL OR v.usuario_id = ?1) AND (?2 IS NULL OR v.pessoa_id IN {da_pessoa})
            AND (?3 IS NULL OR v.dia >= ?3) AND (?4 IS NULL OR v.dia <= ?4)
-         ORDER BY v.dia DESC, v.ultimo_em DESC, v.usuario_id, v.pessoa_id LIMIT ?5",
-    )
-    .bind(busca.usuario_id)
-    .bind(busca.pessoa_id)
-    .bind(&desde)
-    .bind(&ate)
-    .bind(LIMITE + 1)
-    .fetch_all(b.pool())
-    .await?
-    .into_iter()
-    .map(|(dia, usuario_id, usuario_nome, pessoa_id, pessoa_nome, vezes, primeiro_em, ultimo_em)| VistoFicha {
-        dia,
-        usuario_id,
-        usuario_nome,
-        pessoa_id,
-        pessoa_nome,
-        vezes,
-        primeiro_em,
-        ultimo_em,
-    })
-    .collect();
+         ORDER BY v.dia DESC, v.ultimo_em DESC, v.usuario_id, v.pessoa_id LIMIT ?5"
+    );
+    type LinhaFicha = (String, i64, String, i64, String, i64, String, String);
+    let mut fichas: Vec<VistoFicha> = sqlx::query_as::<_, LinhaFicha>(sqlx::AssertSqlSafe(sql))
+        .bind(busca.usuario_id)
+        .bind(busca.pessoa_id)
+        .bind(&desde)
+        .bind(&ate)
+        .bind(LIMITE + 1)
+        .fetch_all(b.pool())
+        .await?
+        .into_iter()
+        .map(
+            |(
+                dia,
+                usuario_id,
+                usuario_nome,
+                pessoa_id,
+                pessoa_nome,
+                vezes,
+                primeiro_em,
+                ultimo_em,
+            )| VistoFicha {
+                dia,
+                usuario_id,
+                usuario_nome,
+                pessoa_id,
+                pessoa_nome,
+                vezes,
+                primeiro_em,
+                ultimo_em,
+            },
+        )
+        .collect();
     let mut cortado = fichas.len() as i64 > LIMITE;
     fichas.truncate(LIMITE as usize);
     let mut listas = Vec::new();

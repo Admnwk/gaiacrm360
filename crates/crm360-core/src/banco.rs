@@ -157,6 +157,7 @@ impl Banco {
         crate::consentimento::semear(&pool).await?;
         crate::busca::preencher_pool(&pool).await?;
         crate::pessoa::juntar_etiquetas_pool(&pool).await?;
+        crate::mescla::completar_registros_pool(&pool).await?;
         crate::evento::preparar(&pool).await?;
         let mut chave_supressao = [0u8; 32];
         crate::acaso::encher(&mut chave_supressao)?;

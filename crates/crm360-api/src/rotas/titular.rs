@@ -9,12 +9,14 @@ use axum::extract::{Path, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use crm360_core::erro::Erro;
 use crm360_core::{tempo, titular};
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::titular::{
-    Anonimizacao, BuscaExportacao, BuscaPedidos, FormatoExportacao, NovoPedido, Pedido,
-    PedidoAnonimizacao, Pedidos, PrazoTitular, PreviaAnonimizacao, RespostaPedido,
+    Anonimizacao, BuscaExportacao, BuscaPedidos, EnvioEmDuvida, FichaDoEnvio, FormatoExportacao,
+    GuardaDeEnvios, NovoPedido, Pedido, PedidoAnonimizacao, PedidoDoEnvio, Pedidos, PrazoTitular,
+    PreviaAnonimizacao, RespostaPedido,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -30,6 +32,9 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(ler_prazo, salvar_prazo))
         .routes(routes!(pedidos_da_pessoa, abrir_pedido))
         .routes(routes!(responder_pedido))
+        .routes(routes!(ler_guarda, salvar_guarda))
+        .routes(routes!(ficha_do_envio))
+        .routes(routes!(envios_em_duvida))
         .routes(routes!(exportar_pessoa))
         .routes(routes!(previa_anonimizacao, anonimizar_pessoa))
 }
@@ -125,6 +130,69 @@ async fn responder_pedido(
     ))
 }
 
+/// Quantos dias guardar os envios descartados (0 = sempre).
+#[utoipa::path(get, path = "/titular/guarda-de-envios", tag = "titular",
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = GuardaDeEnvios), (status = 409, body = Envelope), (status = 401, body = Envelope),
+        (status = 403, body = Envelope)))]
+async fn ler_guarda(State(e): State<Estado>, Logado(s): Logado) -> Res<Json<GuardaDeEnvios>> {
+    s.exigir(Permissao::TitularAtender)?;
+    Ok(Json(titular::guarda_de_envios(&e.banco).await?))
+}
+
+/// Muda quantos dias guardar os envios descartados (1 a 3650; 0 = sempre). Passado o prazo, o envio perde o que
+/// identifica quem mandou, sem volta. So' o administrador.
+#[utoipa::path(put, path = "/titular/guarda-de-envios", tag = "titular", request_body = GuardaDeEnvios,
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = GuardaDeEnvios), (status = 409, body = Envelope), (status = 422, body = Envelope),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn salvar_guarda(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    CorpoInteiro(g): CorpoInteiro<GuardaDeEnvios>,
+) -> Res<Json<GuardaDeEnvios>> {
+    s.exigir(Permissao::TitularAnonimizar)?;
+    Ok(Json(
+        titular::salvar_guarda_de_envios(&e.banco, g, &s.autor()).await?,
+    ))
+}
+
+/// Abre a ficha de quem so' mandou um envio, para registrar e atender o pedido dele. O envio que ja' tem ficha devolve ela.
+/// Havendo ficha com o mesmo documento, telefone ou e-mail, volta 409 com as parecidas.
+#[utoipa::path(post, path = "/entradas/{id}/ficha-do-titular", tag = "titular", request_body = PedidoDoEnvio,
+    params(("id" = i64, Path, description = "O envio")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = FichaDoEnvio), (status = 404, body = Envelope), (status = 409, body = Envelope),
+        (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn ficha_do_envio(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+    Corpo(p): Corpo<PedidoDoEnvio>,
+) -> Res<Json<FichaDoEnvio>> {
+    s.exigir(Permissao::TitularAtender)?;
+    s.exigir(Permissao::EntradaTriar)?;
+    let pessoa_id = titular::ficha_do_envio(&e.banco, id, p.ignorar_parecidas, &s.autor()).await?;
+    Ok(Json(FichaDoEnvio { pessoa_id }))
+}
+
+/// Os envios sem ficha com o telefone ou o e-mail da pessoa e outro nome: quem atende diz quais sao dela, na exportacao e
+/// na eliminacao.
+#[utoipa::path(get, path = "/pessoas/{id}/envios-em-duvida", tag = "titular",
+    params(("id" = i64, Path, description = "A pessoa")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Vec<EnvioEmDuvida>), (status = 404, body = Envelope),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn envios_em_duvida(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Path(id): Path<i64>,
+) -> Res<Json<Vec<EnvioEmDuvida>>> {
+    s.exigir(Permissao::TitularAtender)?;
+    s.exigir(Permissao::DadoPessoalVer)?;
+    Ok(Json(titular::envios_em_duvida(&e.banco, id).await?))
+}
+
 /// Tudo o que o sistema tem da pessoa (todas as fichas dela), para entregar a ela: JSON por tabela (portabilidade)
 /// ou planilha com uma linha por campo. Leva o dado pessoal sem mascara e fica na trilha.
 #[utoipa::path(get, path = "/pessoas/{id}/exportacao", tag = "titular", params(BuscaExportacao,
@@ -132,7 +200,7 @@ async fn responder_pedido(
     security(("cookie" = []), ("token" = [])),
     responses((status = 200, description = "JSON (`formato=json`) ou CSV (`formato=csv`)",
             content_type = "application/json"),
-        (status = 404, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+        (status = 404, body = Envelope), (status = 409, body = Envelope), (status = 422, body = Envelope), (status = 401, body = Envelope), (status = 403, body = Envelope)))]
 async fn exportar_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
@@ -142,7 +210,26 @@ async fn exportar_pessoa(
     s.exigir(Permissao::TitularAtender)?;
     s.exigir(Permissao::DadoPessoalVer)?;
     let formato = b.formato.unwrap_or_default();
-    let texto = titular::exportar(&e.banco, id, formato, &s.autor(), tempo::agora()).await?;
+    let confirmados = b
+        .envios
+        .as_deref()
+        // CALADO-OK: sem o parametro, nenhum envio em duvida entra; a tela lista os que ficaram de fora
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::parse)
+        .collect::<Result<Vec<i64>, _>>()
+        .map_err(|_| Erro::campo("envios", "geral.requisicao_invalida"))?;
+    let texto = titular::exportar(
+        &e.banco,
+        id,
+        formato,
+        &confirmados,
+        &s.autor(),
+        tempo::agora(),
+    )
+    .await?;
     let (tipo, extensao) = match formato {
         FormatoExportacao::Json => ("application/json; charset=utf-8", "json"),
         FormatoExportacao::Csv => ("text/csv; charset=utf-8", "csv"),

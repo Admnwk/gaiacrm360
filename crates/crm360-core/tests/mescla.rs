@@ -983,3 +983,686 @@ async fn nome_parecido_compara_todas_as_fichas_vivas_e_nao_so_as_recentes() {
         .unwrap();
     assert_eq!(v.iter().map(|p| p.id).collect::<Vec<_>>(), [ana]);
 }
+
+// ------------------------------------------------------------------ desfazer depois de editar a que ficou
+
+fn endereco(rua: &str, numero: &str) -> Endereco {
+    Endereco {
+        logradouro: rua.into(),
+        numero: numero.into(),
+        cidade: "Uberaba".into(),
+        uf: "MG".into(),
+        ..Default::default()
+    }
+}
+
+/// Salva a ficha como a tela faz: carrega tudo, muda o que `f` diz e devolve a ficha inteira.
+async fn editar(b: &Banco, id: i64, f: impl FnOnce(&mut PessoaEntrada)) {
+    let v = ficha(b, id).await;
+    let mut e = PessoaEntrada {
+        tipo: v.pessoa.tipo,
+        nome: v.pessoa.nome,
+        fantasia: v.pessoa.fantasia,
+        documento: v.pessoa.documento,
+        nascimento: v.pessoa.nascimento,
+        estagio: v.pessoa.estagio,
+        origem: v.pessoa.origem,
+        responsavel_id: v.pessoa.responsavel_id,
+        observacao: v.pessoa.observacao,
+        contatos: v
+            .contatos
+            .iter()
+            .map(|c| Contato {
+                id: Some(c.id),
+                tipo: c.tipo,
+                valor: c.valor.clone(),
+                rotulo: c.rotulo.clone(),
+                principal: c.principal,
+            })
+            .collect(),
+        enderecos: v.enderecos,
+        tags: v.tags,
+        vinculos: v
+            .vinculos
+            .iter()
+            .map(|x| VinculoEntrada {
+                empresa_id: x.outra_id,
+                cargo: x.cargo.clone(),
+            })
+            .collect(),
+        rev: v.pessoa.rev,
+        ignorar_parecidas: true,
+        ..Default::default()
+    };
+    f(&mut e);
+    pessoa::salvar(b, Some(id), e, &Autor::sistema())
+        .await
+        .unwrap();
+}
+
+async fn desfazer(b: &Banco, id: i64) -> crm360_tipos::mescla::MesclaDesfeita {
+    let rev = sqlx::query_scalar("SELECT rev FROM mescla WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    mescla::desfazer(b, id, rev, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap()
+}
+
+fn ruas(f: &crm360_tipos::pessoa::Ficha) -> Vec<&str> {
+    f.enderecos.iter().map(|e| e.logradouro.as_str()).collect()
+}
+
+fn valores(f: &crm360_tipos::pessoa::Ficha) -> Vec<&str> {
+    f.contatos.iter().map(|c| c.valor.as_str()).collect()
+}
+
+/// A Ana com um endereco e a Ana S. com endereco, empresa e e-mail, mescladas. Devolve (a que ficou, a que saiu, a mescla).
+async fn duas_anas(b: &Banco) -> (i64, i64, i64) {
+    let mut empresa = entrada("Padaria");
+    empresa.tipo = TipoPessoa::Juridica;
+    let empresa = salvar(b, empresa).await;
+    let mut ef = entrada("Ana Souza");
+    ef.enderecos = vec![endereco("Rua da Ana", "1")];
+    let f = salvar(b, ef).await;
+    let mut es = entrada("Ana S.");
+    es.enderecos = vec![endereco("Rua da outra", "2")];
+    es.contatos = vec![contato(TipoContato::Email, "outra@exemplo.com.br")];
+    es.vinculos = vec![VinculoEntrada {
+        empresa_id: empresa,
+        cargo: "socia".into(),
+    }];
+    let s = salvar(b, es).await;
+    let id = mesclar(b, f, s, vec![]).await;
+    (f, s, id)
+}
+
+#[tokio::test]
+async fn desfazer_devolve_endereco_e_vinculo_mesmo_com_a_ficha_editada_no_meio() {
+    let b = banco().await;
+    let (f, s, id) = duas_anas(&b).await;
+    editar(&b, f, |e| {
+        e.nome = "Ana Souza Lima".into();
+        // corrigir a rua e o cargo nao faz deles outro endereco nem outro vinculo
+        for en in &mut e.enderecos {
+            en.complemento = "casa".into();
+        }
+        e.vinculos[0].cargo = "gerente".into();
+    })
+    .await;
+    let d = desfazer(&b, id).await;
+    assert_eq!(d.faltaram, 0);
+    let (ff, fs) = (ficha(&b, f).await, ficha(&b, s).await);
+    assert_eq!(ruas(&ff), ["Rua da Ana"]);
+    assert_eq!(ruas(&fs), ["Rua da outra"]);
+    assert!(ff.vinculos.is_empty());
+    assert_eq!(fs.vinculos.len(), 1);
+    assert_eq!(fs.vinculos[0].cargo, "gerente");
+}
+
+#[tokio::test]
+async fn o_que_entrou_no_lugar_do_que_se_tirou_fica_na_que_ficou_e_o_desfazer_diz_que_faltou() {
+    use crm360_core::anexo;
+    let b = banco().await;
+    let sistema = Autor::sistema();
+    let (f, s, id) = duas_anas(&b).await;
+    editar(&b, f, |e| {
+        e.contatos = vec![contato(TipoContato::Email, "nova@exemplo.com.br")];
+        e.enderecos = vec![endereco("Rua da Ana", "1"), endereco("Rua nova", "9")];
+        e.vinculos.clear();
+    })
+    .await;
+    // o vinculo novo pega o numero que ficou livre
+    let mut outra = entrada("Mercado");
+    outra.tipo = TipoPessoa::Juridica;
+    let outra = salvar(&b, outra).await;
+    editar(&b, f, |e| {
+        e.vinculos = vec![VinculoEntrada {
+            empresa_id: outra,
+            cargo: String::new(),
+        }];
+    })
+    .await;
+    let d = desfazer(&b, id).await;
+    assert_eq!(d.faltaram, 3, "o e-mail, o endereco e o vinculo tirados");
+    assert_eq!(ficha(&b, f).await.vinculos[0].outra_id, outra);
+    let (ff, fs) = (ficha(&b, f).await, ficha(&b, s).await);
+    assert_eq!(valores(&ff), ["nova@exemplo.com.br"]);
+    assert_eq!(ruas(&ff), ["Rua da Ana", "Rua nova"]);
+    assert!(valores(&fs).is_empty() && ruas(&fs).is_empty() && fs.vinculos.is_empty());
+
+    // o anexo: o numero do que se removeu nao volta a ser usado, nem para outra ficha
+    let velho = anexo::anexar(&b, s, &anexo_pdf("RG.pdf", 1), &sistema)
+        .await
+        .unwrap()
+        .id;
+    let id = mesclar(&b, f, s, vec![]).await;
+    anexo::remover(&b, velho, &sistema).await.unwrap();
+    let novo = anexo::anexar(&b, f, &anexo_pdf("CNH.pdf", 2), &sistema)
+        .await
+        .unwrap()
+        .id;
+    assert_ne!(novo, velho);
+    let d = desfazer(&b, id).await;
+    assert_eq!(d.faltaram, 1);
+    assert_eq!(dono_do_anexo(&b, novo).await, f);
+}
+
+#[tokio::test]
+async fn a_etiqueta_tirada_e_posta_de_novo_a_mao_nao_sai_ao_desfazer() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.tags = vec!["vip".into(), "antiga".into()];
+    let s = salvar(&b, es).await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    editar(&b, f, |e| e.tags.retain(|t| t != "vip")).await;
+    editar(&b, f, |e| e.tags.push("vip".into())).await;
+    let d = desfazer(&b, id).await;
+    assert_eq!(d.faltaram, 0, "a etiqueta nunca saiu da outra ficha");
+    assert_eq!(ficha(&b, f).await.tags, ["vip"]);
+    assert_eq!(ficha(&b, s).await.tags, ["antiga", "vip"]);
+}
+
+#[tokio::test]
+async fn em_cadeia_o_que_se_tirou_na_ultima_ficha_nao_volta_trocado() {
+    let b = banco().await;
+    let (a, s, m1) = duas_anas(&b).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    let m2 = mesclar(&b, c, a, vec![]).await;
+    editar(&b, c, |e| {
+        e.contatos = vec![contato(TipoContato::Email, "nova@exemplo.com.br")];
+    })
+    .await;
+    assert_eq!(desfazer(&b, m2).await.faltaram, 1);
+    assert_eq!(desfazer(&b, m1).await.faltaram, 1);
+    assert_eq!(valores(&ficha(&b, c).await), ["nova@exemplo.com.br"]);
+    assert!(valores(&ficha(&b, a).await).is_empty());
+    let fs = ficha(&b, s).await;
+    assert!(valores(&fs).is_empty());
+    assert_eq!(ruas(&fs), ["Rua da outra"]);
+    assert_eq!(ruas(&ficha(&b, a).await), ["Rua da Ana"]);
+}
+
+/// O contato se apagou na ultima ficha da cadeia, e o numero dele foi para um contato novo da ficha do meio.
+#[tokio::test]
+async fn em_cadeia_o_numero_livre_que_foi_para_a_ficha_do_meio_fica_nela() {
+    let b = banco().await;
+    let (a, s, m1) = duas_anas(&b).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    let m2 = mesclar(&b, c, a, vec![]).await;
+    editar(&b, c, |e| e.contatos.clear()).await;
+    desfazer(&b, m2).await;
+    editar(&b, a, |e| {
+        e.contatos = vec![contato(TipoContato::Email, "da-ana@exemplo.com.br")];
+    })
+    .await;
+    assert_eq!(desfazer(&b, m1).await.faltaram, 1);
+    assert_eq!(valores(&ficha(&b, a).await), ["da-ana@exemplo.com.br"]);
+    assert!(valores(&ficha(&b, s).await).is_empty());
+}
+
+#[tokio::test]
+async fn o_que_ja_nao_esta_na_que_ficou_conta_no_que_falta() {
+    let b = banco().await;
+    let (_, s, id) = duas_anas(&b).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    sqlx::query("UPDATE pessoa_contato SET pessoa_id = ?")
+        .bind(c)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(desfazer(&b, id).await.faltaram, 1);
+    assert!(valores(&ficha(&b, s).await).is_empty());
+}
+
+#[tokio::test]
+async fn o_campo_mudado_depois_fica_na_que_ficou_e_a_que_saiu_volta_com_o_dela() {
+    let b = banco().await;
+    campo_texto(&b, "Time").await;
+    campo_texto(&b, "Apelido").await;
+    let time = |v: &str| std::collections::BTreeMap::from([("time".to_string(), v.to_string())]);
+    for (depois, na_que_ficou) in [("Cruzeiro", "Cruzeiro"), ("", ""), ("Galo", "")] {
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let s = com_campos(&b, "Ana S.", &[("time", "Galo")]).await;
+        let id = mesclar(&b, f, s, vec![]).await;
+        editar(&b, f, |e| e.campos = time(depois)).await;
+        let d = desfazer(&b, id).await;
+        assert_eq!(d.faltaram, 0);
+        assert_eq!(valor_de(&ficha(&b, f).await, "time"), na_que_ficou);
+        assert_eq!(valor_de(&ficha(&b, s).await, "time"), "Galo", "{depois:?}");
+    }
+    // em cadeia, com o valor trocado na ultima
+    let a = salvar(&b, entrada("Ana")).await;
+    let s = com_campos(&b, "Ana B", &[("time", "Galo")]).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    let m1 = mesclar(&b, a, s, vec![]).await;
+    let m2 = mesclar(&b, c, a, vec![]).await;
+    editar(&b, c, |e| e.campos = time("Cruzeiro")).await;
+    desfazer(&b, m2).await;
+    desfazer(&b, m1).await;
+    for (id, valor) in [(a, ""), (s, "Galo"), (c, "Cruzeiro")] {
+        assert_eq!(valor_de(&ficha(&b, id).await, "time"), valor);
+    }
+}
+
+#[tokio::test]
+async fn o_campo_que_mudou_de_tipo_ou_perdeu_a_opcao_nao_volta_e_o_desfazer_diz() {
+    use crm360_core::campo;
+    use crm360_tipos::campo::{AlvoCampo, NovoCampo, TipoCampo};
+    let b = banco().await;
+    let id_campo = campo::criar(
+        &b,
+        &NovoCampo {
+            rotulo: "Time".into(),
+            tipo: TipoCampo::Texto,
+            ..Default::default()
+        },
+        &Autor::sistema(),
+    )
+    .await
+    .unwrap();
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = com_campos(&b, "Ana S.", &[("time", "Galo")]).await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    editar(&b, f, |e| {
+        e.campos.insert("time".into(), String::new());
+    })
+    .await;
+    sqlx::query("UPDATE campo_def SET tipo = 'data' WHERE id = ?")
+        .bind(id_campo)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(desfazer(&b, id).await.faltaram, 1);
+    assert_eq!(valor_de(&ficha(&b, s).await, "time"), "");
+    // de volta a texto e mesclada de novo, agora como lista em que "Galo" nao esta
+    for tipo in ["texto", "opcao"] {
+        sqlx::query("UPDATE campo_def SET tipo = ? WHERE id = ?")
+            .bind(tipo)
+            .bind(id_campo)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        if tipo == "texto" {
+            editar(&b, s, |e| {
+                e.campos.insert("time".into(), "Galo".into());
+            })
+            .await;
+        }
+    }
+    let id = mesclar(&b, f, s, vec![]).await;
+    assert_eq!(desfazer(&b, id).await.faltaram, 1);
+    assert_eq!(
+        campo::listar(&b, AlvoCampo::Pessoa)
+            .await
+            .unwrap()
+            .itens
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn com_a_que_ficou_excluida_a_outra_ainda_volta() {
+    let b = banco().await;
+    let (f, s, id) = duas_anas(&b).await;
+    let rev = ficha(&b, f).await.pessoa.rev;
+    pessoa::excluir(&b, f, rev, &Autor::sistema())
+        .await
+        .unwrap();
+    let d = desfazer(&b, id).await;
+    assert_eq!((d.saiu_id, d.faltaram), (s, 0));
+    let fs = ficha(&b, s).await;
+    assert_eq!(valores(&fs), ["outra@exemplo.com.br"]);
+    assert_eq!(ruas(&fs), ["Rua da outra"]);
+    assert_eq!(
+        contar(
+            &b,
+            &format!("SELECT count(*) FROM pessoa WHERE id = {f} AND excluido_em IS NOT NULL")
+        )
+        .await,
+        1,
+        "a que ficou continua excluida"
+    );
+}
+
+#[tokio::test]
+async fn o_endereco_da_outra_vira_o_principal_de_quem_nao_tinha_e_sai_na_planilha() {
+    let b = banco().await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.enderecos = vec![endereco("Rua da outra", "2")];
+    es.contatos = vec![
+        contato(TipoContato::Email, "um@exemplo.com.br"),
+        contato(TipoContato::Email, "dois@exemplo.com.br"),
+    ];
+    es.contatos[1].principal = true;
+    let s = salvar(&b, es).await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    let principal = |f: &crm360_tipos::pessoa::Ficha| -> (Vec<bool>, Vec<(String, bool)>) {
+        (
+            f.enderecos.iter().map(|e| e.principal).collect(),
+            f.contatos
+                .iter()
+                .map(|c| (c.valor.clone(), c.principal))
+                .collect(),
+        )
+    };
+    let esperado = (
+        vec![true],
+        vec![
+            ("dois@exemplo.com.br".to_string(), true),
+            ("um@exemplo.com.br".to_string(), false),
+        ],
+    );
+    assert_eq!(principal(&ficha(&b, f).await), esperado);
+    // a base de antes, com o endereco sem o principal, tambem sai na planilha
+    for sql in ["SELECT 1", "UPDATE pessoa_endereco SET principal = 0"] {
+        sqlx::query(sql).execute(b.pool()).await.unwrap();
+        let csv = crm360_core::importacao::exportar(&b, &Autor::sistema(), tempo::agora())
+            .await
+            .unwrap();
+        assert!(csv.contains("Rua da outra"), "{sql}: {csv}");
+    }
+    desfazer(&b, id).await;
+    assert_eq!(principal(&ficha(&b, s).await), esperado, "volta como era");
+}
+
+/// A mescla feita pela versao anterior nao guardava os valores, e editar a ficha trocava os numeros das linhas.
+#[tokio::test]
+async fn a_mescla_da_versao_anterior_ganha_o_registro_completo_ao_abrir() {
+    let b = banco().await;
+    campo_texto(&b, "Time").await;
+    for editada in [false, true] {
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let mut es = entrada("Ana S.");
+        es.enderecos = vec![endereco("Rua da outra", "2")];
+        es.contatos = vec![contato(TipoContato::Email, "outra@exemplo.com.br")];
+        es.campos = [("time".to_string(), "Galo".to_string())].into();
+        let s = salvar(&b, es).await;
+        let id = mesclar(&b, f, s, vec![]).await;
+        // como a 0.8.1 gravava: os ids dos campos, e nada dos valores
+        sqlx::query(
+            "UPDATE mescla SET registro = json_set(
+                 json_remove(registro, '$.versao', '$.campos_valores', '$.principais'), '$.campos_extras',
+                 json((SELECT json_group_array(id) FROM campo_valor WHERE pessoa_id = ?)))
+             WHERE id = ?",
+        )
+        .bind(f)
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+        if editada {
+            editar(&b, f, |e| e.nome = "Ana Souza Lima".into()).await;
+        }
+        assert_eq!(mescla::completar_registros(&b).await.unwrap(), 1);
+        assert_eq!(
+            mescla::completar_registros(&b).await.unwrap(),
+            0,
+            "uma vez so'"
+        );
+        let d = desfazer(&b, id).await;
+        let fs = ficha(&b, s).await;
+        assert_eq!(
+            valores(&fs),
+            ["outra@exemplo.com.br"],
+            "o contato nunca trocou de numero"
+        );
+        if editada {
+            // nao ha' como saber se o numero ainda e' da mesma linha: fica onde esta', e quem desfez e' avisado
+            assert_eq!(d.faltaram, 2);
+            assert!(ruas(&fs).is_empty());
+            assert_eq!(ruas(&ficha(&b, f).await), ["Rua da outra"]);
+        } else {
+            assert_eq!(d.faltaram, 0);
+            assert_eq!(ruas(&fs), ["Rua da outra"]);
+            assert_eq!(valor_de(&fs, "time"), "Galo");
+        }
+    }
+}
+
+#[tokio::test]
+async fn o_ultimo_contato_segue_a_cadeia_inteira_na_lista_como_na_ficha() {
+    let b = banco().await;
+    let a = salvar(&b, entrada("Ana")).await;
+    let m = salvar(&b, entrada("Ana B")).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    pessoa::nota(&b, c, "ligou", &Autor::sistema())
+        .await
+        .unwrap();
+    mesclar(&b, m, c, vec![]).await;
+    mesclar(&b, a, m, vec![]).await;
+    assert_eq!(ficha(&b, a).await.resumo.dias_sem_contato, Some(0));
+    let lista = pessoa::listar(
+        &b,
+        &Default::default(),
+        Visao { ver_pii: true },
+        tempo::agora(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(lista.itens[0].dias_sem_contato, Some(0));
+}
+
+#[tokio::test]
+async fn o_vinculo_refeito_depois_da_mescla_de_empresas_fica_com_a_que_ficou() {
+    let b = banco().await;
+    let mut empresas = Vec::new();
+    for nome in ["Padaria", "Padaria Ltda"] {
+        let mut e = entrada(nome);
+        e.tipo = TipoPessoa::Juridica;
+        empresas.push(salvar(&b, e).await);
+    }
+    let (f, s) = (empresas[0], empresas[1]);
+    let vinculo = |empresa_id| VinculoEntrada {
+        empresa_id,
+        cargo: String::new(),
+    };
+    let mut leo = entrada("Leo");
+    leo.vinculos = vec![vinculo(s)];
+    let leo = salvar(&b, leo).await;
+    for (antiga, refeito) in [(false, true), (true, true), (true, false)] {
+        let id = mesclar(&b, f, s, vec![]).await;
+        if antiga {
+            sqlx::query(
+                "UPDATE mescla SET registro = json_remove(registro, '$.versao') WHERE id = ?",
+            )
+            .bind(id)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        }
+        if refeito {
+            if antiga {
+                // a versao anterior regravava com outro id, que podia ser o mesmo numero
+                editar(&b, leo, |e| e.nome.push('o')).await;
+            } else {
+                editar(&b, leo, |e| e.vinculos.clear()).await;
+                editar(&b, leo, |e| e.vinculos = vec![vinculo(f)]).await;
+            }
+        }
+        mescla::completar_registros(&b).await.unwrap();
+        let d = desfazer(&b, id).await;
+        assert_eq!(d.faltaram, i64::from(refeito), "{antiga} {refeito}");
+        let esperada = if refeito { f } else { s };
+        assert_eq!(ficha(&b, leo).await.vinculos[0].outra_id, esperada);
+        editar(&b, leo, |e| e.vinculos = vec![vinculo(s)]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_mescla_antiga_nao_devolve_contato_nem_anexo_que_pode_ser_outro() {
+    use crm360_core::anexo;
+    let b = banco().await;
+    let sistema = Autor::sistema();
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let mut es = entrada("Ana S.");
+    es.contatos = vec![contato(TipoContato::Email, "outra@exemplo.com.br")];
+    let s = salvar(&b, es).await;
+    let velho = anexo::anexar(&b, s, &anexo_pdf("RG.pdf", 1), &sistema)
+        .await
+        .unwrap()
+        .id;
+    let id = mesclar(&b, f, s, vec![]).await;
+    let antes: String = sqlx::query_scalar("SELECT registro FROM mescla WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    editar(&b, f, |e| {
+        e.contatos = vec![contato(TipoContato::Email, "nova@exemplo.com.br")];
+    })
+    .await;
+    anexo::remover(&b, velho, &sistema).await.unwrap();
+    // na 0.8.1 o registro nao mudava, e o anexo novo pegava o numero do removido
+    sqlx::query("UPDATE mescla SET registro = json_remove(?, '$.versao') WHERE id = ?")
+        .bind(&antes)
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    let novo = anexo::anexar(&b, f, &anexo_pdf("CNH.pdf", 2), &sistema)
+        .await
+        .unwrap()
+        .id;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; PRAGMA defer_foreign_keys = ON;
+         UPDATE anexo SET id = {velho} WHERE id = {novo};
+         UPDATE anexo_conteudo SET anexo_id = {velho} WHERE anexo_id = {novo}; COMMIT;"
+    )))
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(mescla::completar_registros(&b).await.unwrap(), 1);
+    assert_eq!(desfazer(&b, id).await.faltaram, 2);
+    assert_eq!(valores(&ficha(&b, f).await), ["nova@exemplo.com.br"]);
+    assert_eq!(dono_do_anexo(&b, velho).await, f);
+}
+
+/// A acao em lote deixa o mesmo tipo de evento da edicao, e nunca regravou endereco, vinculo nem campo.
+#[tokio::test]
+async fn a_mescla_antiga_so_com_acao_em_lote_depois_volta_inteira() {
+    let b = banco().await;
+    let (f, s, id) = duas_anas(&b).await;
+    sqlx::query("UPDATE mescla SET registro = json_remove(registro, '$.versao')")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    crm360_core::evento::registrar(
+        &mut b.pool().acquire().await.unwrap(),
+        &Autor::sistema(),
+        &tempo::agora_texto(),
+        crm360_core::evento::Novo::de_pessoa(
+            crm360_core::evento::tipo::PESSOA_ALTERADA,
+            f,
+            serde_json::json!({ "campos": ["tags"], "lote_id": 1 }),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(mescla::completar_registros(&b).await.unwrap(), 1);
+    assert_eq!(desfazer(&b, id).await.faltaram, 0);
+    let fs = ficha(&b, s).await;
+    assert_eq!(ruas(&fs), ["Rua da outra"]);
+    assert_eq!(fs.vinculos.len(), 1);
+}
+
+#[tokio::test]
+async fn o_endereco_trocado_por_outro_do_mesmo_predio_fica_na_que_ficou() {
+    for (de, para) in [
+        (
+            ("38010-000", "Rua X", "10", "apto 101"),
+            ("38010-000", "Rua X", "10", "apto 202"),
+        ),
+        (
+            ("38010-000", "Rua X", "", ""),
+            ("38010-000", "Rua Y", "", ""),
+        ),
+    ] {
+        let b = banco().await;
+        let com = |(cep, rua, numero, complemento): (&str, &str, &str, &str)| Endereco {
+            cep: cep.into(),
+            complemento: complemento.into(),
+            ..endereco(rua, numero)
+        };
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let mut es = entrada("Ana S.");
+        es.enderecos = vec![com(de)];
+        let s = salvar(&b, es).await;
+        let id = mesclar(&b, f, s, vec![]).await;
+        editar(&b, f, |e| e.enderecos = vec![com(para)]).await;
+        assert_eq!(desfazer(&b, id).await.faltaram, 1, "{para:?}");
+        assert_eq!(ficha(&b, f).await.enderecos[0].complemento, para.3);
+        assert_eq!(ficha(&b, f).await.enderecos[0].logradouro, para.1);
+        assert!(ruas(&ficha(&b, s).await).is_empty());
+    }
+}
+
+/// O registro da mescla e a linha do tempo vao na copia dos dados do titular: desfeita, o dado da outra nao vai.
+#[tokio::test]
+async fn desfeita_a_mescla_a_copia_de_uma_nao_leva_o_dado_da_outra() {
+    use crm360_tipos::titular::FormatoExportacao;
+    let b = banco().await;
+    campo_texto(&b, "Time").await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = com_campos(&b, "Bia Lima", &[("time", "Galo")]).await;
+    editar(&b, s, |e| {
+        e.documento = "12345678909".into();
+        e.observacao = "Prefere a tarde".into();
+        e.tags = vec!["feirante".into()];
+    })
+    .await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    let registro: String = sqlx::query_scalar("SELECT registro FROM mescla WHERE id = ?")
+        .bind(id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert!(registro.contains("12345678909"), "{registro}");
+    desfazer(&b, id).await;
+    let copia = |pessoa: i64| {
+        let b = b.clone();
+        async move {
+            crm360_core::titular::exportar(
+                &b,
+                pessoa,
+                FormatoExportacao::Json,
+                &[],
+                &Autor::sistema(),
+                tempo::agora(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let confere = |ana: String, bia: String| {
+        for dela in [
+            "Galo",
+            "Bia Lima",
+            "12345678909",
+            "Prefere a tarde",
+            "feirante",
+        ] {
+            assert!(bia.contains(dela), "{dela}");
+            assert!(!ana.contains(dela), "{dela}: {ana}");
+        }
+        assert!(
+            ana.contains("Ana Souza") && !bia.contains("Ana Souza"),
+            "{bia}"
+        );
+    };
+    confere(copia(f).await, copia(s).await);
+    // a desfeita ate' a 0.8.1 guardava o registro: abrir o banco o tira
+    sqlx::query("UPDATE mescla SET registro = ? WHERE id = ?")
+        .bind(&registro)
+        .bind(id)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    mescla::completar_registros(&b).await.unwrap();
+    confere(copia(f).await, copia(s).await);
+}

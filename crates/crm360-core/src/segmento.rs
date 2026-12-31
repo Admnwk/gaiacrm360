@@ -283,18 +283,15 @@ async fn condicao(
         }
         TipoCondicao::SemContato => {
             let n = dias_ok(x, lugar)?;
-            // sem contato real desde o comeco do dia de N-1 dias atras = N dias ou mais sem contato, contados pela
-            // data no fuso como a lista conta; a ficha mais nova que isso ainda nao teve tempo de esfriar
+            // o ultimo contato (ou o cadastro, se nunca houve) antes do comeco do dia de N-1 dias atras = N dias ou
+            // mais sem contato, contados pela data no fuso, como a lista e a faixa da ficha contam
             let desde = r.inicio_dos_ultimos(n);
-            let reais = evento::tipo::literais(evento::tipo::CONTATO_REAL);
             (
                 format!(
-                    "p.criado_em < ? AND NOT EXISTS (SELECT 1 FROM evento e WHERE e.tipo IN ({reais}) AND e.em >= ?
-                        AND (e.pessoa_id = p.id
-                             OR e.pessoa_id IN (SELECT m.saiu_id FROM mescla m WHERE m.ficou_id = p.id
-                                                AND m.desfeita_em IS NULL)))"
+                    "COALESCE({}, p.criado_em) < ?",
+                    pessoa::sql_ultimo_contato()
                 ),
-                vec![Filtro::Texto(desde.clone()), Filtro::Texto(desde)],
+                vec![Filtro::Texto(desde)],
             )
         }
         TipoCondicao::Criada => {

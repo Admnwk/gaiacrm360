@@ -799,6 +799,7 @@ async fn entrada_juntada_grava_na_ficha_e_o_mesmo_aceite_nao_repete() {
         .await
         .unwrap();
     let e2 = envio(&b, site, "34999990001", true).await;
+    chegou_em(&b, e2, 60).await;
     entrada::juntar(&b, e2, &juntar(1), &Autor::sistema())
         .await
         .unwrap();
@@ -806,6 +807,177 @@ async fn entrada_juntada_grava_na_ficha_e_o_mesmo_aceite_nao_repete() {
     let h = consentimento::da_pessoa(&b, p).await.unwrap().historico;
     assert_eq!(h[0].entrada_id, Some(e2));
     assert_eq!(h[0].canal, Canal::Formulario);
+}
+
+/// Muda a hora em que o envio chegou (segundos a partir de agora).
+async fn chegou_em(b: &Banco, entrada: i64, segundos: i64) {
+    sqlx::query("UPDATE entrada SET recebida_em = ? WHERE id = ?")
+        .bind(tempo::texto(
+            tempo::agora() + time::Duration::seconds(segundos),
+        ))
+        .bind(entrada)
+        .execute(b.pool())
+        .await
+        .unwrap();
+}
+
+async fn mesclar(b: &Banco, ficou: i64, saiu: i64) -> i64 {
+    let mut p = PedidoMescla {
+        ficou_id: ficou,
+        saiu_id: saiu,
+        ..Default::default()
+    };
+    p.hash = mescla::planejar(b, &p).await.unwrap().hash;
+    mescla::mesclar(b, &p, &Autor::sistema(), tempo::agora())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_recusa_de_qualquer_ficha_da_pessoa_vale_para_a_que_ficou() {
+    let b = banco().await;
+    let m = marketing(&b).await;
+    let t = publicar(&b, m.id, "Texto", false).await;
+    let sistema = Autor::sistema();
+    let (a, meio, fim) = (
+        ficha(&b, "Caio Souza").await,
+        ficha(&b, "Caio S.").await,
+        ficha(&b, "Caio").await,
+    );
+    consentimento::registrar(&b, a, &conceder(m.id, t), &sistema)
+        .await
+        .unwrap();
+    // a do fim consentiu e depois recusou
+    for n in [conceder(m.id, t), revogar(m.id)] {
+        consentimento::registrar(&b, fim, &n, &sistema)
+            .await
+            .unwrap();
+    }
+    mesclar(&b, meio, fim).await;
+    let id = mesclar(&b, a, meio).await;
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Revogado);
+    // a ficha mostra a recusa e de onde o estado veio
+    let v = consentimento::da_pessoa(&b, a).await.unwrap();
+    let cartao = v.cartoes.iter().find(|c| c.finalidade_id == m.id).unwrap();
+    assert_eq!(cartao.estado, EstadoConsentimento::Revogado);
+    assert_eq!(cartao.ultimo.as_ref().unwrap().acao, Acao::Revoga);
+    assert_eq!(v.historico.len(), 3);
+    let r = consentimento::registrar(&b, a, &revogar(m.id), &sistema).await;
+    assert_eq!(conflito(r), "consentimento.ja_revogado");
+    // desfeita a mescla, cada uma responde por si
+    mescla::desfazer(&b, id, 1, &sistema, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Concedido);
+    assert_eq!(estado(&b, meio, m.id).await, EstadoConsentimento::Revogado);
+    // mesclada de novo, o aceite novo, dado depois da recusa, vale
+    mesclar(&b, a, meio).await;
+    consentimento::registrar(&b, a, &conceder(m.id, t), &sistema)
+        .await
+        .unwrap();
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Concedido);
+}
+
+#[tokio::test]
+async fn a_que_saiu_recusou_e_voltou_a_consentir_nao_traz_recusa() {
+    let b = banco().await;
+    let m = marketing(&b).await;
+    let t = publicar(&b, m.id, "Texto", false).await;
+    let (a, s) = (ficha(&b, "Caio Souza").await, ficha(&b, "Caio S.").await);
+    consentimento::registrar(&b, a, &conceder(m.id, t), &Autor::sistema())
+        .await
+        .unwrap();
+    for n in [revogar(m.id), conceder(m.id, t)] {
+        consentimento::registrar(&b, s, &n, &Autor::sistema())
+            .await
+            .unwrap();
+    }
+    mesclar(&b, a, s).await;
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Concedido);
+}
+
+#[tokio::test]
+async fn o_envio_de_antes_da_recusa_nao_consente_de_novo() {
+    let b = banco().await;
+    let m = marketing(&b).await;
+    let t = publicar(&b, m.id, "Texto", false).await;
+    let site = canal(&b, TipoOrigem::Formulario).await;
+    let sistema = Autor::sistema();
+    let juntar = |pessoa_id| Juntar {
+        rev: 1,
+        pessoa_id,
+        abrir_negocio: false,
+    };
+    // chegou antes, ou no mesmo segundo, da recusa registrada na ficha
+    for segundos in [-3600, 0] {
+        let p = ficha(&b, "Bia").await;
+        let e = envio(&b, site, "34999990000", true).await;
+        consentimento::registrar(&b, p, &revogar(m.id), &sistema)
+            .await
+            .unwrap();
+        let recusa: String = sqlx::query_scalar("SELECT max(em) FROM consentimento")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE entrada SET recebida_em = ? WHERE id = ?")
+            .bind(tempo::texto(
+                tempo::ler(&recusa).unwrap() + time::Duration::seconds(segundos),
+            ))
+            .bind(e)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        entrada::juntar(&b, e, &juntar(p), &sistema).await.unwrap();
+        assert_eq!(estado(&b, p, m.id).await, EstadoConsentimento::Revogado);
+    }
+    // a recusa foi na outra ficha da mesma pessoa
+    let (a, s) = (ficha(&b, "Caio Souza").await, ficha(&b, "Caio S.").await);
+    let e = envio(&b, site, "34999990003", true).await;
+    chegou_em(&b, e, -3600).await;
+    consentimento::registrar(&b, s, &revogar(m.id), &sistema)
+        .await
+        .unwrap();
+    mesclar(&b, a, s).await;
+    entrada::juntar(&b, e, &juntar(a), &sistema).await.unwrap();
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Revogado);
+    // e nenhum aceite entrou no historico: so' as 3 recusas
+    assert_eq!(contar(&b, "SELECT count(*) FROM consentimento").await, 3);
+    // o que a versao anterior ja' tinha gravado por cima da recusa tambem nao vale
+    sqlx::query(
+        "INSERT INTO consentimento (pessoa_id, finalidade_id, acao, termo_id, canal, entrada_id, em)
+         VALUES (?, ?, 'concede', ?, 'formulario', ?, ?)",
+    )
+    .bind(a)
+    .bind(m.id)
+    .bind(t)
+    .bind(e)
+    .bind(tempo::agora_texto())
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Revogado);
+}
+
+#[tokio::test]
+async fn o_envio_velho_nao_troca_o_aceite_mais_novo_por_um_texto_antigo() {
+    let b = banco().await;
+    let m = marketing(&b).await;
+    publicar(&b, m.id, "Texto 1", false).await;
+    let site = canal(&b, TipoOrigem::Formulario).await;
+    let p = ficha(&b, "Bia").await;
+    let e = envio(&b, site, "34999990000", true).await;
+    chegou_em(&b, e, -3600).await;
+    let t2 = publicar(&b, m.id, "Texto 2", true).await;
+    consentimento::registrar(&b, p, &conceder(m.id, t2), &Autor::sistema())
+        .await
+        .unwrap();
+    let j = Juntar {
+        rev: 1,
+        pessoa_id: p,
+        abrir_negocio: false,
+    };
+    entrada::juntar(&b, e, &j, &Autor::sistema()).await.unwrap();
+    assert_eq!(estado(&b, p, m.id).await, EstadoConsentimento::Concedido);
 }
 
 #[tokio::test]

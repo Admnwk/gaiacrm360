@@ -4,3 +4,16 @@
 *.pem
 *.key
 .env
+*.jks
+*.keystore
+key.properties
+*.segredo
+*.cofre
+*.supressao
+*.incidentes
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+/dados/
+.env.*

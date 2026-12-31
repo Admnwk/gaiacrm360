@@ -675,3 +675,33 @@ async fn repetir_o_lote_depois_de_anonimizar_devolve_a_mesma_conta() {
         .unwrap();
     assert_eq!(de_novo, feito);
 }
+
+/// A etiqueta que veio numa mescla, tirada e posta de novo pelo lote, e' da ficha: desfazer a mescla nao a leva.
+#[tokio::test]
+async fn a_etiqueta_da_mescla_tirada_e_posta_pelo_lote_fica_ao_desfazer() {
+    use crm360_core::mescla;
+    let b = banco().await;
+    let u = usuario(&b, "ana").await;
+    let f = pessoa(&b, "Ana Souza", cliente).await;
+    let s = pessoa(&b, "Ana S.", |e| e.tags = vec!["vip".into()]).await;
+    let mut p = crm360_tipos::mescla::PedidoMescla {
+        ficou_id: f,
+        saiu_id: s,
+        ..Default::default()
+    };
+    p.hash = mescla::planejar(&b, &p).await.unwrap().hash;
+    let sistema = crm360_core::evento::Autor::sistema();
+    let id = mescla::mesclar(&b, &p, &sistema, tempo::agora())
+        .await
+        .unwrap();
+    for acao in [TipoAcaoLote::EtiquetaTirar, TipoAcaoLote::EtiquetaPor] {
+        aplicar(&b, clientes(), etiqueta(acao, "vip"), &como(u, true))
+            .await
+            .unwrap();
+    }
+    assert_eq!(tags(&b, f).await, ["vip"]);
+    mescla::desfazer(&b, id, 1, &sistema, tempo::agora())
+        .await
+        .unwrap();
+    assert_eq!(tags(&b, f).await, ["vip"]);
+}

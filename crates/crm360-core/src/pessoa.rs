@@ -33,7 +33,7 @@ use crate::banco::Banco;
 use crate::campo::{self, Obrigatorio};
 use crate::erro::{Erro, Problema, Resultado};
 use crate::evento::{self, tipo, Autor, Novo};
-use crate::{documento, mascara, segmento, tempo, texto};
+use crate::{documento, mascara, mescla, segmento, tempo, texto};
 use crm360_tipos::campo::AlvoCampo;
 
 /// O que quem pede pode ver.
@@ -912,8 +912,8 @@ async fn atualizar(c: &mut SqliteConnection, id: i64, l: &Limpa, em: &str) -> Re
     Ok(())
 }
 
-/// Contatos mantem o id (a tela guarda o id para devolver o mascarado); enderecos, etiquetas e vinculos sao
-/// regravados.
+/// O que ja' estava na ficha mantem o id: a tela o guarda para devolver o contato mascarado, e a mescla para devolver a
+/// linha a quem era dela. O que sai da ficha sai tambem do registro das mesclas.
 async fn gravar_filhas(
     c: &mut SqliteConnection,
     id: i64,
@@ -926,6 +926,7 @@ async fn gravar_filhas(
             .bind(velho.id)
             .execute(&mut *c)
             .await?;
+        mescla::esquecer(&mut *c, id, "contatos", velho.id).await?;
     }
     for x in &l.contatos {
         match x.id {
@@ -960,16 +961,129 @@ async fn gravar_filhas(
             }
         }
     }
-    sqlx::query("DELETE FROM pessoa_endereco WHERE pessoa_id = ?")
+    gravar_enderecos(&mut *c, id, &l.enderecos).await?;
+    for t in tags_de(&mut *c, id).await? {
+        if l.tags.contains(&t) {
+            continue;
+        }
+        sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ? AND tag = ?")
+            .bind(id)
+            .bind(&t)
+            .execute(&mut *c)
+            .await?;
+        mescla::esquecer_etiqueta(&mut *c, id, &t).await?;
+    }
+    for t in &l.tags {
+        sqlx::query("INSERT OR IGNORE INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
+            .bind(id)
+            .bind(t)
+            .execute(&mut *c)
+            .await?;
+    }
+    let vinculos: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT id, empresa_id FROM vinculo WHERE pessoa_id = ? ORDER BY id")
+            .bind(id)
+            .fetch_all(&mut *c)
+            .await?;
+    for (vinculo, empresa) in vinculos {
+        if l.vinculos.iter().any(|(e, _)| *e == empresa) {
+            continue;
+        }
+        sqlx::query("DELETE FROM vinculo WHERE id = ?")
+            .bind(vinculo)
+            .execute(&mut *c)
+            .await?;
+        // o vinculo pode ter vindo pela mescla da pessoa ou pela da empresa
+        mescla::esquecer(&mut *c, id, "vinculos_pessoa", vinculo).await?;
+        mescla::esquecer(&mut *c, empresa, "vinculos_empresa", vinculo).await?;
+    }
+    for (empresa, cargo) in &l.vinculos {
+        sqlx::query(
+            "INSERT INTO vinculo (pessoa_id, empresa_id, cargo) VALUES (?, ?, ?)
+             ON CONFLICT (pessoa_id, empresa_id) DO UPDATE SET cargo = excluded.cargo",
+        )
         .bind(id)
+        .bind(empresa)
+        .bind(cargo)
         .execute(&mut *c)
         .await?;
-    for en in &l.enderecos {
+    }
+    Ok(())
+}
+
+/// O quanto o endereco gravado e' o que a tela mandou: 0 = o mesmo; 1 = o mesmo lugar, com algum dado corrigido (a rua e
+/// o numero, ou o CEP e o numero); `None` = outro. Outro complemento e' outro lugar (o apartamento 101 e o 202), e o CEP
+/// sem numero nao diz a casa.
+fn distancia(gravado: &Endereco, novo: &Endereco) -> Option<u8> {
+    let igual = |f: fn(&Endereco) -> &str| f(gravado) == f(novo);
+    let mesmo = |f: fn(&Endereco) -> &str| {
+        !f(novo).is_empty() && texto::comparavel(f(gravado)) == texto::comparavel(f(novo))
+    };
+    if igual(|e| &e.cep)
+        && igual(|e| &e.logradouro)
+        && igual(|e| &e.numero)
+        && igual(|e| &e.complemento)
+        && igual(|e| &e.bairro)
+        && igual(|e| &e.cidade)
+        && igual(|e| &e.uf)
+    {
+        return Some(0);
+    }
+    let complemento_serve =
+        gravado.complemento.is_empty() || novo.complemento.is_empty() || mesmo(|e| &e.complemento);
+    let lugar = mesmo(|e| &e.logradouro) || (mesmo(|e| &e.cep) && !novo.numero.is_empty());
+    (igual(|e| &e.numero) && complemento_serve && lugar).then_some(1)
+}
+
+/// Os enderecos nao tem id na tela: o que ja' estava se acha pelo que diz, e so' o que mudou de lugar vira linha nova.
+async fn gravar_enderecos(
+    c: &mut SqliteConnection,
+    id: i64,
+    enderecos: &[Endereco],
+) -> Resultado<()> {
+    let linhas: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM pessoa_endereco WHERE pessoa_id = ? ORDER BY principal DESC, id",
+    )
+    .bind(id)
+    .fetch_all(&mut *c)
+    .await?;
+    // na mesma ordem
+    let mut sobram: Vec<(i64, Endereco)> = linhas
+        .into_iter()
+        .zip(enderecos_de(&mut *c, id).await?)
+        .collect();
+    let mut fica: Vec<Option<i64>> = vec![None; enderecos.len()];
+    for aceita in [0, 1] {
+        for (i, novo) in enderecos.iter().enumerate() {
+            if fica[i].is_some() {
+                continue;
+            }
+            let achou = sobram
+                .iter()
+                .position(|(_, g)| distancia(g, novo).is_some_and(|d| d <= aceita));
+            fica[i] = achou.map(|k| sobram.remove(k).0);
+        }
+    }
+    for (velho, _) in sobram {
+        // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
+        sqlx::query("DELETE FROM pessoa_endereco WHERE id = ?")
+            .bind(velho)
+            .execute(&mut *c)
+            .await?;
+        mescla::esquecer(&mut *c, id, "enderecos", velho).await?;
+    }
+    for (en, linha) in enderecos.iter().zip(fica) {
+        // `linha` vazia = o banco da' o id
         sqlx::query(
-            "INSERT INTO pessoa_endereco (pessoa_id, rotulo, cep, logradouro, numero, complemento, bairro, cidade,
-                                          uf, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO pessoa_endereco (id, pessoa_id, rotulo, cep, logradouro, numero, complemento, bairro,
+                                          cidade, uf, principal)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET rotulo = excluded.rotulo, cep = excluded.cep,
+                 logradouro = excluded.logradouro, numero = excluded.numero, complemento = excluded.complemento,
+                 bairro = excluded.bairro, cidade = excluded.cidade, uf = excluded.uf,
+                 principal = excluded.principal",
         )
+        .bind(linha)
         .bind(id)
         .bind(&en.rotulo)
         .bind(&en.cep)
@@ -982,29 +1096,6 @@ async fn gravar_filhas(
         .bind(i64::from(en.principal))
         .execute(&mut *c)
         .await?;
-    }
-    sqlx::query("DELETE FROM pessoa_tag WHERE pessoa_id = ?")
-        .bind(id)
-        .execute(&mut *c)
-        .await?;
-    for t in &l.tags {
-        sqlx::query("INSERT INTO pessoa_tag (pessoa_id, tag) VALUES (?, ?)")
-            .bind(id)
-            .bind(t)
-            .execute(&mut *c)
-            .await?;
-    }
-    sqlx::query("DELETE FROM vinculo WHERE pessoa_id = ?")
-        .bind(id)
-        .execute(&mut *c)
-        .await?;
-    for (empresa, cargo) in &l.vinculos {
-        sqlx::query("INSERT INTO vinculo (pessoa_id, empresa_id, cargo) VALUES (?, ?, ?)")
-            .bind(id)
-            .bind(empresa)
-            .bind(cargo)
-            .execute(&mut *c)
-            .await?;
     }
     Ok(())
 }
@@ -1522,16 +1613,16 @@ pub async fn listar_de(
     Ok(Pagina { itens, proxima })
 }
 
-/// O ultimo contato real da ficha `p` (com o das fichas que se juntaram a ela na mescla), como subconsulta. Os tipos
-/// de contato real sao constantes do codigo, nunca texto de quem pede: entram como literais e nao misturam
-/// marcadores numerados com os `?` de quem usa.
+/// O ultimo contato real da ficha `p` (com o das fichas que se juntaram a ela, em cadeia), como subconsulta: a mesma
+/// conta de [`IDS_DA_FICHA`], sem marcador (nao se mistura com os `?` de quem usa). Os tipos de contato real sao
+/// constantes do codigo, nunca texto de quem pede: entram como literais.
 pub(crate) fn sql_ultimo_contato() -> String {
     let contato_real = tipo::literais(tipo::CONTATO_REAL);
     format!(
-        "(SELECT MAX(e.em) FROM evento e WHERE e.tipo IN ({contato_real})
-            AND (e.pessoa_id = p.id
-                 OR e.pessoa_id IN (SELECT m.saiu_id FROM mescla m WHERE m.ficou_id = p.id
-                                    AND m.desfeita_em IS NULL)))"
+        "(SELECT MAX(e.em) FROM evento e WHERE e.tipo IN ({contato_real}) AND e.pessoa_id IN
+            (WITH RECURSIVE f(id) AS (SELECT p.id UNION
+                SELECT m.saiu_id FROM mescla m JOIN f ON m.ficou_id = f.id WHERE m.desfeita_em IS NULL)
+             SELECT id FROM f))"
     )
 }
 

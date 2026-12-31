@@ -5,10 +5,13 @@
 //! Direitos do titular: o cartao da ficha (os pedidos da pessoa, exportar tudo, eliminar em dois passos), a pagina
 //! dos pedidos (a fila com o prazo e o prazo da organizacao) e o aviso no Hoje.
 
+use std::collections::BTreeSet;
+
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::titular::{
-    AcaoPedido, Anonimizacao, CanalPedido, EstadoPedido, MotivoRecusa, NovoPedido, Pedido,
-    PedidoAnonimizacao, Pedidos, PrazoTitular, PreviaAnonimizacao, RespostaPedido, TipoPedido,
+    AcaoPedido, Anonimizacao, CanalPedido, EnvioEmDuvida, EstadoPedido, GuardaDeEnvios,
+    MotivoRecusa, NovoPedido, Pedido, PedidoAnonimizacao, Pedidos, PrazoTitular,
+    PreviaAnonimizacao, RespostaPedido, TipoPedido,
 };
 use dioxus::prelude::*;
 
@@ -99,6 +102,64 @@ fn pilula(p: &Pedido) -> (String, &'static str) {
 
 // ------------------------------------------------------------------ cartao da ficha
 
+/// O endereco da copia dos dados, com os envios que quem atende confirmou.
+fn endereco_da_copia(pessoa_id: i64, formato: &str, confirmados: &BTreeSet<i64>) -> String {
+    let mut e = format!("/api/v1/pessoas/{pessoa_id}/exportacao?formato={formato}");
+    if !confirmados.is_empty() {
+        let ids: Vec<String> = confirmados.iter().map(i64::to_string).collect();
+        e.push_str(&format!("&envios={}", ids.join(",")));
+    }
+    e
+}
+
+/// Os marcados que a previa mostra: a marca num envio que saiu da lista (outra pessoa ja' o resolveu) nao vai no pedido.
+fn dos_marcados(em_duvida: &[EnvioEmDuvida], confirmados: &BTreeSet<i64>) -> Vec<i64> {
+    em_duvida
+        .iter()
+        .map(|e| e.id)
+        .filter(|id| confirmados.contains(id))
+        .collect()
+}
+
+/// Os envios com o contato da pessoa e outro nome, para marcar os que sao dela.
+#[component]
+fn EnviosDuvidosos(
+    id: &'static str,
+    v: Vec<EnvioEmDuvida>,
+    mut confirmados: Signal<BTreeSet<i64>>,
+) -> Element {
+    let eu = use_eu();
+    if v.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "aviso em-bloco", id,
+            b { {t("titular.duvida.titulo")} }
+            p { class: "legenda", {t("titular.duvida.explica")} }
+            for e in v {
+                label { class: "marcar", key: "{e.id}",
+                    input {
+                        r#type: "checkbox",
+                        "data-envio": "{e.id}",
+                        checked: confirmados.read().contains(&e.id),
+                        onchange: move |ev| {
+                            if ev.checked() {
+                                confirmados.write().insert(e.id);
+                            } else {
+                                confirmados.write().remove(&e.id);
+                            }
+                        },
+                    }
+                    span {
+                        "{e.nome} · {e.origem_nome} · {data(&e.recebida_em, eu.fuso_minutos)}"
+                        if e.outro_documento { " · " {t("titular.duvida.outro_documento")} }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Abrindo {
     Novo,
@@ -120,6 +181,15 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
         api.ler::<Vec<Pedido>>(&format!("/pessoas/{pessoa_id}/pedidos"))
             .await
     });
+    let exportar = eu.perfil.pode(Permissao::DadoPessoalVer);
+    let em_duvida = use_resource(move || async move {
+        if !atender || !exportar {
+            return Ok(Vec::new());
+        }
+        api.ler::<Vec<EnvioEmDuvida>>(&format!("/pessoas/{pessoa_id}/envios-em-duvida"))
+            .await
+    });
+    let confirmados = use_signal(BTreeSet::<i64>::new);
     let mut abrindo = use_signal(|| None::<Abrindo>);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -127,7 +197,6 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
         return rsx! {};
     }
     let anonimizar = eu.perfil.pode(Permissao::TitularAnonimizar);
-    let exportar = eu.perfil.pode(Permissao::DadoPessoalVer);
     let gravado = move |_: ()| {
         abrindo.set(None);
         recarga += 1;
@@ -169,6 +238,13 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                 Link { class: "legenda", id: "ir-pedidos", to: Rota::Titular {}, {t("titular.todos")} }
             }
             p { class: "legenda", {t("titular.cartao_explica")} }
+            match em_duvida.read().clone() {
+                Some(Ok(v)) => rsx! { EnviosDuvidosos { id: "envios-em-duvida", v, confirmados } },
+                Some(Err(_)) => rsx! {
+                    div { class: "aviso", role: "status", id: "envios-em-duvida-falhou", {t("titular.duvida.falhou")} }
+                },
+                None => rsx! {},
+            }
             match estado {
                 None => rsx! { p { class: "suave", {t("geral.carregando")} } },
                 Some(Err(e)) => rsx! { Falha { erro: e } },
@@ -194,7 +270,7 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                                         Recusar { p: p.clone(), gravado, cancelar: move |_| abrindo.set(None) }
                                     },
                                     Some(Abrindo::Eliminar(i)) if i == p.id => rsx! {
-                                        Eliminar { pessoa_id, pedido_id: p.id, cancelar: move |_| abrindo.set(None) }
+                                        Eliminar { pessoa_id, pedido_id: p.id, confirmados, cancelar: move |_| abrindo.set(None) }
                                     },
                                     _ => rsx! {
                                         div { class: "acoes",
@@ -245,14 +321,14 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                         a {
                             class: "botao pequeno contorno",
                             id: "exportar-json",
-                            href: "/api/v1/pessoas/{pessoa_id}/exportacao?formato=json",
+                            href: endereco_da_copia(pessoa_id, "json", &confirmados.read()),
                             download: "pessoa-{pessoa_id}.json",
                             {t("titular.exportar_json")}
                         }
                         a {
                             class: "botao pequeno contorno",
                             id: "exportar-csv",
-                            href: "/api/v1/pessoas/{pessoa_id}/exportacao?formato=csv",
+                            href: endereco_da_copia(pessoa_id, "csv", &confirmados.read()),
                             download: "pessoa-{pessoa_id}.csv",
                             {t("titular.exportar_csv")}
                         }
@@ -431,10 +507,15 @@ fn linhas_da_previa(v: &PreviaAnonimizacao) -> [Vec<(&'static str, i64)>; 3] {
 /// A eliminacao em dois passos: a previa (o que some, o que fica sem identificar, o que fica guardado e por que) e
 /// a confirmacao, que so' se libera marcando "nao tem volta".
 #[component]
-fn Eliminar(pessoa_id: i64, pedido_id: i64, cancelar: Callback<()>) -> Element {
+fn Eliminar(
+    pessoa_id: i64,
+    pedido_id: i64,
+    confirmados: Signal<BTreeSet<i64>>,
+    cancelar: Callback<()>,
+) -> Element {
     let api = use_api();
     let navegador = use_navigator();
-    let previa = use_resource(move || async move {
+    let mut previa = use_resource(move || async move {
         api.ler::<PreviaAnonimizacao>(&format!("/pessoas/{pessoa_id}/anonimizacao"))
             .await
     });
@@ -450,15 +531,22 @@ fn Eliminar(pessoa_id: i64, pedido_id: i64, cancelar: Callback<()>) -> Element {
         Some(Ok(v)) => v,
     };
     let hash = v.hash.clone();
+    let em_duvida = v.envios_em_duvida.clone();
     let confirmar = move |_| {
         let hash = hash.clone();
+        let em_duvida = em_duvida.clone();
         async move {
             if enviando() || !entendi() {
                 return;
             }
             enviando.set(true);
             erro.set(None);
-            let p = PedidoAnonimizacao { pedido_id, hash };
+            let envios = dos_marcados(&em_duvida, &confirmados.peek());
+            let p = PedidoAnonimizacao {
+                pedido_id,
+                hash,
+                envios,
+            };
             match api
                 .enviar::<Anonimizacao, _>(
                     Metodo::Post,
@@ -471,7 +559,14 @@ fn Eliminar(pessoa_id: i64, pedido_id: i64, cancelar: Callback<()>) -> Element {
                     feito.set(Eliminada(Some(a.fichas.len())));
                     navegador.push(Rota::Titular {});
                 }
-                Err(e) => erro.set(Some(e)),
+                Err(e) => {
+                    // o que ia ser apagado mudou: mostra a previa de agora, e a pessoa confere de novo
+                    if e.status == 409 {
+                        entendi.set(false);
+                        previa.restart();
+                    }
+                    erro.set(Some(e));
+                }
             }
             enviando.set(false);
         }
@@ -508,6 +603,7 @@ fn Eliminar(pessoa_id: i64, pedido_id: i64, cancelar: Callback<()>) -> Element {
                     }
                 }
             }
+            EnviosDuvidosos { id: "previa-em-duvida", v: v.envios_em_duvida.clone(), confirmados }
             if let Some(b) = &v.bloqueio {
                 div { class: "aviso", role: "status", id: "previa-bloqueio", {catalogo.read().texto(b)} }
             } else {
@@ -645,6 +741,9 @@ pub(crate) fn Titular() -> Element {
                 }
                 // sem o gravado, a caixa vem vazia: a organizacao diz o prazo dela
                 PrazoForm { dias: d.prazo_dias, rev: d.prazo_rev, recarga }
+                if eu.perfil.pode(Permissao::TitularAnonimizar) {
+                    GuardaForm {}
+                }
             },
         }
     }
@@ -793,6 +892,90 @@ fn PrazoForm(dias: Option<i64>, rev: i64, recarga: Signal<u32>) -> Element {
     }
 }
 
+/// Por quanto tempo guardar os envios descartados. So' quem elimina dado (o administrador) muda: apagar nao tem volta.
+#[component]
+fn GuardaForm() -> Element {
+    let api = use_api();
+    let mut recarga = use_signal(|| 0_u32);
+    let lida = use_resource(move || async move {
+        // CALADO-OK: nao e' erro: ler o sinal faz a consulta se repetir quando ele muda
+        let _ = recarga();
+        api.ler::<GuardaDeEnvios>("/titular/guarda-de-envios").await
+    });
+    // o que se digitou; vazio de digitacao = o gravado
+    let mut texto = use_signal(|| None::<String>);
+    let mut erro = use_signal(|| None::<ErroApi>);
+    let mut gravada = use_signal(|| false);
+    let mut enviando = use_signal(|| false);
+    let (na_caixa, rev, falhou) = match lida.read().clone() {
+        None => return rsx! {},
+        Some(Ok(g)) => (texto().unwrap_or_else(|| g.dias.to_string()), g.rev, None),
+        // CALADO-OK: o gravado que nao se le: a caixa vem vazia, com o erro na tela, e salvar conserta
+        Some(Err(e)) => (texto().unwrap_or_default(), 0, Some(e)),
+    };
+    let dias = na_caixa
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|d| (0..=3650).contains(d));
+    let salvar = move |_| async move {
+        let Some(dias) = dias else { return };
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        gravada.set(false);
+        match api
+            .enviar::<GuardaDeEnvios, _>(
+                Metodo::Put,
+                "/titular/guarda-de-envios",
+                &GuardaDeEnvios { dias, rev },
+            )
+            .await
+        {
+            Ok(_) => {
+                texto.set(None);
+                gravada.set(true);
+                recarga += 1;
+            }
+            Err(e) => {
+                // outra pessoa mudou: a caixa passa a mostrar o que ela gravou
+                if e.status == 409 {
+                    texto.set(None);
+                    recarga += 1;
+                }
+                erro.set(Some(e));
+            }
+        }
+        enviando.set(false);
+    };
+    rsx! {
+        div { class: "cartao", style: "margin-top:12px", id: "guarda-de-envios",
+            h2 { {t("titular.guarda")} }
+            p { class: "legenda", {t("titular.guarda_explica")} }
+            if let Some(e) = falhou { Falha { erro: e } }
+            div { class: "secao",
+                label { class: "campo",
+                    span { {t("titular.dias")} }
+                    input {
+                        r#type: "number",
+                        inputmode: "numeric",
+                        id: "guarda-dias",
+                        min: "0",
+                        max: "3650",
+                        value: "{na_caixa}",
+                        oninput: move |ev| { texto.set(Some(ev.value())); gravada.set(false); },
+                    }
+                }
+                button { class: "botao pequeno", id: "salvar-guarda", disabled: enviando() || dias.is_none(), onclick: salvar, {t("titular.salvar_prazo")} }
+            }
+            if gravada() { div { class: "aviso ok", role: "status", id: "guarda-gravada", {t("titular.guarda_gravada")} } }
+            if let Some(e) = erro() { Falha { erro: e } }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ aviso no Hoje
 
 /// Os pedidos do titular em aberto, no alto do Hoje de quem atende: o prazo e' da lei.
@@ -859,6 +1042,30 @@ mod testes {
     }
 
     #[test]
+    fn a_copia_leva_so_os_envios_confirmados() {
+        assert_eq!(
+            endereco_da_copia(7, "json", &BTreeSet::new()),
+            "/api/v1/pessoas/7/exportacao?formato=json"
+        );
+        assert_eq!(
+            endereco_da_copia(7, "csv", &BTreeSet::from([9, 3])),
+            "/api/v1/pessoas/7/exportacao?formato=csv&envios=3,9"
+        );
+    }
+
+    #[test]
+    fn so_vai_no_pedido_o_envio_que_a_previa_mostra() {
+        let e = |id| EnvioEmDuvida {
+            id,
+            nome: "Marta".into(),
+            recebida_em: "2026-12-01T10:00:00Z".into(),
+            origem_nome: "Site".into(),
+            outro_documento: false,
+        };
+        assert_eq!(dos_marcados(&[e(9), e(4)], &BTreeSet::from([4, 7])), [4]);
+    }
+
+    #[test]
     fn a_previa_mostra_so_o_que_tem() {
         let v = PreviaAnonimizacao {
             fichas: Vec::new(),
@@ -872,6 +1079,7 @@ mod testes {
             tarefas_feitas: 0,
             tarefas_abertas: 0,
             entradas: 0,
+            envios_em_duvida: Vec::new(),
             mesclas: 0,
             anexos: 0,
             campos_extras: 0,

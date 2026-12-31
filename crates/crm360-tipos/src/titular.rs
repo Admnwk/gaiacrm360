@@ -205,6 +205,54 @@ pub struct BuscaPedidos {
 pub struct BuscaExportacao {
     /// `json` (vazio) ou `csv`.
     pub formato: Option<FormatoExportacao>,
+    /// Os envios em duvida (de `GET /pessoas/{id}/envios-em-duvida`) que quem atende confirmou serem da pessoa: os ids,
+    /// separados por virgula. Sem isso, ficam de fora.
+    pub envios: Option<String>,
+}
+
+/// Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome ou outro documento: pode ser dela ou de quem divide o contato
+/// com ela (a casa, a empresa). So' quem atende o pedido sabe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct EnvioEmDuvida {
+    /// O id do envio.
+    pub id: i64,
+    /// O nome de quem mandou.
+    pub nome: String,
+    /// Quando chegou (UTC).
+    pub recebida_em: String,
+    /// O canal por onde chegou.
+    pub origem_nome: String,
+    /// Veio com um documento que nao e' o da ficha (de outra pessoa, ou o CNPJ dela).
+    #[serde(default)]
+    pub outro_documento: bool,
+}
+
+/// Abrir a ficha de quem so' mandou um envio, para registrar o pedido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct PedidoDoEnvio {
+    /// Abrir mesmo havendo ficha com o mesmo documento, telefone ou e-mail (e' outra pessoa, que divide o contato).
+    pub ignorar_parecidas: bool,
+}
+
+/// A ficha por onde o pedido se atende.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FichaDoEnvio {
+    /// A ficha.
+    pub pessoa_id: i64,
+}
+
+/// Por quanto tempo guardar o envio descartado, que nunca virou ficha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuardaDeEnvios {
+    /// Dias depois do descarte ate' apagar o que identifica a pessoa, de 1 a 3650; 0 = guardar sempre (o padrao).
+    pub dias: i64,
+    /// A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).
+    pub rev: i64,
 }
 
 /// Os pedidos de agora: os abertos (do prazo mais curto ao mais longo) e as contas.
@@ -284,6 +332,9 @@ pub struct PreviaAnonimizacao {
     pub tarefas_abertas: i64,
     /// Envios do formulario ou de outro sistema que perdem o conteudo (os novos saem da fila).
     pub entradas: i64,
+    /// Envios com o contato da pessoa e outro nome: ficam como estao, salvo os que a confirmacao trouxer em `envios`.
+    #[serde(default)]
+    pub envios_em_duvida: Vec<EnvioEmDuvida>,
     /// Mesclas que perdem o registro e deixam de se desfazer.
     pub mesclas: i64,
     /// Anexos da ficha que somem (o arquivo e o nome; o fato fica na linha do tempo).
@@ -311,6 +362,8 @@ pub struct PedidoAnonimizacao {
     pub pedido_id: i64,
     /// O `hash` da previa que a pessoa viu.
     pub hash: String,
+    /// Dos `envios_em_duvida` da previa, os que quem atende confirmou serem da pessoa.
+    pub envios: Vec<i64>,
 }
 
 /// O que a anonimizacao fez.
