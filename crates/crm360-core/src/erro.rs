@@ -54,8 +54,8 @@ pub enum Erro {
     #[error("sem permissao")]
     SemPermissao,
     /// Outra gravacao segurou o banco alem da espera. Nada foi gravado; tentar de novo em instantes resolve.
-    #[error("banco ocupado")]
-    Ocupado,
+    #[error("banco ocupado: {0}")]
+    Ocupado(String),
     /// Falha que nao e' da pessoa: banco, disco. O texto vai so' para o registro do servidor.
     #[error("interno: {0}")]
     Interno(String),
@@ -70,7 +70,7 @@ impl Erro {
             Erro::Conflito(c) | Erro::NaoAutenticado(c) => c,
             Erro::Duplicidade(_) => "geral.duplicidade",
             Erro::SemPermissao => "geral.sem_permissao",
-            Erro::Ocupado => "geral.ocupado",
+            Erro::Ocupado(_) => "geral.ocupado",
             Erro::Interno(_) => "geral.interno",
         }
     }
@@ -84,7 +84,7 @@ impl Erro {
 impl From<sqlx::Error> for Erro {
     fn from(e: sqlx::Error) -> Self {
         if ocupado(&e) {
-            Erro::Ocupado
+            Erro::Ocupado(e.to_string())
         } else {
             Erro::Interno(e.to_string())
         }

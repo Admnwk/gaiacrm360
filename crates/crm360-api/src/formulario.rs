@@ -283,6 +283,14 @@ fn indisponivel() -> Response {
 }
 
 fn falha_interna(e: &Erro) -> Response {
+    if let Erro::Ocupado(causa) = e {
+        tracing::warn!(pedido = %crate::borda::id_do_pedido(), causa, "formulario recusado: banco ocupado");
+        let pagina = pagina_simples(&t("formulario.falhou"), &t("geral.ocupado"), "ocupado");
+        return crate::limite::com_espera(
+            html(StatusCode::SERVICE_UNAVAILABLE, pagina, &[]),
+            crate::erro::ESPERA_DO_OCUPADO,
+        );
+    }
     tracing::error!(pedido = %crate::borda::id_do_pedido(), erro = %e, "erro interno no formulario");
     html(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -412,6 +420,15 @@ pub(crate) async fn receber(
                 .map(|p| (p.campo, p.codigo.to_string()))
                 .collect();
             refazer(&e, &o, &chave, &v, &erros, None, agora).await
+        }
+        // nada foi gravado: a pagina volta com o que a pessoa escreveu, e o mesmo carimbo vale na segunda tentativa
+        Err(Erro::Ocupado(causa)) => {
+            tracing::warn!(pedido = %crate::borda::id_do_pedido(), causa, "envio recusado: banco ocupado");
+            let pagina = pagina_do_formulario(&o, v.get("carimbo"), &v, &[], Some("geral.ocupado"));
+            crate::limite::com_espera(
+                html(StatusCode::SERVICE_UNAVAILABLE, pagina, &o.sites),
+                crate::erro::ESPERA_DO_OCUPADO,
+            )
         }
         Err(x) => falha_interna(&x),
     }

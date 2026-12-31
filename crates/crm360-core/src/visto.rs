@@ -11,10 +11,11 @@
 //! primeiro registro de cada dia leva os de mais de um ano.
 //!
 //! Quem chama registra DEPOIS de ler e ANTES de responder: se o registro falha, a resposta nao sai. Com o banco so' ocupado,
-//! a resposta sai e o registro entra em seguida ([`crate::anotacao`]).
+//! a resposta sai e o registro entra em seguida, na ordem em que chegou.
 
 use crm360_tipos::acesso::{BuscaVistos, VistoEntrada, VistoFicha, VistoLista, Vistos};
-use time::OffsetDateTime;
+use sqlx::SqliteConnection;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::anotacao::anotar;
 use crate::banco::Banco;
@@ -35,9 +36,13 @@ pub async fn ficha(
     pessoa_id: i64,
     agora: OffsetDateTime,
 ) -> Resultado<()> {
-    let b = b.clone();
-    anotar("quem viu", move || {
-        let b = b.clone();
+    let o_que = format!(
+        "quem viu: usuario {usuario_id}, ficha {pessoa_id}, {}",
+        tempo::texto(agora)
+    );
+    let c = b.clone();
+    anotar(b, o_que, move || {
+        let b = c.clone();
         async move { gravar_ficha(&b, usuario_id, pessoa_id, agora).await }
     })
     .await
@@ -51,6 +56,8 @@ async fn gravar_ficha(
 ) -> Resultado<()> {
     let dia = tempo::data_texto(tempo::data_local(agora, b.fuso()));
     let em = tempo::texto(agora);
+    // o registro e o expurgo entram juntos: a tentativa repetida pelo banco ocupado nao conta duas vezes
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let vezes: i64 = sqlx::query_scalar(
         "INSERT INTO visto_ficha (dia, usuario_id, pessoa_id, vezes, primeiro_em, ultimo_em)
          VALUES (?1, ?2, ?3, 1, ?4, ?4)
@@ -62,11 +69,12 @@ async fn gravar_ficha(
     .bind(usuario_id)
     .bind(pessoa_id)
     .bind(&em)
-    .fetch_one(b.pool())
+    .fetch_one(&mut *tx)
     .await?;
     if vezes == 1 {
-        expurgar(b, agora).await?;
+        expurgar_em(&mut tx, b.fuso(), agora).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -77,9 +85,13 @@ pub async fn lista(
     linhas: i64,
     agora: OffsetDateTime,
 ) -> Resultado<()> {
-    let b = b.clone();
-    anotar("quem viu", move || {
-        let b = b.clone();
+    let o_que = format!(
+        "quem viu: usuario {usuario_id}, lista de {linhas}, {}",
+        tempo::texto(agora)
+    );
+    let c = b.clone();
+    anotar(b, o_que, move || {
+        let b = c.clone();
         async move { gravar_lista(&b, usuario_id, linhas, agora).await }
     })
     .await
@@ -93,6 +105,7 @@ async fn gravar_lista(
 ) -> Resultado<()> {
     let dia = tempo::data_texto(tempo::data_local(agora, b.fuso()));
     let em = tempo::texto(agora);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let consultas: i64 = sqlx::query_scalar(
         "INSERT INTO visto_lista (dia, usuario_id, consultas, linhas, primeiro_em, ultimo_em)
          VALUES (?1, ?2, 1, ?3, ?4, ?4)
@@ -105,11 +118,12 @@ async fn gravar_lista(
     .bind(usuario_id)
     .bind(linhas.max(0))
     .bind(&em)
-    .fetch_one(b.pool())
+    .fetch_one(&mut *tx)
     .await?;
     if consultas == 1 {
-        expurgar(b, agora).await?;
+        expurgar_em(&mut tx, b.fuso(), agora).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -124,9 +138,13 @@ pub async fn entradas(
     if ids.is_empty() {
         return Ok(());
     }
-    let (b, ids) = (b.clone(), ids.to_vec());
-    anotar("quem viu", move || {
-        let (b, ids) = (b.clone(), ids.clone());
+    let o_que = format!(
+        "quem viu: usuario {usuario_id}, entradas {ids:?}, {}",
+        tempo::texto(agora)
+    );
+    let (c, ids) = (b.clone(), ids.to_vec());
+    anotar(b, o_que, move || {
+        let (b, ids) = (c.clone(), ids.clone());
         async move { gravar_entradas(&b, usuario_id, &ids, agora).await }
     })
     .await
@@ -145,6 +163,7 @@ async fn gravar_entradas(
         ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
     );
     // `WHERE true` antes do ON CONFLICT: sem ele o SQLite le o ON como parte de um JOIN
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     let vezes: Vec<i64> = sqlx::query_scalar(
         "INSERT INTO visto_entrada (dia, usuario_id, entrada_id, vezes, primeiro_em, ultimo_em)
          SELECT ?1, ?2, e.id, 1, ?3, ?3 FROM entrada e
@@ -157,18 +176,30 @@ async fn gravar_entradas(
     .bind(usuario_id)
     .bind(&em)
     .bind(&lista)
-    .fetch_all(b.pool())
+    .fetch_all(&mut *tx)
     .await?;
     if vezes.contains(&1) {
-        expurgar(b, agora).await?;
+        expurgar_em(&mut tx, b.fuso(), agora).await?;
     }
+    tx.commit().await?;
     Ok(())
 }
 
 /// Tira os registros de mais de [`GUARDA_DIAS`] contados de `agora` e do registro mais novo de cada tabela (o que
 /// vier antes: o banco recusa apagar o que esta' na guarda do mais novo). Devolve quantos saiu.
 pub async fn expurgar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
-    let hoje = tempo::data_texto(tempo::data_local(agora, b.fuso()));
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let n = expurgar_em(&mut tx, b.fuso(), agora).await?;
+    tx.commit().await?;
+    Ok(n)
+}
+
+async fn expurgar_em(
+    c: &mut SqliteConnection,
+    fuso: UtcOffset,
+    agora: OffsetDateTime,
+) -> Resultado<u64> {
+    let hoje = tempo::data_texto(tempo::data_local(agora, fuso));
     let mut n = 0;
     for t in ["visto_ficha", "visto_lista", "visto_entrada"] {
         let sql = format!(
@@ -177,7 +208,7 @@ pub async fn expurgar(b: &Banco, agora: OffsetDateTime) -> Resultado<u64> {
         );
         n += sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&hoje)
-            .execute(b.pool())
+            .execute(&mut *c)
             .await?
             .rows_affected();
     }

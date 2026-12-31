@@ -3,41 +3,96 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Gravacao que acompanha uma leitura (quem viu o dado, quando a sessao foi usada). Com o banco ocupado por outra
-//! gravacao, a leitura responde assim mesmo e a anotacao continua tentando por tras: quem abre uma ficha nao espera a
-//! importacao do colega acabar. Qualquer outra falha sobe: o dado pessoal nao sai sem o registro de quem viu.
+//! gravacao, a leitura responde assim mesmo e a anotacao espera a vez na fila: quem abre uma ficha nao espera a importacao
+//! do colega acabar.
+//!
+//! O dado pessoal nao sai sem o registro de quem viu: a falha que nao e' de espera sobe, a fila cheia recusa, e fechar o
+//! banco espera a fila ([`Banco::fechar`]). Se o processo cai no meio, ou a anotacao da fila falha, o registro do servidor
+//! diz o que faltou gravar.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::Semaphore;
+use tokio::time::Instant;
 
+use crate::banco::Banco;
 use crate::erro::{Erro, Resultado};
-
-/// Quantas anotacoes gravam ao mesmo tempo. Cada uma segura uma conexao enquanto espera o banco: sem o limite, bastava uma
-/// duzia de telas abertas durante uma importacao para nao sobrar conexao para ler.
-static VAGAS: Semaphore = Semaphore::const_new(2);
 
 /// Quanto a resposta espera pela anotacao.
 const ESPERA: Duration = Duration::from_secs(1);
-/// Quantas vezes tenta. Cada tentativa ja' espera o banco por alguns segundos.
-const TENTATIVAS: u32 = 60;
-/// O intervalo entre as tentativas.
-const INTERVALO: Duration = Duration::from_secs(1);
+/// O intervalo entre as tentativas. Cada uma ja' espera o banco por alguns segundos.
+const INTERVALO: Duration = Duration::from_millis(200);
+/// Quantas esperam ao mesmo tempo. Daqui em diante a leitura e' recusada: "tente de novo em instantes".
+const TETO: usize = 500;
 
-/// Grava `anotar` agora, ou por tras se o banco esta' ocupado. `o_que` vai para o registro do servidor se nem assim
-/// gravou.
-pub async fn anotar<F, G>(o_que: &'static str, anotar: F) -> Resultado<()>
+/// A fila de um banco. Uma anotacao por vez, na ordem em que chegaram: cada uma segura uma conexao enquanto espera, e sem a
+/// fila uma duzia de telas abertas durante uma importacao nao deixava conexao para ler.
+#[derive(Debug)]
+pub(crate) struct Fila {
+    vez: Semaphore,
+    esperando: AtomicUsize,
+}
+
+impl Default for Fila {
+    fn default() -> Self {
+        Self {
+            vez: Semaphore::const_new(1),
+            esperando: AtomicUsize::new(0),
+        }
+    }
+}
+
+/// Um lugar na fila, que se devolve sozinho.
+struct Lugar(Arc<Fila>);
+
+impl Lugar {
+    fn pegar(fila: &Arc<Fila>) -> Resultado<Self> {
+        let lugar = Self(Arc::clone(fila));
+        if fila.esperando.fetch_add(1, Ordering::SeqCst) >= TETO {
+            return Err(Erro::Ocupado("a fila de anotacoes esta' cheia".into()));
+        }
+        Ok(lugar)
+    }
+}
+
+impl Drop for Lugar {
+    fn drop(&mut self) {
+        self.0.esperando.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Fila {
+    /// Espera a fila esvaziar, ate' `prazo`. Devolve quantas sobraram.
+    pub(crate) async fn esvaziar(&self, prazo: Duration) -> usize {
+        let fim = Instant::now() + prazo;
+        loop {
+            let n = self.esperando.load(Ordering::SeqCst);
+            if n == 0 || Instant::now() >= fim {
+                return n;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// Grava `anotar` agora, ou assim que o banco desocupar. `o_que` (so' ids e datas) vai para o registro do servidor se a
+/// anotacao da fila falhar.
+pub(crate) async fn anotar<F, G>(b: &Banco, o_que: String, anotar: F) -> Resultado<()>
 where
     F: Fn() -> G + Send + 'static,
     G: Future<Output = Resultado<()>> + Send,
 {
+    let fila = Arc::clone(b.fila());
+    let lugar = Lugar::pegar(&fila)?;
     let mut tarefa = tokio::spawn(async move {
-        for n in 1..=TENTATIVAS {
-            let vez = VAGAS.acquire().await;
-            let r = anotar().await;
-            drop(vez);
-            match r {
-                Err(Erro::Ocupado) if n < TENTATIVAS => tokio::time::sleep(INTERVALO).await,
+        let _lugar = lugar;
+        let _vez = fila.vez.acquire().await;
+        loop {
+            match anotar().await {
+                Err(Erro::Ocupado(_)) => tokio::time::sleep(INTERVALO).await,
                 Err(e) => {
                     tracing::error!(o_que, causa = %e, "a anotacao nao foi gravada");
                     return Err(e);
@@ -45,12 +100,11 @@ where
                 Ok(()) => return Ok(()),
             }
         }
-        Err(Erro::Ocupado)
     });
     match tokio::time::timeout(ESPERA, &mut tarefa).await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => Err(Erro::Interno(format!("{o_que}: {e}"))),
-        // segue por tras: soltar o `JoinHandle` nao cancela a tarefa
+        Ok(Err(e)) => Err(Erro::Interno(format!("anotacao: {e}"))),
+        // segue na fila: soltar o `JoinHandle` nao cancela a tarefa
         Err(_) => Ok(()),
     }
 }
@@ -62,8 +116,24 @@ mod testes {
     /// A falha que nao e' de espera sobe na hora: a resposta com o dado pessoal nao sai sem o registro.
     #[tokio::test]
     async fn a_falha_de_verdade_sobe() {
-        let r = anotar("teste", || async { Err(Erro::Interno("disco".into())) }).await;
+        let b = Banco::em_memoria().await.unwrap();
+        let r = anotar(&b, "teste".into(), || async {
+            Err(Erro::Interno("disco".into()))
+        })
+        .await;
         assert!(matches!(r, Err(Erro::Interno(_))), "{r:?}");
-        assert!(anotar("teste", || async { Ok(()) }).await.is_ok());
+        let r = anotar(&b, "teste".into(), || async { Ok(()) }).await;
+        assert!(r.is_ok());
+        assert_eq!(b.fila().esperando.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_fila_cheia_recusa_e_o_lugar_se_devolve() {
+        let fila = Arc::new(Fila::default());
+        let lugares: Vec<_> = (0..TETO).map(|_| Lugar::pegar(&fila).unwrap()).collect();
+        assert!(matches!(Lugar::pegar(&fila), Err(Erro::Ocupado(_))));
+        assert_eq!(fila.esvaziar(Duration::from_millis(30)).await, TETO);
+        drop(lugares);
+        assert_eq!(fila.esvaziar(Duration::ZERO).await, 0);
     }
 }

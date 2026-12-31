@@ -15,6 +15,7 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Importar uma planilha grande lia o cadastro inteiro a cada linha, e desfazer a importação lia os negócios e as tarefas a cada
   ficha: enquanto isso ninguém mais gravava. Agora o tempo cresce só com o tamanho da planilha.
 * Com o banco ocupado, abrir uma ficha, uma lista ou as entradas não falha mais: o registro de quem viu entra em seguida.
+* O formulário do site, com o banco ocupado, volta com o que a pessoa escreveu e pede para tentar de novo.
 
 ## 0.9.0 - 2026-12-31
 

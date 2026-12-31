@@ -327,9 +327,9 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
         return Err(Erro::NaoAutenticado("sessao.expirada"));
     };
     if agora - usada >= REGRAVAR_USO {
-        let (b, h) = (b.clone(), h.clone());
-        anotar("uso da sessao", move || {
-            let (b, h) = (b.clone(), h.clone());
+        let (c, h) = (b.clone(), h.clone());
+        anotar(b, "uso da sessao".into(), move || {
+            let (b, h) = (c.clone(), h.clone());
             async move {
                 // a tentativa atrasada nao volta a hora de um uso mais novo
                 sqlx::query("UPDATE sessao SET usada_em = max(usada_em, ?) WHERE token_hash = ?")
@@ -350,9 +350,9 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
 
 /// Apaga a sessao que nao vale mais. Ela ja' foi recusada: o banco ocupado nao muda a resposta.
 async fn apagar_por_tras(b: &Banco, token_hash: &str) -> Resultado<()> {
-    let (b, h) = (b.clone(), token_hash.to_string());
-    anotar("sessao vencida", move || {
-        let (b, h) = (b.clone(), h.clone());
+    let (c, h) = (b.clone(), token_hash.to_string());
+    anotar(b, "sessao vencida".into(), move || {
+        let (b, h) = (c.clone(), h.clone());
         async move { apagar(&b, &h).await }
     })
     .await

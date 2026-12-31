@@ -6680,6 +6680,14 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
         .execute(api.banco.pool())
         .await
         .unwrap();
+    let canal = api.formulario(&t, "Site", "", &[]).await;
+    let carimbo = carimbo_de(&api, &canal).await;
+    let campos = [
+        ("nome", "Rita Alves"),
+        ("email", "rita@exemplo.com.br"),
+        ("mensagem", "Quero um orcamento"),
+        ("carimbo", carimbo.as_str()),
+    ];
     let trava = api
         .banco
         .pool()
@@ -6696,7 +6704,20 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
     assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE, "{}", r.corpo);
     assert_eq!(r.corpo["erro"]["codigo"], "geral.ocupado");
     assert_eq!(r.headers[header::RETRY_AFTER], "5");
+    // o visitante do site recebe a pagina de volta com o que escreveu, e o segundo clique entra
+    let (st, h, html) = api
+        .pedir_texto(envio_do_formulario(&canal, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(h[header::RETRY_AFTER], "5");
+    assert!(html.contains("Quero um orcamento") && html.contains(&carimbo));
+    assert!(html.contains("tente de novo"), "{html}");
     drop(trava);
+    let (st, _, html) = api
+        .pedir_texto(envio_do_formulario(&canal, &campos, "192.0.2.1:1"))
+        .await;
+    assert_eq!(st, StatusCode::OK, "{html}");
+    assert_eq!(api.contagem(&t).await, 1);
     let r = api
         .enviar(
             "POST",

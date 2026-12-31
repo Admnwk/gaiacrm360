@@ -73,7 +73,7 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_que_esta_ocupado() {
     visto::ficha(&b, u, id, tempo::agora()).await.unwrap();
     assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
     let r = pessoa::salvar(&b, None, ana(), &Autor::sistema()).await;
-    assert!(matches!(r, Err(Erro::Ocupado)), "{r:?}");
+    assert!(matches!(r, Err(Erro::Ocupado(_))), "{r:?}");
     drop(trava);
     // solto o banco, o registro de quem viu entra sozinho
     let mut vistos = 0;
@@ -203,4 +203,72 @@ async fn desfazer_a_importacao_nao_le_as_tabelas_para_cada_ficha() {
             "{passo}"
         );
     }
+}
+
+/// O programa para com o banco ainda ocupado: fechar espera, e o registro de quem viu esta' la' na abertura seguinte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fechar_o_banco_espera_o_registro_de_quem_viu() {
+    let (p, b) = banco_em_arquivo("fechar").await;
+    let u = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    let id = pessoa::salvar(&b, None, ana(), &Autor::sistema())
+        .await
+        .unwrap()
+        .id;
+    let trava = b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let agora = tempo::agora();
+    visto::ficha(&b, u, id, agora).await.unwrap();
+    visto::ficha(&b, u, id, agora + time::Duration::seconds(5))
+        .await
+        .unwrap();
+    let solta = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drop(trava);
+    });
+    b.fechar().await;
+    solta.await.unwrap();
+    let s = Segredo::de_arquivo(&p.0.join("crm.segredo")).unwrap();
+    let db = p.0.join("crm.db");
+    let chave = cofre::abrir(&db, &s).unwrap();
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    // na ordem em que aconteceram, e cada uma contada uma vez
+    let v: (i64, String, String) =
+        sqlx::query_as("SELECT vezes, primeiro_em, ultimo_em FROM visto_ficha")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+    let depois = tempo::texto(agora + time::Duration::seconds(5));
+    assert_eq!(v, (2, tempo::texto(agora), depois));
+    b.fechar().await;
+}
+
+/// O expurgo que falha depois do registro desfaz os dois: a tentativa seguinte conta uma vez so' e expurga.
+#[tokio::test]
+async fn o_registro_e_o_expurgo_entram_juntos() {
+    let b = Banco::em_memoria().await.unwrap();
+    let u = b.criar_usuario_para_teste("ana", true).await.unwrap();
+    let id = pessoa::salvar(&b, None, ana(), &Autor::sistema())
+        .await
+        .unwrap()
+        .id;
+    let agora = tempo::agora();
+    let antigo = agora - time::Duration::days(400);
+    visto::lista(&b, u, 3, antigo).await.unwrap();
+    visto::ficha(&b, u, id, antigo).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TRIGGER falha_teste BEFORE DELETE ON visto_ficha BEGIN SELECT RAISE(ABORT, 'falha de teste'); END",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    assert!(visto::ficha(&b, u, id, agora).await.is_err());
+    sqlx::raw_sql("DROP TRIGGER falha_teste")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    visto::ficha(&b, u, id, agora).await.unwrap();
+    let vezes: Vec<i64> = sqlx::query_scalar("SELECT vezes FROM visto_ficha")
+        .fetch_all(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(vezes, [1], "uma vez, e o de mais de um ano saiu");
 }

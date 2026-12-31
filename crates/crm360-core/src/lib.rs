@@ -18,7 +18,7 @@
 mod acaso;
 pub mod andamento;
 pub mod anexo;
-pub mod anotacao;
+mod anotacao;
 mod arquivo_ao_lado;
 pub mod atencao;
 pub mod aviso_email;
