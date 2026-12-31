@@ -632,25 +632,42 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     };
     let com_pressa = tokio::select! {
         () = atender => false,
-        () = async {
-            janela_fechada().await;
-            tokio::time::sleep(DESPEDIDA_DA_JANELA).await;
-        } => true,
+        () = prazo_da_janela() => true,
     };
-    if com_pressa {
-        tracing::warn!(
-            "a janela fechou com pedido em andamento: ele foi cortado para o banco fechar a tempo"
-        );
-    }
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
-    banco.fechar().await;
+    if com_pressa {
+        tracing::warn!("a janela fechou com pedido em andamento: ele nao termina");
+        fechar_ate(&banco, PRAZO_DA_JANELA).await;
+    } else {
+        banco.fechar().await;
+    }
     tracing::info!("gaiacrm360 parou");
     Ok(())
 }
 
-/// Fechada a janela, o Windows da' uns 5 segundos ao processo: quanto deles vai para os pedidos em andamento. O resto e' do
+/// Fechada a janela, o Windows da' uns 5 segundos ao processo: este tanto para os pedidos em andamento, e outro tanto para o
 /// banco.
-const DESPEDIDA_DA_JANELA: std::time::Duration = std::time::Duration::from_secs(2);
+const PRAZO_DA_JANELA: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Termina quando os pedidos em andamento ja' nao podem mais esperar. So' o Windows tem essa pressa.
+async fn prazo_da_janela() {
+    if cfg!(windows) {
+        janela_fechada().await;
+        tokio::time::sleep(PRAZO_DA_JANELA).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Fecha o banco, ou desiste em `prazo`: um pedido que ainda segura uma conexao nao pode levar o processo a morrer no meio.
+/// O que ele nao confirmou o SQLite desfaz na proxima abertura. Devolve se fechou.
+async fn fechar_ate(banco: &Banco, prazo: std::time::Duration) -> bool {
+    let fechou = tokio::time::timeout(prazo, banco.fechar()).await.is_ok();
+    if !fechou {
+        tracing::warn!("o banco nao fechou a tempo: a proxima abertura desfaz o que ficou no meio");
+    }
+    fechou
+}
 
 /// Termina no Ctrl+C e, no Windows, quando a janela fecha ou o computador desliga (o sistema da' uns 5 segundos, e o processo
 /// so' cai antes se eles acabarem). Serve a varios ouvintes: cada um ouve o seu.
@@ -1066,6 +1083,33 @@ mod testes {
             b.fechar().await;
             std::fs::remove_dir_all(&pasta).unwrap();
         }
+    }
+
+    /// A janela fechou com um pedido segurando o banco: fechar desiste no prazo, e o gravado antes esta' la'.
+    #[tokio::test]
+    async fn fechar_o_banco_desiste_no_prazo() {
+        let pasta = std::env::temp_dir().join(format!("crm360-pressa-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let (db, seg) = (pasta.join("crm.db"), pasta.join("crm.segredo"));
+        let b = abrir(Some(db.clone()), Some(seg.clone()), true)
+            .await
+            .unwrap();
+        b.criar_usuario_para_teste("ana", true).await.unwrap();
+        let preso = b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let t0 = std::time::Instant::now();
+        let prazo = std::time::Duration::from_millis(300);
+        assert!(!fechar_ate(&b, prazo).await);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2));
+        drop(preso);
+        assert!(fechar_ate(&b, std::time::Duration::from_secs(10)).await);
+        let b = abrir(Some(db), Some(seg), true).await.unwrap();
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM usuario WHERE login = 'ana'")
+            .fetch_one(b.pool())
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        b.fechar().await;
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     /// A energia caiu entre o banco restaurado entrar e o cofre dele entrar.
