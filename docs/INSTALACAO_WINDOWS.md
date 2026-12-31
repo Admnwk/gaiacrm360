@@ -36,6 +36,7 @@ navegador padrão. O endereço é `http://127.0.0.1:8360/`.
 
 São duas janelas: a do servidor (preta, com o texto) e a tela do programa. Fechar a tela não para o programa: dois
 cliques no `gaiacrm360.exe` de novo abrem só a tela. Para parar o programa, feche a janela do servidor.
+O que aparece nela fica também na pasta `registro`, ao lado do banco: se a tela mostrar um erro com código, é ali que ele está.
 
 **Antes de cadastrar qualquer pessoa, guarde fora deste computador:**
 

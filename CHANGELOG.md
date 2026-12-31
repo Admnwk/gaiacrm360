@@ -6,12 +6,15 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Mudou
 
+* O registro do servidor vai também para a pasta `registro`, ao lado do banco (até 25 MB): fechada a janela, o código do erro que
+  a tela mostrou ainda se acha.
 * Simular uma importação só lê: não espera quem está gravando nem faz os outros esperarem.
 * API: com o banco ocupado por outra gravação, a resposta é 503 com `Retry-After` e o código `geral.ocupado` ("tente de novo
   em instantes"), em vez de 500. Nada foi gravado.
 
 ### Corrigido
 
+* Fechar a janela do servidor, ou desligar o computador, para o programa com calma, como o Ctrl+C.
 * Importar uma planilha grande lia o cadastro inteiro a cada linha, e desfazer a importação lia os negócios e as tarefas a cada
   ficha: enquanto isso ninguém mais gravava. Agora o tempo cresce só com o tamanho da planilha.
 * Com o banco ocupado, abrir uma ficha, uma lista ou as entradas não falha mais: o registro de quem viu entra em seguida.

@@ -50,6 +50,7 @@ mod atendimento;
 #[cfg(test)]
 mod compactar;
 mod rede;
+mod registro;
 
 const AJUDA: &str = "uso:
   gaiacrm360            sem nada (o duplo clique no Windows): o mesmo que `servir` e abre o navegador
@@ -629,16 +630,50 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     }
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
     banco.fechar().await;
+    tracing::info!("gaiacrm360 parou");
     Ok(())
 }
 
-/// Termina no Ctrl+C. Serve a varios ouvintes: cada um ouve o seu.
+/// Termina no Ctrl+C e, no Windows, quando a janela fecha ou o computador desliga (o sistema da' uns 5 segundos, e o processo
+/// so' cai antes se eles acabarem). Serve a varios ouvintes: cada um ouve o seu.
 async fn pedido_de_parar() {
-    if let Err(e) = tokio::signal::ctrl_c().await {
-        // sem o sinal, o Ctrl+C nao para com calma, mas o servidor nao pode cair por isso
-        tracing::warn!(erro = %e, "Ctrl+C nao sera' ouvido: para parar, feche a janela");
+    tokio::select! {
+        () = ouvir("Ctrl+C", tokio::signal::ctrl_c()) => {}
+        () = janela_fechada() => {}
+    }
+}
+
+/// Espera o sinal. Sem conseguir ouvi-lo, espera para sempre: o servidor nao pode cair por isso.
+async fn ouvir(nome: &str, sinal: impl std::future::Future<Output = std::io::Result<()>>) {
+    if let Err(e) = sinal.await {
+        tracing::warn!(erro = %e, "{nome} nao sera' ouvido");
         std::future::pending::<()>().await;
     }
+}
+
+#[cfg(windows)]
+async fn janela_fechada() {
+    use tokio::signal::windows::{ctrl_close, ctrl_shutdown};
+    tokio::select! {
+        () = ouvir("o fechar da janela", async {
+            ctrl_close()?.recv().await;
+            Ok(())
+        }) => {}
+        () = ouvir("o desligar do computador", async {
+            ctrl_shutdown()?.recv().await;
+            Ok(())
+        }) => {}
+    }
+}
+
+#[cfg(unix)]
+async fn janela_fechada() {
+    use tokio::signal::unix::{signal, SignalKind};
+    ouvir("o pedido de terminar", async {
+        signal(SignalKind::terminate())?.recv().await;
+        Ok(())
+    })
+    .await;
 }
 
 /// O uso pela rede, quando o administrador ligou: o certificado para o IP de agora, o ouvinte HTTPS e o roteador dele
@@ -889,15 +924,33 @@ async fn comando_restaurar(o: Opcoes) -> Result<(), String> {
     Ok(())
 }
 
+/// O registro vai para a janela e, no servidor, tambem para `registro/gaiacrm360.log`, ao lado do banco.
+fn iniciar_registro(o: &Opcoes) {
+    use tracing_subscriber::fmt::writer::MakeWriterExt as _;
+    let nivel = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    // sem cor: os codigos dela sujariam o arquivo
+    let base = tracing_subscriber::fmt()
+        .with_env_filter(nivel)
+        .with_ansi(false);
+    if o.comando != "servir" {
+        base.with_writer(std::io::stderr).init();
+        return;
+    }
+    let pasta = registro::pasta(&o.banco.clone().unwrap_or_else(banco_padrao));
+    match registro::Registro::abrir(&pasta) {
+        Ok(r) => base
+            .with_writer(std::io::stderr.and(std::sync::Mutex::new(r)))
+            .init(),
+        Err(e) => {
+            base.with_writer(std::io::stderr).init();
+            tracing::warn!(erro = %e, "o registro em arquivo nao abriu: ele fica so' nesta janela");
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        .init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let o = match ler_opcoes(&args) {
         Ok(o) => o,
@@ -906,6 +959,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    iniciar_registro(&o);
     let r = match o.comando.as_str() {
         "servir" => servir(o).await,
         "redefinir-senha" => redefinir(o).await,
