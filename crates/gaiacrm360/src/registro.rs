@@ -180,6 +180,8 @@ mod testes {
             std::fs::read_to_string(p.join("a.log")).unwrap(),
             "linha 0002\nlinha 0003\nlinha 0004\nlinha 0005\nlinha 0006\n"
         );
+        // curta, longe de encher de novo: a linha seguinte ja' tenta
+        r.write_all(b"curta\n").unwrap();
         std::fs::remove_dir_all(&estorvo).unwrap();
         std::fs::remove_dir_all(r.anterior(4)).unwrap();
         r.write_all(b"depois\n").unwrap();
@@ -187,7 +189,7 @@ mod testes {
             std::fs::read_to_string(p.join("a.log")).unwrap(),
             "depois\n"
         );
-        assert!(ler(&r, 1).ends_with("linha 0006\n"));
+        assert!(ler(&r, 1).ends_with("linha 0006\ncurta\n"));
         drop(r);
         std::fs::remove_dir_all(&p).unwrap();
     }
