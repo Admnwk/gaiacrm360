@@ -2018,53 +2018,94 @@ async fn o_vinculo_que_sumiu_com_a_eliminacao_sai_da_mescla_dos_outros() {
     assert_eq!(de_quem, fica);
 }
 
-/// A pessoa mandou o formulario com o CNPJ da empresa: eliminada a pessoa, a empresa continua podendo ser cadastrada.
+/// O que cada envio poe na lista de supressao: so' o que e' da pessoa que pediu.
 #[tokio::test]
-async fn o_documento_de_outro_no_envio_confirmado_nao_vai_para_a_lista_de_supressao() {
+async fn da_lista_de_supressao_so_o_que_e_da_pessoa_no_envio() {
     const CNPJ: &str = "11222333000181";
-    let b = banco().await;
-    let eu = usuario(&b, "admin").await;
-    let id = helena(&b).await;
-    let origem = canal(&b).await;
-    let e = Envio {
-        nome: "Padaria Prado".into(),
-        documento: CNPJ.into(),
-        email: EMAIL.into(),
-        telefone: "(34) 3333-4444".into(),
-        ..Default::default()
-    };
-    let da_empresa = entrada::receber(&b, origem, "", &e, tempo::agora())
-        .await
-        .unwrap()
-        .id;
-    eliminar_com(&b, id, &eu, vec![da_empresa]).await;
-    assert_eq!(
-        entrada::por_id(&b, da_empresa).await.unwrap().nome,
-        MARCADOR
-    );
-    let planilha =
-        "Nome;CNPJ;Telefone\nPadaria;11.222.333/0001-81;\nBalcao da padaria;;34 3333-4444\n";
-    let p = PedidoImportacao {
-        arquivo: "clientes.csv".into(),
-        conteudo: BASE64.encode(planilha.as_bytes()),
-        mapa: None,
-        campos: None,
-    };
-    let (_, s) = importacao::importar(&b, &p, &Autor::sistema(), tempo::agora())
-        .await
-        .unwrap();
-    assert_eq!(s.criar, 2, "{:?}", s.linhas);
-
-    // a ficha sem documento, com o mesmo nome: o CNPJ e' dela, a nao ser que outra ficha ja' o tenha
-    let e = PessoaEntrada {
-        nome: "Rita Alves".into(),
-        contatos: vec![contato(TipoContato::Email, "rita@exemplo.com.br")],
-        ..Default::default()
-    };
-    let rita = pessoa::salvar(&b, None, e, &eu).await.unwrap().id;
-    for (doc, vai) in [(CNPJ, false), (OUTRO_CPF, true)] {
-        enviar_com(&b, origem, "Rita Alves", doc, "rita@exemplo.com.br").await;
+    const NOVO: &str = "novo@exemplo.com.br";
+    // (documento da ficha, nome no envio, documento no envio, outra ficha com esse documento e o e-mail novo,
+    //  vai o documento, vai o e-mail novo)
+    for (da_ficha, nome, doc, outra, vai_doc, vai_email) in [
+        // a empresa em que trabalha: nem o CNPJ nem o contato da empresa
+        (CPF, "Padaria Prado", CNPJ, false, false, false),
+        ("", "Padaria Prado", CNPJ, false, false, false),
+        // ela mesma, com o CNPJ do negocio dela: o contato e' dela
+        (CPF, "Rita Alves", CNPJ, false, false, true),
+        ("", "Rita Alves", CNPJ, false, true, true),
+        // o que ja' e' de outra ficha fica com ela
+        ("", "Rita Alves", CNPJ, true, false, false),
+        // quem atende confirmou, e um CPF e' de pessoa
+        ("", "R. Alves Costa", OUTRO_CPF, false, true, true),
+        // sem documento no envio
+        (CPF, "Rita A. Costa", "", false, false, true),
+    ] {
+        let caso = format!("{da_ficha:?} {nome} {doc:?} {outra}");
+        let b = banco().await;
+        let eu = usuario(&b, "admin").await;
+        let origem = canal(&b).await;
+        let com = |nome: &str, documento: &str, contatos: Vec<Contato>| PessoaEntrada {
+            nome: nome.into(),
+            documento: documento.into(),
+            tipo: if documento.len() == 14 {
+                crm360_tipos::pessoa::TipoPessoa::Juridica
+            } else {
+                Default::default()
+            },
+            contatos,
+            ignorar_parecidas: true,
+            ..Default::default()
+        };
+        let e = com(
+            "Rita Alves",
+            da_ficha,
+            vec![contato(TipoContato::Telefone, FONE)],
+        );
+        let rita = pessoa::salvar(&b, None, e, &eu).await.unwrap().id;
+        if outra {
+            let e = com("Padaria", doc, vec![contato(TipoContato::Email, NOVO)]);
+            pessoa::salvar(&b, None, e, &eu).await.unwrap();
+        }
+        let e = Envio {
+            nome: nome.into(),
+            documento: doc.into(),
+            email: NOVO.into(),
+            telefone: FONE.into(),
+            ..Default::default()
+        };
+        let envio = entrada::receber(&b, origem, "", &e, tempo::agora())
+            .await
+            .unwrap()
+            .id;
         let g = grupo(&b, rita).await;
-        assert_eq!(g.chaves.contains(&format!("doc:{doc}")), vai, "{g:?}");
+        eliminar_com(&b, rita, &eu, g.em_duvida).await;
+        let l = entrada::por_id(&b, envio).await.unwrap();
+        assert_eq!(l.nome, MARCADOR, "{caso}");
+        // a planilha com um dado de cada vez diz o que ficou na lista
+        let barrada = |cabecalho: &'static str, valor: &str| {
+            let planilha = format!("Nome;{cabecalho}\nQualquer Nome;{valor}\n");
+            let p = PedidoImportacao {
+                arquivo: "clientes.csv".into(),
+                conteudo: BASE64.encode(planilha.as_bytes()),
+                mapa: None,
+                campos: None,
+            };
+            let b = b.clone();
+            async move {
+                let (_, s) = importacao::importar(&b, &p, &Autor::sistema(), tempo::agora())
+                    .await
+                    .unwrap();
+                s.linhas
+                    .iter()
+                    .any(|l| l.motivo == "importacao.titular_suprimido")
+            }
+        };
+        assert!(
+            barrada("Telefone", FONE).await,
+            "{caso}: o contato da ficha"
+        );
+        assert_eq!(barrada("E-mail", NOVO).await, vai_email, "{caso}: e-mail");
+        if !doc.is_empty() {
+            assert_eq!(barrada("CPF/CNPJ", doc).await, vai_doc, "{caso}: documento");
+        }
     }
 }

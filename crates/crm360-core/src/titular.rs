@@ -210,29 +210,53 @@ async fn grupo_com(c: &mut SqliteConnection, id: i64, confirmados: &[i64]) -> Re
     let mut documentos: BTreeSet<String> = docs.iter().cloned().collect();
     let mut chaves: BTreeSet<String> = docs.iter().map(|d| format!("doc:{d}")).collect();
     chaves.extend(contatos.iter().map(|k| format!("contato:{k}")));
+    // de cada envio: o que ele traz, se esta' ligado a' ficha, e o que ja' e' de outra ficha ativa
+    let de_outra = |condicao: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM pessoa x WHERE x.excluido_em IS NULL AND x.id NOT IN {p} AND {condicao})"
+        )
+    };
+    let contato_de_outra = |coluna: &str| {
+        de_outra(&format!(
+            "x.id IN (SELECT pessoa_id FROM pessoa_contato WHERE chave = e.{coluna})"
+        ))
+    };
     let dos_envios = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT documento, telefone_chave, email_chave,
-                documento <> '' AND EXISTS (SELECT 1 FROM pessoa x WHERE x.documento = entrada.documento
-                                            AND x.excluido_em IS NULL AND x.id NOT IN {p})
-         FROM entrada WHERE id IN {}",
+        "SELECT e.documento, e.nome,
+                COALESCE(e.pessoa_id IN {p}, 0)
+                    OR e.id IN (SELECT alvo_id FROM evento WHERE alvo = 'entrada' AND tipo = '{ficha_do_envio}'
+                                AND pessoa_id IN {p}),
+                {}, e.telefone_chave, {}, e.email_chave, {}
+         FROM entrada e WHERE e.id IN {}",
+        de_outra("x.documento = e.documento"),
+        contato_de_outra("telefone_chave"),
+        contato_de_outra("email_chave"),
         lista(&entradas)
     )))
     .fetch_all(&mut *c)
     .await?;
     for r in dos_envios {
-        let (d, t, e): (String, String, String) = (r.get(0), r.get(1), r.get(2));
-        let de_outra_ficha: bool = r.get(3);
+        let (d, nome): (String, String) = (r.get(0), r.get(1));
+        let dela = r.get::<bool, _>(2) || nomes.contains(&texto::comparavel(&nome));
         if !d.is_empty() {
-            documentos.insert(d.clone());
-            // o documento nao e' o dela (a empresa em que trabalha): quem pediu foi a pessoa, e a empresa continua podendo
-            // ser cadastrada
-            if !docs.contains(&d) && (!docs.is_empty() || de_outra_ficha) {
+            // o documento de outro (a empresa em que trabalha) nao vai para a lista: quem pediu foi a pessoa, e a empresa
+            // continua podendo ser cadastrada. Sem documento na ficha, o do envio com o nome dela, ou um CPF, e' dela
+            let doc_dela = docs.contains(&d)
+                || (docs.is_empty() && !r.get::<bool, _>(3) && (dela || d.len() == 11));
+            if doc_dela {
+                chaves.insert(format!("doc:{d}"));
+            }
+            documentos.insert(d);
+            if !doc_dela && !dela {
+                // e o contato que veio junto e' da empresa
                 continue;
             }
-            chaves.insert(format!("doc:{d}"));
         }
-        for k in [t, e].into_iter().filter(|k| !k.is_empty()) {
-            chaves.insert(format!("contato:{k}"));
+        for (chave, de_outra_ficha) in [(4, 5), (6, 7)] {
+            let k: String = r.get(chave);
+            if !k.is_empty() && !r.get::<bool, _>(de_outra_ficha) {
+                chaves.insert(format!("contato:{k}"));
+            }
         }
     }
     Ok(Grupo {
