@@ -1732,21 +1732,15 @@ fn com_binds<'q>(
     q
 }
 
-/// O documento, telefone ou e-mail inteiro que o texto da busca e' (na forma de comparar), se for um: a busca por ele diz de
-/// quem e' o numero, ate' para quem ve os contatos mascarados.
+/// O telefone, e-mail ou documento inteiro que o texto da busca e', se for um: a busca por ele diz de quem e' o numero, ate'
+/// para quem ve os contatos mascarados. Sai na forma de comparar: o mesmo numero em outra grafia e' o mesmo valor. So' o
+/// documento que confere os digitos conta: outro nenhuma ficha tem, e um nome comprido nao e' documento.
 pub fn dado_inteiro(b: &Banco, texto: &str) -> Option<String> {
     let t = texto.trim();
-    let doc = documento::normalizar(t);
     let pais = b.pais();
-    let achados: Vec<String> = [
-        (doc.len() >= 11).then_some(doc),
-        pais.telefone_chave(t),
-        pais.email_chave(t),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!achados.is_empty()).then(|| achados.join("|"))
+    pais.telefone_chave(t)
+        .or_else(|| pais.email_chave(t))
+        .or_else(|| Some(documento::normalizar(t)).filter(|d| documento::classificar(d).is_some()))
 }
 
 /// O WHERE da lista (texto, estagio, etiqueta, tipo, responsavel, campo e segmento), sem o cursor.

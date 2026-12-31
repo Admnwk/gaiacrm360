@@ -648,6 +648,45 @@ pub(crate) fn ouvir_teclas(atalho: impl Fn(&Tecla) -> bool + 'static) {
     let _ = atalho;
 }
 
+/// Avisa que a pessoa mexeu na pagina (tecla, toque ou rolagem, em qualquer lugar dela), uma vez so' ligado. Ouve o
+/// documento, na descida: a tecla com o foco fora dos campos nao passa por elemento nenhum da tela.
+pub(crate) fn ouvir_uso(mexeu: impl Fn() + 'static) {
+    use std::cell::Cell;
+    thread_local! {
+        static LIGADO: Cell<bool> = const { Cell::new(false) };
+    }
+    if LIGADO.with(|l| l.replace(true)) {
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::closure::Closure;
+        use wasm_bindgen::JsCast;
+        let Some(documento) = web_sys::window().and_then(|j| j.document()) else {
+            return;
+        };
+        let ouvinte = Closure::<dyn FnMut()>::new(mexeu);
+        for evento in EVENTOS_DE_USO {
+            // CALADO-OK: sem o ouvinte, a sessao parada pede a senha de novo; o que a pessoa faz na tela ainda conta
+            let _ = documento.add_event_listener_with_callback_and_bool(
+                evento,
+                ouvinte.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+        // vive enquanto a pagina viver
+        ouvinte.forget();
+    }
+    #[cfg(app)]
+    app::ouvir(SCRIPT_USO, move |_: bool| mexeu());
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    drop(mexeu);
+}
+
+/// O que conta como mexer na tela.
+#[cfg(any(test, target_arch = "wasm32"))]
+const EVENTOS_DE_USO: [&str; 3] = ["keydown", "pointerdown", "wheel"];
+
 /// O que esta sob o ponto da janela: o atributo `data-etapa` ou `data-fechar` (nome sem o `data-`, valor) do
 /// elemento mais proximo que tem um deles.
 pub(crate) fn sob_o_ponto(x: f64, y: f64, quando: impl FnOnce(Option<(String, String)>) + 'static) {
@@ -768,6 +807,13 @@ const SCRIPT_TECLAS: &str = "document.addEventListener('keydown', (e) => {
   const editavel = tag === 'input' || tag === 'textarea' || tag === 'select' || !!(a && a.isContentEditable);
   dioxus.send({ tecla: e.key, editavel, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, folha: !!document.querySelector('.veu') });
 });
+await new Promise(() => {});";
+
+/// Um aviso por segundo basta (a rolagem dispara dezenas).
+#[cfg(any(test, app))]
+const SCRIPT_USO: &str = "let antes = 0;
+const mexeu = () => { const t = Date.now(); if (t - antes >= 1000) { antes = t; dioxus.send(true); } };
+for (const n of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(n, mexeu, true);
 await new Promise(() => {});";
 
 #[cfg(any(test, app))]
@@ -1182,6 +1228,16 @@ mod testes {
         assert!(script_focar("busca-global").contains("getElementById(\"busca-global\")"));
         assert!(script_abrir("https://wa.me/5511").contains("assign(\"https://wa.me/5511\")"));
         assert!(SCRIPT_ESCURO.contains("matchMedia('(prefers-color-scheme: dark)').matches"));
+    }
+
+    #[test]
+    fn o_aplicativo_ouve_os_mesmos_eventos_de_uso() {
+        for evento in super::EVENTOS_DE_USO {
+            assert!(
+                super::SCRIPT_USO.contains(&format!("'{evento}'")),
+                "{evento}"
+            );
+        }
     }
 
     #[test]

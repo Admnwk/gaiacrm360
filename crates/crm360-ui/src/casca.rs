@@ -165,6 +165,7 @@ pub(crate) fn Casca() -> Element {
     let mut minuto = use_signal(|| 0_u32);
     // ninguem mexeu na tela desde o minuto anterior: o pedido e' so' dela, e a sessao parada continua vencendo
     let mut sem_uso = use_signal(|| false);
+    use_hook(|| crate::plataforma::ouvir_uso(mexeu));
     use_future(move || async move {
         // fora do navegador `esperar` nao espera: o laco so' giraria
         if cfg!(not(target_arch = "wasm32")) {
@@ -255,9 +256,6 @@ pub(crate) fn Casca() -> Element {
     rsx! {
         div {
             class: if recolhida() { "casca recolhida" } else { "casca" },
-            onkeydown: move |_| mexeu(),
-            onpointerdown: move |_| mexeu(),
-            onwheel: move |_| mexeu(),
             header { class: if algum_menu { "topo com-menu" } else { "topo" },
                 Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
                 BuscaGlobal { ao_criar: abrir }

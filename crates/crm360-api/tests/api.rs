@@ -6787,6 +6787,20 @@ async fn quem_ve_mascarado_nao_testa_numeros_em_serie() {
     let vende = api.logado("vende", Perfil::Vendedor).await;
     let uri = |n: usize| format!("/api/v1/pessoas?texto=349{n:08}");
     let teto = crm360_api::BUSCAS_INTEIRAS_POR_HORA;
+    // nome comprido nao e' numero, por mais que se digite; e o mesmo telefone em outra grafia e' o mesmo
+    let letra = |n: usize| char::from(b'a' + u8::try_from(n % 26).unwrap());
+    let mut livres: Vec<String> = (0..=teto)
+        .map(|n| format!("Maria%20Aparecida%20{}{}", letra(n / 26), letra(n)))
+        .collect();
+    livres.extend(["(34)%2090000-0000", "%2B5534900000000", "34%2090000%200000"].map(String::from));
+    for texto in &livres {
+        for caminho in ["pessoas?texto", "busca?q"] {
+            let r = api
+                .get(&format!("/api/v1/{caminho}={texto}"), Some(&consulta))
+                .await;
+            assert_eq!(r.status, StatusCode::OK, "{texto}");
+        }
+    }
     for n in 0..teto {
         assert_eq!(
             api.get(&uri(n), Some(&consulta)).await.status,
@@ -6799,6 +6813,8 @@ async fn quem_ve_mascarado_nao_testa_numeros_em_serie() {
         format!("/api/v1/busca?q=349{teto:08}"),
         "/api/v1/pessoas?texto=ana@exemplo.com.br".to_string(),
         "/api/v1/pessoas?texto=529.982.247-25".to_string(),
+        // o que a busca corta (depois de 80 caracteres) nao esconde o e-mail
+        format!("/api/v1/busca?q=a@b.co{}x", "%20".repeat(80)),
     ] {
         let r = api.get(&caminho, Some(&consulta)).await;
         assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{caminho}");

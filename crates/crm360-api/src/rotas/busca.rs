@@ -10,7 +10,7 @@ use axum::Json;
 use crm360_core::busca::{self, Fontes};
 use crm360_core::{tempo, visto};
 use crm360_tipos::acesso::Permissao;
-use crm360_tipos::busca::{BuscaGlobal, ResultadoBusca};
+use crm360_tipos::busca::{termo, BuscaGlobal, ResultadoBusca};
 use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -39,7 +39,10 @@ async fn buscar(
     Consulta(b): Consulta<BuscaGlobal>,
 ) -> ResLimitada<Json<ResultadoBusca>> {
     s.exigir_senha_propria()?;
-    limitar_busca_inteira(&e, &s, &b.q)?;
+    // o que a busca vai mesmo procurar, ja' cortado
+    if let Some(procurado) = termo(&b.q) {
+        limitar_busca_inteira(&e, &s, &procurado)?;
+    }
     let perfil = s.eu.perfil;
     let fontes = Fontes {
         pessoas: perfil.pode(Permissao::PessoaLer),
