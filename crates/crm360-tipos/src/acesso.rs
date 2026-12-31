@@ -21,6 +21,10 @@ pub enum Perfil {
     Consulta,
 }
 
+/// O cabecalho do pedido que a tela faz sozinha, sem ninguem mexer (o numero do menu, a cada minuto): nao conta como uso da
+/// sessao.
+pub const CABECALHO_SEM_USO: &str = "x-crm360-sem-uso";
+
 /// O que se pode fazer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

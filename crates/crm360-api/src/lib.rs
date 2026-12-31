@@ -21,6 +21,7 @@ use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 mod borda;
+mod caminho;
 mod erro;
 mod face;
 pub mod formulario;
@@ -56,7 +57,12 @@ pub struct Estado {
     /// O uso pela rede que esta valendo (o executavel abriu o ouvinte HTTPS); sem ele, a rede nao esta em uso.
     pub(crate) rede: Option<Arc<RedeEmUso>>,
     pub(crate) limite_de_consulta: Arc<limite::Janela<i64>>,
+    pub(crate) buscas_inteiras: Arc<limite::Distintos>,
 }
+
+/// Documentos, telefones e e-mails inteiros, diferentes, que cada usuario que ve o dado mascarado procura por hora. Atende
+/// quem confere um cadastro e outro; quem testa numeros em serie para descobrir o que a mascara esconde para aqui.
+pub const BUSCAS_INTEIRAS_POR_HORA: usize = 60;
 
 /// Consultas de CNPJ e CEP por usuario por minuto (a memoria local conta tambem): folga para quem cadastra, segura
 /// quem tenta varrer numeros e fazer o servico publico bloquear este servidor.
@@ -126,6 +132,10 @@ impl Estado {
             consulta: None,
             email: None,
             rede: None,
+            buscas_inteiras: Arc::new(limite::Distintos::novo(
+                BUSCAS_INTEIRAS_POR_HORA,
+                std::time::Duration::from_secs(3600),
+            )),
             limite_de_consulta: Arc::new(limite::Janela::nova(
                 CONSULTAS_POR_MINUTO,
                 std::time::Duration::from_secs(60),

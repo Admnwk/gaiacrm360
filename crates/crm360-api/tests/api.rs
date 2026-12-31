@@ -271,6 +271,17 @@ async fn primeira_entrada_com_senha_provisoria_so_deixa_trocar_a_senha() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.corpo["erro"]["codigo"], "sessao.senha_provisoria");
     assert_eq!(api.get("/api/v1/eu", Some(&t)).await.status, StatusCode::OK);
+    // nem as rotas sem permissao propria
+    for uri in ["/api/v1/busca?q=ana", "/api/v1/eu/avisos"] {
+        let r = api.get(uri, Some(&t)).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(r.corpo["erro"]["codigo"], "sessao.senha_provisoria");
+    }
+    let ligar = json!({"lead": true, "resumo": true});
+    let r = api
+        .enviar("PUT", "/api/v1/eu/avisos", Some(&t), ligar)
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.corpo);
     let r = api
         .enviar(
             "PUT",
@@ -6736,4 +6747,156 @@ async fn com_o_banco_ocupado_ler_responde_e_gravar_diz_para_tentar_de_novo() {
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.corpo);
     api.banco.fechar().await;
     let _ = std::fs::remove_dir_all(&pasta);
+}
+
+/// Duas paginas abertas no mesmo segundo sao dois visitantes: o segundo contato nao se perde como repeticao do primeiro.
+#[tokio::test]
+async fn dois_visitantes_no_mesmo_segundo_viram_dois_contatos() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let chave = api.formulario(&t, "Site", "", &[]).await;
+    let antes = crm360_core::tempo::agora() - time::Duration::seconds(10);
+    for (nome, telefone) in [("Ana", "(34) 99999-0001"), ("Bia", "(34) 99999-0002")] {
+        let c = crm360_core::entrada::carimbo(&api.banco, &chave, antes)
+            .await
+            .unwrap();
+        let campos = [
+            ("nome", nome),
+            ("telefone", telefone),
+            ("mensagem", "Quero um orcamento"),
+            ("site", ""),
+            ("carimbo", c.as_str()),
+        ];
+        // o clique dobrado de cada um continua valendo uma vez
+        for _ in 0..2 {
+            let (st, _, html) = api
+                .pedir_texto(envio_do_formulario(&chave, &campos, "192.0.2.1:1"))
+                .await;
+            assert_eq!(st, StatusCode::OK);
+            assert!(html.contains("Recebemos seu contato"), "{html}");
+        }
+    }
+    assert_eq!(api.contagem(&t).await, 2);
+}
+
+/// Quem ve o contato mascarado procura um numero e outro; em serie, para descobrir de quem e' cada um, para no limite.
+#[tokio::test]
+async fn quem_ve_mascarado_nao_testa_numeros_em_serie() {
+    let api = Api::nova().await;
+    let consulta = api.logado("leitor", Perfil::Consulta).await;
+    let vende = api.logado("vende", Perfil::Vendedor).await;
+    let uri = |n: usize| format!("/api/v1/pessoas?texto=349{n:08}");
+    let teto = crm360_api::BUSCAS_INTEIRAS_POR_HORA;
+    // nome comprido nao e' numero, por mais que se digite; e o mesmo telefone em outra grafia e' o mesmo
+    let letra = |n: usize| char::from(b'a' + u8::try_from(n % 26).unwrap());
+    let mut livres: Vec<String> = (0..=teto)
+        .map(|n| format!("Maria%20Aparecida%20{}{}", letra(n / 26), letra(n)))
+        .collect();
+    livres.extend(["(34)%2090000-0000", "%2B5534900000000", "34%2090000%200000"].map(String::from));
+    for texto in &livres {
+        for caminho in ["pessoas?texto", "busca?q"] {
+            let r = api
+                .get(&format!("/api/v1/{caminho}={texto}"), Some(&consulta))
+                .await;
+            assert_eq!(r.status, StatusCode::OK, "{texto}");
+        }
+    }
+    for n in 0..teto {
+        for quem in [&consulta, &vende] {
+            assert_eq!(api.get(&uri(n), Some(quem)).await.status, StatusCode::OK);
+        }
+    }
+    for caminho in [
+        uri(teto),
+        format!("/api/v1/pessoas/contagem?texto=349{teto:08}"),
+        format!("/api/v1/busca?q=349{teto:08}"),
+        "/api/v1/pessoas?texto=ana@exemplo.com.br".to_string(),
+        "/api/v1/pessoas?texto=529.982.247-25".to_string(),
+        // o que a busca corta (depois de 80 caracteres) nao esconde o e-mail
+        format!("/api/v1/busca?q=a@b.co{}x", "%20".repeat(80)),
+    ] {
+        let r = api.get(&caminho, Some(&consulta)).await;
+        assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS, "{caminho}");
+        assert_eq!(r.corpo["erro"]["codigo"], "pessoa.muitas_buscas");
+        assert!(r.headers.contains_key(header::RETRY_AFTER));
+        assert_eq!(api.get(&caminho, Some(&vende)).await.status, StatusCode::OK);
+    }
+    // o que ja' procurou, e o nome, continuam
+    for caminho in [uri(0), "/api/v1/pessoas?texto=ana".to_string()] {
+        assert_eq!(
+            api.get(&caminho, Some(&consulta)).await.status,
+            StatusCode::OK
+        );
+    }
+}
+
+/// Dois CPFs que lembram o mesmo telefone (com o zero da operadora e com o nono digito) sao dois valores no limite.
+#[tokio::test]
+async fn dois_documentos_que_lembram_o_mesmo_telefone_contam_dois() {
+    use crm360_core::documento::cpf_valido;
+    let banco = Banco::em_memoria().await.unwrap();
+    let (a, b) = (0..10_000_000)
+        .map(|n| (format!("0157{n:07}"), format!("1597{n:07}")))
+        .find(|(a, b)| cpf_valido(a) && cpf_valido(b))
+        .unwrap();
+    let telefone = |t: &str| banco.pais().telefone_chave(t);
+    assert_eq!(telefone(&a), telefone(&b));
+    let valor = |t: &str| crm360_core::pessoa::dado_inteiro(&banco, t).unwrap();
+    assert_ne!(valor(&a), valor(&b));
+}
+
+/// O pedido que a tela faz sozinha nao regrava a hora de uso da sessao.
+#[tokio::test]
+async fn o_pedido_que_a_tela_faz_sozinha_nao_segura_a_sessao() {
+    let api = Api::nova().await;
+    let t = api.logado("ana", Perfil::Vendedor).await;
+    let velha = crm360_core::tempo::texto(crm360_core::tempo::agora() - time::Duration::minutes(9));
+    sqlx::query("UPDATE sessao SET usada_em = ?")
+        .bind(&velha)
+        .execute(api.banco.pool())
+        .await
+        .unwrap();
+    let usada = || async {
+        sqlx::query_scalar::<_, String>("SELECT max(usada_em) FROM sessao")
+            .fetch_one(api.banco.pool())
+            .await
+            .unwrap()
+    };
+    let sozinha = Request::get("/api/v1/tarefas/contagem")
+        .header(header::AUTHORIZATION, format!("Bearer {t}"))
+        .header(crm360_tipos::acesso::CABECALHO_SEM_USO, "1")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(api.pedir(sozinha).await.status, StatusCode::OK);
+    assert_eq!(usada().await, velha);
+    let r = api.get("/api/v1/tarefas/contagem", Some(&t)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(usada().await > velha);
+}
+
+/// `/pessoas/abc`: o 404 de sempre, no formato dos outros erros, em toda rota do contrato que tem numero no endereco.
+#[tokio::test]
+async fn endereco_com_letra_no_lugar_do_numero_responde_no_formato() {
+    let api = Api::nova().await;
+    let t = api.logado("admin", Perfil::Administrador).await;
+    let contrato: Value = serde_json::from_str(include_str!("../openapi.json")).unwrap();
+    let mut vistas = 0;
+    for (caminho, ops) in contrato["paths"].as_object().unwrap() {
+        if !caminho.contains("{id}") {
+            continue;
+        }
+        let uri = format!("/api/v1{}", caminho.replace("{id}", "abc"));
+        for metodo in ["get", "post", "put", "delete"] {
+            if ops.get(metodo).is_none() {
+                continue;
+            }
+            vistas += 1;
+            let r = api
+                .enviar(&metodo.to_uppercase(), &uri, Some(&t), json!({}))
+                .await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{metodo} {uri}");
+            assert_eq!(r.corpo["erro"]["codigo"], "geral.nao_encontrado", "{uri}");
+        }
+    }
+    assert!(vistas > 70, "{vistas}");
 }

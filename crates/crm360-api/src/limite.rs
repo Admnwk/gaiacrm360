@@ -6,7 +6,7 @@
 //! Complementa o bloqueio da conta do nucleo: este segura quem tenta muitos logins diferentes do mesmo lugar.
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::Hash;
+use std::hash::{BuildHasher as _, Hash, RandomState};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -89,6 +89,49 @@ impl<K: Hash + Eq + Clone> Janela<K> {
     }
 }
 
+/// Quantos valores DIFERENTES cada usuario pode procurar na janela. O mesmo valor de novo (a lista, a contagem e a busca do
+/// topo perguntam juntas) conta uma vez. Guarda so' o resumo do valor, nunca ele.
+pub(crate) struct Distintos {
+    maximo: usize,
+    janela: Duration,
+    sal: RandomState,
+    por: Mutex<HashMap<i64, VecDeque<(Instant, u64)>>>,
+}
+
+impl Distintos {
+    pub(crate) fn novo(maximo: usize, janela: Duration) -> Self {
+        Self {
+            maximo,
+            janela,
+            sal: RandomState::new(),
+            por: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// `Ok` = pode procurar (e o valor fica contado); `Err` = quanto falta para abrir uma vaga.
+    pub(crate) fn tentar(&self, usuario: i64, valor: &str, agora: Instant) -> Result<(), Duration> {
+        let resumo = self.sal.hash_one(valor);
+        let mut m = self.por.lock().unwrap_or_else(|e| e.into_inner());
+        let fila = m.entry(usuario).or_default();
+        while fila
+            .front()
+            .is_some_and(|(t, _)| agora.duration_since(*t) >= self.janela)
+        {
+            fila.pop_front();
+        }
+        if fila.iter().any(|(_, r)| *r == resumo) {
+            return Ok(());
+        }
+        if fila.len() >= self.maximo {
+            return Err(fila.front().map_or(self.janela, |(t, _)| {
+                self.janela.saturating_sub(agora.duration_since(*t))
+            }));
+        }
+        fila.push_back((agora, resumo));
+        Ok(())
+    }
+}
+
 /// A resposta 429 com o `Retry-After` em segundos inteiros, arredondado para cima (nunca 0).
 pub(crate) fn com_espera(mut r: Response, falta: Duration) -> Response {
     let s = falta.as_secs() + u64::from(falta.subsec_nanos() > 0);
@@ -106,7 +149,7 @@ mod testes {
 
     use std::net::IpAddr;
 
-    use super::{chave, com_espera, Janela, TETO_DE_CHAVES};
+    use super::{chave, com_espera, Distintos, Janela, TETO_DE_CHAVES};
 
     fn ip(t: &str) -> Option<IpAddr> {
         Some(t.parse().unwrap())
@@ -202,5 +245,21 @@ mod testes {
         assert_eq!(segundos(Duration::from_millis(1500)), "2");
         assert_eq!(segundos(Duration::from_millis(1)), "1");
         assert_eq!(segundos(Duration::ZERO), "1");
+    }
+
+    #[test]
+    fn valores_diferentes_contam_uma_vez_cada_por_usuario() {
+        let d = Distintos::novo(2, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let em = |s| t0 + Duration::from_secs(s);
+        assert!(d.tentar(1, "a", em(0)).is_ok());
+        assert!(d.tentar(1, "a", em(1)).is_ok());
+        assert!(d.tentar(1, "b", em(10)).is_ok());
+        assert_eq!(d.tentar(1, "c", em(20)), Err(Duration::from_secs(40)));
+        // o recusado nao fica contado: pedir de novo nao o libera
+        assert!(d.tentar(1, "c", em(21)).is_err());
+        assert!(d.tentar(1, "a", em(22)).is_ok());
+        assert!(d.tentar(2, "c", em(22)).is_ok());
+        assert!(d.tentar(1, "c", em(60)).is_ok());
     }
 }

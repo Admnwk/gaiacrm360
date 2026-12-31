@@ -4,7 +4,7 @@
 
 //! Mescla de duas fichas da mesma pessoa: plano, mescla, as mesclas da ficha e desfazer.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{mescla, tempo};
@@ -16,6 +16,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::Criado;
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -67,7 +68,7 @@ async fn mesclar_fichas(
 async fn mesclas_da_ficha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Mescla>>> {
     s.exigir(Permissao::PessoaLer)?;
     Ok(Json(mescla::da_ficha(&e.banco, id).await?))
@@ -83,7 +84,7 @@ async fn mesclas_da_ficha(
 async fn desfazer_mescla(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<MesclaDesfeita>> {
     s.exigir(Permissao::PessoaMesclar)?;

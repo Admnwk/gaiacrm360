@@ -4,7 +4,7 @@
 
 //! Usuarios (so' o perfil administrador).
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::usuario;
@@ -15,6 +15,7 @@ use crm360_tipos::erro::Envelope;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -75,7 +76,7 @@ async fn criar_usuario(
 async fn um_usuario(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Usuario>> {
     s.exigir(Permissao::UsuarioGerir)?;
     Ok(Json(usuario::por_id(&e.banco, id).await?))
@@ -90,7 +91,7 @@ async fn um_usuario(
 async fn alterar_usuario(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(alt): CorpoInteiro<AlteraUsuario>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::UsuarioGerir)?;
@@ -106,7 +107,7 @@ async fn alterar_usuario(
 async fn redefinir_senha(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<SenhaProvisoria>> {
     s.exigir(Permissao::UsuarioGerir)?;
     let senha = usuario::redefinir_senha(&e.banco, id, &s.autor()).await?;
@@ -121,7 +122,7 @@ async fn redefinir_senha(
 async fn desbloquear(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::UsuarioGerir)?;
     usuario::desbloquear(&e.banco, id, &s.autor()).await?;

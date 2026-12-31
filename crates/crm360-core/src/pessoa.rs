@@ -1732,6 +1732,19 @@ fn com_binds<'q>(
     q
 }
 
+/// O telefone, e-mail ou documento inteiro que o texto da busca e', se for um: a busca por ele diz de quem e' o numero, ate'
+/// para quem ve os contatos mascarados. Sai na forma de comparar: o mesmo numero em outra grafia e' o mesmo valor. So' o
+/// documento que confere os digitos conta: outro nenhuma ficha tem, e um nome comprido nao e' documento. O documento vem antes
+/// do telefone: dois CPFs diferentes podem lembrar o mesmo telefone, e seriam contados como um.
+pub fn dado_inteiro(b: &Banco, texto: &str) -> Option<String> {
+    let t = texto.trim();
+    let pais = b.pais();
+    Some(documento::normalizar(t))
+        .filter(|d| documento::classificar(d).is_some())
+        .or_else(|| pais.telefone_chave(t))
+        .or_else(|| pais.email_chave(t))
+}
+
 /// O WHERE da lista (texto, estagio, etiqueta, tipo, responsavel, campo e segmento), sem o cursor.
 async fn onde_da_lista(
     c: &mut SqliteConnection,

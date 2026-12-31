@@ -428,11 +428,18 @@ async fn segredo_da_instalacao(b: &Banco) -> Resultado<Vec<u8>> {
     Ok(v.into_bytes())
 }
 
-fn mac_do_carimbo(segredo: &[u8], chave_canal: &str, horario: i64) -> Option<Hmac<Sha256>> {
+fn mac_do_carimbo(
+    segredo: &[u8],
+    chave_canal: &str,
+    horario: i64,
+    sorteio: &str,
+) -> Option<Hmac<Sha256>> {
     let mut m = <Hmac<Sha256> as KeyInit>::new_from_slice(segredo).ok()?;
     m.update(chave_canal.as_bytes());
     m.update(b".");
     m.update(horario.to_string().as_bytes());
+    m.update(b".");
+    m.update(sorteio.as_bytes());
     Some(m)
 }
 
@@ -446,15 +453,19 @@ fn de_hex(t: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// O carimbo que vai escondido no formulario: o horario em que a pagina foi montada e a assinatura dele com a chave
-/// do canal. Volta no envio; sem ele (ou mexido) e' robo.
+/// O carimbo que vai escondido no formulario: o horario em que a pagina foi montada, um sorteio e a assinatura dos dois com
+/// a chave do canal. Volta no envio; sem ele (ou mexido) e' robo. O sorteio separa duas paginas abertas no mesmo segundo: o
+/// carimbo tambem diz se o envio e' repetido, e iguais fariam o segundo visitante se perder como repeticao do primeiro.
 pub async fn carimbo(b: &Banco, chave_canal: &str, agora: OffsetDateTime) -> Resultado<String> {
     let segredo = segredo_da_instalacao(b).await?;
     let horario = agora.unix_timestamp();
-    let m = mac_do_carimbo(&segredo, chave_canal, horario)
+    let mut sorte = [0u8; 8];
+    acaso::encher(&mut sorte)?;
+    let sorteio = acaso::hex(&sorte);
+    let m = mac_do_carimbo(&segredo, chave_canal, horario, &sorteio)
         .ok_or_else(|| Erro::Interno("chave do carimbo".into()))?;
     Ok(format!(
-        "{horario}.{}",
+        "{horario}.{sorteio}.{}",
         acaso::hex(&m.finalize().into_bytes())
     ))
 }
@@ -467,7 +478,10 @@ pub async fn conferir_carimbo(
     carimbo: &str,
     agora: OffsetDateTime,
 ) -> Resultado<bool> {
-    let Some((horario, assinatura)) = carimbo.trim().split_once('.') else {
+    let Some((horario, resto)) = carimbo.trim().split_once('.') else {
+        return Ok(false);
+    };
+    let Some((sorteio, assinatura)) = resto.split_once('.') else {
         return Ok(false);
     };
     let Ok(horario) = horario.parse::<i64>() else {
@@ -484,7 +498,7 @@ pub async fn conferir_carimbo(
         return Ok(false);
     };
     let segredo = segredo_da_instalacao(b).await?;
-    Ok(mac_do_carimbo(&segredo, chave_canal, horario)
+    Ok(mac_do_carimbo(&segredo, chave_canal, horario, sorteio)
         .is_some_and(|m| m.verify_slice(&enviada).is_ok()))
 }
 

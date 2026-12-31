@@ -6,7 +6,7 @@
 //! compartilhados; so' quem criou altera; o administrador arquiva o compartilhado de outro. A lista do segmento e'
 //! `GET /pessoas?segmento_id=`.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{segmento, tempo};
@@ -20,6 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -84,7 +85,7 @@ async fn contar(
 async fn alterar_segmento(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraSegmento>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::PessoaLer)?;
@@ -102,7 +103,7 @@ async fn alterar_segmento(
 async fn arquivar_segmento(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::PessoaLer)?;

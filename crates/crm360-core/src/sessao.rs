@@ -73,11 +73,17 @@ pub struct Sessao {
 }
 
 impl Sessao {
-    /// Passa se o perfil tem a permissao; com senha provisoria, nada passa.
-    pub fn exigir(&self, p: Permissao) -> Resultado<()> {
+    /// Com senha provisoria, so' se troca a senha: nada mais passa. Para a rota que nao exige uma permissao so'.
+    pub fn exigir_senha_propria(&self) -> Resultado<()> {
         if self.eu.trocar_senha {
             return Err(Erro::NaoAutenticado("sessao.senha_provisoria"));
         }
+        Ok(())
+    }
+
+    /// Passa se o perfil tem a permissao; com senha provisoria, nada passa.
+    pub fn exigir(&self, p: Permissao) -> Resultado<()> {
+        self.exigir_senha_propria()?;
         if self.eu.perfil.pode(p) {
             Ok(())
         } else {
@@ -299,6 +305,21 @@ async fn falha_sem_repetir(
 
 /// A sessao do token, se valida agora. Regrava o uso (no maximo uma vez por minuto) e apaga a vencida.
 pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado<Sessao> {
+    conferir(b, token, agora, true).await
+}
+
+/// Como [`validar`], para o pedido que a tela faz sozinha: ele nao conta como uso. Contando, a aba esquecida aberta nunca
+/// venceria por ociosidade.
+pub async fn validar_sem_uso(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado<Sessao> {
+    conferir(b, token, agora, false).await
+}
+
+async fn conferir(
+    b: &Banco,
+    token: &str,
+    agora: OffsetDateTime,
+    em_uso: bool,
+) -> Resultado<Sessao> {
     let h = acaso::hash_do_token(token);
     let linha: Option<(String, String, i64)> =
         sqlx::query_as("SELECT usada_em, expira_em, usuario_id FROM sessao WHERE token_hash = ?")
@@ -326,7 +347,7 @@ pub async fn validar(b: &Banco, token: &str, agora: OffsetDateTime) -> Resultado
         apagar_por_tras(b, &h).await;
         return Err(Erro::NaoAutenticado("sessao.expirada"));
     };
-    if agora - usada >= REGRAVAR_USO {
+    if em_uso && agora - usada >= REGRAVAR_USO {
         let (c, h) = (b.clone(), h.clone());
         tentar(b, "uso da sessao", async move {
             // a tentativa atrasada nao volta a hora de um uso mais novo

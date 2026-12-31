@@ -10,10 +10,12 @@ use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName};
 use crm360_core::erro::Erro;
+use crm360_core::pessoa;
+use crm360_core::sessao::Sessao;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use crate::erro::ErroHttp;
+use crate::erro::{ErroHttp, Recusa, ResLimitada};
 use crate::Estado;
 
 pub(crate) mod anexos;
@@ -65,6 +67,26 @@ where
                 ))
             })
     }
+}
+
+/// Segura quem ve os contatos mascarados e testa documentos, telefones ou e-mails inteiros em serie: a busca diz de quem e'
+/// cada numero que acerta. Quem ja' ve o dado nao tem limite.
+pub(crate) fn limitar_busca_inteira(e: &Estado, s: &Sessao, texto: &str) -> ResLimitada<()> {
+    if s.visao().ver_pii {
+        return Ok(());
+    }
+    let Some(valor) = pessoa::dado_inteiro(&e.banco, texto) else {
+        return Ok(());
+    };
+    e.buscas_inteiras
+        .tentar(s.eu.id, &valor, std::time::Instant::now())
+        .map_err(|falta| {
+            tracing::warn!(
+                usuario = s.eu.id,
+                "muitas buscas por documento ou contato inteiro"
+            );
+            Recusa::Limite(Erro::Conflito("pessoa.muitas_buscas"), falta)
+        })
 }
 
 /// O endereco de quem pediu, quando o servidor sabe (no teste sem rede, nao sabe).

@@ -56,6 +56,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("geral.demorou", "O envio demorou demais. Tente de novo."),
     ("geral.corpo_grande", "Pedido grande demais. Envie um arquivo menor."),
     // pessoa
+    ("pessoa.muitas_buscas", "Muitas buscas por documento, telefone ou e-mail inteiro. Procure pelo nome, ou tente de novo daqui a pouco."),
     ("pessoa.tipo_invalido", "Pessoa física ou jurídica."),
     ("pessoa.cpf_invalido", "CPF inválido: confira os dígitos."),
     ("pessoa.cnpj_invalido", "CNPJ inválido: confira os dígitos."),

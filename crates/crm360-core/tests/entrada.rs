@@ -1357,15 +1357,31 @@ async fn carimbo_vale_de_3_segundos_a_2_horas_e_so_no_proprio_canal() {
     let (h, ass) = c.split_once('.').unwrap();
     let trocado = format!("{}.{ass}", h.parse::<i64>().unwrap() - 60);
     assert!(!ok(trocado, "canal-a", t0 + Duration::seconds(10)).await);
-    for ruim in ["", "abc", "123", "123.zz", "123.abc"] {
+    // o sorteio tambem e' assinado
+    let (sorteio, fim) = ass.split_once('.').unwrap();
+    let outro = format!("{h}.{}.{fim}", sorteio.chars().rev().collect::<String>());
+    assert!(!ok(outro, "canal-a", t0 + Duration::seconds(10)).await);
+    for ruim in [
+        "",
+        "abc",
+        "123",
+        "123.zz",
+        "123.abc",
+        "123.abc.zz",
+        "123..",
+        "1.2.3.4",
+    ] {
         assert!(
             !ok(ruim.into(), "canal-a", t0 + Duration::seconds(10)).await,
             "{ruim}"
         );
     }
-    // o segredo da instalacao e' o mesmo de um carimbo para o outro
+    // no mesmo segundo, outro carimbo; e o segredo da instalacao e' o mesmo: o primeiro continua valendo
     let c2 = entrada::carimbo(&b, "canal-a", t0).await.unwrap();
-    assert_eq!(c, c2);
+    assert_ne!(c, c2);
+    for x in [c, c2] {
+        assert!(ok(x, "canal-a", t0 + Duration::seconds(10)).await);
+    }
 }
 
 #[tokio::test]

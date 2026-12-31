@@ -2,7 +2,10 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não publicado
+## 0.10.0 - 2026-12-31
+
+O banco da 0.9.0 abre nesta versão sem passo extra, e a 0.9.0 abre o banco depois dela: o formato não mudou. O aplicativo 0.9.0
+continua funcionando com este servidor.
 
 ### Adicionado
 
@@ -14,6 +17,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Mudou
 
+* Quem vê os contatos mascarados procura até 60 documentos, telefones ou e-mails inteiros diferentes por hora: em série, a busca
+  dizia de quem era cada número. A procura por nome não tem limite. API: 429 com o código `pessoa.muitas_buscas`.
+* API: letra no lugar do número no endereço (`/pessoas/abc`) responde 404 no formato dos outros erros.
 * API: com o disco do servidor cheio, a resposta é 507 com o código `geral.disco_cheio`, em vez de 500. Nada foi gravado.
 * O registro do servidor vai também para a pasta `registro`, ao lado do banco (até 25 MB): fechada a janela, o código do erro que
   a tela mostrou ainda se acha.
@@ -37,6 +43,9 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * Duas instalações com a mesma pasta espelho não apagam mais uma as cópias da outra.
 * Restaurar num computador novo cria a pasta do banco.
 * O segredo salvo pelo Bloco de Notas como "UTF-8 com BOM" abre o banco.
+* Dois visitantes que abriam o formulário do site no mesmo segundo viravam um contato só: o segundo se perdia.
+* A sessão parada vence com a aba aberta: o número do menu, relido a cada minuto, não conta mais como uso.
+* Com a senha provisória, a busca do topo e os avisos por e-mail também esperam a troca da senha.
 
 ## 0.9.0 - 2026-12-31
 

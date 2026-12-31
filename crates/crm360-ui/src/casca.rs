@@ -9,6 +9,8 @@
 use crm360_tipos::acesso::{Perfil, Permissao};
 use dioxus::prelude::*;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::api::{self, use_api};
 use crate::busca::BuscaGlobal;
 use crate::configuracoes::em_configuracoes;
@@ -120,6 +122,13 @@ fn guardar_barra(recolhida: bool) {
     crate::plataforma::guardar(CHAVE_BARRA, if recolhida { "1" } else { "0" });
 }
 
+/// A pessoa mexeu na tela (tecla, toque, rolagem) desde o ultimo pedido que a tela fez sozinha.
+static MEXEU: AtomicBool = AtomicBool::new(true);
+
+fn mexeu() {
+    MEXEU.store(true, Ordering::Relaxed);
+}
+
 #[component]
 pub(crate) fn Casca() -> Element {
     let eu = use_eu();
@@ -154,6 +163,9 @@ pub(crate) fn Casca() -> Element {
     let em_hoje = matches!(rota, Rota::Hoje {});
     // o numero do menu: relido a cada minuto (a hora marcada chega sem ninguem mexer) e a cada tarefa gravada
     let mut minuto = use_signal(|| 0_u32);
+    // ninguem mexeu na tela desde o minuto anterior: o pedido e' so' dela, e a sessao parada continua vencendo
+    let mut sem_uso = use_signal(|| false);
+    use_hook(|| crate::plataforma::ouvir_uso(mexeu));
     use_future(move || async move {
         // fora do navegador `esperar` nao espera: o laco so' giraria
         if cfg!(not(target_arch = "wasm32")) {
@@ -161,12 +173,13 @@ pub(crate) fn Casca() -> Element {
         }
         loop {
             api::esperar(60_000).await;
+            sem_uso.set(!MEXEU.swap(false, Ordering::Relaxed));
             minuto += 1;
         }
     });
     let contagem = use_resource(move || async move {
         let _ = (minuto(), recarga_tarefas());
-        api.ler::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem")
+        api.ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
             .await
             .ok()
     });
@@ -185,10 +198,13 @@ pub(crate) fn Casca() -> Element {
         if !triar {
             return Some(0);
         }
-        api.ler::<crm360_tipos::entrada::ContagemEntradas>("/entradas/contagem")
-            .await
-            .map(|c| c.novas)
-            .ok()
+        api.ler_sozinha::<crm360_tipos::entrada::ContagemEntradas>(
+            "/entradas/contagem",
+            *sem_uso.peek(),
+        )
+        .await
+        .map(|c| c.novas)
+        .ok()
     });
     // CALADO-OK: carregando = sem numero; a falha aparece como `?` logo abaixo
     let novas = entradas_novas.read().flatten().unwrap_or(0);
@@ -238,7 +254,8 @@ pub(crate) fn Casca() -> Element {
         t("casca.recolher")
     };
     rsx! {
-        div { class: if recolhida() { "casca recolhida" } else { "casca" },
+        div {
+            class: if recolhida() { "casca recolhida" } else { "casca" },
             header { class: if algum_menu { "topo com-menu" } else { "topo" },
                 Link { class: "marca", to: Rota::Hoje {}, b { "360" } }
                 BuscaGlobal { ao_criar: abrir }

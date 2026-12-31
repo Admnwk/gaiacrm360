@@ -9,7 +9,7 @@
 //! [`entrada::CORPO_MAX`] (recusado sem ler o resto), assinatura, so' entao o JSON.
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -27,6 +27,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, IpCliente};
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, ErroHttp, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -85,7 +86,7 @@ async fn contagem_de_entradas(
 async fn uma_entrada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Entrada>> {
     s.exigir(Permissao::EntradaTriar)?;
     let x = entrada::por_id(&e.banco, id).await?;
@@ -103,7 +104,7 @@ async fn uma_entrada(
 async fn aceitar_entrada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(a): Corpo<Aceitar>,
 ) -> Res<Json<Decidida>> {
     s.exigir(Permissao::EntradaTriar)?;
@@ -124,7 +125,7 @@ async fn aceitar_entrada(
 async fn juntar_entrada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(j): Corpo<Juntar>,
 ) -> Res<Json<Decidida>> {
     s.exigir(Permissao::EntradaTriar)?;
@@ -144,7 +145,7 @@ async fn juntar_entrada(
 async fn descartar_entrada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(d): Corpo<Descartar>,
 ) -> Res<Json<Decidida>> {
     s.exigir(Permissao::EntradaTriar)?;
@@ -178,7 +179,7 @@ async fn descartar_entradas(
 async fn reabrir_entrada(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<Decidida>> {
     s.exigir(Permissao::EntradaTriar)?;
@@ -219,7 +220,7 @@ async fn criar_canal(
 async fn alterar_canal(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraOrigem>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::EntradaConfigurar)?;
@@ -237,7 +238,7 @@ async fn alterar_canal(
 async fn girar_segredo_do_canal(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<SegredoGirado>> {
     s.exigir(Permissao::EntradaConfigurar)?;
@@ -255,7 +256,7 @@ async fn girar_segredo_do_canal(
 async fn testar_canal(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<TesteCanal>> {
     s.exigir(Permissao::EntradaConfigurar)?;
     Ok(Json(entrada::testar(&e.banco, id, tempo::agora()).await?))
@@ -286,7 +287,7 @@ fn com_status(e: Erro, st: StatusCode) -> Response {
 async fn receber_webhook(
     State(e): State<Estado>,
     IpCliente(ip): IpCliente,
-    Path(chave): Path<String>,
+    Caminho(chave): Caminho<String>,
     h: HeaderMap,
     corpo: Body,
 ) -> Response {

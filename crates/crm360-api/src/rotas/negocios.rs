@@ -4,7 +4,7 @@
 
 //! O funil: configuracao (funis, etapas, motivos de perda), o quadro e os negocios.
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::{andamento, atencao, evento, funil, mascara, negocio, tempo};
@@ -22,6 +22,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::{Consulta, Criado};
+use crate::caminho::Caminho;
 use crate::erro::{Corpo, CorpoInteiro, Res};
 use crate::logado::Logado;
 use crate::Estado;
@@ -106,7 +107,7 @@ async fn criar_funil(
 async fn alterar_funil(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(f): CorpoInteiro<AlteraFunil>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -123,7 +124,7 @@ async fn alterar_funil(
 async fn arquivar_funil(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -140,7 +141,7 @@ async fn arquivar_funil(
 async fn nova_etapa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(n): Corpo<NovaEtapa>,
 ) -> Res<(StatusCode, Json<Criado>)> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -157,7 +158,7 @@ async fn nova_etapa(
 async fn ordenar_etapas(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(o): CorpoInteiro<OrdemEtapas>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -174,7 +175,7 @@ async fn ordenar_etapas(
 async fn alterar_etapa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraEtapa>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -191,7 +192,7 @@ async fn alterar_etapa(
 async fn arquivar_etapa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(a): Consulta<ArquivarEtapa>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -207,7 +208,7 @@ async fn arquivar_etapa(
 async fn quadro(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(b): Consulta<BuscaQuadro>,
 ) -> Res<Json<Quadro>> {
     s.exigir(Permissao::NegocioLer)?;
@@ -248,7 +249,7 @@ async fn criar_motivo(
 async fn alterar_motivo(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(m): CorpoInteiro<MotivoEntrada>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::FunilConfigurar)?;
@@ -295,7 +296,7 @@ async fn criar_negocio(
 async fn um_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Negocio>> {
     s.exigir(Permissao::NegocioLer)?;
     let mut n = negocio::por_id(&e.banco, id, tempo::agora()).await?;
@@ -314,7 +315,7 @@ async fn um_negocio(
 async fn alterar_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     CorpoInteiro(a): CorpoInteiro<AlteraNegocio>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
@@ -330,7 +331,7 @@ async fn alterar_negocio(
 async fn excluir_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(r): Consulta<Revisao>,
 ) -> Res<StatusCode> {
     s.exigir(Permissao::NegocioExcluir)?;
@@ -347,7 +348,7 @@ async fn excluir_negocio(
 async fn mover(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(m): Corpo<Mover>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
@@ -363,7 +364,7 @@ async fn mover(
 async fn ganhar(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
@@ -381,7 +382,7 @@ async fn ganhar(
 async fn perder(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(p): Corpo<Perder>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
@@ -397,7 +398,7 @@ async fn perder(
 async fn reabrir(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Corpo(r): Corpo<Revisao>,
 ) -> Res<Json<Gravado>> {
     s.exigir(Permissao::NegocioEscrever)?;
@@ -414,7 +415,7 @@ async fn reabrir(
 async fn eventos_do_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
     Consulta(c): Consulta<Cursor>,
 ) -> Res<Json<Pagina<Evento>>> {
     s.exigir(Permissao::NegocioLer)?;
@@ -436,7 +437,7 @@ async fn eventos_do_negocio(
 async fn andamento_do_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Andamento>> {
     s.exigir(Permissao::NegocioLer)?;
     Ok(Json(
@@ -453,7 +454,7 @@ async fn andamento_do_negocio(
 async fn atencao_do_negocio(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Atencao>> {
     s.exigir(Permissao::NegocioLer)?;
     Ok(Json(
@@ -469,7 +470,7 @@ async fn atencao_do_negocio(
 async fn negocios_da_pessoa(
     State(e): State<Estado>,
     Logado(s): Logado,
-    Path(id): Path<i64>,
+    Caminho(id): Caminho<i64>,
 ) -> Res<Json<Vec<Negocio>>> {
     s.exigir(Permissao::NegocioLer)?;
     let mut v = negocio::da_pessoa(&e.banco, id, tempo::agora()).await?;
