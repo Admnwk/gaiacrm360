@@ -940,6 +940,8 @@ async fn o_envio_de_antes_da_recusa_nao_consente_de_novo() {
     mesclar(&b, a, s).await;
     entrada::juntar(&b, e, &juntar(a), &sistema).await.unwrap();
     assert_eq!(estado(&b, a, m.id).await, EstadoConsentimento::Revogado);
+    // e nenhum aceite entrou no historico: so' as 3 recusas
+    assert_eq!(contar(&b, "SELECT count(*) FROM consentimento").await, 3);
     // o que a versao anterior ja' tinha gravado por cima da recusa tambem nao vale
     sqlx::query(
         "INSERT INTO consentimento (pessoa_id, finalidade_id, acao, termo_id, canal, entrada_id, em)

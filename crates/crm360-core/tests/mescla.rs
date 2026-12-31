@@ -1114,8 +1114,20 @@ async fn o_que_entrou_no_lugar_do_que_se_tirou_fica_na_que_ficou_e_o_desfazer_di
         e.vinculos.clear();
     })
     .await;
+    // o vinculo novo pega o numero que ficou livre
+    let mut outra = entrada("Mercado");
+    outra.tipo = TipoPessoa::Juridica;
+    let outra = salvar(&b, outra).await;
+    editar(&b, f, |e| {
+        e.vinculos = vec![VinculoEntrada {
+            empresa_id: outra,
+            cargo: String::new(),
+        }];
+    })
+    .await;
     let d = desfazer(&b, id).await;
     assert_eq!(d.faltaram, 3, "o e-mail, o endereco e o vinculo tirados");
+    assert_eq!(ficha(&b, f).await.vinculos[0].outra_id, outra);
     let (ff, fs) = (ficha(&b, f).await, ficha(&b, s).await);
     assert_eq!(valores(&ff), ["nova@exemplo.com.br"]);
     assert_eq!(ruas(&ff), ["Rua da Ana", "Rua nova"]);
@@ -1172,6 +1184,38 @@ async fn em_cadeia_o_que_se_tirou_na_ultima_ficha_nao_volta_trocado() {
     assert!(valores(&fs).is_empty());
     assert_eq!(ruas(&fs), ["Rua da outra"]);
     assert_eq!(ruas(&ficha(&b, a).await), ["Rua da Ana"]);
+}
+
+/// O contato se apagou na ultima ficha da cadeia, e o numero dele foi para um contato novo da ficha do meio.
+#[tokio::test]
+async fn em_cadeia_o_numero_livre_que_foi_para_a_ficha_do_meio_fica_nela() {
+    let b = banco().await;
+    let (a, s, m1) = duas_anas(&b).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    let m2 = mesclar(&b, c, a, vec![]).await;
+    editar(&b, c, |e| e.contatos.clear()).await;
+    desfazer(&b, m2).await;
+    editar(&b, a, |e| {
+        e.contatos = vec![contato(TipoContato::Email, "da-ana@exemplo.com.br")];
+    })
+    .await;
+    assert_eq!(desfazer(&b, m1).await.faltaram, 1);
+    assert_eq!(valores(&ficha(&b, a).await), ["da-ana@exemplo.com.br"]);
+    assert!(valores(&ficha(&b, s).await).is_empty());
+}
+
+#[tokio::test]
+async fn o_que_ja_nao_esta_na_que_ficou_conta_no_que_falta() {
+    let b = banco().await;
+    let (_, s, id) = duas_anas(&b).await;
+    let c = salvar(&b, entrada("Ana C")).await;
+    sqlx::query("UPDATE pessoa_contato SET pessoa_id = ?")
+        .bind(c)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(desfazer(&b, id).await.faltaram, 1);
+    assert!(valores(&ficha(&b, s).await).is_empty());
 }
 
 #[tokio::test]

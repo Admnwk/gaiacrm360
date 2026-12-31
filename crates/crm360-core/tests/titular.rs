@@ -1625,6 +1625,12 @@ async fn o_envio_descartado_perde_os_dados_depois_do_prazo_que_a_organizacao_esc
     let r = titular::salvar_guarda_de_envios(&b, g(10, 0), &eu).await;
     assert_eq!(conflito(r), "geral.conflito");
     assert_eq!(titular::guarda_de_envios(&b).await.unwrap(), gravada);
+    let outra = titular::salvar_guarda_de_envios(&b, g(31, gravada.rev), &eu)
+        .await
+        .unwrap();
+    titular::salvar_guarda_de_envios(&b, g(30, outra.rev), &eu)
+        .await
+        .unwrap();
 
     assert_eq!(titular::expurgar_envios(&b, AGORA).await.unwrap(), 1);
     assert_eq!(titular::expurgar_envios(&b, AGORA).await.unwrap(), 0);
