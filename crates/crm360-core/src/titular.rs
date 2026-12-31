@@ -1358,10 +1358,11 @@ pub async fn sincronizar(b: &Banco) -> Resultado<usize> {
     for r in no_banco.iter().filter(|r| !marcas.contains(&r.marca)) {
         acrescentar_no_arquivo(&arquivo, &marca_banco, r)?;
     }
-    let ja: BTreeSet<String> = no_banco.iter().map(|r| r.marca.clone()).collect();
+    // a mesma linha pode estar duas vezes no arquivo (dois backups ao mesmo tempo na mesma pasta): vale uma
+    let mut vistas: BTreeSet<String> = no_banco.iter().map(|r| r.marca.clone()).collect();
     let novos: Vec<Supressao> = do_arquivo
         .into_iter()
-        .filter(|r| !ja.contains(&r.marca))
+        .filter(|r| vistas.insert(r.marca.clone()))
         .collect();
     let mut refeitas = 0;
     let mut a_espelhar = Vec::new();

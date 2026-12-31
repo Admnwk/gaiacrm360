@@ -297,6 +297,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("backup.espelho_falhou", "O backup saiu, mas a cópia para a pasta espelho falhou: confira o disco ou a pasta de rede."),
     ("backup.atrasado", "O backup automático não está saindo: os dois últimos não foram feitos. Veja Configurações > Backup."),
     ("backup.sem_resposta", "A pasta dos backups não respondeu: confira o disco ou a pasta de rede em Configurações > Backup."),
+    ("backup.espelho_sem_resposta", "A pasta espelho não respondeu: confira o disco ou a pasta de rede em Configurações > Backup."),
     ("backup.espelho_atrasado", "Os dois últimos backups não chegaram à pasta espelho: confira o disco ou a pasta de rede em Configurações > Backup."),
     ("backup.sem_ao_lado", "O backup saiu, mas a lista de eliminações e o livro de incidentes não foram copiados com ele. Confira o disco e faça outro."),
     ("backup.rotacao_falhou", "O backup saiu, mas os backups antigos não puderam ser apagados."),

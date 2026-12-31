@@ -665,8 +665,10 @@ mod testes {
     /// O cofre feito quando a marca do editor entrava no segredo, e contava no tamanho, continua abrindo com o mesmo arquivo.
     #[test]
     fn cofre_antigo_com_a_marca_no_segredo_abre() {
-        let pasta = std::env::temp_dir().join(format!("crm360-bom-{}", std::process::id()));
-        std::fs::create_dir_all(&pasta).unwrap();
+        let mut b = [0u8; 8];
+        sortear(&mut b).unwrap();
+        let pasta = std::env::temp_dir().join(format!("crm360-bom-{}", hex(&b)));
+        std::fs::create_dir(&pasta).unwrap();
         for tamanho in [29, 30, 31, 32] {
             let banco = pasta.join(format!("{tamanho}.db"));
             let antigo = segredo(&[BOM, &vec![b'a'; tamanho]].concat()).unwrap();

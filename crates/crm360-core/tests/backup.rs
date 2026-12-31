@@ -1392,9 +1392,16 @@ async fn espelho_que_nao_responde_nao_prende_quem_pergunta() {
     let agenda = backup::Agenda::nova(pasta, Some(mudo));
     let t0 = std::time::Instant::now();
     let falta = agenda.em_falta(&b, AGORA, Duration::hours(24)).await;
-    assert!(falta.is_some());
     let durou = t0.elapsed();
     assert!(durou < std::time::Duration::from_secs(6), "{durou:?}");
+    // onde a rede recusa na hora, em vez de calar, a pasta conta como sem copia
+    assert!(
+        matches!(
+            falta,
+            Some("backup.espelho_sem_resposta" | "backup.espelho_atrasado")
+        ),
+        "{falta:?}"
+    );
     b.fechar().await;
 }
 
@@ -1556,4 +1563,22 @@ async fn sem_saber_a_versao_nao_se_atualiza() {
     b.fechar().await;
     let r = backup::antes_de_atualizar(&db, &chave, &p.arq("backup"), AGORA).await;
     assert!(r.is_err(), "{r:?}");
+}
+
+/// O espelho que nao recebe a copia do banco ainda recebe a lista: as copias antigas de la' precisam dela.
+#[tokio::test]
+async fn a_lista_chega_ao_espelho_que_nao_recebe_o_banco() {
+    let p = Pasta::nova("espelho-cheio");
+    let (b, db, _s) = banco_novo(&p).await;
+    std::fs::write(crm360_core::titular::caminho_da_supressao(&db), "linha\n").unwrap();
+    let espelho = p.arq("espelho");
+    // no lugar da copia ha' uma pasta com conteudo: a do banco nao entra
+    std::fs::create_dir_all(espelho.join(backup::nome_do_arquivo(AGORA)).join("x")).unwrap();
+    let r = backup::Agenda::nova(p.arq("backup"), Some(espelho.clone()))
+        .rodar(&b, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    b.fechar().await;
+    assert_eq!(r.aviso, Some("backup.espelho_falhou"));
+    assert!(nomes(&espelho).iter().any(|n| n.ends_with(".supressao")));
 }

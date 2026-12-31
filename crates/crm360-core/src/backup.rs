@@ -688,10 +688,10 @@ fn trazer_ao_lado(backup: &Path, banco: &Path, chave: &Chave) -> Resultado<()> {
 /// Acrescenta em `para` as linhas de `de` que ainda nao estao la'.
 fn somar_linhas(de: &Path, para: &Path) -> Resultado<()> {
     const NOME: &str = "arquivo ao lado do banco";
-    let ja: HashSet<String> = arquivo_ao_lado::linhas(para, NOME)?.into_iter().collect();
+    let mut ja: HashSet<String> = arquivo_ao_lado::linhas(para, NOME)?.into_iter().collect();
     let faltam: Vec<String> = arquivo_ao_lado::linhas(de, NOME)?
         .into_iter()
-        .filter(|l| !ja.contains(l))
+        .filter(|l| ja.insert(l.clone()))
         .collect();
     arquivo_ao_lado::acrescentar(para, NOME, &faltam)
 }
@@ -945,24 +945,26 @@ impl Agenda {
         intervalo: time::Duration,
     ) -> Option<Codigo> {
         let (_, chave) = banco.arquivo()?;
-        let olhar = async {
+        let na_pasta = async {
             // ao subir com o backup vencido, a primeira rodada esta' saindo
             let saindo = self.ultima().is_none()
                 && self.nascida.elapsed() < PRIMEIRA_RODADA
                 && self.vencida(banco, agora, intervalo).await;
-            if saindo {
-                return None;
-            }
-            if !tem_recente(&self.pasta, chave, agora, intervalo * 2).await {
-                return Some("backup.atrasado");
-            }
-            let espelho = self.espelho.as_ref()?;
-            let chegou = tem_recente(espelho, chave, agora, intervalo * 2).await;
-            (!chegou).then_some("backup.espelho_atrasado")
+            let em_dia = saindo || tem_recente(&self.pasta, chave, agora, intervalo * 2).await;
+            (saindo, em_dia)
         };
-        match tokio::time::timeout(PRAZO_DA_PASTA, olhar).await {
-            Ok(falta) => falta,
-            Err(_) => Some("backup.sem_resposta"),
+        // um prazo para cada pasta: o aviso diz qual delas nao respondeu
+        match tokio::time::timeout(PRAZO_DA_PASTA, na_pasta).await {
+            Err(_) => return Some("backup.sem_resposta"),
+            Ok((true, _)) => return None,
+            Ok((_, false)) => return Some("backup.atrasado"),
+            Ok((_, true)) => {}
+        }
+        let espelho = self.espelho.as_ref()?;
+        let no_espelho = tem_recente(espelho, chave, agora, intervalo * 2);
+        match tokio::time::timeout(PRAZO_DA_PASTA, no_espelho).await {
+            Err(_) => Some("backup.espelho_sem_resposta"),
+            Ok(chegou) => (!chegou).then_some("backup.espelho_atrasado"),
         }
     }
 
@@ -1037,16 +1039,15 @@ impl Agenda {
                 },
                 r => r,
             };
+            // as listas sao pequenas e servem as copias que ja' estao la': vao mesmo que a do banco nao caiba
+            let foram = banco
+                .arquivo()
+                .is_some_and(|(arquivo, chave)| levar_as_listas(arquivo, chave, espelho));
+            if !foram {
+                aviso = Some("backup.sem_ao_lado");
+            }
             match r {
-                Ok(()) => {
-                    pastas.push(espelho);
-                    let foram = banco
-                        .arquivo()
-                        .is_some_and(|(arquivo, chave)| levar_as_listas(arquivo, chave, espelho));
-                    if !foram {
-                        aviso = Some("backup.sem_ao_lado");
-                    }
-                }
+                Ok(()) => pastas.push(espelho),
                 // sem a copia nova, o espelho nao perde as antigas
                 Err(e) => {
                     tracing::error!(causa = %e, "backup: a copia para o espelho falhou");
