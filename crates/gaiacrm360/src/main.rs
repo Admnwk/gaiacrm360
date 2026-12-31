@@ -621,18 +621,36 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     if o.duplo_clique && !FACE.is_empty() {
         abrir_navegador(&url);
     }
-    atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
-    // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
-    if let Some(t) = da_rede {
-        if let Err(e) = t.await {
-            tracing::error!(erro = %e, "uso pela rede nao parou direito");
+    let atender = async {
+        atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
+        // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
+        if let Some(t) = da_rede {
+            if let Err(e) = t.await {
+                tracing::error!(erro = %e, "uso pela rede nao parou direito");
+            }
         }
+    };
+    let com_pressa = tokio::select! {
+        () = atender => false,
+        () = async {
+            janela_fechada().await;
+            tokio::time::sleep(DESPEDIDA_DA_JANELA).await;
+        } => true,
+    };
+    if com_pressa {
+        tracing::warn!(
+            "a janela fechou com pedido em andamento: ele foi cortado para o banco fechar a tempo"
+        );
     }
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
     banco.fechar().await;
     tracing::info!("gaiacrm360 parou");
     Ok(())
 }
+
+/// Fechada a janela, o Windows da' uns 5 segundos ao processo: quanto deles vai para os pedidos em andamento. O resto e' do
+/// banco.
+const DESPEDIDA_DA_JANELA: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Termina no Ctrl+C e, no Windows, quando a janela fecha ou o computador desliga (o sistema da' uns 5 segundos, e o processo
 /// so' cai antes se eles acabarem). Serve a varios ouvintes: cada um ouve o seu.
@@ -937,8 +955,8 @@ fn iniciar_registro(o: &Opcoes) {
         base.with_writer(std::io::stderr).init();
         return;
     }
-    let pasta = registro::pasta(&o.banco.clone().unwrap_or_else(banco_padrao));
-    match registro::Registro::abrir(&pasta) {
+    let arquivo = registro::caminho(&o.banco.clone().unwrap_or_else(banco_padrao));
+    match registro::Registro::abrir(arquivo) {
         Ok(r) => base
             .with_writer(std::io::stderr.and(std::sync::Mutex::new(r)))
             .init(),
@@ -947,6 +965,8 @@ fn iniciar_registro(o: &Opcoes) {
             tracing::warn!(erro = %e, "o registro em arquivo nao abriu: ele fica so' nesta janela");
         }
     }
+    // o panico tambem fica no arquivo; a janela mostra a mesma linha
+    std::panic::set_hook(Box::new(|p| tracing::error!("{p}")));
 }
 
 #[tokio::main]
@@ -960,6 +980,7 @@ async fn main() -> ExitCode {
         }
     };
     iniciar_registro(&o);
+    let servindo = o.comando == "servir";
     let r = match o.comando.as_str() {
         "servir" => servir(o).await,
         "redefinir-senha" => redefinir(o).await,
@@ -979,6 +1000,10 @@ async fn main() -> ExitCode {
     match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if servindo {
+                // fechada a janela, o arquivo ainda diz por que o servidor nao subiu
+                tracing::error!("{e}");
+            }
             eprintln!("erro: {e}");
             if args.is_empty() {
                 // a janela do duplo clique fecha ao sair: o erro fica na tela ate' a pessoa ler
