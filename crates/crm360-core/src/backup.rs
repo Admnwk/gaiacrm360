@@ -90,6 +90,9 @@ pub enum ErroBackup {
     /// O cofre.
     #[error("cofre: {0}")]
     Cofre(#[from] ErroCofre),
+    /// A pasta dos backups (de rede, em geral) nao respondeu no prazo.
+    #[error("a pasta dos backups nao respondeu")]
+    SemResposta,
     /// O disco da copia encheu.
     #[error("disco cheio")]
     DiscoCheio,
@@ -116,6 +119,7 @@ impl ErroBackup {
             ErroBackup::BancoSumiu => "backup.banco_sumiu",
             ErroBackup::AntesDeAtualizar(_) => "backup.antes_de_atualizar",
             ErroBackup::Cofre(e) => e.codigo(),
+            ErroBackup::SemResposta => "backup.sem_resposta",
             ErroBackup::DiscoCheio => "backup.disco_cheio",
             ErroBackup::Disco(_) => "backup.disco",
             ErroBackup::Interno(_) => "geral.interno",
@@ -149,6 +153,8 @@ pub struct Copia {
     pub versao: i64,
     /// `false` = a copia vale, mas a trilha nao gravou o registro dela.
     pub registrada: bool,
+    /// `false` = a copia vale, mas a lista de eliminacoes e o livro de incidentes nao foram com ela.
+    pub com_listas: bool,
 }
 
 /// O resultado da conferencia de uma copia.
@@ -346,6 +352,7 @@ pub async fn fazer(banco: &Banco, pasta: &Path, agora: OffsetDateTime, autor: &A
         linhas: laudo.linhas,
         versao: laudo.versao,
         registrada: true,
+        com_listas: levar_as_listas(caminho, chave, pasta),
     };
     // a copia ja' esta conferida: sem o registro na trilha ela continua valendo (e indo para o espelho)
     if let Err(e) = anotar_feito(banco, &copia, agora, autor).await {
@@ -634,33 +641,46 @@ fn iguais(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// Os arquivos ao lado do banco que a restauracao soma aos dela: a lista de eliminacoes e o livro de incidentes.
 const AO_LADO: [&str; 2] = [".supressao", ".incidentes"];
 
+/// O nome, na pasta dos backups, do arquivo ao lado do banco desta chave: `gaiacrm360_<marca do banco>.supressao`.
+fn nome_ao_lado(chave: &Chave, sufixo: &str) -> String {
+    let marca = crate::titular::marca_do_banco(&banco::chave_da_lista(chave));
+    format!("{PREFIXO}{marca}{sufixo}")
+}
+
 /// Leva para a pasta dos backups os arquivos ao lado do banco: restaurar em outro computador sem eles traria de volta quem
-/// pediu a eliminacao. E' um de cada por banco (`gaiacrm360_<marca do banco>.supressao`), que so' cresce: as linhas que ja'
-/// estao la' ficam.
-fn levar_ao_lado(banco: &Path, marca: &str, pasta: &Path) -> Resultado<()> {
+/// pediu a eliminacao. E' um de cada por banco, que so' cresce: as linhas que ja' estao la' ficam.
+fn levar_ao_lado(banco: &Path, chave: &Chave, pasta: &Path) -> Resultado<()> {
     for sufixo in AO_LADO {
-        let de = com_sufixo(banco, sufixo);
-        somar_linhas(&de, &pasta.join(format!("{PREFIXO}{marca}{sufixo}")))?;
+        somar_linhas(
+            &com_sufixo(banco, sufixo),
+            &pasta.join(nome_ao_lado(chave, sufixo)),
+        )?;
     }
     Ok(())
 }
 
-/// Traz da pasta do backup as linhas que faltam nos arquivos ao lado do banco. As de outro banco, se a pasta e' dividida,
-/// a leitura ignora.
-fn trazer_ao_lado(backup: &Path, banco: &Path) -> Resultado<()> {
+/// [`levar_ao_lado`] para a copia que ja' vale sem elas: a falha vai para o registro e volta como `false`.
+fn levar_as_listas(banco: &Path, chave: &Chave, pasta: &Path) -> bool {
+    match levar_ao_lado(banco, chave, pasta) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!(causa = %e, "backup: a lista de eliminacoes e o livro de incidentes nao foram");
+            false
+        }
+    }
+}
+
+/// Traz da pasta do backup as linhas que faltam nos arquivos ao lado do banco. So' as deste banco: a pasta pode ser dividida.
+fn trazer_ao_lado(backup: &Path, banco: &Path, chave: &Chave) -> Resultado<()> {
     let pasta = backup
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let disco = |e: std::io::Error| Erro::Interno(format!("pasta do backup: {e}"));
-    for e in std::fs::read_dir(pasta).map_err(disco)? {
-        let e = e.map_err(disco)?;
-        let nome = e.file_name().to_string_lossy().to_string();
-        for sufixo in AO_LADO {
-            if nome.starts_with(PREFIXO) && nome.ends_with(sufixo) {
-                somar_linhas(&e.path(), &com_sufixo(banco, sufixo))?;
-            }
-        }
+    for sufixo in AO_LADO {
+        somar_linhas(
+            &pasta.join(nome_ao_lado(chave, sufixo)),
+            &com_sufixo(banco, sufixo),
+        )?;
     }
     Ok(())
 }
@@ -821,12 +841,43 @@ pub struct Rodada {
     pub removidos: usize,
 }
 
-/// Ha' na pasta um backup, com o cofre, a menos de `intervalo` de agora? A pasta que nao se le conta como sem.
-fn tem_recente(pasta: &Path, agora: OffsetDateTime, intervalo: time::Duration) -> bool {
-    listar(pasta).is_ok_and(|l| {
-        l.iter()
-            .any(|i| i.com_cofre && (agora - i.em).abs() < intervalo)
-    })
+/// Quanto a tela espera por uma pasta de backups. A de rede que nao responde prende quem le por um minuto ou mais.
+const PRAZO_DA_PASTA: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Quanto a primeira rodada, ao subir, tem para acabar antes de a falta dela virar aviso.
+const PRIMEIRA_RODADA: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// [`listar`] fora do caminho dos pedidos. E' uma linha de execucao solta, e nao a fila de trabalhos do servidor: presa numa
+/// pasta de rede, ela nao segura nem os outros pedidos nem o programa ao parar.
+async fn listar_fora(pasta: &Path) -> R<Vec<Item>> {
+    let (manda, recebe) = tokio::sync::oneshot::channel();
+    let pasta = pasta.to_path_buf();
+    std::thread::spawn(move || {
+        // quem pediu pode ter desistido: a resposta cai no vazio
+        drop(manda.send(listar(&pasta)));
+    });
+    recebe
+        .await
+        .map_err(|_| ErroBackup::Interno("a leitura da pasta parou".into()))?
+}
+
+/// Ha' na pasta um backup deste banco, com o cofre, a menos de `intervalo` de agora? A pasta que nao se le conta como sem.
+async fn tem_recente(
+    pasta: &Path,
+    chave: &Chave,
+    agora: OffsetDateTime,
+    intervalo: time::Duration,
+) -> bool {
+    let Ok(itens) = listar_fora(pasta).await else {
+        return false;
+    };
+    for i in itens {
+        let recente = i.com_cofre && i.bytes > 0 && (agora - i.em).abs() < intervalo;
+        if recente && abre_com(&pasta.join(&i.nome), chave).await {
+            return true;
+        }
+    }
+    false
 }
 
 /// A rotina de backup do servidor: a pasta, o espelho opcional e a ultima rodada. Uma rodada de cada vez.
@@ -836,6 +887,7 @@ pub struct Agenda {
     espelho: Option<PathBuf>,
     ultima: std::sync::Mutex<Option<Rodada>>,
     correndo: std::sync::atomic::AtomicBool,
+    nascida: std::time::Instant,
 }
 
 impl Agenda {
@@ -846,6 +898,7 @@ impl Agenda {
             espelho,
             ultima: std::sync::Mutex::new(None),
             correndo: std::sync::atomic::AtomicBool::new(false),
+            nascida: std::time::Instant::now(),
         }
     }
 
@@ -863,24 +916,54 @@ impl Agenda {
     }
 
     /// Os backups da pasta.
-    pub fn listar(&self) -> R<Vec<Item>> {
-        listar(&self.pasta)
+    pub async fn listar(&self) -> R<Vec<Item>> {
+        tokio::time::timeout(PRAZO_DA_PASTA, listar_fora(&self.pasta))
+            .await
+            .map_err(|_| ErroBackup::SemResposta)?
     }
 
-    /// Nenhum backup a menos de `intervalo` de agora. Copia sem cofre nao abre e nao conta; a de data la' na frente (feita
-    /// com o relogio do computador errado) tambem nao: contando, nenhum backup sairia ate' aquele dia.
-    pub fn vencida(&self, agora: OffsetDateTime, intervalo: time::Duration) -> bool {
-        !tem_recente(&self.pasta, agora, intervalo)
-    }
-
-    /// O que esta' errado com os backups, para quem gere o sistema ver sem abrir a tela deles: ha' mais de dois intervalos
-    /// sem backup novo na pasta, ou no espelho. Olha os arquivos, e nao a ultima rodada: vale tambem logo ao abrir.
-    pub fn em_falta(&self, agora: OffsetDateTime, intervalo: time::Duration) -> Option<Codigo> {
-        if !tem_recente(&self.pasta, agora, intervalo * 2) {
-            return Some("backup.atrasado");
+    /// Nenhum backup deste banco a menos de `intervalo` de agora. Copia sem cofre nao abre e nao conta; a de data la' na
+    /// frente (feita com o relogio do computador errado) tambem nao: contando, nenhum backup sairia ate' aquele dia.
+    pub async fn vencida(
+        &self,
+        banco: &Banco,
+        agora: OffsetDateTime,
+        intervalo: time::Duration,
+    ) -> bool {
+        match banco.arquivo() {
+            Some((_, chave)) => !tem_recente(&self.pasta, chave, agora, intervalo).await,
+            None => true,
         }
-        let espelho = self.espelho.as_ref()?;
-        (!tem_recente(espelho, agora, intervalo * 2)).then_some("backup.espelho_atrasado")
+    }
+
+    /// O que esta' errado com os backups, para quem gere o sistema ver sem abrir a tela deles: os dois ultimos nao sairam, ou
+    /// nao chegaram ao espelho. Olha os arquivos, e nao a ultima rodada: vale tambem logo ao abrir.
+    pub async fn em_falta(
+        &self,
+        banco: &Banco,
+        agora: OffsetDateTime,
+        intervalo: time::Duration,
+    ) -> Option<Codigo> {
+        let (_, chave) = banco.arquivo()?;
+        let olhar = async {
+            // ao subir com o backup vencido, a primeira rodada esta' saindo
+            let saindo = self.ultima().is_none()
+                && self.nascida.elapsed() < PRIMEIRA_RODADA
+                && self.vencida(banco, agora, intervalo).await;
+            if saindo {
+                return None;
+            }
+            if !tem_recente(&self.pasta, chave, agora, intervalo * 2).await {
+                return Some("backup.atrasado");
+            }
+            let espelho = self.espelho.as_ref()?;
+            let chegou = tem_recente(espelho, chave, agora, intervalo * 2).await;
+            (!chegou).then_some("backup.espelho_atrasado")
+        };
+        match tokio::time::timeout(PRAZO_DA_PASTA, olhar).await {
+            Ok(falta) => falta,
+            Err(_) => Some("backup.sem_resposta"),
+        }
     }
 
     /// Uma rodada: backup conferido, espelho e rotacao das duas pastas. A falha do espelho ou da rotacao nao desfaz
@@ -938,14 +1021,8 @@ impl Agenda {
         };
         let mut aviso = None;
         let sem_registro = (!copia.registrada).then_some("backup.sem_registro");
-        let marca = crate::titular::impressao_do_banco(banco);
-        if let Some((arquivo, _)) = banco.arquivo() {
-            for pasta in std::iter::once(&self.pasta).chain(&self.espelho) {
-                if let Err(e) = levar_ao_lado(arquivo, &marca, pasta) {
-                    tracing::error!(causa = %e, "backup: a lista de eliminacoes e o livro de incidentes nao foram");
-                    aviso = Some("backup.sem_ao_lado");
-                }
-            }
+        if !copia.com_listas {
+            aviso = Some("backup.sem_ao_lado");
         }
         let mut pastas = vec![&self.pasta];
         if let Some(espelho) = &self.espelho {
@@ -961,7 +1038,15 @@ impl Agenda {
                 r => r,
             };
             match r {
-                Ok(()) => pastas.push(espelho),
+                Ok(()) => {
+                    pastas.push(espelho);
+                    let foram = banco
+                        .arquivo()
+                        .is_some_and(|(arquivo, chave)| levar_as_listas(arquivo, chave, espelho));
+                    if !foram {
+                        aviso = Some("backup.sem_ao_lado");
+                    }
+                }
                 // sem a copia nova, o espelho nao perde as antigas
                 Err(e) => {
                     tracing::error!(causa = %e, "backup: a copia para o espelho falhou");
@@ -1104,7 +1189,7 @@ pub async fn restaurar(
             return Err(e);
         }
     };
-    let abriu = match trazer_ao_lado(backup, banco) {
+    let abriu = match trazer_ao_lado(backup, banco, &chave) {
         Ok(()) => abrir_restaurado(backup, banco, &chave, &guardado, laudo.versao, agora).await,
         Err(e) => Err(ErroBackup::Disco(e.to_string())),
     };
@@ -1228,10 +1313,12 @@ pub async fn antes_de_atualizar(
         .connect()
         .await
         .map_err(banco::chave_nao_abre)?;
-    let versao = banco::versao_aplicada(&mut c).await;
-    if !matches!(versao, Ok(Some(v)) if v < banco::versao_do_programa()) {
-        // CALADO-OK: o banco que nao se le quem explica e' a abertura, logo em seguida
-        let _ = c.close().await;
+    // sem saber a versao nao se abre: a abertura, um instante depois, poderia ler e migrar sem a copia
+    let versao = banco::versao_aplicada(&mut c)
+        .await
+        .map_err(banco::falha_de_leitura)?;
+    if versao.is_none_or(|v| v >= banco::versao_do_programa()) {
+        c.close().await.map_err(banco::falha_de_leitura)?;
         return Ok(None);
     }
     std::fs::create_dir_all(pasta).map_err(|e| falhou(&e))?;
@@ -1241,6 +1328,7 @@ pub async fn antes_de_atualizar(
     let fechou = c.close().await;
     r.map_err(|e| falhou(&e))?;
     fechou.map_err(|e| falhou(&e))?;
+    levar_ao_lado(banco, chave, pasta).map_err(|e| falhou(&e))?;
     metade.0 = None;
     Ok(Some(nome))
 }

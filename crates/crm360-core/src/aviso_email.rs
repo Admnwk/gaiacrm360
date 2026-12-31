@@ -292,16 +292,24 @@ async fn lead_de(
     if tempo::ler(&criado_em).is_some_and(|c| (agora - c).abs() < RAJADA) {
         return Ok(None);
     }
+    // a data la' na frente nao serve de comeco: a contagem daria zero ate' aquele dia
+    let comeco = |t: String| {
+        if t > tempo::texto(agora) {
+            tempo::texto(agora - RAJADA)
+        } else {
+            t
+        }
+    };
     // o que saiu (ou foi cancelado vazio) cobriu ate' a ultima entrada que contou (o de antes do numero: ate' o
     // envio); o que falhou cobre de novo a mesma janela
     Ok(Some(if estado == "falhou" {
         Janela {
-            desde: Some(desde.unwrap_or(criado_em).min(tempo::texto(agora - RAJADA))),
+            desde: Some(comeco(desde.unwrap_or(criado_em))),
             desde_id,
         }
     } else {
         Janela {
-            desde: Some(atualizado_em),
+            desde: Some(comeco(atualizado_em)),
             desde_id: ate_entrada,
         }
     }))

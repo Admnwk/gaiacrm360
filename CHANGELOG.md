@@ -6,8 +6,7 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ### Adicionado
 
-* Aviso na tela Hoje, para quem gere o backup, quando faz mais de dois intervalos que não sai uma cópia nova na pasta ou no
-  espelho. API: `em_falta` em `GET /backups`.
+* Aviso na tela Hoje, para quem gere o backup, quando os dois últimos não foram feitos ou não chegaram à pasta espelho. API: `em_falta` em `GET /backups`.
 * A versão que muda o banco guarda antes uma cópia dele na pasta dos backups; se a cópia não sai, o banco não é mudado.
 * A lista de eliminações e o livro de incidentes vão junto com os backups, e a restauração em outro computador os traz de volta:
   quem pediu a eliminação continua eliminado.

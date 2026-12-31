@@ -474,7 +474,7 @@ fn rotina_de_backup(banco: Banco, agenda: Arc<Agenda>, horas: u32) {
 /// Uma volta da rotina de backup.
 async fn backup_se_vencido(banco: &Banco, agenda: &Agenda, intervalo: time::Duration) {
     let agora = crm360_core::tempo::agora();
-    if !agenda.vencida(agora, intervalo) {
+    if !agenda.vencida(banco, agora, intervalo).await {
         return;
     }
     match agenda.rodar(banco, agora, &Autor::sistema()).await {
@@ -961,6 +961,9 @@ async fn comando_backup(o: Opcoes) -> Result<(), String> {
     );
     if !c.registrada {
         eprintln!("{}", mensagens::texto("backup.sem_registro", Idioma::PtBr));
+    }
+    if !c.com_listas {
+        eprintln!("{}", mensagens::texto("backup.sem_ao_lado", Idioma::PtBr));
     }
     Ok(())
 }

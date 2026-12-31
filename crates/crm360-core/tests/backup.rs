@@ -732,12 +732,16 @@ async fn a_rotina_faz_espelha_e_aplica_a_regra_nas_duas_pastas() {
     .await
     .unwrap();
     let agenda = backup::Agenda::nova(pasta.clone(), Some(espelho.clone()));
-    assert!(agenda.vencida(AGORA, Duration::hours(24)));
+    assert!(agenda.vencida(&b, AGORA, Duration::hours(24)).await);
     let r1 = agenda
         .rodar(&b, AGORA - Duration::days(1), &Autor::sistema())
         .await
         .unwrap();
-    assert!(!agenda.vencida(AGORA - Duration::hours(1), Duration::hours(24)));
+    assert!(
+        !agenda
+            .vencida(&b, AGORA - Duration::hours(1), Duration::hours(24))
+            .await
+    );
     let r2 = agenda.rodar(&b, AGORA, &Autor::sistema()).await.unwrap();
     assert!(r1.erro.is_none() && r2.aviso.is_none(), "{r2:?}");
     // um por dia, 1 dia: so' o mais novo fica, nas duas pastas
@@ -1009,10 +1013,6 @@ fn copia_sem_cofre_nao_conta_como_backup() {
         .map(|i| i.nome)
         .collect();
     assert_eq!(ficaram, [hoje, vazia_de_hoje, metade, boa, metade_2]);
-
-    sem_cofre(AGORA + Duration::hours(20), b"pela metade");
-    let agenda = backup::Agenda::nova(p.0.clone(), None);
-    assert!(agenda.vencida(AGORA + Duration::hours(24), Duration::hours(24)));
 }
 
 /// A copia para o espelho que o programa encerrado deixou pela metade (`.tmp`) sai na rotacao, passadas as 24 horas.
@@ -1288,35 +1288,114 @@ async fn segredo_salvo_com_bom_abre_o_mesmo_cofre() {
     std::fs::write(p.arq("editado.segredo"), com_bom).unwrap();
     let s = Segredo::de_arquivo(&p.arq("editado.segredo")).unwrap();
     cofre::abrir(&db, &s).unwrap();
-    std::fs::write(
-        p.arq("curto.segredo"),
-        b"\xEF\xBB\xBF1234567890123456789012345678901",
-    )
-    .unwrap();
-    assert!(matches!(
-        Segredo::de_arquivo(&p.arq("curto.segredo")),
-        Err(ErroCofre::SegredoFraco)
-    ));
 }
 
 // ------------------------------------------------------------------ rotina: relogio, pasta dividida, outro computador
 
-#[test]
-fn copia_com_data_no_futuro_nao_desliga_o_automatico() {
+#[tokio::test]
+async fn copia_com_data_no_futuro_nao_desliga_o_automatico() {
     let p = Pasta::nova("futuro");
-    let agenda = backup::Agenda::nova(p.0.clone(), Some(p.arq("espelho")));
+    let (b, _db, _s) = banco_novo(&p).await;
+    let (pasta, espelho) = (p.arq("backup"), p.arq("espelho"));
+    let agenda = backup::Agenda::nova(pasta.clone(), Some(espelho.clone()));
+    let so_a_pasta = backup::Agenda::nova(pasta.clone(), None);
     let dia = Duration::hours(24);
-    criar_falso(&p.0, AGORA + Duration::days(300));
-    assert!(agenda.vencida(AGORA, dia));
-    assert_eq!(agenda.em_falta(AGORA, dia), Some("backup.atrasado"));
-    criar_falso(&p.0, AGORA - Duration::hours(30));
-    assert!(agenda.vencida(AGORA, dia));
-    assert_eq!(agenda.em_falta(AGORA, dia), Some("backup.espelho_atrasado"));
-    std::fs::create_dir_all(p.arq("espelho")).unwrap();
-    criar_falso(&p.arq("espelho"), AGORA - Duration::hours(47));
-    assert_eq!(agenda.em_falta(AGORA, dia), None);
-    criar_falso(&p.0, AGORA - Duration::hours(1));
-    assert!(!agenda.vencida(AGORA, dia));
+    let eu = Autor::sistema();
+    agenda
+        .rodar(&b, AGORA + Duration::days(300), &eu)
+        .await
+        .unwrap();
+    assert!(agenda.vencida(&b, AGORA, dia).await);
+    assert_eq!(
+        agenda.em_falta(&b, AGORA, dia).await,
+        Some("backup.atrasado")
+    );
+    so_a_pasta
+        .rodar(&b, AGORA - Duration::hours(30), &eu)
+        .await
+        .unwrap();
+    assert!(agenda.vencida(&b, AGORA, dia).await);
+    assert_eq!(
+        agenda.em_falta(&b, AGORA, dia).await,
+        Some("backup.espelho_atrasado")
+    );
+    let c = backup::fazer(&b, &pasta, AGORA - Duration::hours(47), &eu)
+        .await
+        .unwrap();
+    backup::espelhar(&pasta.join(&c.nome), &espelho).unwrap();
+    assert_eq!(agenda.em_falta(&b, AGORA, dia).await, None);
+    // a copia sem cofre nao abre: nao conta
+    let c = backup::fazer(&b, &pasta, AGORA - Duration::hours(1), &eu)
+        .await
+        .unwrap();
+    assert!(!agenda.vencida(&b, AGORA, dia).await);
+    std::fs::remove_file(pasta.join(format!("{}.cofre", c.nome))).unwrap();
+    assert!(agenda.vencida(&b, AGORA, dia).await);
+    b.fechar().await;
+}
+
+/// Logo ao subir: com o backup vencido, a primeira rodada esta' saindo e nao ha' o que avisar; com ele em dia, nenhuma
+/// rodada sai agora, e o espelho parado aparece.
+#[tokio::test]
+async fn ao_subir_o_espelho_parado_aparece_e_a_primeira_rodada_tem_prazo() {
+    let p = Pasta::nova("ao-subir");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let (pasta, espelho) = (p.arq("backup"), p.arq("espelho"));
+    let dia = Duration::hours(24);
+    let nova = || backup::Agenda::nova(pasta.clone(), Some(espelho.clone()));
+    assert_eq!(nova().em_falta(&b, AGORA, dia).await, None, "vai sair ja'");
+    backup::fazer(&b, &pasta, AGORA - Duration::hours(1), &Autor::sistema())
+        .await
+        .unwrap();
+    assert_eq!(
+        nova().em_falta(&b, AGORA, dia).await,
+        Some("backup.espelho_atrasado")
+    );
+    b.fechar().await;
+}
+
+/// Duas instalacoes na mesma pasta: o backup de uma nao cobre a falta do da outra.
+#[tokio::test]
+async fn o_backup_de_outra_instalacao_nao_conta_como_meu() {
+    let (pa, pb) = (Pasta::nova("minha"), Pasta::nova("alheia"));
+    let ((a, ..), (b, ..)) = (banco_novo(&pa).await, banco_novo(&pb).await);
+    let pasta = pa.arq("backup");
+    let agenda = backup::Agenda::nova(pasta.clone(), None);
+    let dia = Duration::hours(24);
+    let eu = Autor::sistema();
+    agenda
+        .rodar(&a, AGORA - Duration::days(5), &eu)
+        .await
+        .unwrap();
+    backup::fazer(&b, &pasta, AGORA, &eu).await.unwrap();
+    assert!(agenda.vencida(&a, AGORA, dia).await);
+    assert_eq!(
+        agenda.em_falta(&a, AGORA, dia).await,
+        Some("backup.atrasado")
+    );
+    assert!(!agenda.vencida(&b, AGORA, dia).await);
+    a.fechar().await;
+    b.fechar().await;
+}
+
+/// A pasta de rede que nao responde (endereco de documentacao, que ninguem atende) nao prende a tela.
+#[cfg(windows)]
+#[tokio::test]
+async fn espelho_que_nao_responde_nao_prende_quem_pergunta() {
+    let p = Pasta::nova("sem-resposta");
+    let (b, _db, _s) = banco_novo(&p).await;
+    let pasta = p.arq("backup");
+    backup::fazer(&b, &pasta, AGORA, &Autor::sistema())
+        .await
+        .unwrap();
+    let mudo = PathBuf::from(r"\\192.0.2.1\backup");
+    let agenda = backup::Agenda::nova(pasta, Some(mudo));
+    let t0 = std::time::Instant::now();
+    let falta = agenda.em_falta(&b, AGORA, Duration::hours(24)).await;
+    assert!(falta.is_some());
+    let durou = t0.elapsed();
+    assert!(durou < std::time::Duration::from_secs(6), "{durou:?}");
+    b.fechar().await;
 }
 
 #[tokio::test]
@@ -1403,4 +1482,78 @@ async fn restaurar_em_outro_computador_traz_a_lista_de_eliminacoes() {
         .unwrap();
     let lista = std::fs::read_to_string(crm360_core::titular::caminho_da_supressao(&novo)).unwrap();
     assert_eq!(lista, "linha 1\nlinha 2\n");
+}
+
+/// As listas vao com qualquer backup: o da console, o de antes de atualizar e a primeira copia para um espelho que ainda nao
+/// existe. Da pasta dividida so' voltam as deste banco.
+#[tokio::test]
+async fn as_listas_vao_com_todo_backup_e_so_voltam_as_deste_banco() {
+    let (pa, pb) = (Pasta::nova("listas-a"), Pasta::nova("listas-b"));
+    let ((a, da, sa), (b, db, _)) = (banco_novo(&pa).await, banco_novo(&pb).await);
+    let supressao = crm360_core::titular::caminho_da_supressao;
+    std::fs::write(supressao(&da), "da a\n").unwrap();
+    std::fs::write(supressao(&db), "da b\n").unwrap();
+    let pasta = pa.arq("dividida");
+    let eu = Autor::sistema();
+    backup::fazer(&b, &pasta, AGORA, &eu).await.unwrap();
+    let c = backup::fazer(&a, &pasta, AGORA + Duration::hours(1), &eu)
+        .await
+        .unwrap();
+    assert!(c.com_listas);
+    let espelho = pa.arq("espelho");
+    let r = backup::Agenda::nova(pasta.clone(), Some(espelho.clone()))
+        .rodar(&a, AGORA + Duration::hours(2), &eu)
+        .await
+        .unwrap();
+    assert_eq!(r.aviso, None);
+    let listas = |p: &Path| {
+        nomes(p)
+            .into_iter()
+            .filter(|n| n.ends_with(".supressao"))
+            .count()
+    };
+    assert_eq!((listas(&pasta), listas(&espelho)), (2, 1));
+
+    // o de antes de atualizar
+    sqlx::query(
+        "DELETE FROM _sqlx_migrations WHERE version = (SELECT max(version) FROM _sqlx_migrations)",
+    )
+    .execute(a.pool())
+    .await
+    .unwrap();
+    a.fechar().await;
+    b.fechar().await;
+    let chave = cofre::abrir(&da, &sa).unwrap();
+    let antes = pa.arq("antes");
+    backup::antes_de_atualizar(&da, &chave, &antes, AGORA)
+        .await
+        .unwrap()
+        .expect("o backup anterior");
+    assert_eq!(listas(&antes), 1);
+
+    let novo = pa.arq("outro").join("crm.db");
+    backup::restaurar(&pasta.join(c.nome), &novo, &sa, AGORA)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(supressao(&novo)).unwrap(), "da a\n");
+}
+
+/// Sem conseguir ler a versao do banco, o programa novo nao abre: a abertura, logo depois, migraria sem o backup anterior.
+#[tokio::test]
+async fn sem_saber_a_versao_nao_se_atualiza() {
+    let p = Pasta::nova("versao-presa");
+    let (b, db, s) = banco_novo(&p).await;
+    b.fechar().await;
+    let chave = cofre::abrir(&db, &s).unwrap();
+    // o banco de verdade, com a tabela das versoes trocada por uma que nao se le
+    let b = Banco::abrir_cifrado(&db, &chave).await.unwrap();
+    for sql in [
+        "ALTER TABLE _sqlx_migrations RENAME TO guardada",
+        "CREATE VIEW _sqlx_migrations AS SELECT * FROM nao_existe",
+    ] {
+        sqlx::query(sql).execute(b.pool()).await.unwrap();
+    }
+    b.fechar().await;
+    let r = backup::antes_de_atualizar(&db, &chave, &p.arq("backup"), AGORA).await;
+    assert!(r.is_err(), "{r:?}");
 }

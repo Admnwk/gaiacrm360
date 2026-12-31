@@ -1217,8 +1217,13 @@ fn impressao(b: &Banco, valor: &str) -> String {
 }
 
 /// O que diz que o arquivo e' deste banco: a impressao de um texto fixo com a chave da lista.
-pub(crate) fn impressao_do_banco(b: &Banco) -> String {
-    impressao(b, "banco")[..16].to_string()
+fn impressao_do_banco(b: &Banco) -> String {
+    marca_do_banco(b.chave_supressao())
+}
+
+/// A mesma impressao, para quem tem a chave e nao o banco aberto.
+pub(crate) fn marca_do_banco(chave_da_lista: &[u8; 32]) -> String {
+    acaso::hex(&acaso::hmac(chave_da_lista, b"banco"))[..16].to_string()
 }
 
 /// O arquivo da lista, ao lado do banco.

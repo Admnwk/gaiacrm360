@@ -214,16 +214,28 @@ impl Segredo {
         let s = bruto.trim_ascii().to_vec();
         let mut bruto = bruto;
         apagar(&mut bruto);
-        let s = Self(s);
-        if s.valor().len() < BYTES {
+        // com a marca do editor na conta: o cofre feito quando ela entrava no segredo tem de abrir (ver `forte`)
+        if s.len() < BYTES {
             return Err(ErroCofre::SegredoFraco);
         }
-        Ok(s)
+        Ok(Self(s))
     }
 
-    /// O segredo sem a marca do editor de texto ([`BOM`]).
+    /// O segredo sem a marca do editor de texto ([`BOM`]) e sem os espacos que vinham depois dela.
     fn valor(&self) -> &[u8] {
-        self.0.strip_prefix(BOM).unwrap_or(&self.0)
+        match self.0.strip_prefix(BOM) {
+            Some(resto) => resto.trim_ascii(),
+            None => &self.0,
+        }
+    }
+
+    /// O segredo que vai fechar um cofre: o tamanho minimo conta sem a marca.
+    fn forte(&self) -> R<&[u8]> {
+        let v = self.valor();
+        if v.len() < BYTES {
+            return Err(ErroCofre::SegredoFraco);
+        }
+        Ok(v)
     }
 
     /// Sorteia um segredo novo e grava no arquivo, que nao pode existir.
@@ -469,7 +481,7 @@ pub fn criar(banco: &Path, segredo: &Segredo) -> R<(Chave, String)> {
     let frase = sortear_frase()?;
     let a = Arquivo {
         v: 1,
-        principal: embrulhar(&chave, segredo.valor(), Lugar::Principal)?,
+        principal: embrulhar(&chave, segredo.forte()?, Lugar::Principal)?,
         recuperacao: Some(embrulhar(
             &chave,
             frase_normal(&frase).as_bytes(),
@@ -499,7 +511,7 @@ fn abrir_principal(a: &Arquivo, segredo: &Segredo) -> R<Chave> {
 pub fn trocar_segredo(banco: &Path, atual: &Segredo, novo: &Segredo) -> R<()> {
     let (mut a, _vez) = ler_para_mudar(banco)?;
     let chave = abrir_principal(&a, atual)?;
-    a.principal = embrulhar(&chave, novo.valor(), Lugar::Principal)?;
+    a.principal = embrulhar(&chave, novo.forte()?, Lugar::Principal)?;
     a.trocado_em = crate::tempo::agora_texto();
     gravar(banco, &a)
 }
@@ -529,7 +541,7 @@ pub fn recuperar(banco: &Path, frase: &str, novo: &Segredo) -> R<()> {
     let e = a.recuperacao.as_ref().ok_or(ErroCofre::FraseInvalida)?;
     let chave =
         desembrulhar(e, normal.as_bytes(), Lugar::Recuperacao)?.ok_or(ErroCofre::FraseInvalida)?;
-    a.principal = embrulhar(&chave, novo.valor(), Lugar::Principal)?;
+    a.principal = embrulhar(&chave, novo.forte()?, Lugar::Principal)?;
     a.trocado_em = crate::tempo::agora_texto();
     gravar(banco, &a)
 }
@@ -632,5 +644,51 @@ mod testes {
             visto[simbolo().unwrap()] = true;
         }
         assert!(visto.iter().all(|v| *v));
+    }
+
+    fn segredo(bytes: &[u8]) -> R<Segredo> {
+        let p = std::env::temp_dir().join(format!(
+            "crm360-seg-{}-{}",
+            std::process::id(),
+            hex(&{
+                let mut b = [0u8; 8];
+                sortear(&mut b).unwrap();
+                b
+            })
+        ));
+        std::fs::write(&p, bytes).unwrap();
+        let s = Segredo::de_arquivo(&p);
+        std::fs::remove_file(&p).unwrap();
+        s
+    }
+
+    /// O cofre feito quando a marca do editor entrava no segredo, e contava no tamanho, continua abrindo com o mesmo arquivo.
+    #[test]
+    fn cofre_antigo_com_a_marca_no_segredo_abre() {
+        let pasta = std::env::temp_dir().join(format!("crm360-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        for tamanho in [29, 30, 31, 32] {
+            let banco = pasta.join(format!("{tamanho}.db"));
+            let antigo = segredo(&[BOM, &vec![b'a'; tamanho]].concat()).unwrap();
+            let (chave, _frase) = criar(&banco, &segredo(&[b'z'; 40]).unwrap()).unwrap();
+            let mut a = ler(&banco).unwrap();
+            a.principal = embrulhar(&chave, &antigo.0, Lugar::Principal).unwrap();
+            gravar(&banco, &a).unwrap();
+            assert_eq!(abrir(&banco, &antigo).unwrap().0, chave.0, "{tamanho}");
+            nova_frase(&banco, &antigo).unwrap();
+        }
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+
+    /// Com a marca ou sem ela, com espacos ou sem, o segredo e' o mesmo; e so' os caracteres dele contam no tamanho.
+    #[test]
+    fn a_marca_e_os_espacos_nao_mudam_o_segredo() {
+        let letras = [b'k'; 32];
+        let com = segredo(&[BOM, b"  ", &letras, b"\r\n"].concat()).unwrap();
+        let sem = segredo(&[b"  ".as_slice(), &letras].concat()).unwrap();
+        assert_eq!(com.valor(), sem.valor());
+        assert_eq!(com.forte().unwrap(), letras);
+        let curto = segredo(&[BOM, &[b' '; 31], b"x"].concat()).unwrap();
+        assert!(matches!(curto.forte(), Err(ErroCofre::SegredoFraco)));
     }
 }
