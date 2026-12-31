@@ -6802,10 +6802,9 @@ async fn quem_ve_mascarado_nao_testa_numeros_em_serie() {
         }
     }
     for n in 0..teto {
-        assert_eq!(
-            api.get(&uri(n), Some(&consulta)).await.status,
-            StatusCode::OK
-        );
+        for quem in [&consulta, &vende] {
+            assert_eq!(api.get(&uri(n), Some(quem)).await.status, StatusCode::OK);
+        }
     }
     for caminho in [
         uri(teto),
@@ -6829,6 +6828,21 @@ async fn quem_ve_mascarado_nao_testa_numeros_em_serie() {
             StatusCode::OK
         );
     }
+}
+
+/// Dois CPFs que lembram o mesmo telefone (com o zero da operadora e com o nono digito) sao dois valores no limite.
+#[tokio::test]
+async fn dois_documentos_que_lembram_o_mesmo_telefone_contam_dois() {
+    use crm360_core::documento::cpf_valido;
+    let banco = Banco::em_memoria().await.unwrap();
+    let (a, b) = (0..10_000_000)
+        .map(|n| (format!("0157{n:07}"), format!("1597{n:07}")))
+        .find(|(a, b)| cpf_valido(a) && cpf_valido(b))
+        .unwrap();
+    let telefone = |t: &str| banco.pais().telefone_chave(t);
+    assert_eq!(telefone(&a), telefone(&b));
+    let valor = |t: &str| crm360_core::pessoa::dado_inteiro(&banco, t).unwrap();
+    assert_ne!(valor(&a), valor(&b));
 }
 
 /// O pedido que a tela faz sozinha nao regrava a hora de uso da sessao.
