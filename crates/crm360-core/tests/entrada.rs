@@ -650,6 +650,10 @@ async fn repetidas_conta_outra_entrada_nova_com_o_mesmo_contato() {
     .await
     .unwrap();
     assert_eq!(entrada::por_id(&b, a).await.unwrap().repetidas, 0);
+    // o mesmo telefone e o mesmo e-mail na mesma entrada: conta uma vez
+    receber(&b, o, envio("Bia S.", "34999990000", "bia@exemplo.com.br")).await;
+    let d = receber(&b, o, envio("Bia T.", "34999990000", "bia@exemplo.com.br")).await;
+    assert_eq!(entrada::por_id(&b, d).await.unwrap().repetidas, 2);
 }
 
 #[tokio::test]
