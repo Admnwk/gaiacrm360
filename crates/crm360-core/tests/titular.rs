@@ -1191,6 +1191,8 @@ async fn restaurar_um_backup_de_antes_da_eliminacao_anonimiza_de_novo_ao_abrir()
     let linhas = std::fs::read_to_string(&arquivo).unwrap();
     assert_eq!(linhas.lines().count(), 1);
     assert!(!linhas.contains(CPF) && !linhas.contains("Helena"));
+    // dois backups ao mesmo tempo podem repetir a linha: ela vale uma vez, e o banco abre
+    std::fs::write(&arquivo, linhas.repeat(2)).unwrap();
     b.fechar().await;
     backup::restaurar(&pasta.join(&antes.nome), &db, &s, AGORA)
         .await

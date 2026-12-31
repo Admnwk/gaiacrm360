@@ -139,6 +139,7 @@ pub(crate) fn Hoje() -> Element {
             }
         }
         crate::titular::AvisoDePedidos {}
+        crate::backup::AvisoDoBackup {}
         PrimeirosPassos {}
         {corpo}
     }

@@ -30,6 +30,15 @@ pub fn texto(t: OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
+/// Quanto o relogio do servidor pode voltar sem que uma espera gravada antes pareca absurda.
+const FOLGA_DO_RELOGIO: Duration = Duration::hours(1);
+
+/// A hora mais distante que uma espera de no maximo `espera`, gravada ate' agora, pode ter. Passou dela, foi gravada com o
+/// relogio adiantado: quem espera por ela esperaria ate' aquele dia.
+pub(crate) fn teto_da_espera(agora: OffsetDateTime, espera: Duration) -> String {
+    texto(agora + espera + FOLGA_DO_RELOGIO)
+}
+
 /// O instante gravado, ou `None` se o texto nao for uma data do banco.
 pub fn ler(texto: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(texto, &Rfc3339).ok()

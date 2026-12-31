@@ -18,7 +18,7 @@ use time::UtcOffset;
 
 use crate::anotacao::Fila;
 use crate::cofre::{self, Chave, ErroCofre};
-use crate::erro::Resultado;
+use crate::erro::{Erro, Resultado};
 use crate::pais::{Brasil, RegrasDoPais};
 
 /// As migracoes, embutidas no executavel.
@@ -90,11 +90,19 @@ impl Banco {
             pool.close().await;
             return Err(ErroCofre::SemCifra);
         }
+        if let Err(e) = conferir_inteiro(&pool).await {
+            pool.close().await;
+            return Err(e);
+        }
         let mut banco = match Self::preparar(pool.clone()).await {
             Ok(b) => b,
             Err(e) => {
                 pool.close().await;
-                return Err(ErroCofre::Banco(e.to_string()));
+                return Err(match e {
+                    Erro::Danificado(d) => ErroCofre::Danificado(d),
+                    Erro::SoLeitura => ErroCofre::SoLeitura,
+                    e => ErroCofre::Banco(e.to_string()),
+                });
             }
         };
         if cofre::esta_em_claro(caminho)? {
@@ -102,7 +110,7 @@ impl Banco {
             return Err(ErroCofre::SemCifra);
         }
         banco.arquivo = Some(Arc::new((caminho.to_path_buf(), chave.duplicar())));
-        banco.chave_supressao = Arc::new(chave.derivar(ROTULO_SUPRESSAO));
+        banco.chave_supressao = Arc::new(chave_da_lista(chave));
         // a lista de supressao do arquivo ao lado entra no banco e quem voltou com um backup de antes e' anonimizado
         // de novo, antes de qualquer pedido chegar
         if let Err(e) = crate::titular::sincronizar(&banco).await {
@@ -265,6 +273,45 @@ impl Banco {
     }
 }
 
+/// A chave que marca as linhas dos arquivos ao lado do banco (a lista de eliminacoes).
+pub(crate) fn chave_da_lista(chave: &Chave) -> [u8; 32] {
+    chave.derivar(ROTULO_SUPRESSAO)
+}
+
+/// O banco esta inteiro e e' de uma versao que este programa conhece? Le o arquivo todo (`quick_check`), antes de qualquer
+/// gravacao: um banco danificado que subisse seguiria aceitando dado novo por cima do estrago.
+async fn conferir_inteiro(pool: &SqlitePool) -> Result<(), ErroCofre> {
+    let achados: Vec<String> = sqlx::query_scalar("PRAGMA quick_check(3)")
+        .fetch_all(pool)
+        .await
+        .map_err(falha_de_leitura)?;
+    if achados != ["ok"] {
+        return Err(ErroCofre::Danificado(achados.join("; ")));
+    }
+    let programa = versao_do_programa();
+    match versao_aplicada(&mut *pool.acquire().await?)
+        .await
+        .map_err(falha_de_leitura)?
+    {
+        Some(banco) if banco > programa => Err(ErroCofre::VersaoMaisNova { banco, programa }),
+        _ => Ok(()),
+    }
+}
+
+/// A ultima migracao aplicada no banco; `None` = banco novo.
+pub(crate) async fn versao_aplicada(c: &mut SqliteConnection) -> Result<Option<i64>, sqlx::Error> {
+    let tem: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE name = '_sqlx_migrations'")
+            .fetch_one(&mut *c)
+            .await?;
+    if tem == 0 {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations WHERE success = 1")
+        .fetch_one(c)
+        .await
+}
+
 fn comuns(o: SqliteConnectOptions) -> SqliteConnectOptions {
     o.foreign_keys(true).busy_timeout(Duration::from_secs(5))
 }
@@ -280,16 +327,24 @@ pub(crate) fn com_chave(o: SqliteConnectOptions, chave: &Chave) -> SqliteConnect
     o.pragma("key", chave.pragma()).disable_statement_logging()
 }
 
-/// SQLITE_NOTADB (26): a chave nao decifra a primeira pagina.
-fn chave_nao_abre(e: sqlx::Error) -> ErroCofre {
-    let notadb = e
-        .as_database_error()
-        .and_then(|d| d.code())
-        .is_some_and(|c| c == "26");
-    if notadb {
-        ErroCofre::ChaveNaoAbre
-    } else {
-        ErroCofre::Banco(e.to_string())
+/// Por que o banco, ja' aberto, nao se leu. So' 11 (CORRUPT) e 26 (NOTADB: a pagina nao decifra) sao estrago; uma falha
+/// passageira do disco nao pode mandar ninguem restaurar um backup e perder o que entrou depois dele.
+pub(crate) fn falha_de_leitura(e: sqlx::Error) -> ErroCofre {
+    match crate::erro::codigo_do_sqlite(&e) {
+        Some(8) => ErroCofre::SoLeitura,
+        Some(11 | 26) => ErroCofre::Danificado(e.to_string()),
+        _ => ErroCofre::Banco(e.to_string()),
+    }
+}
+
+/// O que o SQLite responde ao abrir: 26 (NOTADB) = a chave nao decifra a primeira pagina; 11 (CORRUPT) = arquivo cortado;
+/// 8 (READONLY) = o arquivo nao aceita gravacao.
+pub(crate) fn chave_nao_abre(e: sqlx::Error) -> ErroCofre {
+    match crate::erro::codigo_do_sqlite(&e) {
+        Some(8) => ErroCofre::SoLeitura,
+        Some(11) => ErroCofre::Danificado(e.to_string()),
+        Some(26) => ErroCofre::ChaveNaoAbre,
+        _ => ErroCofre::Banco(e.to_string()),
     }
 }
 
@@ -361,4 +416,57 @@ async fn copiar_cifrando(
         return Err(ErroCofre::SemCifra);
     }
     Ok(depois)
+}
+
+#[cfg(test)]
+mod testes {
+    use std::borrow::Cow;
+    use std::error::Error;
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct Falha(&'static str);
+
+    impl std::fmt::Display for Falha {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl Error for Falha {}
+
+    impl sqlx::error::DatabaseError for Falha {
+        fn message(&self) -> &str {
+            self.0
+        }
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(self.0.into())
+        }
+        fn as_error(&self) -> &(dyn Error + Send + Sync + 'static) {
+            self
+        }
+        fn as_error_mut(&mut self) -> &mut (dyn Error + Send + Sync + 'static) {
+            self
+        }
+        fn into_error(self: Box<Self>) -> Box<dyn Error + Send + Sync + 'static> {
+            self
+        }
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    /// 266 = IOERR_READ, 14 = CANTOPEN, 7 = NOMEM, 5 = BUSY, 13 = FULL: passam. 11 e 26 (e os estendidos) sao estrago.
+    #[test]
+    fn so_o_banco_estragado_e_chamado_de_danificado() {
+        let le = |c| falha_de_leitura(sqlx::Error::Database(Box::new(Falha(c))));
+        for c in ["10", "266", "14", "7", "5", "13"] {
+            assert!(matches!(le(c), ErroCofre::Banco(_)), "{c}");
+        }
+        for c in ["11", "267", "26"] {
+            assert!(matches!(le(c), ErroCofre::Danificado(_)), "{c}");
+        }
+        assert!(matches!(le("8"), ErroCofre::SoLeitura));
+    }
 }

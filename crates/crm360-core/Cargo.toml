@@ -31,7 +31,7 @@ unicode-normalization.workspace = true
 # registro de erro do que a rotina pula sem parar (lista de eventos do destino ilegivel)
 tracing.workspace = true
 # a anotacao de quem viu, que continua por tras quando o banco esta' ocupado
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
 regex = "1"

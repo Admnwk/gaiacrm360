@@ -81,6 +81,7 @@ fn status(e: &Erro) -> StatusCode {
         }
         Erro::NaoAutenticado(_) => StatusCode::UNAUTHORIZED,
         Erro::Ocupado(_) => StatusCode::SERVICE_UNAVAILABLE,
+        Erro::DiscoCheio => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
@@ -90,7 +91,10 @@ impl IntoResponse for ErroHttp {
         let e = self.0;
         let id = id_do_pedido();
         let st = status(&e);
-        if st == StatusCode::INTERNAL_SERVER_ERROR {
+        if matches!(
+            st,
+            StatusCode::INTERNAL_SERVER_ERROR | StatusCode::INSUFFICIENT_STORAGE
+        ) {
             // o detalhe vai so' para o registro do servidor, com o mesmo id da resposta
             tracing::error!(pedido = %id, erro = %e, "erro interno");
         }

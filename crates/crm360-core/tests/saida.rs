@@ -746,3 +746,32 @@ async fn reenviar_com_o_destino_desligado_e_recusado() {
         "saida.nao_reenvia"
     );
 }
+
+/// O relogio do servidor esteve tres dias adiantado e voltou: a entrega que esperava e a que estava saindo nao ficam presas
+/// ate' la'.
+#[tokio::test]
+async fn relogio_que_esteve_adiantado_nao_prende_a_fila() {
+    let b = banco().await;
+    ligado(&b, &["pessoa.cadastrada"], false).await;
+    let adiantado = agora() + Duration::days(3);
+    ficha(&b, "Ana").await;
+    let p = uma_rodada(&b, adiantado).await.remove(0);
+    saida::registrar(&b, &p, resposta(500), adiantado)
+        .await
+        .unwrap();
+    let r = saida::reservar(&b, agora(), 100).await.unwrap();
+    assert_eq!(r.len(), 1, "a que esperava a segunda tentativa");
+    // a espera de verdade continua valendo
+    saida::registrar(&b, &r[0], resposta(500), agora())
+        .await
+        .unwrap();
+    assert!(saida::reservar(&b, agora(), 100).await.unwrap().is_empty());
+
+    ficha(&b, "Bia").await;
+    assert_eq!(uma_rodada(&b, adiantado).await.len(), 2);
+    // as duas ficaram reservadas la' na frente: a da Bia sai ja'; a da Ana volta para a espera que tinha, de 5 minutos
+    let r = saida::reservar(&b, agora(), 100).await.unwrap();
+    assert_eq!(r.len(), 1, "a reservada pela rodada que caiu");
+    let depois = agora() + Duration::minutes(7);
+    assert_eq!(saida::reservar(&b, depois, 100).await.unwrap().len(), 2);
+}

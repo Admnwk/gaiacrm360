@@ -59,6 +59,9 @@ pub const RETENTATIVAS: [Duration; 7] = [
     Duration::hours(10),
 ];
 
+/// A maior das esperas, com os 10% de [`espera`].
+const ESPERA_MAXIMA: Duration = Duration::hours(11);
+
 /// Quantas tentativas uma entrega tem.
 pub const TENTATIVAS_MAX: i64 = RETENTATIVAS.len() as i64 + 1;
 
@@ -640,14 +643,16 @@ pub async fn teste(b: &Banco, id: i64, agora: OffsetDateTime) -> Resultado<Pacot
 pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> Resultado<Vec<Pacote>> {
     let em = tempo::texto(agora);
     let ate = tempo::texto(agora + RESERVA);
+    let teto_da_reserva = tempo::teto_da_espera(agora, RESERVA);
     let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
     // a reserva que venceu sem resultado (a rodada caiu, ou entregou e nao gravou) gasta a tentativa: o aviso pode ter
     // saido. Fica no registro do destino; na ultima, a entrega desiste em vez de sair sem fim.
     let vencidas: Vec<(i64, i64, i64)> = sqlx::query_as(
         "SELECT id, destino_id, tentativas FROM saida_entrega
-         WHERE estado = 'enviando' AND reservada_ate <= ? AND tipo <> ?",
+         WHERE estado = 'enviando' AND (reservada_ate <= ? OR reservada_ate > ?) AND tipo <> ?",
     )
     .bind(&em)
+    .bind(&teto_da_reserva)
     .bind(TESTE)
     .fetch_all(&mut *tx)
     .await?;
@@ -687,19 +692,22 @@ pub async fn reservar(b: &Banco, agora: OffsetDateTime, limite: i64) -> Resultad
     sqlx::query(
         "UPDATE saida_entrega SET estado = 'falhou', ultimo_codigo = 'saida.sem_resposta', encerrada_em = ?,
                 reservada_ate = NULL
-         WHERE estado = 'enviando' AND reservada_ate <= ? AND tipo = ?",
+         WHERE estado = 'enviando' AND (reservada_ate <= ? OR reservada_ate > ?) AND tipo = ?",
     )
     .bind(&em)
     .bind(&em)
+    .bind(&teto_da_reserva)
     .bind(TESTE)
     .execute(&mut *tx)
     .await?;
     let ids: Vec<i64> = sqlx::query_scalar(
         "SELECT e.id FROM saida_entrega e JOIN saida_destino d ON d.id = e.destino_id
-         WHERE e.estado = 'pendente' AND e.proxima_em <= ? AND d.ativo = 1 AND d.excluido_em IS NULL
+         WHERE e.estado = 'pendente' AND (e.proxima_em <= ? OR e.proxima_em > ?) AND d.ativo = 1
+           AND d.excluido_em IS NULL
          ORDER BY e.proxima_em, e.id LIMIT ?",
     )
     .bind(&em)
+    .bind(tempo::teto_da_espera(agora, ESPERA_MAXIMA))
     .bind(limite.clamp(1, 100))
     .fetch_all(&mut *tx)
     .await?;

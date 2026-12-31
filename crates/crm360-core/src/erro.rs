@@ -56,6 +56,15 @@ pub enum Erro {
     /// Outra gravacao segurou o banco alem da espera. Nada foi gravado; tentar de novo em instantes resolve.
     #[error("banco ocupado: {0}")]
     Ocupado(String),
+    /// O disco encheu. Nada foi gravado.
+    #[error("disco cheio")]
+    DiscoCheio,
+    /// O arquivo do banco nao aceita gravacao.
+    #[error("banco so' leitura")]
+    SoLeitura,
+    /// O banco esta danificado (paginas que nao se leem). O texto vai so' para o registro do servidor.
+    #[error("banco danificado: {0}")]
+    Danificado(String),
     /// Falha que nao e' da pessoa: banco, disco. O texto vai so' para o registro do servidor.
     #[error("interno: {0}")]
     Interno(String),
@@ -71,6 +80,9 @@ impl Erro {
             Erro::Duplicidade(_) => "geral.duplicidade",
             Erro::SemPermissao => "geral.sem_permissao",
             Erro::Ocupado(_) => "geral.ocupado",
+            Erro::DiscoCheio => "geral.disco_cheio",
+            Erro::SoLeitura => "cofre.so_leitura",
+            Erro::Danificado(_) => "geral.banco_danificado",
             Erro::Interno(_) => "geral.interno",
         }
     }
@@ -84,22 +96,26 @@ impl Erro {
 impl From<sqlx::Error> for Erro {
     fn from(e: sqlx::Error) -> Self {
         if ocupado(&e) {
-            Erro::Ocupado(e.to_string())
-        } else {
-            Erro::Interno(e.to_string())
+            return Erro::Ocupado(e.to_string());
+        }
+        match codigo_do_sqlite(&e) {
+            Some(8) => Erro::SoLeitura,
+            Some(11 | 26) => Erro::Danificado(e.to_string()),
+            Some(13) => Erro::DiscoCheio,
+            _ => Erro::Interno(e.to_string()),
         }
     }
 }
 
+/// O codigo do SQLite, sem a parte estendida (o byte de baixo).
+pub(crate) fn codigo_do_sqlite(e: &sqlx::Error) -> Option<i64> {
+    let c = e.as_database_error()?.code()?.parse::<i64>().ok()?;
+    Some(c & 0xff)
+}
+
 /// SQLITE_BUSY (5) e SQLITE_LOCKED (6), com os codigos estendidos deles (o byte de baixo), e a espera por uma conexao.
 pub(crate) fn ocupado(e: &sqlx::Error) -> bool {
-    if matches!(e, sqlx::Error::PoolTimedOut) {
-        return true;
-    }
-    e.as_database_error()
-        .and_then(|d| d.code())
-        .and_then(|c| c.parse::<i64>().ok())
-        .is_some_and(|c| matches!(c & 0xff, 5 | 6))
+    matches!(e, sqlx::Error::PoolTimedOut) || matches!(codigo_do_sqlite(e), Some(5 | 6))
 }
 
 impl From<sqlx::migrate::MigrateError> for Erro {

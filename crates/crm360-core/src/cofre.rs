@@ -77,6 +77,20 @@ pub enum ErroCofre {
     /// A chave nao abre o banco (cofre de outro banco).
     #[error("chave nao abre o banco")]
     ChaveNaoAbre,
+    /// O banco esta danificado: a conferencia da partida achou defeito.
+    #[error("banco danificado: {0}")]
+    Danificado(String),
+    /// O banco e' de uma versao do sistema mais nova que esta.
+    #[error("banco da versao {banco}, este programa vai ate' a {programa}")]
+    VersaoMaisNova {
+        /// A versao do banco.
+        banco: i64,
+        /// A ultima versao que este programa conhece.
+        programa: i64,
+    },
+    /// O arquivo do banco, ou a pasta, nao aceita gravacao.
+    #[error("banco so' leitura")]
+    SoLeitura,
     /// O banco abriu, mas o arquivo nao ficou cifrado (o SQLite em uso nao cifra).
     #[error("banco sem cifra")]
     SemCifra,
@@ -111,6 +125,9 @@ impl ErroCofre {
             ErroCofre::FraseInvalida => "cofre.frase_invalida",
             ErroCofre::BancoEmClaro => "cofre.banco_em_claro",
             ErroCofre::ChaveNaoAbre => "cofre.chave_nao_abre",
+            ErroCofre::Danificado(_) => "geral.banco_danificado",
+            ErroCofre::VersaoMaisNova { .. } => "cofre.versao_mais_nova",
+            ErroCofre::SoLeitura => "cofre.so_leitura",
             ErroCofre::SemCifra => "cofre.sem_cifra",
             ErroCofre::DestinoExiste => "cofre.destino_existe",
             ErroCofre::OrigemNaoEmClaro => "cofre.origem_nao_em_claro",
@@ -186,6 +203,9 @@ impl Drop for Chave {
 /// O segredo do operador: o conteudo de um arquivo, sem espacos e quebras de linha nas pontas.
 pub struct Segredo(Vec<u8>);
 
+/// A marca que o Bloco de Notas poe no comeco do arquivo salvo como "UTF-8 com BOM". Nao se ve, e nao e' do segredo.
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
 impl Segredo {
     /// Le o segredo de um arquivo.
     pub fn de_arquivo(arquivo: &Path) -> R<Self> {
@@ -194,10 +214,28 @@ impl Segredo {
         let s = bruto.trim_ascii().to_vec();
         let mut bruto = bruto;
         apagar(&mut bruto);
+        // com a marca do editor na conta: o cofre feito quando ela entrava no segredo tem de abrir (ver `forte`)
         if s.len() < BYTES {
             return Err(ErroCofre::SegredoFraco);
         }
         Ok(Self(s))
+    }
+
+    /// O segredo sem a marca do editor de texto ([`BOM`]) e sem os espacos que vinham depois dela.
+    fn valor(&self) -> &[u8] {
+        match self.0.strip_prefix(BOM) {
+            Some(resto) => resto.trim_ascii(),
+            None => &self.0,
+        }
+    }
+
+    /// O segredo que vai fechar um cofre: o tamanho minimo conta sem a marca.
+    fn forte(&self) -> R<&[u8]> {
+        let v = self.valor();
+        if v.len() < BYTES {
+            return Err(ErroCofre::SegredoFraco);
+        }
+        Ok(v)
     }
 
     /// Sorteia um segredo novo e grava no arquivo, que nao pode existir.
@@ -443,7 +481,7 @@ pub fn criar(banco: &Path, segredo: &Segredo) -> R<(Chave, String)> {
     let frase = sortear_frase()?;
     let a = Arquivo {
         v: 1,
-        principal: embrulhar(&chave, &segredo.0, Lugar::Principal)?,
+        principal: embrulhar(&chave, segredo.forte()?, Lugar::Principal)?,
         recuperacao: Some(embrulhar(
             &chave,
             frase_normal(&frase).as_bytes(),
@@ -457,16 +495,23 @@ pub fn criar(banco: &Path, segredo: &Segredo) -> R<(Chave, String)> {
 
 /// Abre o cofre com o segredo e devolve a chave do banco.
 pub fn abrir(banco: &Path, segredo: &Segredo) -> R<Chave> {
-    let a = ler(banco)?;
-    desembrulhar(&a.principal, &segredo.0, Lugar::Principal)?.ok_or(ErroCofre::SegredoInvalido)
+    abrir_principal(&ler(banco)?, segredo)
+}
+
+/// O segredo sem a marca do editor abre primeiro; com ela, o cofre feito quando a marca entrava no segredo.
+fn abrir_principal(a: &Arquivo, segredo: &Segredo) -> R<Chave> {
+    let mut chave = desembrulhar(&a.principal, segredo.valor(), Lugar::Principal)?;
+    if chave.is_none() && segredo.valor().len() != segredo.0.len() {
+        chave = desembrulhar(&a.principal, &segredo.0, Lugar::Principal)?;
+    }
+    chave.ok_or(ErroCofre::SegredoInvalido)
 }
 
 /// Troca o segredo: a mesma chave, embrulhada pelo novo. A frase continua valendo.
 pub fn trocar_segredo(banco: &Path, atual: &Segredo, novo: &Segredo) -> R<()> {
     let (mut a, _vez) = ler_para_mudar(banco)?;
-    let chave = desembrulhar(&a.principal, &atual.0, Lugar::Principal)?
-        .ok_or(ErroCofre::SegredoInvalido)?;
-    a.principal = embrulhar(&chave, &novo.0, Lugar::Principal)?;
+    let chave = abrir_principal(&a, atual)?;
+    a.principal = embrulhar(&chave, novo.forte()?, Lugar::Principal)?;
     a.trocado_em = crate::tempo::agora_texto();
     gravar(banco, &a)
 }
@@ -474,8 +519,7 @@ pub fn trocar_segredo(banco: &Path, atual: &Segredo, novo: &Segredo) -> R<()> {
 /// Gera uma frase de recuperacao nova (a anterior deixa de valer).
 pub fn nova_frase(banco: &Path, segredo: &Segredo) -> R<String> {
     let (mut a, _vez) = ler_para_mudar(banco)?;
-    let chave = desembrulhar(&a.principal, &segredo.0, Lugar::Principal)?
-        .ok_or(ErroCofre::SegredoInvalido)?;
+    let chave = abrir_principal(&a, segredo)?;
     let frase = sortear_frase()?;
     a.recuperacao = Some(embrulhar(
         &chave,
@@ -497,7 +541,7 @@ pub fn recuperar(banco: &Path, frase: &str, novo: &Segredo) -> R<()> {
     let e = a.recuperacao.as_ref().ok_or(ErroCofre::FraseInvalida)?;
     let chave =
         desembrulhar(e, normal.as_bytes(), Lugar::Recuperacao)?.ok_or(ErroCofre::FraseInvalida)?;
-    a.principal = embrulhar(&chave, &novo.0, Lugar::Principal)?;
+    a.principal = embrulhar(&chave, novo.forte()?, Lugar::Principal)?;
     a.trocado_em = crate::tempo::agora_texto();
     gravar(banco, &a)
 }
@@ -600,5 +644,53 @@ mod testes {
             visto[simbolo().unwrap()] = true;
         }
         assert!(visto.iter().all(|v| *v));
+    }
+
+    fn segredo(bytes: &[u8]) -> R<Segredo> {
+        let p = std::env::temp_dir().join(format!(
+            "crm360-seg-{}-{}",
+            std::process::id(),
+            hex(&{
+                let mut b = [0u8; 8];
+                sortear(&mut b).unwrap();
+                b
+            })
+        ));
+        std::fs::write(&p, bytes).unwrap();
+        let s = Segredo::de_arquivo(&p);
+        std::fs::remove_file(&p).unwrap();
+        s
+    }
+
+    /// O cofre feito quando a marca do editor entrava no segredo, e contava no tamanho, continua abrindo com o mesmo arquivo.
+    #[test]
+    fn cofre_antigo_com_a_marca_no_segredo_abre() {
+        let mut b = [0u8; 8];
+        sortear(&mut b).unwrap();
+        let pasta = std::env::temp_dir().join(format!("crm360-bom-{}", hex(&b)));
+        std::fs::create_dir(&pasta).unwrap();
+        for tamanho in [29, 30, 31, 32] {
+            let banco = pasta.join(format!("{tamanho}.db"));
+            let antigo = segredo(&[BOM, &vec![b'a'; tamanho]].concat()).unwrap();
+            let (chave, _frase) = criar(&banco, &segredo(&[b'z'; 40]).unwrap()).unwrap();
+            let mut a = ler(&banco).unwrap();
+            a.principal = embrulhar(&chave, &antigo.0, Lugar::Principal).unwrap();
+            gravar(&banco, &a).unwrap();
+            assert_eq!(abrir(&banco, &antigo).unwrap().0, chave.0, "{tamanho}");
+            nova_frase(&banco, &antigo).unwrap();
+        }
+        std::fs::remove_dir_all(&pasta).unwrap();
+    }
+
+    /// Com a marca ou sem ela, com espacos ou sem, o segredo e' o mesmo; e so' os caracteres dele contam no tamanho.
+    #[test]
+    fn a_marca_e_os_espacos_nao_mudam_o_segredo() {
+        let letras = [b'k'; 32];
+        let com = segredo(&[BOM, b"  ", &letras, b"\r\n"].concat()).unwrap();
+        let sem = segredo(&[b"  ".as_slice(), &letras].concat()).unwrap();
+        assert_eq!(com.valor(), sem.valor());
+        assert_eq!(com.forte().unwrap(), letras);
+        let curto = segredo(&[BOM, &[b' '; 31], b"x"].concat()).unwrap();
+        assert!(matches!(curto.forte(), Err(ErroCofre::SegredoFraco)));
     }
 }

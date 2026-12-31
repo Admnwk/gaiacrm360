@@ -9,8 +9,10 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use crm360_core::backup::{self, Copia, ErroBackup, Item, Politica, Rodada};
+use crm360_core::cofre::ErroCofre;
 use crm360_core::configuracao;
 use crm360_core::erro::Erro;
+use crm360_core::mensagens::{texto, Idioma};
 use crm360_core::tempo;
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::backup::{CopiaFeita, ItemBackup, PoliticaBackup, RodadaBackup, SituacaoBackup};
@@ -31,6 +33,10 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
 fn erro(e: ErroBackup) -> Erro {
     match e {
         ErroBackup::EmAndamento => Erro::Conflito("backup.em_andamento"),
+        // o que a pessoa conserta (o disco, a pasta) aparece com o conserto; o resto e' erro nosso
+        ErroBackup::DiscoCheio => Erro::Conflito("backup.disco_cheio"),
+        ErroBackup::SemResposta => Erro::Conflito("backup.sem_resposta"),
+        ErroBackup::Cofre(ErroCofre::Danificado(d)) => Erro::Danificado(d),
         outro => Erro::Interno(outro.to_string()),
     }
 }
@@ -82,9 +88,22 @@ async fn situacao_do_backup(
         Err(Erro::Conflito(configuracao::ILEGIVEL)) => (Politica::default(), 0, true),
         Err(outro) => return Err(outro.into()),
     };
+    let ultima = agenda.ultima();
+    let intervalo = time::Duration::hours(i64::from(e.intervalo_backup_horas));
+    let em_falta = if e.intervalo_backup_horas == 0 {
+        None
+    } else {
+        agenda.em_falta(&e.banco, tempo::agora(), intervalo).await
+    };
     Ok(Json(SituacaoBackup {
-        itens: agenda.listar().map_err(erro)?.iter().map(item).collect(),
-        ultima: agenda.ultima().as_ref().map(rodada),
+        itens: agenda
+            .listar()
+            .await
+            .map_err(erro)?
+            .iter()
+            .map(item)
+            .collect(),
+        ultima: ultima.as_ref().map(rodada),
         espelho: agenda.tem_espelho(),
         intervalo_horas: e.intervalo_backup_horas,
         politica: PoliticaBackup {
@@ -94,6 +113,7 @@ async fn situacao_do_backup(
             rev,
         },
         politica_ilegivel,
+        em_falta: em_falta.map_or_else(String::new, |c| texto(c, Idioma::PtBr).to_string()),
     }))
 }
 
@@ -136,4 +156,24 @@ async fn mudar_politica_do_backup(
     };
     nova.rev = backup::salvar_politica(&e.banco, &p, nova.rev, s.eu.id).await?;
     Ok(Json(nova))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn o_que_a_pessoa_conserta_aparece_com_o_conserto() {
+        for (e, codigo) in [
+            (ErroBackup::DiscoCheio, "backup.disco_cheio"),
+            (ErroBackup::SemResposta, "backup.sem_resposta"),
+            (
+                ErroBackup::Cofre(ErroCofre::Danificado("x".into())),
+                "geral.banco_danificado",
+            ),
+            (ErroBackup::Disco("x".into()), "geral.interno"),
+        ] {
+            assert_eq!(erro(e).codigo(), codigo);
+        }
+    }
 }
