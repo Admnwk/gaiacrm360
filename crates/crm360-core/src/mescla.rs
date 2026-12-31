@@ -20,7 +20,7 @@
 //!   os campos que nao mudaram depois da mescla e lista os que mudaram; em cadeia (A absorveu B, depois C absorveu A),
 //!   desfaz-se a mais nova primeiro. A que ficou pode ter sido excluida: a outra volta assim mesmo;
 //! * o registro aponta as linhas pelo id, e o banco reaproveita o id apagado: quem apaga uma linha da ficha a tira tambem
-//!   do registro ([`esquecer`]), senao a que entrasse no lugar iria para a ficha errada. O valor de campo customizado
+//!   do registro (`esquecer`), senao a que entrasse no lugar iria para a ficha errada. O valor de campo customizado
 //!   vai inteiro no registro.
 
 use std::collections::{BTreeMap, BTreeSet};
