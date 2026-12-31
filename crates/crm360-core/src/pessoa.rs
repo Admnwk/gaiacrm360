@@ -1012,7 +1012,8 @@ async fn gravar_filhas(
 }
 
 /// O quanto o endereco gravado e' o que a tela mandou: 0 = o mesmo; 1 = o mesmo lugar, com algum dado corrigido (a rua e
-/// o numero, ou o CEP e o numero); `None` = outro.
+/// o numero, ou o CEP e o numero); `None` = outro. Outro complemento e' outro lugar (o apartamento 101 e o 202), e o CEP
+/// sem numero nao diz a casa.
 fn distancia(gravado: &Endereco, novo: &Endereco) -> Option<u8> {
     let igual = |f: fn(&Endereco) -> &str| f(gravado) == f(novo);
     let mesmo = |f: fn(&Endereco) -> &str| {
@@ -1028,7 +1029,10 @@ fn distancia(gravado: &Endereco, novo: &Endereco) -> Option<u8> {
     {
         return Some(0);
     }
-    (igual(|e| &e.numero) && (mesmo(|e| &e.logradouro) || mesmo(|e| &e.cep))).then_some(1)
+    let complemento_serve =
+        gravado.complemento.is_empty() || novo.complemento.is_empty() || mesmo(|e| &e.complemento);
+    let lugar = mesmo(|e| &e.logradouro) || (mesmo(|e| &e.cep) && !novo.numero.is_empty());
+    (igual(|e| &e.numero) && complemento_serve && lugar).then_some(1)
 }
 
 /// Os enderecos nao tem id na tela: o que ja' estava se acha pelo que diz, e so' o que mudou de lugar vira linha nova.

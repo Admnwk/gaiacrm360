@@ -759,12 +759,14 @@ async fn completar(
     .bind(tipo::PESSOA_MESCLADA)
     .fetch_one(&mut *c)
     .await?;
-    // as edicoes depois dela, na ficha que ficou e nas que depois a absorveram: (alguma, alguma nos contatos)
+    // as edicoes depois dela, na ficha que ficou e nas que depois a absorveram: (alguma, alguma nos contatos). A acao em lote
+    // so' muda a etiqueta e o responsavel: nao regravava o resto
     let (editada, nos_contatos): (bool, bool) = sqlx::query_as(
         "WITH RECURSIVE f(id) AS (SELECT ?1 UNION SELECT m.ficou_id FROM mescla m JOIN f ON m.saiu_id = f.id)
          SELECT count(*) > 0,
                 COALESCE(sum(EXISTS (SELECT 1 FROM json_each(e.dados, '$.campos') WHERE value = 'contatos')), 0) > 0
-         FROM evento e WHERE e.pessoa_id IN (SELECT id FROM f) AND e.id > ?2 AND e.tipo = ?3",
+         FROM evento e WHERE e.pessoa_id IN (SELECT id FROM f) AND e.id > ?2 AND e.tipo = ?3
+           AND json_extract(e.dados, '$.lote_id') IS NULL",
     )
     .bind(ficou)
     .bind(feita)
@@ -783,7 +785,7 @@ async fn completar(
     let sobram = sqlx::query_scalar(
         "SELECT v.id FROM vinculo v WHERE v.id IN (SELECT value FROM json_each(?1))
            AND NOT EXISTS (SELECT 1 FROM evento e WHERE e.pessoa_id = v.pessoa_id AND e.id > ?2
-                           AND e.tipo IN (?3, ?4)) ORDER BY v.id",
+                           AND e.tipo IN (?3, ?4) AND json_extract(e.dados, '$.lote_id') IS NULL) ORDER BY v.id",
     )
     .bind(serde_json::to_string(&listas["vinculos_empresa"])?)
     .bind(feita)
@@ -1026,8 +1028,10 @@ pub async fn desfazer(
                 .await?;
         }
     }
+    // os valores dos campos ja' voltaram: guardados aqui, sairiam na copia dos dados da outra pessoa
     let r = sqlx::query(
-        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1 WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
+        "UPDATE mescla SET desfeita_em = ?, desfeita_por = ?, rev = rev + 1,
+                registro = json_remove(registro, '$.campos_valores') WHERE id = ? AND rev = ? AND desfeita_em IS NULL",
     )
     .bind(&em)
     .bind(autor.usuario_id)

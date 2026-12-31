@@ -3254,7 +3254,7 @@
         "type": "object"
       },
       "EnvioEmDuvida": {
-        "description": "Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome: pode ser dela ou de quem divide o contato\ncom ela (a casa, a empresa). So' quem atende o pedido sabe.",
+        "description": "Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome ou outro documento: pode ser dela ou de quem divide o contato\ncom ela (a casa, a empresa). So' quem atende o pedido sabe.",
         "properties": {
           "id": {
             "description": "O id do envio.",
@@ -3268,6 +3268,10 @@
           "origem_nome": {
             "description": "O canal por onde chegou.",
             "type": "string"
+          },
+          "outro_documento": {
+            "description": "Veio com um documento que nao e' o da ficha (de outra pessoa, ou o CNPJ dela).",
+            "type": "boolean"
           },
           "recebida_em": {
             "description": "Quando chegou (UTC).",

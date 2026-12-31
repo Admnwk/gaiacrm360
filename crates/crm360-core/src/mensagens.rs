@@ -329,7 +329,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("evento.titular.exportado", "Dados da pessoa exportados"),
     ("evento.titular.anonimizada", "Ficha anonimizada a pedido do titular"),
     ("evento.titular.supressao_ilegivel", "Linhas da lista de supressão não puderam ser lidas: uma eliminação pode não ter sido refeita"),
-    ("evento.titular.reaplicada", "Ficha anonimizada de novo depois de restaurar um backup"),
+    ("evento.titular.reaplicada", "Dados apagados de novo depois de restaurar um backup"),
     ("evento.titular.prazo", "Prazo dos pedidos do titular alterado"),
     ("evento.titular.ficha_do_envio", "Ficha aberta a partir de um envio, para atender um pedido do titular"),
     ("evento.titular.guarda_de_envios", "Prazo para apagar os envios descartados alterado"),

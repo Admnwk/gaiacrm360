@@ -1542,3 +1542,85 @@ async fn a_mescla_antiga_nao_devolve_contato_nem_anexo_que_pode_ser_outro() {
     assert_eq!(valores(&ficha(&b, f).await), ["nova@exemplo.com.br"]);
     assert_eq!(dono_do_anexo(&b, velho).await, f);
 }
+
+/// A acao em lote deixa o mesmo tipo de evento da edicao, e nunca regravou endereco, vinculo nem campo.
+#[tokio::test]
+async fn a_mescla_antiga_so_com_acao_em_lote_depois_volta_inteira() {
+    let b = banco().await;
+    let (f, s, id) = duas_anas(&b).await;
+    sqlx::query("UPDATE mescla SET registro = json_remove(registro, '$.versao')")
+        .execute(b.pool())
+        .await
+        .unwrap();
+    crm360_core::evento::registrar(
+        &mut b.pool().acquire().await.unwrap(),
+        &Autor::sistema(),
+        &tempo::agora_texto(),
+        crm360_core::evento::Novo::de_pessoa(
+            crm360_core::evento::tipo::PESSOA_ALTERADA,
+            f,
+            serde_json::json!({ "campos": ["tags"], "lote_id": 1 }),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(mescla::completar_registros(&b).await.unwrap(), 1);
+    assert_eq!(desfazer(&b, id).await.faltaram, 0);
+    let fs = ficha(&b, s).await;
+    assert_eq!(ruas(&fs), ["Rua da outra"]);
+    assert_eq!(fs.vinculos.len(), 1);
+}
+
+#[tokio::test]
+async fn o_endereco_trocado_por_outro_do_mesmo_predio_fica_na_que_ficou() {
+    for (de, para) in [
+        (
+            ("38010-000", "Rua X", "10", "apto 101"),
+            ("38010-000", "Rua X", "10", "apto 202"),
+        ),
+        (
+            ("38010-000", "Rua X", "", ""),
+            ("38010-000", "Rua Y", "", ""),
+        ),
+    ] {
+        let b = banco().await;
+        let com = |(cep, rua, numero, complemento): (&str, &str, &str, &str)| Endereco {
+            cep: cep.into(),
+            complemento: complemento.into(),
+            ..endereco(rua, numero)
+        };
+        let f = salvar(&b, entrada("Ana Souza")).await;
+        let mut es = entrada("Ana S.");
+        es.enderecos = vec![com(de)];
+        let s = salvar(&b, es).await;
+        let id = mesclar(&b, f, s, vec![]).await;
+        editar(&b, f, |e| e.enderecos = vec![com(para)]).await;
+        assert_eq!(desfazer(&b, id).await.faltaram, 1, "{para:?}");
+        assert_eq!(ficha(&b, f).await.enderecos[0].complemento, para.3);
+        assert_eq!(ficha(&b, f).await.enderecos[0].logradouro, para.1);
+        assert!(ruas(&ficha(&b, s).await).is_empty());
+    }
+}
+
+/// O registro da mescla vai na copia dos dados do titular: desfeita, o valor do campo e' so' da outra pessoa.
+#[tokio::test]
+async fn desfeita_a_mescla_a_copia_de_uma_nao_leva_o_campo_da_outra() {
+    use crm360_tipos::titular::FormatoExportacao;
+    let b = banco().await;
+    campo_texto(&b, "Time").await;
+    let f = salvar(&b, entrada("Ana Souza")).await;
+    let s = com_campos(&b, "Bia Lima", &[("time", "Galo")]).await;
+    let id = mesclar(&b, f, s, vec![]).await;
+    desfazer(&b, id).await;
+    let copia = crm360_core::titular::exportar(
+        &b,
+        f,
+        FormatoExportacao::Json,
+        &[],
+        &Autor::sistema(),
+        tempo::agora(),
+    )
+    .await
+    .unwrap();
+    assert!(!copia.contains("Galo"), "{copia}");
+}

@@ -9,7 +9,7 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 * LGPD: o envio do formulário com o telefone ou o e-mail de uma ficha e **outro nome** não entra mais sozinho na cópia nem
   na eliminação dessa pessoa: a casa, a empresa e a família dividem contato. A tela mostra esses envios e quem atende marca
   os que são dela (`GET /pessoas/{id}/envios-em-duvida`; `envios` na exportação e na anonimização). O envio com outro
-  documento fica de fora.
+  documento também aparece ali.
 * API: desfazer a mescla devolve também `faltaram`, quantas coisas não puderam voltar.
 * "Interessado novo" conta 7 dias no Hoje, como no segmento.
 

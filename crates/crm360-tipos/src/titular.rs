@@ -210,7 +210,7 @@ pub struct BuscaExportacao {
     pub envios: Option<String>,
 }
 
-/// Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome: pode ser dela ou de quem divide o contato
+/// Um envio sem ficha com o telefone ou o e-mail da pessoa, mas com outro nome ou outro documento: pode ser dela ou de quem divide o contato
 /// com ela (a casa, a empresa). So' quem atende o pedido sabe.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -223,6 +223,9 @@ pub struct EnvioEmDuvida {
     pub recebida_em: String,
     /// O canal por onde chegou.
     pub origem_nome: String,
+    /// Veio com um documento que nao e' o da ficha (de outra pessoa, ou o CNPJ dela).
+    #[serde(default)]
+    pub outro_documento: bool,
 }
 
 /// Abrir a ficha de quem so' mandou um envio, para registrar o pedido.

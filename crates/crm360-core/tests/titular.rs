@@ -1462,16 +1462,22 @@ async fn o_envio_de_quem_divide_o_contato_so_entra_se_quem_atende_confirmar() {
     assert_eq!(g.entradas, [dela, com_doc]);
     assert_eq!(
         g.em_duvida,
-        [da_filha],
-        "o outro documento diz que e' outra pessoa"
+        [da_filha, de_outra],
+        "o nome e' o mesmo e o documento e' outro: quem atende decide"
     );
     assert!(!g.chaves.contains(&format!("doc:{OUTRO_CPF}")));
     let duvida = titular::envios_em_duvida(&b, id).await.unwrap();
-    assert_eq!(duvida.len(), 1);
     assert_eq!(
-        (duvida[0].id, duvida[0].nome.as_str()),
-        (da_filha, "Marta Prado")
+        duvida
+            .iter()
+            .map(|d| (d.id, d.nome.as_str(), d.outro_documento))
+            .collect::<Vec<_>>(),
+        [
+            (de_outra, "Helena Prado", true),
+            (da_filha, "Marta Prado", false)
+        ]
     );
+    let alheio = enviar_com(&b, origem, "Rita", "", "rita@exemplo.com.br").await;
 
     let copia = |confirmados: Vec<i64>| {
         let b = b.clone();
@@ -1481,23 +1487,21 @@ async fn o_envio_de_quem_divide_o_contato_so_entra_se_quem_atende_confirmar() {
     assert!(!sem.contains("Marta") && !sem.contains(OUTRO_CPF));
     let com = copia(vec![da_filha]).await.unwrap();
     assert!(com.contains("Marta Prado") && !com.contains(OUTRO_CPF));
+    assert!(copia(vec![de_outra]).await.unwrap().contains(OUTRO_CPF));
     // o que nao esta' em duvida nao se confirma
-    assert_eq!(
-        conflito(copia(vec![de_outra]).await),
-        "titular.previa_mudou"
-    );
+    assert_eq!(conflito(copia(vec![alheio]).await), "titular.previa_mudou");
 
     // a eliminacao deixa o da filha como estava
     let pedido_id = eliminacao(&b, id, &eu).await;
     let v = titular::previa(&b, id).await.unwrap();
     assert_eq!(v.entradas, 2);
-    assert_eq!(v.envios_em_duvida.len(), 1);
+    assert_eq!(v.envios_em_duvida.len(), 2);
     let p = |envios| PedidoAnonimizacao {
         pedido_id,
         hash: v.hash.clone(),
         envios,
     };
-    let r = titular::anonimizar(&b, id, &p(vec![de_outra]), &eu, AGORA).await;
+    let r = titular::anonimizar(&b, id, &p(vec![alheio]), &eu, AGORA).await;
     assert_eq!(conflito(r), "titular.previa_mudou");
     titular::anonimizar(&b, id, &p(vec![]), &eu, AGORA)
         .await
@@ -1834,4 +1838,182 @@ async fn a_eliminacao_que_nao_gravou_nao_deixa_linha_no_arquivo_ao_lado() {
     let b = Banco::abrir_cifrado(&r.db, &r.chave).await.unwrap();
     assert!(!titular::varrer(&b, CPF).await.unwrap().is_empty());
     b.fechar().await;
+}
+
+/// A ficha aberta a partir do envio nasceu depois do backup: restaurado, so' o envio volta.
+#[tokio::test]
+async fn a_eliminacao_refeita_alcanca_o_envio_cuja_ficha_o_backup_nao_tem() {
+    let (r, b, eu) = Restauravel::novo("so-o-envio").await;
+    let rita = titular::ficha_do_envio(&b, r.da_filha, true, &eu)
+        .await
+        .unwrap();
+    eliminar_com(&b, rita, &eu, vec![]).await;
+    b.fechar().await;
+    let b = r.restaurar().await;
+    assert!(titular::varrer(&b, "Marta").await.unwrap().is_empty());
+    assert!(!titular::varrer(&b, "Helena").await.unwrap().is_empty());
+    b.fechar().await;
+}
+
+/// O arquivo ao lado nao aceitou a linha: a abertura seguinte completa, com os envios que quem atendeu confirmou.
+#[tokio::test]
+async fn a_linha_que_faltou_no_arquivo_ao_lado_volta_inteira_na_abertura() {
+    let (r, b, eu) = Restauravel::novo("faltou-a-linha").await;
+    eliminar_com(&b, r.helena, &eu, vec![r.da_filha]).await;
+    let criada: String = sqlx::query_scalar("SELECT criado_em FROM pessoa WHERE id = ?")
+        .bind(r.helena)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    b.fechar().await;
+    let arquivo = titular::caminho_da_supressao(&r.db);
+    std::fs::remove_file(&arquivo).unwrap();
+    let b = Banco::abrir_cifrado(&r.db, &r.chave).await.unwrap();
+    b.fechar().await;
+    let v: Value = serde_json::from_str(std::fs::read_to_string(&arquivo).unwrap().trim()).unwrap();
+    assert_eq!(v["criadas"], serde_json::json!([criada]));
+    let b = r.restaurar().await;
+    assert_eq!(
+        entrada::por_id(&b, r.da_filha).await.unwrap().nome,
+        MARCADOR
+    );
+    b.fechar().await;
+}
+
+#[tokio::test]
+async fn a_ficha_do_envio_mesclada_vale_pela_que_ficou() {
+    let b = banco().await;
+    let eu = usuario(&b, "admin").await;
+    let origem = canal(&b).await;
+    let envio = enviar_com(&b, origem, "Rita Alves", "", "rita@exemplo.com.br").await;
+    let d = crm360_tipos::entrada::Descartar {
+        rev: 1,
+        motivo: crm360_tipos::entrada::MotivoDescarte::ForaDoPerfil,
+        texto: String::new(),
+    };
+    entrada::descartar(&b, envio, &d, &eu).await.unwrap();
+    let do_envio = titular::ficha_do_envio(&b, envio, false, &eu)
+        .await
+        .unwrap();
+    let fica = ficha(&b, "Rita A.").await;
+    let mut p = PedidoMescla {
+        ficou_id: fica,
+        saiu_id: do_envio,
+        ..Default::default()
+    };
+    p.hash = mescla::planejar(&b, &p).await.unwrap().hash;
+    mescla::mesclar(&b, &p, &eu, AGORA).await.unwrap();
+    // o pedido repetido abre a que ficou
+    assert_eq!(
+        titular::ficha_do_envio(&b, envio, false, &eu)
+            .await
+            .unwrap(),
+        fica
+    );
+    // outra pessoa com o mesmo e-mail e o mesmo nome nao leva o envio
+    let mut e = PessoaEntrada {
+        nome: "Rita Alves".into(),
+        ignorar_parecidas: true,
+        ..Default::default()
+    };
+    e.contatos = vec![contato(TipoContato::Email, "rita@exemplo.com.br")];
+    let xara = pessoa::salvar(&b, None, e, &eu).await.unwrap().id;
+    let g = grupo(&b, xara).await;
+    assert!(g.entradas.is_empty() && g.em_duvida.is_empty(), "{g:?}");
+    // e o prazo dos descartados nao o alcanca, enquanto houver ficha
+    let guarda = crm360_tipos::titular::GuardaDeEnvios { dias: 1, rev: 0 };
+    titular::salvar_guarda_de_envios(&b, guarda, &eu)
+        .await
+        .unwrap();
+    let depois = tempo::agora() + Duration::days(9);
+    assert_eq!(titular::expurgar_envios(&b, depois).await.unwrap(), 0);
+    sqlx::query("UPDATE pessoa SET excluido_em = ? WHERE id = ?")
+        .bind(tempo::texto(AGORA))
+        .bind(fica)
+        .execute(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(titular::expurgar_envios(&b, depois).await.unwrap(), 1);
+}
+
+/// O prazo mudou para "guardar sempre" enquanto o expurgo esperava a vez de gravar.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn o_expurgo_que_esperava_a_vez_usa_o_prazo_novo() {
+    let (r, b, eu) = Restauravel::novo("prazo-no-meio").await;
+    let d = crm360_tipos::entrada::Descartar {
+        rev: 1,
+        motivo: crm360_tipos::entrada::MotivoDescarte::ForaDoPerfil,
+        texto: String::new(),
+    };
+    entrada::descartar(&b, r.da_filha, &d, &eu).await.unwrap();
+    let g = |dias, rev| crm360_tipos::titular::GuardaDeEnvios { dias, rev };
+    titular::salvar_guarda_de_envios(&b, g(1, 0), &eu)
+        .await
+        .unwrap();
+    let mut trava = b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let (b2, depois) = (b.clone(), tempo::agora() + Duration::days(9));
+    let expurgo = tokio::spawn(async move { titular::expurgar_envios(&b2, depois).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    sqlx::query("UPDATE configuracao SET valor = json_set(valor, '$.dias', 0) WHERE chave = 'titular.guarda_de_envios'")
+        .execute(&mut *trava)
+        .await
+        .unwrap();
+    trava.commit().await.unwrap();
+    assert_eq!(expurgo.await.unwrap().unwrap(), 0);
+    assert_eq!(
+        entrada::por_id(&b, r.da_filha).await.unwrap().nome,
+        "Marta Prado"
+    );
+    b.fechar().await;
+}
+
+/// A empresa eliminada leva o vinculo; o numero dele, livre, vai para outro, que nao e' da mescla de ninguem.
+#[tokio::test]
+async fn o_vinculo_que_sumiu_com_a_eliminacao_sai_da_mescla_dos_outros() {
+    let b = banco().await;
+    let eu = usuario(&b, "admin").await;
+    let mut empresas = Vec::new();
+    for nome in ["Padaria", "Mercado"] {
+        let e = PessoaEntrada {
+            nome: nome.into(),
+            tipo: crm360_tipos::pessoa::TipoPessoa::Juridica,
+            ..Default::default()
+        };
+        empresas.push(pessoa::salvar(&b, None, e, &eu).await.unwrap().id);
+    }
+    let (fica, sai) = (ficha(&b, "Ana Souza").await, ficha(&b, "Ana S.").await);
+    let vincular = |pessoa_id: i64, empresa_id: i64| {
+        let b = b.clone();
+        async move {
+            sqlx::query("INSERT INTO vinculo (pessoa_id, empresa_id, cargo) VALUES (?, ?, '')")
+                .bind(pessoa_id)
+                .bind(empresa_id)
+                .execute(b.pool())
+                .await
+                .unwrap()
+                .last_insert_rowid()
+        }
+    };
+    let velho = vincular(sai, empresas[0]).await;
+    let mut p = PedidoMescla {
+        ficou_id: fica,
+        saiu_id: sai,
+        ..Default::default()
+    };
+    p.hash = mescla::planejar(&b, &p).await.unwrap().hash;
+    let m = mescla::mesclar(&b, &p, &eu, AGORA).await.unwrap();
+    anonimizar(&b, empresas[0], &eu).await;
+    assert_eq!(
+        vincular(fica, empresas[1]).await,
+        velho,
+        "o numero voltou a ser usado"
+    );
+    let d = mescla::desfazer(&b, m, 1, &eu, AGORA).await.unwrap();
+    assert_eq!(d.faltaram, 1);
+    let de_quem: i64 = sqlx::query_scalar("SELECT pessoa_id FROM vinculo WHERE id = ?")
+        .bind(velho)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert_eq!(de_quem, fica);
 }

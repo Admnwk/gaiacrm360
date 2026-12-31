@@ -133,7 +133,7 @@ fn EnviosDuvidosos(
         return rsx! {};
     }
     rsx! {
-        div { class: "aviso", id,
+        div { class: "aviso em-bloco", id,
             b { {t("titular.duvida.titulo")} }
             p { class: "legenda", {t("titular.duvida.explica")} }
             for e in v {
@@ -150,7 +150,10 @@ fn EnviosDuvidosos(
                             }
                         },
                     }
-                    span { "{e.nome} · {e.origem_nome} · {data(&e.recebida_em, eu.fuso_minutos)}" }
+                    span {
+                        "{e.nome} · {e.origem_nome} · {data(&e.recebida_em, eu.fuso_minutos)}"
+                        if e.outro_documento { " · " {t("titular.duvida.outro_documento")} }
+                    }
                 }
             }
         }
@@ -1057,6 +1060,7 @@ mod testes {
             nome: "Marta".into(),
             recebida_em: "2026-12-01T10:00:00Z".into(),
             origem_nome: "Site".into(),
+            outro_documento: false,
         };
         assert_eq!(dos_marcados(&[e(9), e(4)], &BTreeSet::from([4, 7])), [4]);
     }
