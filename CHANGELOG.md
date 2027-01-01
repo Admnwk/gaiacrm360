@@ -9,8 +9,8 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 ### Adicionado
 
 * Fuso horário da empresa em Configurações (UTC−2 a UTC−5; o padrão é o de Brasília). Vale na hora, sem reiniciar, e nas telas já
-  abertas em até um minuto. Antes, no
-  Amazonas, no Mato Grosso ou no Acre, a tarefa atrasava e o "hoje" virava uma ou duas horas cedo. API: `GET` e `PUT /fuso`.
+  abertas em até um minuto. Antes, no Amazonas, no Mato Grosso ou no Acre, a tarefa atrasava e o "hoje" virava uma ou duas
+  horas cedo. API: `GET` e `PUT /fuso`; `fuso_minutos` em `GET /tarefas/contagem`.
 
 ### Mudou
 

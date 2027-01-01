@@ -198,6 +198,7 @@ pub(crate) fn Casca() -> Element {
         let c = api
             .ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
             .await
+            // CALADO-OK: a falha aparece como `?` no numero do menu
             .ok();
         // o administrador mudou o fuso com esta tela aberta: o "hoje" daqui e' o do servidor
         if let Some(m) = c.and_then(|c| c.fuso_minutos) {
