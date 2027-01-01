@@ -307,7 +307,7 @@ fn Regra(p: PoliticaBackup, ilegivel: bool, recarga: Signal<Recarga>) -> Element
                 small { class: "erro-campo", id: "regra-numero", {t("backup.so_numero")} }
             }
             if let Some(m) = do_campo { small { class: "erro-campo", id: "regra-erro", "{m}" } }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["politica"])) { Falha { erro: x } }
             div { class: "acoes",
                 button {
                     class: "botao cheio",

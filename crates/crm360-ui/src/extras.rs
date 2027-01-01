@@ -540,7 +540,9 @@ fn LinhaCampo(
             .map(str::to_string)
     };
     let erro_opcoes = do_campo("opcoes");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["ajuda", "ativo", "opcoes", "opcoes.*", "rotulo", "tipo"]));
     let classe = if c.ativo {
         "item campo-config"
     } else {
@@ -712,7 +714,9 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
             .find(|c| c.campo == "opcoes" || c.campo.starts_with("opcoes."))
             .map(|c| c.mensagem.clone())
     });
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["ajuda", "opcoes", "opcoes.*", "rotulo"]));
     rsx! {
         div { class: "cartao", id: "novo-campo",
             h2 { {t("extra.novo")} }

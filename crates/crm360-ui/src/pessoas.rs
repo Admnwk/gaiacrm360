@@ -489,7 +489,10 @@ pub(crate) fn Pessoas() -> Element {
     let mut recarga = use_signal(|| 0_u32);
     let segmentos = use_resource(move || async move {
         let _ = recarga();
-        api.ler::<Segmentos>("/segmentos").await.ok()
+        api.ler::<Segmentos>("/segmentos")
+            .await
+            .map_err(|e| api.faltou(e))
+            .ok()
     });
     let mut edicao = use_signal(|| None::<Edicao>);
     let mut lote_aberto = use_signal(|| false);

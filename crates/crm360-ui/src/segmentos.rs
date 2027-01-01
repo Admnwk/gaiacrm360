@@ -412,7 +412,9 @@ pub(crate) fn Editor(
         .as_ref()
         .and_then(|e| e.do_campo("condicoes"))
         .map(str::to_string);
-    let sem_campos = e_salvar.clone().filter(|e| e.campos.is_empty());
+    let sem_campos = e_salvar
+        .clone()
+        .and_then(|e| e.sem_caixa(&["condicoes", "condicoes.*", "nome"]));
     let resp = responsaveis.read().clone().unwrap_or_default();
     let tags: Vec<String> = etiquetas
         .read()

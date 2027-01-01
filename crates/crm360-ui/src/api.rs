@@ -154,6 +154,43 @@ impl ErroApi {
         }
     }
 
+    /// O que mostrar fora das caixas: o erro geral ou o de campo que esta tela nao tem (`caixas` = os que ela tem; `*` vale
+    /// por um pedaco do caminho ou pelo resto dele). Sem isto o pedido e' recusado e nada na tela diz por que.
+    pub(crate) fn sem_caixa(&self, caixas: &[&str]) -> Option<Self> {
+        if self.campos.is_empty() {
+            return Some(self.clone());
+        }
+        let casa = |caixa: &str, campo: &str| {
+            let (mut c, mut p) = (caixa.split('.').peekable(), campo.split('.'));
+            while let Some(parte) = c.next() {
+                match p.next() {
+                    Some(_) if parte == "*" && c.peek().is_none() => return true,
+                    Some(x) if parte == "*" || parte == x => (),
+                    _ => return false,
+                }
+            }
+            p.next().is_none()
+        };
+        let fora: Vec<String> = self
+            .campos
+            .iter()
+            .filter(|p| !caixas.iter().any(|c| casa(c, &p.campo)))
+            .map(|p| {
+                let chave = format!("campo.{}", p.campo);
+                let nome = t(&chave);
+                if nome == chave {
+                    p.mensagem.clone()
+                } else {
+                    format!("{nome}: {}", p.mensagem)
+                }
+            })
+            .collect();
+        (!fora.is_empty()).then(|| Self {
+            mensagem: fora.join(" "),
+            ..self.clone()
+        })
+    }
+
     /// A mensagem do campo `campo`, se o servidor apontou esse campo.
     pub(crate) fn do_campo(&self, campo: &str) -> Option<&str> {
         self.campos
@@ -232,7 +269,10 @@ impl Pendentes {
 /// As gravacoes que ficaram sem resposta: o registro, a revisao que a tela tinha e o corpo. Se a tentativa seguinte
 /// sobre a mesma revisao e' recusada por conflito, quem mudou o registro pode ter sido ela mesma, e nao "outra pessoa".
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Incertos(BTreeSet<String>);
+pub(crate) struct Incertos(
+    /// O pedido, e se a pessoa ja' foi avisada de que ele pode ter gravado.
+    BTreeMap<String, bool>,
+);
 
 impl Incertos {
     /// O registro e a revisao do pedido: `/negocios/5/ganhar` e `/negocios/5?rev=3` falam do mesmo negocio. Sem revisao,
@@ -265,12 +305,16 @@ impl Incertos {
 
     /// O pedido vai sair: ate' a resposta chegar ele e' duvida, mesmo que a tela saia antes. Devolve se ja' era.
     fn vai_sair(&mut self, qual: &str) -> bool {
-        !self.0.insert(qual.to_string())
+        self.0.insert(qual.to_string(), false).is_some()
     }
 
-    /// Criar de novo o que ficou sem resposta faria dois: avisa uma vez, e o pedido seguinte vai.
+    /// Criar de novo o que ficou sem resposta faria dois: avisa uma vez, e o pedido seguinte vai (ainda em duvida: a
+    /// recusa dele pode ser por causa do primeiro).
     fn avisar_antes_de_repetir(&mut self, qual: &str) -> bool {
-        self.0.remove(qual)
+        match self.0.get_mut(qual) {
+            Some(avisada) => !std::mem::replace(avisada, true),
+            None => false,
+        }
     }
 
     /// Anota como o pedido `qual` terminou (`duvida` = ja' havia um igual sem resposta). Devolve o erro como a pessoa deve ler: o conflito depois de uma tentativa sem
@@ -287,10 +331,14 @@ impl Incertos {
                 Ok(v)
             }
             Err(e) if e.incerto() => {
-                self.0.insert(qual.to_string());
+                self.0.insert(qual.to_string(), false);
                 Err(e)
             }
-            Err(e) if duvida => Err(e.talvez_nosso()),
+            Err(e) if duvida => {
+                // este foi recusado; do primeiro, a pessoa ja' sabe
+                self.0.insert(qual.to_string(), true);
+                Err(e.talvez_nosso())
+            }
             Err(e) => {
                 self.0.remove(qual);
                 Err(e)
@@ -963,7 +1011,10 @@ mod testes {
         assert!(responder(&mut i, &novo, Err(ErroApi::rede())).is_err());
         assert!(i.avisar_antes_de_repetir(&novo));
         assert!(!i.avisar_antes_de_repetir(&novo));
-        // o servidor recusou: nada foi criado, nada a avisar
+        // o que se repetiu segue em duvida: o conflito pode ser com o primeiro
+        let e = responder(&mut i, &novo, Err(conflito())).unwrap_err();
+        assert!(e.talvez_gravado);
+        // o servidor recusou: nada a avisar de novo
         let recusa = ErroApi::da_resposta(422, "");
         assert!(responder(&mut i, &novo, Err(recusa)).is_err());
         assert!(!i.avisar_antes_de_repetir(&novo));
@@ -1028,6 +1079,33 @@ mod testes {
         assert_eq!(prazo_do_pedido("/api/v1/backups", 2).as_secs(), 600);
         // 10 MB em base64
         assert!(prazo_do_pedido("/api/v1/pessoas/1/anexos", 13_981_016).as_secs() > 800);
+    }
+
+    #[test]
+    fn o_erro_de_campo_sem_caixa_na_tela_aparece_fora_dela() {
+        let com = |campos: &[&str]| ErroApi {
+            mensagem: "Confira os campos.".into(),
+            campos: campos
+                .iter()
+                .map(|c| crm360_tipos::erro::ErroCampo {
+                    campo: c.to_string(),
+                    codigo: "x".into(),
+                    mensagem: "Preencha.".into(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let caixas = ["nome", "campos.*", "enderecos.*.cep"];
+        let geral = |campos: &[&str]| com(campos).sem_caixa(&caixas).map(|e| e.mensagem);
+        assert_eq!(geral(&[]).as_deref(), Some("Confira os campos."));
+        assert_eq!(geral(&["nome", "campos.time", "enderecos.2.cep"]), None);
+        assert_eq!(
+            geral(&["nome", "origem"]).as_deref(),
+            Some("Origem: Preencha.")
+        );
+        assert_eq!(geral(&["enderecos.2.cidade"]).as_deref(), Some("Preencha."));
+        assert_eq!(geral(&["nome.x"]).as_deref(), Some("Preencha."));
+        assert_eq!(geral(&["campos"]).as_deref(), Some("Preencha."));
     }
 
     #[test]

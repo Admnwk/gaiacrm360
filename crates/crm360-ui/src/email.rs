@@ -306,6 +306,7 @@ fn EditorEmail(
     gravado: Signal<Option<ConfigEmail>>,
 ) -> Element {
     let api = use_api();
+    crate::folha::use_foco_no_erro("email-config", erro);
     let chave = use_revisao("email", c.rev);
     let catalogo = use_context::<Signal<Catalogo>>();
     let mut ligado = use_digitado(format!("{chave}ligado"), || c.ligado);
@@ -382,7 +383,18 @@ fn EditorEmail(
         e.as_ref()
             .and_then(|x| x.do_campo(campo).map(str::to_string))
     };
-    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let geral = e.clone().and_then(|x| {
+        x.sem_caixa(&[
+            "endereco",
+            "hora_resumo",
+            "nome_remetente",
+            "porta",
+            "remetente",
+            "senha",
+            "servidor",
+            "usuario",
+        ])
+    });
     let g = gravada();
     rsx! {
         div { class: "cartao", id: "email-config",

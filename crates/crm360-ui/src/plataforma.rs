@@ -133,6 +133,127 @@ pub(crate) fn focar(id: &str) {
     let _ = id;
 }
 
+/// O que recebe o foco do teclado, na ordem da pagina.
+#[cfg(any(target_arch = "wasm32", test, app))]
+const FOCAVEIS: &str = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary";
+
+#[cfg(target_arch = "wasm32")]
+fn elementos(raiz: &web_sys::Element, seletor: &str) -> Vec<web_sys::HtmlElement> {
+    use wasm_bindgen::JsCast;
+    let Ok(achados) = raiz.query_selector_all(seletor) else {
+        return Vec::new();
+    };
+    (0..achados.length())
+        .filter_map(|i| achados.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::HtmlElement>().ok())
+        // escondido nao recebe foco
+        .filter(|e| e.offset_width() > 0)
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// Onde estava o foco quando cada folha abriu.
+    static FOCOS: std::cell::RefCell<Vec<Option<web_sys::HtmlElement>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Uma folha vai abrir: lembra onde estava o foco.
+pub(crate) fn guardar_foco() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let agora = web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.dyn_into().ok());
+        FOCOS.with(|f| f.borrow_mut().push(agora));
+    }
+    #[cfg(app)]
+    app::rodar(SCRIPT_GUARDAR_FOCO);
+}
+
+/// A folha fechou: o foco volta para onde estava, se ainda existe.
+pub(crate) fn devolver_foco() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = FOCOS.with(|f| f.borrow_mut().pop()).flatten() {
+        // CALADO-OK: quem abriu a folha saiu da tela; o foco fica na pagina
+        let _ = e.focus();
+    }
+    #[cfg(app)]
+    app::rodar(SCRIPT_DEVOLVER_FOCO);
+}
+
+/// O foco vai para a folha do veu `id`; com campo recusado, para a caixa dele.
+pub(crate) fn focar_na_folha(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(veu) = web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.get_element_by_id(id))
+        else {
+            return;
+        };
+        if !focar_erro_em(&veu) {
+            if let Some(folha) = elementos(&veu, ".folha").first() {
+                // CALADO-OK: sem o foco a folha continua na tela e no mouse
+                let _ = folha.set_attribute("tabindex", "-1");
+                let _ = folha.focus(); // CALADO-OK: idem
+            }
+        }
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_na_folha(id));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = id; // CALADO-OK: fora da pagina nao ha' foco
+}
+
+/// O foco vai para a primeira caixa recusada dentro de `id`.
+pub(crate) fn focar_no_erro(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = web_sys::window()
+        .and_then(|j| j.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        focar_erro_em(&e);
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_no_erro(id));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = id; // CALADO-OK: fora da pagina nao ha' foco
+}
+
+/// A caixa do primeiro `.erro-campo`. `false` = nao ha'.
+#[cfg(target_arch = "wasm32")]
+fn focar_erro_em(raiz: &web_sys::Element) -> bool {
+    let Some(caixa) = elementos(raiz, ".erro-campo")
+        .first()
+        .and_then(|m| m.closest(".campo, .linha-ed, .item").ok().flatten())
+        .and_then(|c| elementos(&c, "input, select, textarea").into_iter().next())
+    else {
+        return false;
+    };
+    caixa.focus().is_ok()
+}
+
+/// O foco vai para a primeira ou a ultima caixa do veu `id`.
+pub(crate) fn focar_ponta(id: &str, ultima: bool) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(veu) = web_sys::window()
+        .and_then(|j| j.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        let todas = elementos(&veu, FOCAVEIS);
+        if let Some(e) = if ultima { todas.last() } else { todas.first() } {
+            // CALADO-OK: o foco fica na ponta e o Tab seguinte tenta de novo
+            let _ = e.focus();
+        }
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_ponta(id, ultima));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = (id, ultima); // CALADO-OK: fora da pagina nao ha' foco
+}
+
 /// Copia o texto para a area de transferencia e diz depois se deu certo (`false` = o lugar nao deixou). No
 /// navegador e' dentro do clique (um campo escondido, selecionado e copiado: funciona tambem em http pela rede,
 /// onde a API assincrona nao existe). `sensivel` (senha): no Android a copia vai marcada e a previa do sistema nao
@@ -889,6 +1010,42 @@ fn script_caixa_vazia(id: &str) -> String {
     )
 }
 
+#[cfg(app)]
+const SCRIPT_GUARDAR_FOCO: &str = "(window.crm360Focos ||= []).push(document.activeElement);";
+
+#[cfg(app)]
+const SCRIPT_DEVOLVER_FOCO: &str =
+    "const e = (window.crm360Focos || []).pop(); if (e && e.isConnected && e.focus) e.focus();";
+
+/// `erro` = a caixa do primeiro campo recusado dentro de `raiz`.
+#[cfg(any(test, app))]
+const JS_CAIXA_DO_ERRO: &str = "const m = raiz && [...raiz.querySelectorAll('.erro-campo')].find(x => x.offsetWidth > 0); const c = m && m.closest('.campo, .linha-ed, .item'); const erro = c && c.querySelector('input, select, textarea');";
+
+#[cfg(any(test, app))]
+fn script_focar_na_folha(id: &str) -> String {
+    format!(
+        "const raiz = document.getElementById({}); {JS_CAIXA_DO_ERRO} const f = raiz && raiz.querySelector('.folha'); if (erro) erro.focus(); else if (f) {{ f.tabIndex = -1; f.focus(); }}",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_focar_no_erro(id: &str) -> String {
+    format!(
+        "const raiz = document.getElementById({}); {JS_CAIXA_DO_ERRO} if (erro) erro.focus();",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_focar_ponta(id: &str, ultima: bool) -> String {
+    format!(
+        "const raiz = document.getElementById({}); const t = raiz ? [...raiz.querySelectorAll({})].filter(x => x.offsetWidth > 0) : []; const e = {ultima} ? t[t.length - 1] : t[0]; if (e) e.focus();",
+        literal(id),
+        literal(FOCAVEIS)
+    )
+}
+
 #[cfg(any(test, app))]
 fn script_focar(id: &str) -> String {
     format!(
@@ -1332,6 +1489,9 @@ mod testes {
         so_como_literal(&script_focar(MALVADO), MALVADO);
         so_como_literal(&script_pela_metade(&[MALVADO]), MALVADO);
         so_como_literal(&script_caixa_vazia(MALVADO), MALVADO);
+        so_como_literal(&script_focar_na_folha(MALVADO), MALVADO);
+        so_como_literal(&script_focar_no_erro(MALVADO), MALVADO);
+        so_como_literal(&script_focar_ponta(MALVADO, true), MALVADO);
         so_como_literal(&script_copiar(MALVADO), MALVADO);
         so_como_literal(&script_abrir(MALVADO), MALVADO);
         so_como_literal(&script_prender(MALVADO, 3), MALVADO);

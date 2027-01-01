@@ -54,6 +54,9 @@ a.redondo.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suav
 .busca-global input{width:100%;min-height:48px;padding:0 12px 0 42px;border-radius:999px;font:inherit;
   color:var(--texto);background:var(--superficie);border:1px solid var(--contorno)}
 .busca-global input:focus{outline:2px solid var(--primaria);border-color:transparent}
+.atalho-da-busca{display:none;position:absolute;right:16px;font:inherit;font-size:13px;color:var(--texto-suave);pointer-events:none}
+@media (min-width:720px){.busca-global input:placeholder-shown:not(:focus)+.atalho-da-busca{display:block}}
+.ponta{position:fixed;width:1px;height:1px;overflow:hidden;opacity:0}
 .resultados-busca{left:0;right:0;margin:0;list-style:none;max-height:min(70vh,480px);overflow:auto;
   grid-template-columns:minmax(0,1fr)}
 .resultados-busca .item-menu{cursor:pointer;justify-content:space-between}

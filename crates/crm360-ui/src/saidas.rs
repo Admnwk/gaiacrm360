@@ -150,6 +150,7 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
     let mut interna = use_digitado("destino-novo-interna", || false);
     let mut contato = use_digitado("destino-novo-contato", || false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("novo-destino", erro);
     let mut segredos = use_context::<Signal<Segredos>>();
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -222,7 +223,7 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
                 }
             }
             p { class: "legenda", {t("avisos.nasce_desligado")} }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["eventos", "nome", "url"])) { Falha { erro: x } }
             for (dono, s) in segredos.read().recentes(false) {
                 Segredo { key: "{dono:?}", dono, s }
             }
@@ -368,7 +369,9 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
         e.as_ref()
             .and_then(|x| x.do_campo(campo).map(str::to_string))
     };
-    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|x| x.sem_caixa(&["eventos", "nome", "url"]));
     let cat = catalogo.read().clone();
     let (classe, rotulo) = situacao(&d);
     rsx! {

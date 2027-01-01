@@ -13,7 +13,7 @@ use crm360_tipos::negocio::{
     AlteraNegocio, Andamento, EstadoNegocio, EtapaAndamento, Funil, MotivoPerda, Mover,
     Negocio as DadosNegocio, NovoNegocio, Perder,
 };
-use crm360_tipos::pessoa::{Evento, Gravado, Pagina, PessoaResumo, Responsavel, Revisao};
+use crm360_tipos::pessoa::{Gravado, Pagina, PessoaResumo, Responsavel, Revisao};
 use std::collections::BTreeMap;
 
 use crm360_tipos::campo::{Campos, ValorCampo};
@@ -23,13 +23,12 @@ use crate::api::{esperar, use_api, ErroApi, Metodo};
 use crate::atencao::{FaixaAtencao, Onde};
 use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
-use crate::ficha::PorDia;
 use crate::formato::{
     codificar, data, data_do_dia, dias_na_etapa, duracao, ler_dia, ler_reais, reais,
     reais_para_editar,
 };
 use crate::textos::t;
-use crate::{use_eu, Catalogo, Rota};
+use crate::{use_eu, Rota};
 
 /// Sobe a cada negocio gravado: o quadro e a lista da ficha recarregam.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -143,6 +142,12 @@ pub(crate) fn Folha() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+    use_effect(move || {
+        // o que a propria tela recusou tambem leva a' caixa
+        if !locais.read().is_empty() {
+            crate::plataforma::focar_no_erro("folha-negocio");
+        }
+    });
 
     let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
     let responsaveis = use_resource(move || async move {
@@ -230,7 +235,17 @@ pub(crate) fn Folha() -> Element {
     let e = erro();
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e.clone().and_then(|e| {
+        e.sem_caixa(&[
+            "campos.*",
+            "etapa_id",
+            "pessoa_id",
+            "previsao",
+            "responsavel_id",
+            "titulo",
+            "valor_centavos",
+        ])
+    });
     let etapas: Vec<(i64, String)> = match &*funis.read() {
         Some(Ok(fs)) => {
             let varios = fs.len() > 1;
@@ -258,7 +273,7 @@ pub(crate) fn Folha() -> Element {
     let lista_extras: Vec<ValorCampo> = extras.read().clone().unwrap_or_default();
 
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             div { class: "folha", id: "folha-negocio", role: "dialog", "aria-label": t("negocio.novo"),
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
@@ -421,7 +436,7 @@ pub(crate) fn FolhaPerda(
     ao_terminar: EventHandler<FimDaFolha>,
 ) -> Element {
     let api = use_api();
-    let motivos =
+    let mut motivos =
         use_resource(move || async move { api.ler::<Vec<MotivoPerda>>("/motivos-perda").await });
     let mut escolhido = use_digitado(format!("perda-{id}-escolhido"), || None::<i64>);
     let mut texto = use_digitado(format!("perda-{id}-texto"), String::new);
@@ -433,9 +448,10 @@ pub(crate) fn FolhaPerda(
         }
     };
 
-    let lista: Vec<MotivoPerda> = match &*motivos.read() {
-        Some(Ok(v)) => v.iter().filter(|m| m.ativo).cloned().collect(),
-        _ => Vec::new(),
+    let (lista, sem_motivos): (Vec<MotivoPerda>, Option<ErroApi>) = match &*motivos.read() {
+        Some(Ok(v)) => (v.iter().filter(|m| m.ativo).cloned().collect(), None),
+        Some(Err(e)) => (Vec::new(), Some(e.clone())),
+        None => (Vec::new(), None),
     };
     let pede_texto = lista
         .iter()
@@ -471,17 +487,21 @@ pub(crate) fn FolhaPerda(
         .as_ref()
         .and_then(|e| e.do_campo("texto"))
         .map(str::to_string);
-    let geral = e.filter(|e| e.do_campo("texto").is_none());
+    let geral = e.and_then(|e| e.sem_caixa(&["texto"]));
     let pronto = escolhido().is_some() && (!pede_texto || !texto().trim().is_empty());
 
     rsx! {
-        div { class: "veu", onclick: move |_| desistir(),
+        crate::folha::Veu { fechar: move |_| desistir(), enviando,
             div { class: "folha", id: "folha-perda", role: "dialog", "aria-label": t("negocio.por_que_perdeu"),
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("negocio.por_que_perdeu")} }
                 p { class: "suave", "{titulo}" }
+                if let Some(e) = sem_motivos {
+                    Falha { erro: e }
+                    button { r#type: "button", class: "botao", id: "reler-motivos", onclick: move |_| motivos.restart(), {t("geral.tentar_de_novo")} }
+                }
                 fieldset { class: "motivos",
                     legend { class: "so-leitor", {t("negocio.motivo")} }
                     for m in lista {
@@ -544,24 +564,25 @@ fn NegocioDe(id: i64) -> Element {
         use_resource(
             move || async move { api.ler::<DadosNegocio>(&format!("/negocios/{id}")).await },
         );
-    let mut historia = use_resource(move || async move {
-        api.ler::<Pagina<Evento>>(&format!("/negocios/{id}/eventos?limite=50"))
-            .await
-    });
+    // cada recarga monta a linha do tempo de novo
+    let mut historia = use_signal(|| 0_u32);
     let mut andamento = use_resource(move || async move {
         api.ler::<Andamento>(&format!("/negocios/{id}/andamento"))
             .await
+            .map_err(|e| api.faltou(e))
     });
     // tarefa gravada aqui (ou na folha) muda a faixa: a atrasada some ao concluir
     let recarga_tarefas = use_context::<Signal<crate::tarefa::RecargaTarefas>>();
     let mut atencao = use_resource(move || async move {
         let _ = recarga_tarefas();
-        api.ler::<Atencao>(&format!("/negocios/{id}/atencao")).await
+        api.ler::<Atencao>(&format!("/negocios/{id}/atencao"))
+            .await
+            .map_err(|e| api.faltou(e))
     });
     let mut recarga = use_context::<Signal<RecargaNegocios>>();
     let recarregar = move |_: ()| {
         negocio.restart();
-        historia.restart();
+        historia += 1;
         andamento.restart();
         atencao.restart();
         recarga.write().0 += 1;
@@ -584,10 +605,6 @@ fn NegocioDe(id: i64) -> Element {
             }
         },
         Some(Ok(n)) => {
-            let eventos = match &*historia.read() {
-                Some(Ok(p)) => p.itens.clone(),
-                _ => Vec::new(),
-            };
             let andamento = match &*andamento.read() {
                 Some(Ok(a)) => Some(a.clone()),
                 _ => None,
@@ -596,7 +613,7 @@ fn NegocioDe(id: i64) -> Element {
                 Some(Ok(a)) => a.clone(),
                 _ => Atencao::default(),
             };
-            rsx! { Detalhe { n, eventos, andamento, atencao, recarregar } }
+            rsx! { Detalhe { n, historia: historia(), andamento, atencao, recarregar } }
         }
     }
 }
@@ -604,7 +621,7 @@ fn NegocioDe(id: i64) -> Element {
 #[component]
 fn Detalhe(
     n: DadosNegocio,
-    eventos: Vec<Evento>,
+    historia: u32,
     andamento: Option<Andamento>,
     atencao: Atencao,
     recarregar: Callback<()>,
@@ -612,7 +629,6 @@ fn Detalhe(
     let api = use_api();
     let eu = use_eu();
     let navegador = use_navigator();
-    let catalogo = use_context::<Signal<Catalogo>>();
     let pode = eu.perfil.pode(Permissao::NegocioEscrever);
     let pode_excluir = eu.perfil.pode(Permissao::NegocioExcluir);
     let funis = use_resource(move || async move { api.ler::<Vec<Funil>>("/funis").await });
@@ -839,7 +855,9 @@ fn Detalhe(
             }
             div { class: "cartao", id: "historia",
                 h2 { {t("negocio.historia")} }
-                PorDia { eventos, fuso: eu.fuso_minutos, catalogo: catalogo() }
+                for vez in [historia] {
+                    crate::ficha::Historia { key: "{vez}", caminho: format!("/negocios/{id}/eventos?") }
+                }
             }
         }
 
@@ -985,12 +1003,19 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
     let gravados = n.campos.clone();
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("edicao-negocio", erro);
     let desistir = move || {
         if !enviando() {
             ao_terminar.call(FimDaFolha::sem_gravar(erro.peek().as_ref()));
         }
     };
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+    use_effect(move || {
+        // o que a propria tela recusou tambem leva a' caixa
+        if !locais.read().is_empty() {
+            crate::plataforma::focar_no_erro("edicao-negocio");
+        }
+    });
     let id = n.id;
     let rev = n.rev;
     let gravado_resp = n.responsavel_id;
@@ -1040,7 +1065,15 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
     let e = erro();
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e.clone().and_then(|e| {
+        e.sem_caixa(&[
+            "campos.*",
+            "previsao",
+            "responsavel_id",
+            "titulo",
+            "valor_centavos",
+        ])
+    });
     let mut pessoas: Vec<Responsavel> = match &*responsaveis.read() {
         Some(Ok(v)) => v.clone(),
         _ => Vec::new(),
@@ -1143,9 +1176,10 @@ pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
         return rsx! {};
     }
     let pode = eu.perfil.pode(Permissao::NegocioEscrever);
-    let itens = match &*lista.read() {
-        Some(Ok(v)) => v.clone(),
-        _ => Vec::new(),
+    let (itens, lida, falhou) = match &*lista.read() {
+        Some(Ok(v)) => (v.clone(), true, None),
+        Some(Err(e)) => (Vec::new(), false, Some(e.clone())),
+        None => (Vec::new(), false, None),
     };
     rsx! {
         div { class: "cartao", id: "negocios-da-pessoa", tabindex: "-1",
@@ -1168,7 +1202,8 @@ pub(crate) fn NegociosDaPessoa(pessoa_id: i64, pessoa_nome: String) -> Element {
                     }
                 }
             }
-            if itens.is_empty() {
+            if let Some(e) = falhou { Falha { erro: e } }
+            if lida && itens.is_empty() {
                 p { class: "suave", {t("negocio.nenhum")} }
             }
             for n in itens {

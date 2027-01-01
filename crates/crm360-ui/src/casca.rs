@@ -535,8 +535,8 @@ pub(crate) fn Casca() -> Element {
             if folha_tarefa().0 {
                 tarefa::Folha {}
             }
-            if let Some(s) = sorteada.read().0.first().cloned() {
-                crate::usuarios::FolhaSenha { s }
+            for s in sorteada.read().0.first().cloned() {
+                crate::usuarios::FolhaSenha { key: "{s.chave()}", s }
             }
         }
     }

@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crm360_tipos::campo::ValorCampo;
+use crm360_tipos::campo::{TipoCampo, ValorCampo};
 use crm360_tipos::consulta::{
     ConsultaCep, ConsultaCnpj, EmpresaConsultada, EnderecoConsultado, EstadoConsulta,
     PedidoConsulta,
@@ -362,7 +362,7 @@ impl RascunhoEdicao {
         }
         for (chave, valor) in meu.campos_mudados() {
             match nova.campos.iter().find(|c| c.chave == chave) {
-                Some(n) if mesmo_valor(&n.valor, &valor) => (),
+                Some(n) if mesmo_valor(n.tipo, &n.valor, &valor) => (),
                 Some(n) => {
                     if Some(&n.valor) != meu.campos_gravados.get(&chave) {
                         dos_dois.push(n.rotulo.clone());
@@ -483,6 +483,10 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
         .enderecos
         .iter()
         .any(|e| !tem(&meu.enderecos, e) && !tem(&fica.enderecos, e));
+    // o outro passou o principal para um que ja' estava la'
+    let escolha_dele = (fica.enderecos.iter().find(|n| n.principal))
+        .filter(|n| (antes.enderecos.iter()).any(|a| !a.principal && mesmo_endereco(a, n)))
+        .cloned();
     let quantos = fica.enderecos.len();
     juntar(
         &antes.enderecos,
@@ -503,7 +507,21 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
         .iter()
         .find(|e| e.principal && !era_o_principal(e))
     {
-        match fica.enderecos.iter().position(|n| mesmo_endereco(n, e)) {
+        // o principal de antes saiu e entrou este: foi o texto dele que mudou, e nao a escolha
+        let so_o_texto = !tem(&antes.enderecos, e)
+            && (antes.enderecos.iter()).any(|a| a.principal && !tem(&meu.enderecos, a));
+        let fica_este = match &escolha_dele {
+            Some(dele) if so_o_texto => {
+                os_dois = true;
+                dele
+            }
+            _ => e,
+        };
+        match fica
+            .enderecos
+            .iter()
+            .position(|n| mesmo_endereco(n, fica_este))
+        {
             Some(i) => fica.principal_endereco(i),
             None => os_dois = true,
         }
@@ -513,7 +531,12 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
 
 /// Um vinculo por empresa: o cargo mudado volta para a mesma. `true` = os dois mexeram no mesmo.
 fn juntar_vinculos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
-    let mut os_dois = false;
+    // esta pessoa tirou o vinculo em que o outro mudou o cargo
+    let mut os_dois = antes.vinculos.iter().any(|a| {
+        let e_este = |v: &&LinhaVinculo| v.empresa_id == a.empresa_id;
+        !meu.vinculos.iter().any(|v| e_este(&v))
+            && (fica.vinculos.iter().find(e_este)).is_some_and(|n| n.cargo != a.cargo)
+    });
     juntar(
         &antes.vinculos,
         &meu.vinculos,
@@ -565,15 +588,25 @@ fn mesmo_documento(a: &str, b: &str) -> bool {
     limpo(a) == limpo(b)
 }
 
-/// O mesmo valor de campo customizado: "R$ 1.500" digitado volta "1500,00".
-fn mesmo_valor(a: &str, b: &str) -> bool {
+/// O mesmo valor de campo customizado: "R$ 1.500" digitado na moeda volta "1.500,00". So' numero e moeda se comparam pelo
+/// valor; no texto, "007" e "7" sao dois.
+fn mesmo_valor(tipo: TipoCampo, a: &str, b: &str) -> bool {
+    if !matches!(tipo, TipoCampo::Numero | TipoCampo::Moeda) {
+        return mesmo_texto(a, b);
+    }
     let numero = |s: &str| -> Option<(String, String)> {
         let s: String = s
             .trim()
             .trim_start_matches("R$")
             .chars()
-            .filter(|c| !c.is_whitespace() && *c != '.')
+            .filter(|c| !c.is_whitespace())
             .collect();
+        // no numero sem virgula o ponto e' o decimal ("12.5"); com ela, e na moeda, separa o milhar
+        let s = if tipo == TipoCampo::Numero && !s.contains(',') {
+            s.replacen('.', ",", 1)
+        } else {
+            s.replace('.', "")
+        };
         let (inteiro, resto) = s.split_once(',').unwrap_or((&s, ""));
         let so_numero = |p: &str| p.chars().all(|c| c.is_ascii_digit());
         let sem_sinal = inteiro.trim_start_matches('-');
@@ -694,6 +727,18 @@ fn endereco_vazio(e: &Endereco) -> bool {
     .all(|c| c.trim().is_empty())
 }
 
+/// A linha em que se pediu a busca do CEP. Enquanto a resposta vinha, a linha `i` pode ter saido ou mudado de CEP.
+fn linha_do_cep<'a>(linhas: &'a mut [Endereco], i: usize, cep: &str) -> Option<&'a mut Endereco> {
+    let cep = so_digitos(cep);
+    let e_a_mesma = |e: &Endereco| so_digitos(&e.cep) == cep;
+    let onde = if linhas.get(i).is_some_and(e_a_mesma) {
+        i
+    } else {
+        linhas.iter().position(e_a_mesma)?
+    };
+    linhas.get_mut(onde)
+}
+
 /// Usa o endereco que a consulta achou, so' nos campos vazios da linha. Devolve quantos campos mudaram.
 pub(crate) fn usar_endereco(linha: &mut Endereco, e: &EnderecoConsultado) -> usize {
     let cep = if e.cep.len() == 8 && e.cep.bytes().all(|b| b.is_ascii_digit()) {
@@ -790,6 +835,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let id = f.pessoa.id;
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("edicao", erro);
     let mut descartando = use_signal(|| false);
     // a ficha mudou no servidor e o que esta pessoa tinha mudado ja' esta' la' (a resposta do Salvar se perdeu)
     let ja_gravado = use_hook(|| {
@@ -908,7 +954,27 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
     let geral = e
         .clone()
-        .filter(|e| e.codigo != "geral.conflito" && e.parecidas.is_empty());
+        .filter(|e| e.codigo != "geral.conflito" && e.parecidas.is_empty())
+        .map(|e| {
+            // o que nao tem caixa na tela se diz aqui embaixo
+            e.sem_caixa(&[
+                "nome",
+                "fantasia",
+                "documento",
+                "nascimento",
+                "estagio",
+                "origem",
+                "responsavel_id",
+                "observacao",
+                "tags",
+                "campos.*",
+                "contatos.*",
+                "enderecos.*.cep",
+                "enderecos.*.uf",
+                "vinculos.*",
+            ])
+            .unwrap_or(e)
+        });
     let pj = ed.tipo == TipoPessoa::Juridica;
     let opcoes_resp = opcoes_de_responsavel(&responsaveis.read().clone().unwrap_or_default(), &ed);
     let todas_etiquetas = etiquetas.read().clone().unwrap_or_default();
@@ -1191,13 +1257,15 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
 #[component]
 fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edicao>) -> Element {
     let api = use_api();
-    let mut achado = use_signal(|| None::<ConsultaCnpj>);
+    // a resposta com o documento que se perguntou: mudou na tela, ela ja' nao e' desta empresa
+    let mut achado = use_signal(|| None::<(String, ConsultaCnpj)>);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut buscando = use_signal(|| false);
     let mut usados = use_signal(|| None::<usize>);
     let doc = documento.clone();
     let buscar = move |_| {
         let valor = doc.clone();
+        let perguntado = doc.clone();
         async move {
             if buscando() {
                 return;
@@ -1214,13 +1282,17 @@ fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edica
                 )
                 .await
             {
-                Ok(r) => achado.set(Some(r)),
+                Ok(r) => achado.set(Some((perguntado, r))),
                 Err(e) => erro.set(Some(e)),
             }
             buscando.set(false);
         }
     };
-    let resultado = achado();
+    let outro_documento = achado
+        .read()
+        .as_ref()
+        .is_some_and(|(de, _)| !mesmo_documento(de, &documento));
+    let resultado = achado().filter(|_| !outro_documento).map(|(_, r)| r);
     rsx! {
         div { class: "consulta-externa", id: "ed-consulta-cnpj",
             button { r#type: "button", class: "botao contorno pequeno", id: "ed-buscar-cnpj",
@@ -1230,6 +1302,9 @@ fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edica
             }
             if let Some(e) = erro() {
                 small { class: "erro-campo", id: "ed-consulta-erro", role: "alert", "{e.mensagem}" }
+            }
+            if outro_documento {
+                small { class: "legenda", id: "ed-consulta-mudou", role: "status", {t("consultar.mudou_no_meio")} }
             }
             if let Some(n) = usados() {
                 small { class: "legenda", id: "ed-consulta-usados", role: "status",
@@ -1383,6 +1458,7 @@ fn LinhaEndereco(
     let cep_digitado = en.cep.clone();
     let buscar_cep = move |_| {
         let cep = cep_digitado.clone();
+        let pedido = cep.clone();
         async move {
             if buscando() {
                 return;
@@ -1402,13 +1478,16 @@ fn LinhaEndereco(
                     provedor,
                     ..
                 }) => {
-                    let mut n = 0;
+                    // a linha pode ter mudado de lugar ou de CEP enquanto a resposta vinha
+                    let mut usou = None;
                     mexer(rascunhos, base, |e| {
-                        if let Some(linha) = e.enderecos.get_mut(i) {
-                            n = usar_endereco(linha, &achado);
+                        if let Some(linha) = linha_do_cep(&mut e.enderecos, i, &pedido) {
+                            usou = Some(usar_endereco(linha, &achado));
                         }
                     });
-                    if n == 0 {
+                    if usou.is_none() {
+                        t("consultar.mudou_no_meio").to_string()
+                    } else if usou == Some(0) {
                         t("consultar.nada_a_usar").to_string()
                     } else {
                         t("consultar.cep_usado").replace("{p}", &provedor)
@@ -1814,6 +1893,7 @@ mod testes {
             id: 1,
             chave: "limite".into(),
             rotulo: "Limite".into(),
+            tipo: TipoCampo::Moeda,
             ..ValorCampo::default()
         }];
         let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
@@ -1838,6 +1918,55 @@ mod testes {
         // o campo saiu da ficha: nao se diz que gravou
         f.campos.clear();
         assert!(!r.ja_gravado(Edicao::da_ficha(&f)));
+    }
+
+    #[test]
+    fn so_numero_e_moeda_se_comparam_pelo_valor() {
+        use TipoCampo::{Moeda, Numero, Texto};
+        for (tipo, a, b, mesmo) in [
+            (Texto, "007", "7", false),
+            (Texto, "1.02", "102", false),
+            (Texto, " Galo  Doido ", "Galo Doido", true),
+            (Numero, "12.5", "125", false),
+            (Numero, "12.5", "12,50", true),
+            (Numero, "1.234,5", "1234,5", true),
+            (Numero, "-3", "3", false),
+            (Moeda, "R$ 1.500", "1.500,00", true),
+            (Moeda, "1,5", "15", false),
+        ] {
+            assert_eq!(mesmo_valor(tipo, a, b), mesmo, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn tirei_o_vinculo_em_que_o_outro_mudou_o_cargo() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.vinculos.clear();
+        assert!(r.sobre(Edicao::da_ficha(&f)).1.is_empty());
+        f.vinculos[0].cargo = "Outro cargo".into();
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(dos_dois, [t("campo.vinculos")]);
+        assert!(r.atual.vinculos.is_empty());
+    }
+
+    #[test]
+    fn o_cep_atrasado_vai_para_a_linha_que_perguntou() {
+        let com = |cep: &str| Endereco {
+            cep: cep.into(),
+            ..Endereco::default()
+        };
+        let mut l = vec![com("38400-000"), com("38400-100"), com("38400-100")];
+        linha_do_cep(&mut l, 2, "38400100").unwrap().cidade = "A".into();
+        assert_eq!(l[2].cidade, "A");
+        // a linha de cima saiu: a mesma agora e' a anterior
+        l.remove(0);
+        l.remove(1);
+        linha_do_cep(&mut l, 1, "38400-100").unwrap().cidade = "B".into();
+        assert_eq!(l[0].cidade, "B");
+        // o CEP mudou: nao ha' para onde ir
+        assert!(linha_do_cep(&mut l, 0, "01000-000").is_none());
+        assert!(linha_do_cep(&mut [], 0, "01000-000").is_none());
     }
 
     #[test]
@@ -1885,6 +2014,16 @@ mod testes {
         // corrigi o 2 e a resposta se perdeu
         let meu = vec![casa("1", true), casa("3", false)];
         assert_eq!(caso(meu.clone(), meu.clone()).0, true);
+        // corrigi o texto do principal e o outro passou o principal para o 2: a escolha dele fica, com o aviso
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("11", true), casa("2", false)],
+            vec![casa("1", false), casa("2", true)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("2", true), n("11", false)]);
+        // sem a escolha dele, o meu segue principal
+        let (_, avisos, ficou) = caso(vec![casa("11", true), casa("2", false)], antes.clone());
+        assert_eq!((avisos, ficou), (0, vec![n("2", false), n("11", true)]));
         // corrigimos o 2, cada um de um jeito
         let (gravou, avisos, _) = caso(meu, vec![casa("1", true), casa("22", false)]);
         assert_eq!((gravou, avisos), (false, 1));

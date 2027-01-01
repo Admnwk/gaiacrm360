@@ -69,6 +69,15 @@ impl Digitados {
         }
     }
 
+    /// Poe na caixa o que veio da resposta, tambem na tela que se abriu de novo.
+    pub(crate) fn por<T: Serialize>(&mut self, chave: &str, valor: &T) {
+        // CALADO-OK: texto, marca e escolha sempre viram JSON
+        if let Ok(v) = serde_json::to_value(valor) {
+            self.caixas.insert(chave.to_string(), v);
+            *self.por_fora.entry(chave.to_string()).or_default() += 1;
+        }
+    }
+
     /// Troca o texto guardado na `chave` (vazio = esquece).
     pub(crate) fn mudar_texto(&mut self, chave: &str, muda: impl FnOnce(&str) -> String) {
         if let Some(Value::String(t)) = self.caixas.get(chave) {
@@ -203,6 +212,9 @@ mod testes {
             (d.ler::<String>("nota-7"), d.vezes_por_fora("nota-7")),
             (None, 2)
         );
+        d.por("nota-7", &"da resposta");
+        assert_eq!(d.ler::<String>("nota-7").as_deref(), Some("da resposta"));
+        assert_eq!(d.vezes_por_fora("nota-7"), 3);
         assert!(d.guardar("nota-7", &"outra".to_string(), &String::new()));
         // voltou ao gravado: nao ha' mais o que salvar
         assert!(d.guardar("nota-7", &String::new(), &String::new()));

@@ -50,7 +50,7 @@ pub(crate) fn Preferencias() -> Element {
         }
         enviando.set(false);
     };
-    let geral = erro().filter(|e| e.campos.is_empty());
+    let geral = erro().and_then(|e| e.sem_caixa(&["atual", "nova"]));
 
     rsx! {
         div { class: "cabeca", h1 { {t("pref.titulo")} } }

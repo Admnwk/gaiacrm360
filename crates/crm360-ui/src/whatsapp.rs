@@ -41,14 +41,18 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     let api = use_api();
     // so' se guarda o que a pessoa escreveu, com o modelo e o numero escolhidos: o texto que o modelo poe na caixa muda
     // com ele (um preco corrigido), e nao ha' o que perder
+    let digitados = use_context::<Signal<crate::digitado::Digitados>>();
     let seu_texto = use_digitado(format!("whatsapp-{pessoa_id}-texto"), String::new);
     let seu_modelo = use_digitado(format!("whatsapp-{pessoa_id}-modelo"), || None::<i64>);
     let seu_numero = use_digitado(format!("whatsapp-{pessoa_id}-numero"), || None::<i64>);
     let mut modelo = use_signal(|| *seu_modelo.peek());
     let mut contato = use_signal(|| *seu_numero.peek());
     let mut texto = use_signal(|| seu_texto.peek().clone());
-    let mut aberta = use_signal(|| None::<ConversaAberta>);
-    let mut bloqueada = use_signal(|| false);
+    // registrada com a pessoa noutra tela: o WhatsApp nao abriu, e na volta o link esta' aqui
+    let aberta = use_digitado(format!("whatsapp-{pessoa_id}-aberta"), || {
+        None::<ConversaAberta>
+    });
+    let mut abriu = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let previa = use_resource(move || async move {
@@ -61,11 +65,17 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     use_effect(move || {
         if let Some(Ok(p)) = &*previa.read() {
             let m = *modelo.peek();
-            if p.modelo_id == m && *posto.peek() != Some(m) {
+            if m.is_some() && p.modelo_id.is_none() {
+                // o modelo guardado saiu da lista: fica o que a pessoa escreveu
+                posto.set((!texto.peek().is_empty()).then_some(None));
+                modelo.set(None);
+            } else if p.modelo_id == m && *posto.peek() != Some(m) {
                 texto.set(p.texto.clone());
                 posto.set(Some(m));
             }
-            if contato.peek().is_none() {
+            // o numero guardado pode ter saido da ficha
+            let tem = |c: i64| p.numeros.iter().any(|n| n.contato_id == c);
+            if !contato.peek().is_some_and(tem) {
                 contato.set(p.numeros.first().map(|n| n.contato_id));
             }
         }
@@ -125,19 +135,22 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             modelo_id: modelo(),
             texto: texto(),
         };
+        let gravou = move |r: &ConversaAberta| {
+            let mut digitados = digitados;
+            let chave = format!("whatsapp-{pessoa_id}-aberta");
+            digitados.write().por(&chave, &Some(r.clone()));
+        };
         match api
-            .gravar::<ConversaAberta, _>(
+            .gravar_e::<ConversaAberta, _>(
                 Metodo::Post,
                 &format!("/pessoas/{pessoa_id}/whatsapp"),
                 &pedido,
                 format!("whatsapp-{pessoa_id}-"),
+                gravou,
             )
             .await
         {
-            Ok(r) => {
-                bloqueada.set(!crate::plataforma::abrir_fora(&r.url));
-                aberta.set(Some(r));
-            }
+            Ok(r) => abriu.set(crate::plataforma::abrir_fora(&r.url)),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -158,6 +171,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             .await
         {
             Ok(_) => {
+                api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
                 fechar.call(());
                 recarregar.call(());
             }
@@ -179,7 +193,9 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             .and_then(|e| e.do_campo(campo))
             .map(str::to_string)
     };
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["contato_id", "modelo_id", "texto"]));
     let bloqueados: Vec<String> = p
         .modelos
         .iter()
@@ -197,7 +213,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             } else if let Some(a) = aberta() {
                 div { id: "wa-aberta",
                     p { {t("wa.aberta")} }
-                    if bloqueada() {
+                    if !abriu() {
                         p {
                             a { class: "botao cheio", id: "wa-link", href: "{a.url}", target: "_blank", rel: "noopener noreferrer",
                                 {t("wa.ir")}
@@ -385,7 +401,10 @@ fn LinhaModelo(
     // o que ficou digitado abre o editor de novo
     let mut aberto = use_signal(|| digitados.peek().tem(&chave));
     let mut nome = use_digitado(format!("{chave}nome"), || m.nome.clone());
-    let mut finalidade = use_digitado(format!("{chave}finalidade"), || m.finalidade_id);
+    let mut guardada = use_digitado(format!("{chave}finalidade"), || m.finalidade_id);
+    // a escolhida da outra vez pode ter sido desativada: vale a que a tela mostra
+    let existe = finalidades.iter().any(|f| f.0 == guardada());
+    let finalidade = if existe { guardada() } else { m.finalidade_id };
     let mut corpo = use_digitado(format!("{chave}corpo"), || m.corpo.clone());
     let mut ativo = use_digitado(format!("{chave}ativo"), || m.ativo);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -400,7 +419,7 @@ fn LinhaModelo(
         erro.set(None);
         let pedido = AlteraModelo {
             nome: nome(),
-            finalidade_id: finalidade(),
+            finalidade_id: finalidade,
             corpo: corpo(),
             ativo: ativo(),
             rev,
@@ -425,7 +444,9 @@ fn LinhaModelo(
             .and_then(|e| e.do_campo(campo))
             .map(str::to_string)
     };
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["corpo", "finalidade_id", "nome"]));
     // a finalidade desativada some da lista; a do modelo continua aparecendo para ele
     let mut opcoes = finalidades.clone();
     if !opcoes.iter().any(|(fid, _)| *fid == m.finalidade_id) {
@@ -461,9 +482,9 @@ fn LinhaModelo(
                     label { class: "campo",
                         span { {t("wa.finalidade")} }
                         select { class: "finalidade-modelo",
-                            onchange: move |ev| if let Ok(v) = ev.value().parse() { finalidade.set(v) },
+                            onchange: move |ev| if let Ok(v) = ev.value().parse() { guardada.set(v) },
                             for (fid, fnome) in opcoes {
-                                option { value: "{fid}", selected: finalidade() == fid, "{fnome}" }
+                                option { value: "{fid}", selected: finalidade == fid, "{fnome}" }
                             }
                         }
                         if let Some(x) = do_campo("finalidade_id") { small { class: "erro-campo", "{x}" } }
@@ -507,7 +528,10 @@ fn NovoModeloForm(
     let api = use_api();
     let primeira = finalidades.first().map_or(0, |f| f.0);
     let mut nome = use_digitado("modelo-novo-nome", String::new);
-    let mut finalidade = use_digitado("modelo-novo-finalidade", || primeira);
+    let mut guardada = use_digitado("modelo-novo-finalidade", || primeira);
+    // a finalidade guardada pode ter sido desativada: vale a que a tela mostra
+    let existe = finalidades.iter().any(|f| f.0 == guardada());
+    let finalidade = if existe { guardada() } else { primeira };
     let mut corpo = use_digitado("modelo-novo-corpo", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -519,7 +543,7 @@ fn NovoModeloForm(
         erro.set(None);
         let pedido = NovoModelo {
             nome: nome(),
-            finalidade_id: finalidade(),
+            finalidade_id: finalidade,
             corpo: corpo(),
         };
         match api
@@ -537,7 +561,9 @@ fn NovoModeloForm(
             .and_then(|e| e.do_campo(campo))
             .map(str::to_string)
     };
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["corpo", "finalidade_id", "nome"]));
     rsx! {
         div { class: "cartao", id: "novo-modelo",
             h2 { {t("wa.novo")} }
@@ -550,9 +576,9 @@ fn NovoModeloForm(
             label { class: "campo",
                 span { {t("wa.finalidade")} }
                 select { id: "novo-modelo-finalidade",
-                    onchange: move |ev| if let Ok(v) = ev.value().parse() { finalidade.set(v) },
+                    onchange: move |ev| if let Ok(v) = ev.value().parse() { guardada.set(v) },
                     for (fid, fnome) in finalidades.clone() {
-                        option { value: "{fid}", selected: finalidade() == fid, "{fnome}" }
+                        option { value: "{fid}", selected: finalidade == fid, "{fnome}" }
                     }
                 }
                 small { class: "legenda", {t("wa.finalidade_explica")} }

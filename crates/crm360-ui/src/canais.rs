@@ -229,7 +229,7 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
                 }
             }
             p { class: "legenda", {t("canais.nasce_desligado")} }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["nome"])) { Falha { erro: x } }
             for (dono, s) in segredos.read().recentes(true) {
                 Segredo { key: "{dono:?}", dono, s }
             }
@@ -353,7 +353,9 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             .find(|c| c.campo.starts_with("sites"))
             .map(|c| c.mensagem.clone())
     });
-    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|x| x.sem_caixa(&["nome", "sites", "sites.*"]));
     let cat = catalogo.read().clone();
     let formulario = o.tipo == TipoOrigem::Formulario;
     rsx! {

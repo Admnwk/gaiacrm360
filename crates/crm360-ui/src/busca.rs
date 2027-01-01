@@ -406,6 +406,8 @@ pub(crate) fn BuscaGlobal(ao_criar: EventHandler<OpcaoNovo>) -> Element {
                     _ => {}
                 },
             }
+            // no celular nao ha' tecla, e a dica cortava no meio
+            kbd { class: "atalho-da-busca", "aria-hidden": "true", {t("busca.atalho")} }
             if mostrar {
                 div { class: "veu-menu", onclick: move |_| aberta.set(false) }
                 ul { class: "menu resultados-busca", id: "busca-resultados", role: "listbox",

@@ -95,6 +95,13 @@ pub(crate) struct Sorteada {
     senha: String,
 }
 
+impl Sorteada {
+    /// A chave da folha: a senha seguinte da fila nao herda o "Copiada" da anterior.
+    pub(crate) fn chave(&self) -> String {
+        format!("{}-{}", self.login, self.senha)
+    }
+}
+
 /// A folha aberta na tela.
 #[derive(Debug, Clone, PartialEq)]
 enum Aberta {
@@ -299,9 +306,11 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let erro_login = do_campo("login");
     let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["email", "login", "nome", "perfil"]));
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             form { class: "folha", id: "folha-usuario", role: "dialog", "aria-label": t("usuarios.novo"),
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
@@ -405,9 +414,11 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let erro_nome = do_campo("nome");
     let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["email", "nome", "perfil"]));
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             form { class: "folha", id: "folha-editar-usuario", role: "dialog", "aria-label": t("usuarios.editar"),
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
@@ -492,7 +503,7 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
         }
     };
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             div { class: "folha", id: "folha-redefinir", role: "dialog", "aria-label": t("usuarios.redefinir"),
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
@@ -524,7 +535,7 @@ pub(crate) fn FolhaSenha(s: Sorteada) -> Element {
     let copiada = use_signal(|| None::<bool>);
     let para_copiar = senha.clone();
     rsx! {
-        div { class: "veu",
+        crate::folha::Veu {
             div { class: "folha", id: "folha-senha", role: "alertdialog", "aria-label": t("usuarios.senha_titulo"),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("usuarios.senha_titulo")} }
@@ -628,7 +639,7 @@ mod testes {
             let trecho = &fonte[fonte.find(folha).unwrap()..];
             let trecho = &trecho[..trecho.find("\n}\n").unwrap()];
             assert!(
-                trecho.contains(r#"class: "veu", onclick: move |_| fechar()"#),
+                trecho.contains("Veu { fechar: move |_| fechar(), enviando"),
                 "{folha}"
             );
             assert!(!trecho.contains("onclick: move |_| aberta.set"), "{folha}");

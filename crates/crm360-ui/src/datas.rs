@@ -54,24 +54,29 @@ pub(crate) fn CaixaData(
     #[props(default)] hora: bool,
     min: Option<String>,
     max: Option<String>,
+    /// Muda a cada toque num atalho: o mesmo dia de novo, com a caixa pela metade, devolve a data inteira.
+    #[props(default)]
+    atalho: u32,
     erro: Option<String>,
     ao_mudar: Callback<String>,
 ) -> Element {
-    let mut meia = use_signal(|| false);
+    // em qual das vezes que a caixa nasceu ela ficou pela metade
+    let mut meia = use_signal(|| None::<u32>);
     // `value` se regrava a cada redesenho, e isso devolveria a data inteira no meio da digitacao. A caixa nasce com o
     // valor e so' nasce de novo quando ele muda por fora dela (um atalho, a ficha relida)
     let (mut dela, mut nascida) = use_hook(|| {
         (
             CopyValue::new(valor.clone()),
-            CopyValue::new((0_u32, valor.clone())),
+            CopyValue::new((0_u32, valor.clone(), atalho)),
         )
     });
-    if *dela.peek() != valor {
+    if *dela.peek() != valor || nascida.peek().2 != atalho {
         dela.set(valor.clone());
         let vez = nascida.peek().0 + 1;
-        nascida.set((vez, valor.clone()));
+        nascida.set((vez, valor.clone(), atalho));
     }
-    let (vez, inicial) = nascida.peek().clone();
+    let (vez, inicial, _) = nascida.peek().clone();
+    let esta_meia = meia() == Some(vez);
     let caixa = id.clone();
     let preenchida = !valor.is_empty();
     let ver = use_callback(move |()| {
@@ -80,8 +85,9 @@ pub(crate) fn CaixaData(
             let metade = !crate::plataforma::datas_pela_metade(&[&caixa])
                 .await
                 .is_empty();
-            if *meia.peek() != metade {
-                meia.set(metade);
+            let agora = metade.then(|| nascida.peek().0);
+            if *meia.peek() != agora {
+                meia.set(agora);
             }
             if !metade && preenchida && crate::plataforma::caixa_vazia(&caixa).await {
                 dela.set(String::new());
@@ -103,14 +109,14 @@ pub(crate) fn CaixaData(
                 if ev.value().is_empty() {
                     ver.call(());
                 } else {
-                    meia.set(false);
+                    meia.set(None);
                     dela.set(ev.value());
                     ao_mudar.call(ev.value());
                 }
             },
             // apagar o que restou de uma data ja' pela metade nao avisa a pagina
             onkeyup: move |_| {
-                if meia() {
+                if esta_meia {
                     ver.call(());
                 }
             },
@@ -119,7 +125,7 @@ pub(crate) fn CaixaData(
         }
         if let Some(m) = erro {
             small { class: "erro-campo", "{m}" }
-        } else if meia() {
+        } else if esta_meia {
             small { class: "erro-campo", {t("data.pela_metade")} }
         }
     }
@@ -181,7 +187,9 @@ mod testes {
                 );
             }
             // a caixa dos campos customizados mora na tela de quem salva
-            if tela.contains("CaixaData {") && nome != "extras.rs" {
+            if (tela.contains("CaixaData {") || tela.contains("EntradaExtra {"))
+                && nome != "extras.rs"
+            {
                 vistas += 1;
                 assert!(
                     tela.contains("datas::conferir(&["),
@@ -198,6 +206,6 @@ mod testes {
                 }
             }
         }
-        assert_eq!(vistas, 6);
+        assert_eq!(vistas, 7);
     }
 }

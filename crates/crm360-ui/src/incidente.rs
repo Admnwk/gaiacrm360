@@ -191,6 +191,7 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
     let mut conhecido = use_digitado("incidente-novo-conhecido", String::new);
     let mut ocorrido = use_digitado("incidente-novo-ocorrido", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("form-incidente", erro);
     let mut enviando = enviando;
     let nav = use_navigator();
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
@@ -247,7 +248,7 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
                         erro: erro_de("ocorrido_em"), ao_mudar: move |v| ocorrido.set(v) }
                 }
             }
-            if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
+            if let Some(e) = erro().and_then(|e| e.sem_caixa(&["conhecido_em", "ocorrido_em", "titulo"])) { Falha { erro: e } }
             div { class: "acoes",
                 button { class: "botao", id: "registrar-incidente", disabled: enviando(), onclick: confirmar, {t("incidente.registrar")} }
                 button { class: "botao contorno", onclick: move |_| { api.esquecer_digitado("incidente-novo-"); cancelar.call(()); }, {t("geral.cancelar")} }
@@ -298,6 +299,7 @@ fn ControladorCampos(
     gravado: Signal<Option<ConfigIncidente>>,
 ) -> Element {
     let api = use_api();
+    crate::folha::use_foco_no_erro("form-controlador", erro);
     let chave = use_revisao("incidente-controlador", c.rev);
     let mut controlador = use_digitado(format!("{chave}controlador"), || c.controlador.clone());
     let mut documento = use_digitado(format!("{chave}documento"), || c.documento.clone());
@@ -386,7 +388,7 @@ fn ControladorCampos(
                 span { class: "legenda", {t("incidente.feriados_explica")} }
                 if let Some(m) = erro_de("feriados") { span { class: "erro-campo", "{m}" } }
             }
-            if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
+            if let Some(e) = erro().and_then(|e| e.sem_caixa(&["feriados"])) { Falha { erro: e } }
             if salvo() == Some(rev) { div { class: "aviso ok", role: "status", id: "controlador-salvo", {t("incidente.controlador_salvo")} } }
             div { class: "acoes",
                 button { class: "botao", id: "salvar-controlador", disabled: enviando(), onclick: salvar, {t("incidente.salvar")} }
@@ -911,6 +913,7 @@ fn PassoForm(
     let mut meios = use_digitado(format!("{passo}meios"), Vec::<Meio>::new);
     let mut individual = use_digitado(format!("{passo}individual"), || true);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("form-passo", erro);
     let mut enviando = use_signal(|| false);
     let (id, rev) = (i.id, i.rev);
     let montar = move || -> Result<Passo, Box<ErroApi>> {
@@ -1196,7 +1199,7 @@ fn PassoForm(
                     if let Some(m) = erro_de("motivo") { span { class: "erro-campo", "{m}" } }
                 }
             }
-            if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
+            if let Some(e) = erro().and_then(|e| e.sem_caixa(&["adolescentes", "categorias", "circunstancias", "conteudo", "criancas", "em", "idosos", "meios", "motivo", "motivo_demora", "riscos", "titulares", "total_tratados"])) { Falha { erro: e } }
             div { class: "acoes",
                 button { class: "botao", id: "gravar-passo", disabled: enviando(), onclick: confirmar, {t("incidente.gravar")} }
                 button { class: "botao contorno", onclick: move |_| { api.esquecer_digitado(&chave_do_passo(id, tipo)); cancelar.call(()); }, {t("geral.cancelar")} }

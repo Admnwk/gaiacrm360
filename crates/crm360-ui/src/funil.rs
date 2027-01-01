@@ -539,6 +539,12 @@ fn Vista(
             .await
         {
             Ok(_) => recarga.write().0 += 1,
+            // ficou sem resposta: o aviso volta com o botao, para tentar de novo
+            Err(e) if e.incerto() => aviso.set(AvisoDoQuadro(Some(Aviso {
+                texto: e.mensagem,
+                desfazer: Some((id, rev)),
+                erro: true,
+            }))),
             Err(e) => recusado(e),
         }
     };
@@ -874,9 +880,8 @@ pub(crate) fn MenuMover(
     ao_escolher: EventHandler<Option<Alvo>>,
 ) -> Element {
     rsx! {
-        div {
-            class: "veu",
-            onclick: move |_| ao_escolher.call(None),
+        crate::folha::Veu {
+            fechar: move |_| ao_escolher.call(None),
             div {
                 class: "folha",
                 id: "menu-mover",

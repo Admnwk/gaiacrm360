@@ -494,7 +494,7 @@ fn NovaFinalidadeForm(recarga: Signal<Recarga>) -> Element {
                 }
                 EscolherBase { base, id: "base-nova-finalidade", fixa: false }
             }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["nome"])) { Falha { erro: x } }
             div { class: "acoes",
                 button { class: "botao cheio", id: "criar-finalidade", disabled: enviando() || nome().trim().is_empty(), onclick: criar, {t("finalidades.criar")} }
             }
@@ -641,7 +641,7 @@ fn EditorFinalidade(f: Finalidade, recarga: Signal<Recarga>) -> Element {
                         {t("finalidades.ativa")}
                     }
                 }
-                if let Some(x) = e.clone().filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+                if let Some(x) = e.clone().and_then(|x| x.sem_caixa(&["acesso", "base_legal", "compartilhamento", "dados", "descricao", "nome", "retencao"])) { Falha { erro: x } }
                 div { class: "acoes",
                     button { class: "botao cheio", "data-salvar-finalidade": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("finalidades.salvar")} }
                 }
@@ -725,7 +725,7 @@ fn PublicarTermo(finalidade_id: i64, versao_atual: i64, recarga: Signal<Recarga>
                 }
             }
             p { class: "legenda", {t("finalidades.publicar_explica")} }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["texto"])) { Falha { erro: x } }
             div { class: "acoes",
                 button { class: "botao", "data-publicar-texto": "{finalidade_id}", disabled: enviando() || texto().trim().is_empty(), onclick: publicar, {t("finalidades.publicar")} }
             }

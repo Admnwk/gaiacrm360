@@ -121,7 +121,7 @@ fn EditorRede(
     let erro_porta = x
         .as_ref()
         .and_then(|x| x.do_campo("porta").map(str::to_string));
-    let geral = x.clone().filter(|x| x.campos.is_empty());
+    let geral = x.clone().and_then(|x| x.sem_caixa(&["porta"]));
     rsx! {
         section { class: "cartao", id: "rede-config",
             label { class: "marcar",

@@ -384,20 +384,14 @@ fn erro_do(campo: &str, local: &[(&str, &str)], servidor: Option<&ErroApi>) -> O
     servidor.and_then(|e| e.do_campo(campo)).map(str::to_string)
 }
 
-/// Abre a folha com o rascunho dado (troca o que estava). Fechada com mudancas por salvar, a mesma tarefa na mesma
-/// revisao reabre com elas.
+/// Abre a folha com o rascunho dado (troca o que estava). A edicao nao fecha com mudancas por salvar sem perguntar: o que
+/// se troca aqui nunca e' mudanca de alguem.
 pub(crate) fn abrir_folha(
     mut folha: Signal<FolhaTarefa>,
     mut rascunho: Signal<RascunhoTarefa>,
     novo: RascunhoTarefa,
 ) {
-    let continua = {
-        let r = rascunho.peek();
-        r.editando.is_some() && r.editando == novo.editando && r.digitou()
-    };
-    if !continua {
-        rascunho.set(novo);
-    }
+    rascunho.set(novo);
     folha.set(FolhaTarefa(true));
 }
 
@@ -414,6 +408,8 @@ pub(crate) fn Folha() -> Element {
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
     let mut excluindo = use_signal(|| false);
+    let mut descartando = use_signal(|| false);
+    let mut atalho = use_signal(|| 0_u32);
     let de_todos = eu.perfil.pode(Permissao::TarefaDeTodos);
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
 
@@ -443,10 +439,21 @@ pub(crate) fn Folha() -> Element {
     });
 
     // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    // a edicao com mudancas pergunta antes de fechar: guardada com a folha fechada, ela voltaria como se fosse da tarefa
     let mut fechar = move || {
-        if !enviando() {
-            folha.set(FolhaTarefa(false));
+        if enviando() {
+            return;
         }
+        let editando = rascunho.peek().editando.is_some();
+        if editando && rascunho.peek().digitou() {
+            excluindo.set(false);
+            descartando.set(true);
+            return;
+        }
+        if editando {
+            rascunho.set(RascunhoTarefa::default());
+        }
+        folha.set(FolhaTarefa(false));
     };
     let salvar = move |_| async move {
         if enviando() {
@@ -539,7 +546,16 @@ pub(crate) fn Folha() -> Element {
     let e = erro();
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e.clone().and_then(|e| {
+        e.sem_caixa(&[
+            "dia",
+            "hora",
+            "negocio_id",
+            "pessoa_id",
+            "responsavel_id",
+            "titulo",
+        ])
+    });
     let editando = r.editando.is_some();
     let lista_achadas = achadas.read().clone().unwrap_or_default();
     let pessoas = responsaveis.read().clone().unwrap_or_default();
@@ -552,7 +568,7 @@ pub(crate) fn Folha() -> Element {
     let escolhido = dia_escolhido(&r.dia, hoje);
 
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             div { class: "folha", id: "folha-tarefa", role: "dialog", "aria-label": titulo_folha,
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
@@ -591,7 +607,7 @@ pub(crate) fn Folha() -> Element {
                             button {
                                 class: if r.dia == d.to_string() { "chip ativo" } else { "chip" },
                                 "data-atalho": chave,
-                                onclick: move |_| rascunho.write().dia = d.to_string(),
+                                onclick: move |_| { rascunho.write().dia = d.to_string(); atalho += 1; },
                                 {t(chave)}
                             }
                         }
@@ -604,6 +620,7 @@ pub(crate) fn Folha() -> Element {
                                 campo: "dia",
                                 min: hoje.to_string(),
                                 valor: r.dia.clone(),
+                                atalho: atalho(),
                                 erro: erro_de("dia"),
                                 ao_mudar: move |v| rascunho.write().dia = v,
                             }
@@ -687,9 +704,22 @@ pub(crate) fn Folha() -> Element {
                         confirmou: excluir,
                     }
                 }
+                if descartando() {
+                    Confirmar {
+                        marca: "tarefa-descartar",
+                        pergunta: t("edicao.descartar_pergunta"),
+                        sim: t("edicao.descartar"),
+                        ocupado: enviando(),
+                        desistiu: move |_| descartando.set(false),
+                        confirmou: move |_| {
+                            rascunho.set(RascunhoTarefa::default());
+                            folha.set(FolhaTarefa(false));
+                        },
+                    }
+                }
                 div { class: "acoes fim",
                     if editando {
-                        button { class: "botao", id: "tarefa-excluir", disabled: enviando() || excluindo(), onclick: move |_| excluindo.set(true), {t("tarefa.excluir")} }
+                        button { class: "botao", id: "tarefa-excluir", disabled: enviando() || excluindo(), onclick: move |_| { descartando.set(false); excluindo.set(true); }, {t("tarefa.excluir")} }
                         div { class: "espaco" }
                     }
                     button { class: "botao", id: "tarefa-fechar", onclick: move |_| fechar(), {t("geral.fechar")} }
@@ -948,9 +978,10 @@ pub(crate) fn ListaTarefas(
     });
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever);
-    let itens = match &*lista.read() {
-        Some(Ok(v)) => v.clone(),
-        _ => Vec::new(),
+    let (itens, lida, falhou) = match &*lista.read() {
+        Some(Ok(v)) => (v.clone(), true, None),
+        Some(Err(e)) => (Vec::new(), false, Some(e.clone())),
+        None => (Vec::new(), false, None),
     };
     let (abertas, feitas) = separar(itens);
 
@@ -967,7 +998,8 @@ pub(crate) fn ListaTarefas(
                     }
                 }
             }
-            if abertas.is_empty() && feitas.is_empty() {
+            if let Some(e) = falhou { Falha { erro: e } }
+            if lida && abertas.is_empty() && feitas.is_empty() {
                 p { class: "suave", {t("tarefa.nenhuma")} }
             }
             for tarefa in abertas {

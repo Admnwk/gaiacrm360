@@ -347,6 +347,7 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
     let mut canal = use_signal(|| CanalPedido::Email);
     let mut recebido = use_signal(String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("form-pedido", erro);
     let mut enviando = use_signal(|| false);
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
     let confirmar = move |_| async move {
@@ -416,7 +417,7 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
                 }
             }
             p { class: "legenda", {t("titular.prazo_conta")} }
-            if let Some(e) = erro().filter(|e| e.do_campo("recebido_em").is_none()) { Falha { erro: e } }
+            if let Some(e) = erro().and_then(|e| e.sem_caixa(&["recebido_em"])) { Falha { erro: e } }
             div { class: "acoes",
                 button { class: "botao cheio pequeno", id: "confirmar-pedido", disabled: enviando(), onclick: confirmar, {t("titular.confirmar_pedido")} }
                 button { class: "botao pequeno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }

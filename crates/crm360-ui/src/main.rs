@@ -32,6 +32,7 @@ mod entrar;
 mod exemplos;
 mod extras;
 mod ficha;
+mod folha;
 mod formato;
 mod funil;
 #[cfg(feature = "nativo")]
@@ -467,8 +468,8 @@ fn App() -> Element {
                 Situacao::Fora { aviso } => rsx! {
                     entrar::Entrar { aviso }
                     // quem redefiniu a propria senha so' entra com ela
-                    if let Some(s) = do_usuario.senha_sorteada.read().0.iter().find(|s| s.propria).cloned() {
-                        usuarios::FolhaSenha { s }
+                    for s in do_usuario.senha_sorteada.read().0.iter().find(|s| s.propria).cloned() {
+                        usuarios::FolhaSenha { key: "{s.chave()}", s }
                     }
                 },
                 Situacao::Dentro(eu) if eu.trocar_senha => rsx! { entrar::TrocarSenha { eu } },

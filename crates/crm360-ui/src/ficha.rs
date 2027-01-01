@@ -341,7 +341,9 @@ fn FichaDe(id: i64) -> Element {
     let mut atencao = use_resource(move || async move {
         let _ = recarga_tarefas();
         let _ = recarga_negocios();
-        api.ler::<Atencao>(&format!("/pessoas/{id}/atencao")).await
+        api.ler::<Atencao>(&format!("/pessoas/{id}/atencao"))
+            .await
+            .map_err(|e| api.faltou(e))
     });
     let mut antigos = use_signal(Antigos::default);
     // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
@@ -748,11 +750,14 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
         let gravou = move |_: &Value| {
             // a tela pode ja' ter saido: na volta, a caixa so' traz o que a nota gravada nao levou
             let mut digitados = digitados;
-            digitados
-                .write()
-                .mudar_texto(&format!("nota-{id}-texto"), |agora| {
-                    o_que_falta_gravar(agora, &enviado)
-                });
+            let mut d = digitados.write();
+            d.mudar_texto(&format!("nota-{id}-texto"), |agora| {
+                o_que_falta_gravar(agora, &enviado)
+            });
+            // sem texto, o meio sozinho nao e' algo por salvar
+            if !d.tem(&format!("nota-{id}-texto")) {
+                d.esquecer(&format!("nota-{id}-"));
+            }
         };
         match api
             .criar_e::<Value, _>(&format!("/pessoas/{id}/notas"), &nota, gravou)
@@ -776,7 +781,7 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
         .as_ref()
         .and_then(|e| e.do_campo("texto"))
         .map(str::to_string);
-    let geral = e.filter(|e| e.campos.is_empty());
+    let geral = e.and_then(|e| e.sem_caixa(&["texto"]));
     rsx! {
         form {
             class: "nota",
@@ -973,13 +978,22 @@ fn Abas(resumo: Resumo360, corte: Signal<Corte>) -> Element {
 /// recorte novo: pagina pedida numa aba nunca entra em outra.
 #[component]
 fn Recorte(id: i64, corte: Corte) -> Element {
+    let filtro = filtro_do_corte(corte);
+    rsx! {
+        Historia { caminho: format!("/pessoas/{id}/eventos?{filtro}") }
+    }
+}
+
+/// Os eventos de `caminho` (ja' com o `?`), por dia, com "mais antigos". Quem usa troca a chave para reler.
+#[component]
+pub(crate) fn Historia(caminho: String) -> Element {
     let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
-    // o corte e' Copy: cada closure monta o filtro (a String nao deixaria o `mais` ser Copy)
+    // em sinal: a String nao deixaria o `mais` ser Copy
+    let caminho = use_signal(|| caminho);
     let primeira = use_resource(move || async move {
-        let f = filtro_do_corte(corte);
-        api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?{f}limite=20"))
+        api.ler::<Pagina<Evento>>(&format!("{caminho}limite=20"))
             .await
     });
     let mut seguintes = use_signal(|| (Vec::<Evento>::new(), None::<Option<i64>>));
@@ -992,11 +1006,8 @@ fn Recorte(id: i64, corte: Corte) -> Element {
         }
         carregando.set(true);
         erro.set(None);
-        let filtro = filtro_do_corte(corte);
         match api
-            .ler::<Pagina<Evento>>(&format!(
-                "/pessoas/{id}/eventos?{filtro}antes_de={c}&limite=30"
-            ))
+            .ler::<Pagina<Evento>>(&format!("{caminho}antes_de={c}&limite=30"))
             .await
         {
             Ok(p) => {

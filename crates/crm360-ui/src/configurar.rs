@@ -113,10 +113,7 @@ fn Conteudo() -> Element {
         .and_then(|id| lista.iter().find(|f| f.id == id))
         .or(lista.first())
         .cloned();
-    let lista_motivos = match &*motivos.read() {
-        Some(Ok(v)) => v.clone(),
-        _ => Vec::new(),
-    };
+    let lista_motivos = motivos.read().clone();
 
     rsx! {
         div { class: "cabeca quebra",
@@ -215,7 +212,7 @@ fn EditorDoFunil(f: Funil, mudou: Callback<()>, ao_arquivar: Callback<()>) -> El
     let e = erro();
     let erro_nome = erro_de(&e, "nome");
     let erro_funil = erro_de(&e, "funil");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e.clone().and_then(|e| e.sem_caixa(&["nome", "funil"]));
     let outras: Vec<(i64, String)> = f.etapas.iter().map(|x| (x.id, x.nome.clone())).collect();
     let n = f.etapas.len();
 
@@ -398,7 +395,9 @@ fn LinhaEtapa(
     let erro_dias = erro_de(&e, "dias_parado");
     let erro_destino = erro_de(&e, "destino");
     let erro_etapa = erro_de(&e, "etapa");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["nome", "dias_parado", "destino"]));
     let alterado = nome().trim() != gravado.0 || dias_digitados(&dias()) != Some(gravado.1);
 
     rsx! {
@@ -532,6 +531,7 @@ fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
                     if !dias_ok { small { class: "erro-campo", {t("config.dias_invalidos")} } }
                 }
             }
+            if let Some(x) = e.and_then(|e| e.sem_caixa(&["nome"])) { Falha { erro: x } }
             button {
                 class: "botao cheio",
                 id: "criar-etapa",
@@ -583,7 +583,9 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
     };
     let e = erro();
     let lista = etapas_digitadas(&etapas());
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["nome", "etapas", "etapas.*"]));
     // o erro de uma etapa vem como `etapas.N`: mostra junto da caixa, com o nome da linha
     let erro_etapas = e.as_ref().and_then(|e| {
         e.campos
@@ -639,7 +641,7 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
 }
 
 #[component]
-fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
+fn Motivos(lista: Option<Result<Vec<MotivoPerda>, ErroApi>>, mudou: Callback<()>) -> Element {
     let api = use_api();
     let mut novo = use_digitado("motivo-novo-novo", String::new);
     let mut pede = use_digitado("motivo-novo-pede", || false);
@@ -670,7 +672,8 @@ fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
         div { class: "cartao", id: "motivos",
             h2 { {t("config.motivos")} }
             p { class: "legenda", {t("config.motivos_explica")} }
-            for m in lista {
+            if let Some(Err(e)) = lista.clone() { Falha { erro: e } }
+            for m in lista.and_then(Result::ok).into_iter().flatten() {
                 LinhaMotivo { key: "{m.id}-{m.nome}-{m.ativo}-{m.pede_texto}", m, mudou }
             }
             div { class: "linha-ed", id: "novo-motivo",
@@ -683,6 +686,7 @@ fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
                     input { r#type: "checkbox", id: "novo-motivo-pede", checked: pede(), onchange: move |ev| pede.set(ev.checked()) }
                     span { {t("config.pede_texto")} }
                 }
+                if let Some(x) = e.and_then(|e| e.sem_caixa(&["nome"])) { Falha { erro: x } }
                 button { class: "botao cheio", id: "criar-motivo", disabled: enviando() || novo().trim().is_empty(), onclick: criar, {t("config.criar_motivo")} }
             }
         }
@@ -739,7 +743,7 @@ fn LinhaMotivo(m: MotivoPerda, mudou: Callback<()>) -> Element {
                 button { class: "botao cheio pequeno salvar-motivo", disabled: enviando() || !alterado, onclick: salvar, {t("config.salvar")} }
             }
             if let Some(msg) = erro_de(&e, "ativo") { small { class: "erro-campo", "{msg}" } }
-            if let Some(err) = e.filter(|e| e.campos.is_empty()) {
+            if let Some(err) = e.and_then(|e| e.sem_caixa(&["nome", "ativo"])) {
                 Falha { erro: err }
             }
         }
