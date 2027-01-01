@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crm360_tipos::campo::{TipoCampo, ValorCampo};
+use crm360_tipos::campo::{ler_moeda, ler_numero, TipoCampo, ValorCampo};
 use crm360_tipos::consulta::{
     ConsultaCep, ConsultaCnpj, EmpresaConsultada, EnderecoConsultado, EstadoConsulta,
     PedidoConsulta,
@@ -511,30 +511,39 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
     };
     let meu_principal = meu.iter().find(|e| e.principal).cloned();
     let fica_este = match (escolha(meu, &meus), escolha(&nova, &os_dele)) {
-        (None, None) => meu_principal.filter(|e| tem(&fica.enderecos, e)),
-        (Some((e, _)), None) => Some(e),
+        (None, None) => meu_principal
+            .filter(|e| tem(&fica.enderecos, e))
+            .map(|e| (e, None)),
+        (Some(minha), None) => Some(minha),
         // cada um escolheu o seu: fica o desta pessoa, com o aviso
         (Some((e, era)), Some((d, era_dele))) => {
             let o_mesmo = mesmo_endereco(&e, &d) || (era.is_some() && era == era_dele);
             os_dois |= era_o_principal.is_some() && !o_mesmo;
-            Some(e)
+            Some((e, era))
         }
-        // so' o outro escolheu: vale a dele, no texto que esta pessoa deixou
+        // so' o outro escolheu: vale a dele
         (None, Some((d, era_dele))) => {
             os_dois |= (meu_principal.iter()).any(|e| !tem(antes, e));
-            match (era_dele, meus.iter().find(|p| Some(p.0) == era_dele)) {
-                (Some(_), Some(&(_, j))) => Some(meu[j].clone()),
-                // esta pessoa tirou o que o outro escolheu
-                (Some(_), None) => {
-                    os_dois = true;
-                    meu_principal
-                }
-                (None, _) => Some(d),
+            let tirei = era_dele.is_some() && !meus.iter().any(|p| Some(p.0) == era_dele);
+            os_dois |= tirei;
+            if tirei {
+                meu_principal.map(|e| (e, None))
+            } else {
+                Some((d, era_dele))
             }
         }
     };
-    if let Some(e) = fica_este {
-        match fica.enderecos.iter().position(|n| mesmo_endereco(n, &e)) {
+    if let Some((e, era)) = fica_este {
+        let onde = |x: &Endereco| fica.enderecos.iter().position(|n| mesmo_endereco(n, x));
+        // um escolheu e o outro corrigiu o texto: e' o mesmo endereco, no texto que ficou
+        let corrigido = |lista: &[Endereco], pares: &[(usize, usize)]| {
+            let j = pares.iter().find(|p| Some(p.0) == era)?.1;
+            onde(&lista[j])
+        };
+        let i = onde(&e)
+            .or_else(|| corrigido(meu, &meus))
+            .or_else(|| corrigido(&nova, &os_dele));
+        match i {
             Some(i) => fica.principal_endereco(i),
             None => os_dois = true,
         }
@@ -602,55 +611,14 @@ fn mesmo_documento(a: &str, b: &str) -> bool {
 }
 
 /// O mesmo valor de campo customizado: "R$ 1.500" digitado na moeda volta "1.500,00". So' numero e moeda se comparam pelo
-/// valor (no texto, "007" e "7" sao dois), e so' na forma que o servidor aceita: "1.500" num numero ele recusa.
+/// valor (no texto, "007" e "7" sao dois), com a leitura do servidor: o que ele recusa nao e' igual a nada.
 fn mesmo_valor(tipo: TipoCampo, a: &str, b: &str) -> bool {
-    mesmo_texto(a, b)
-        || numero_do_campo(tipo, a).is_some_and(|n| Some(n) == numero_do_campo(tipo, b))
-}
-
-/// O numero ou a moeda como o servidor le (inteiro com o sinal, decimais), sem os zeros que nao contam.
-fn numero_do_campo(tipo: TipoCampo, s: &str) -> Option<(String, String)> {
-    let digitos = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
-    let milhar = |p: &str| {
-        let g: Vec<&str> = p.split('.').collect();
-        g.len() > 1
-            && g[0].len() <= 3
-            && g[1..].iter().all(|x| x.len() == 3)
-            && g.iter().all(|x| digitos(x))
+    let pelo_valor = || match tipo {
+        TipoCampo::Numero => matches!((ler_numero(a), ler_numero(b)), (Ok(x), Ok(y)) if x == y),
+        TipoCampo::Moeda => ler_moeda(a).is_some_and(|x| ler_moeda(b) == Some(x)),
+        _ => false,
     };
-    let s: String = match tipo {
-        TipoCampo::Numero => s.trim().into(),
-        TipoCampo::Moeda => s
-            .trim()
-            .trim_start_matches("R$")
-            .split_whitespace()
-            .collect(),
-        _ => return None,
-    };
-    let (sinal, s) = match s.strip_prefix('-') {
-        Some(r) => ("-", r),
-        None => ("", s.as_str()),
-    };
-    let (inteiro, decimais) = match (s.split_once(','), s.split_once('.')) {
-        (Some((_, "")), _) => return None,
-        (Some(p), _) => p,
-        // sem virgula, o ponto do numero e' o decimal ("12.5"), menos quando parece milhar: e' ambiguo
-        (None, Some(p))
-            if tipo == TipoCampo::Numero && !milhar(s) && digitos(p.0) && digitos(p.1) =>
-        {
-            p
-        }
-        (None, _) if tipo == TipoCampo::Numero && milhar(s) => return None,
-        (None, _) => (s, ""),
-    };
-    if !(digitos(inteiro) || milhar(inteiro)) || !(decimais.is_empty() || digitos(decimais)) {
-        return None;
-    }
-    let inteiro = inteiro.replace('.', "");
-    Some((
-        format!("{sinal}{}", inteiro.trim_start_matches('0')),
-        decimais.trim_end_matches('0').to_string(),
-    ))
+    mesmo_texto(a, b) || pelo_valor()
 }
 
 /// O mesmo telefone ou e-mail, com ou sem a mascara que o servidor poe.
@@ -1970,6 +1938,7 @@ mod testes {
             (Numero, "1", "1.000", false),
             (Moeda, "15,00", "1.5", false),
             (Moeda, "R$ 0,50", "0,5", true),
+            (Moeda, "1,50", "1,500", false),
         ] {
             assert_eq!(mesmo_valor(tipo, a, b), mesmo, "{a} {b}");
         }
@@ -2038,12 +2007,17 @@ mod testes {
             vec![casa("1", true), casa("22", false)],
         );
         assert_eq!((gravou, avisos), (false, 1));
-        // pus o 2 como principal e o outro corrigiu o 2
-        let (gravou, avisos, _) = caso(
+        // pus o 2 como principal e o outro corrigiu o 2: as duas coisas valem
+        let (gravou, avisos, ficou) = caso(
             vec![casa("1", false), casa("2", true)],
             vec![casa("1", true), casa("22", false)],
         );
-        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!((gravou, avisos), (false, 0));
+        assert_eq!(ficou, [n("1", false), n("22", true)]);
+        // o outro corrigiu o 2 e o fez principal, e eu nao toquei em endereco: nada a avisar
+        let dele = vec![casa("22", true), casa("1", false)];
+        let (_, avisos, ficou) = caso(antes.clone(), dele);
+        assert_eq!((avisos, ficou), (0, vec![n("22", true), n("1", false)]));
         // so' o principal, e o outro nao mexeu
         let (gravou, avisos, ficou) = caso(vec![casa("1", false), casa("2", true)], antes.clone());
         assert_eq!((gravou, avisos), (false, 0));

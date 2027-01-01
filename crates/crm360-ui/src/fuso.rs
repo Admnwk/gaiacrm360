@@ -98,11 +98,17 @@ fn Editor(
             rev: f.rev,
         };
         match api
-            .enviar::<FusoDaOrganizacao, _>(Metodo::Put, "/fuso", &pedido)
+            .enviar_e(
+                Metodo::Put,
+                "/fuso",
+                &pedido,
+                move |g: &FusoDaOrganizacao| {
+                    api.mudou_o_fuso(g.minutos);
+                },
+            )
             .await
         {
-            Ok(g) => {
-                api.mudou_o_fuso(g.minutos);
+            Ok(_) => {
                 gravado.set(true);
                 recarga += 1;
             }

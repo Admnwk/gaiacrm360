@@ -970,7 +970,8 @@ async fn interessados_novos(
 
 /// O que o menu e o resumo por e-mail mostram para o usuario: as tarefas abertas dele que atrasaram e as que faltam hoje.
 pub async fn contagem(b: &Banco, usuario_id: i64, agora: OffsetDateTime) -> Resultado<Contagem> {
-    let (dia, hora) = local(agora, b.fuso());
+    let fuso = b.fuso();
+    let (dia, hora) = local(agora, fuso);
     let sql = format!(
         "SELECT COALESCE(SUM({ATRASADA}), 0), COALESCE(SUM(NOT {ATRASADA}), 0)
          FROM tarefa t LEFT JOIN pessoa p ON p.id = t.pessoa_id
@@ -982,5 +983,9 @@ pub async fn contagem(b: &Banco, usuario_id: i64, agora: OffsetDateTime) -> Resu
         .bind(hora_texto(hora))
         .fetch_one(b.pool())
         .await?;
-    Ok(Contagem { atrasadas, hoje })
+    Ok(Contagem {
+        atrasadas,
+        hoje,
+        fuso_minutos: Some(fuso.whole_seconds() / 60),
+    })
 }

@@ -92,7 +92,7 @@ async fn o_gravado_vale_ao_abrir_de_novo_e_o_ilegivel_se_conserta_pela_tela() {
     b.fechar().await;
     let b = Banco::abrir_cifrado(&arquivo, &chave).await.unwrap();
     assert_eq!(b.fuso(), UtcOffset::from_hms(-5, 0, 0).unwrap());
-    for estragado in ["{", "{\"minutos\":7}"] {
+    for estragado in ["{\"minutos\":\"x\"}", "{\"minutos\":7}"] {
         sqlx::query("UPDATE configuracao SET valor = ? WHERE chave = 'fuso'")
             .bind(estragado)
             .execute(b.pool())

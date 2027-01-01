@@ -293,6 +293,11 @@ impl DoUsuario {
             || !self.segredos.read().0.is_empty()
     }
 
+    /// Quem esta' dentro ainda e' o `usuario` (a resposta que chega depois nao e' da conta de outro).
+    pub(crate) fn e_de(self, usuario: i64) -> bool {
+        *self.de_quem.peek() == Some(usuario)
+    }
+
     /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.
     pub(crate) fn esquecer(mut self) {
         self.zerar();

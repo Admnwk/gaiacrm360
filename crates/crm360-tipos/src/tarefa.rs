@@ -321,4 +321,7 @@ pub struct Contagem {
     pub atrasadas: i64,
     /// De hoje.
     pub hoje: i64,
+    /// O fuso da organizacao, em minutos: a tela aberta passa a ele quando alguem o muda.
+    #[serde(default)]
+    pub fuso_minutos: Option<i32>,
 }

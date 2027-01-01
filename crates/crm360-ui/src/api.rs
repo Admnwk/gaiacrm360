@@ -709,6 +709,11 @@ impl Api {
         digitados.write().mudar_revisao(registro, de, para);
     }
 
+    /// Quem esta' dentro ainda e' o `usuario`.
+    pub(crate) fn e_de(self, usuario: i64) -> bool {
+        self.do_usuario.e_de(usuario)
+    }
+
     /// Ha' algo que sair (ou recarregar a pagina) perderia: rascunho, texto digitado, senha ou segredo por anotar.
     pub(crate) fn perderia_algo(self) -> bool {
         self.do_usuario.perderia_algo()

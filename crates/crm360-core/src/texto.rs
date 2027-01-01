@@ -38,7 +38,7 @@ pub fn escapar_like(texto: &str) -> String {
 const PALAVRAS_DA_BUSCA: usize = 20;
 
 /// As palavras do que se procura, na forma comparavel e escapadas para o `LIKE`: "maria silva" acha "Maria da Silva".
-/// Acima de [`PALAVRAS_DA_BUSCA`] o resto fica junto na ultima: a busca aperta, nunca afrouxa.
+/// Acima de 20 palavras o resto fica junto na ultima: a busca aperta, nunca afrouxa.
 pub fn palavras_do_like(texto: &str) -> Vec<String> {
     comparavel(texto)
         .splitn(PALAVRAS_DA_BUSCA, ' ')

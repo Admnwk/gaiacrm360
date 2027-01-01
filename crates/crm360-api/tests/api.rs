@@ -1548,7 +1548,10 @@ async fn tarefa_do_agendar_ao_concluir_e_o_hoje_pela_api() {
     assert_eq!(h.corpo["para_hoje"]["itens"][0]["hora"], "23:59");
     assert_eq!(h.corpo["interessados_novos"]["total"], 0);
     let n = api.get("/api/v1/tarefas/contagem", Some(&v)).await;
-    assert_eq!(n.corpo, json!({"atrasadas": 0, "hoje": 1}));
+    assert_eq!(
+        n.corpo,
+        json!({"atrasadas": 0, "hoje": 1, "fuso_minutos": -180})
+    );
     // concluir, concluir de novo (409), desfazer
     let r = api
         .enviar(
@@ -4804,6 +4807,9 @@ async fn o_fuso_e_do_administrador_e_a_sessao_de_todos_passa_a_ele() {
     let r = api.enviar("PUT", "/api/v1/fuso", Some(&admin), corpo).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "a revisao velha");
     let r = api.get("/api/v1/eu", Some(&gestor)).await;
+    assert_eq!(r.corpo["fuso_minutos"], -240, "{:?}", r.corpo);
+    // e quem ja' estava com a tela aberta sabe pelo pedido de cada minuto
+    let r = api.get("/api/v1/tarefas/contagem", Some(&gestor)).await;
     assert_eq!(r.corpo["fuso_minutos"], -240, "{:?}", r.corpo);
 }
 

@@ -611,7 +611,11 @@ fn NovoModeloForm(
                     }
                 }
                 small { class: "legenda", {t("wa.finalidade_explica")} }
-                if !existe && !finalidades.is_empty() { small { class: "erro-campo", role: "status", {t("wa.finalidade_saiu")} } }
+                if !existe {
+                    small { class: "erro-campo", id: "novo-modelo-aviso", role: "status",
+                        {if finalidades.is_empty() { t("wa.sem_finalidade") } else { t("wa.finalidade_saiu") }}
+                    }
+                }
                 if let Some(x) = do_campo("finalidade_id") { small { class: "erro-campo", "{x}" } }
             }
             label { class: "campo",

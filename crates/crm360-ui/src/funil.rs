@@ -537,41 +537,53 @@ fn Vista(
         });
     };
 
-    let desfazer = move |id: i64, rev: i64| async move {
+    // fora da vista, que e' refeita a cada quadro que chega: a resposta tem de ser dita mesmo assim
+    let mut desfazer = move |id: i64, rev: i64| {
         if aviso.peek().0.is_none() {
             return;
         }
         aviso.set(AvisoDoQuadro(None));
-        match api
-            .enviar::<Gravado, _>(
-                Metodo::Post,
-                &format!("/negocios/{id}/reabrir"),
-                &Revisao { rev },
-            )
-            .await
-        {
-            Ok(_) => recarga.write().0 += 1,
-            Err(e) if e.incerto() => {
-                // ficou sem resposta: pode ter reaberto. Continua fechado, ou nao se sabe: o aviso volta com o botao para
-                // tentar de novo, na revisao de agora
-                let agora = api.ler::<Negocio>(&format!("/negocios/{id}")).await;
-                let rev = match &agora {
-                    Ok(n) if n.estado == EstadoNegocio::Aberto => {
-                        recarga.write().0 += 1;
+        dioxus::core::spawn_forever(async move {
+            let r = api
+                .enviar::<Gravado, _>(
+                    Metodo::Post,
+                    &format!("/negocios/{id}/reabrir"),
+                    &Revisao { rev },
+                )
+                .await;
+            if !api.e_de(eu.id) {
+                return;
+            }
+            match r {
+                Ok(_) => recarga.write().0 += 1,
+                Err(e) if e.incerto() => {
+                    // ficou sem resposta: pode ter reaberto
+                    let agora = api.ler::<Negocio>(&format!("/negocios/{id}")).await;
+                    if !api.e_de(eu.id) {
                         return;
                     }
-                    Ok(n) => n.rev,
-                    Err(_) => rev,
-                };
-                let atual = aviso.peek().0.clone();
-                aviso.set(AvisoDoQuadro(Some(aviso_da_falha(
-                    atual,
-                    e.mensagem,
-                    Some((id, rev)),
-                ))));
+                    let desfazer = match &agora {
+                        Ok(n) if n.estado == EstadoNegocio::Aberto => {
+                            recarga.write().0 += 1;
+                            return;
+                        }
+                        // continua ganho: o botao volta, na revisao de agora
+                        Ok(n) if n.estado == EstadoNegocio::Ganho => Some((id, n.rev)),
+                        // outra pessoa o fechou de outro jeito: desfazer apagaria o que ela fez
+                        Ok(_) => None,
+                        Err(_) => Some((id, rev)),
+                    };
+                    let atual = aviso.peek().0.clone();
+                    aviso.set(AvisoDoQuadro(Some(aviso_da_falha(
+                        atual, e.mensagem, desfazer,
+                    ))));
+                    if desfazer.is_none() {
+                        recarga.write().0 += 1;
+                    }
+                }
+                Err(e) => recusado(e),
             }
-            Err(e) => recusado(e),
-        }
+        });
     };
 
     let mut soltar = move |id: i64, alvo: Alvo| {

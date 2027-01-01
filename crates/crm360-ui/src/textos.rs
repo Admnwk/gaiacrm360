@@ -248,7 +248,7 @@ const PT_BR: &[(&str, &str)] = &[
     ),
     (
         "fuso.gravado",
-        "Gravado, e já vale. Quem está com o sistema aberto vê a hora nova ao recarregar a página.",
+        "Gravado, e já vale. As outras telas abertas passam à hora nova em até um minuto.",
     ),
     ("rede.titulo", "Uso pela rede"),
     (
@@ -660,6 +660,10 @@ const PT_BR: &[(&str, &str)] = &[
     (
         "wa.modelo_saiu",
         "O modelo escolhido não está mais disponível. Escolha outro ou escreva a mensagem.",
+    ),
+    (
+        "wa.sem_finalidade",
+        "Nenhuma finalidade está ativa. Ative ou crie uma em Finalidades para fazer o modelo.",
     ),
     (
         "wa.finalidade_saiu",

@@ -2253,6 +2253,14 @@
             "format": "int64",
             "type": "integer"
           },
+          "fuso_minutos": {
+            "description": "O fuso da organizacao, em minutos: a tela aberta passa a ele quando alguem o muda.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "hoje": {
             "description": "De hoje.",
             "format": "int64",

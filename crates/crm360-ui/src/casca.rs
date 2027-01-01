@@ -195,9 +195,15 @@ pub(crate) fn Casca() -> Element {
     });
     let contagem = use_resource(move || async move {
         let _ = (minuto(), recarga_tarefas());
-        api.ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
+        let c = api
+            .ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
             .await
-            .ok()
+            .ok();
+        // o administrador mudou o fuso com esta tela aberta: o "hoje" daqui e' o do servidor
+        if let Some(m) = c.and_then(|c| c.fuso_minutos) {
+            api.mudou_o_fuso(m);
+        }
+        c
     });
     let (atrasadas, para_hoje) = match *contagem.read() {
         Some(Some(c)) => (c.atrasadas, c.hoje),
@@ -231,6 +237,10 @@ pub(crate) fn Casca() -> Element {
         // CALADO-OK: so' liga o efeito a' troca de tela
         let _ = rota;
         faltou.set(api::Faltou::default());
+        // no aplicativo nao ha' o minuto: a contagem se rele' a cada tela
+        if cfg!(app) {
+            minuto += 1;
+        }
     }));
     let em_entradas = matches!(rota, Rota::Entradas {});
     let rotulo_menu = t("casca.hoje_contagem")
