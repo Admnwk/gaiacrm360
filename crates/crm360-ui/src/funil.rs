@@ -15,7 +15,9 @@
 use std::collections::BTreeMap;
 
 use crm360_tipos::acesso::{Perfil, Permissao};
-use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
+use crm360_tipos::negocio::{
+    Cartao, EstadoNegocio, Funil as DadosFunil, Mover as PedidoMover, Negocio, Quadro,
+};
 use crm360_tipos::pessoa::{Gravado, Revisao};
 use dioxus::prelude::*;
 use time::Date;
@@ -219,6 +221,19 @@ pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>, BTreeMap<i64, Optio
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AvisoDoQuadro(Option<Aviso>);
 
+/// O aviso da falha, sem tirar da tela o "Desfazer" que ja' estava la' (de outro negocio).
+fn aviso_da_falha(atual: Option<Aviso>, texto: String, desfazer: Option<(i64, i64)>) -> Aviso {
+    let (texto, desfazer) = match atual {
+        Some(a) if a.desfazer.is_some() => (format!("{texto} {}", a.texto), a.desfazer),
+        _ => (texto, desfazer),
+    };
+    Aviso {
+        texto,
+        desfazer,
+        erro: true,
+    }
+}
+
 /// O cartao pode mandar o passo agora? Se outro dele ainda nao voltou, fica guardado o mais novo.
 fn entrar_na_vez(fila: &mut FilaDoQuadro, id: i64, passo: Passo) -> bool {
     match fila.0.get_mut(&id) {
@@ -387,11 +402,8 @@ fn Vista(
 
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
     let mut recusado = move |e: ErroApi| {
-        aviso.set(AvisoDoQuadro(Some(Aviso {
-            texto: e.mensagem.clone(),
-            desfazer: None,
-            erro: true,
-        })));
+        let atual = aviso.peek().0.clone();
+        aviso.set(AvisoDoQuadro(Some(aviso_da_falha(atual, e.mensagem, None))));
         recarga.write().0 += 1;
     };
 
@@ -540,17 +552,23 @@ fn Vista(
         {
             Ok(_) => recarga.write().0 += 1,
             Err(e) if e.incerto() => {
-                // ficou sem resposta: pode ter reaberto. Se nao se sabe, o aviso volta com o botao para tentar de novo
-                let agora = api.ler::<Revisao>(&format!("/negocios/{id}")).await;
-                if agora.is_ok_and(|n| n.rev != rev) {
-                    recarga.write().0 += 1;
-                    return;
-                }
-                aviso.set(AvisoDoQuadro(Some(Aviso {
-                    texto: e.mensagem,
-                    desfazer: Some((id, rev)),
-                    erro: true,
-                })));
+                // ficou sem resposta: pode ter reaberto. Continua fechado, ou nao se sabe: o aviso volta com o botao para
+                // tentar de novo, na revisao de agora
+                let agora = api.ler::<Negocio>(&format!("/negocios/{id}")).await;
+                let rev = match &agora {
+                    Ok(n) if n.estado == EstadoNegocio::Aberto => {
+                        recarga.write().0 += 1;
+                        return;
+                    }
+                    Ok(n) => n.rev,
+                    Err(_) => rev,
+                };
+                let atual = aviso.peek().0.clone();
+                aviso.set(AvisoDoQuadro(Some(aviso_da_falha(
+                    atual,
+                    e.mensagem,
+                    Some((id, rev)),
+                ))));
             }
             Err(e) => recusado(e),
         }
@@ -949,6 +967,25 @@ fn capturar(negocio: i64, pointer: i32) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_falha_nao_tira_o_desfazer_de_outro_negocio() {
+        let ganho = Aviso {
+            texto: "Ganho: B.".into(),
+            desfazer: Some((2, 5)),
+            erro: false,
+        };
+        let a = aviso_da_falha(Some(ganho), "Sem resposta.".into(), Some((1, 3)));
+        assert_eq!(
+            (a.texto.as_str(), a.desfazer, a.erro),
+            ("Sem resposta. Ganho: B.", Some((2, 5)), true)
+        );
+        let a = aviso_da_falha(None, "Sem resposta.".into(), Some((1, 3)));
+        assert_eq!(
+            (a.texto.as_str(), a.desfazer),
+            ("Sem resposta.", Some((1, 3)))
+        );
+    }
 
     #[test]
     fn o_cartao_solto_de_novo_antes_da_resposta_segue_para_o_ultimo_lugar() {

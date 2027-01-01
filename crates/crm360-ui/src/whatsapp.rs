@@ -54,6 +54,9 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     });
     let mut abriu = use_signal(|| false);
     let mut modelo_saiu = use_signal(|| false);
+    // texto guardado sem numero: o que se escolheu saiu da ficha, e a pessoa ainda nao escolheu outro
+    let mut numero_saiu =
+        use_signal(|| !seu_texto.peek().is_empty() && seu_numero.peek().is_none());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let previa = use_resource(move || async move {
@@ -80,7 +83,11 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             }
             // o numero guardado pode ter saido da ficha
             let tem = |c: i64| p.numeros.iter().any(|n| n.contato_id == c);
-            if !contato.peek().is_some_and(tem) {
+            let escolhido = *contato.peek();
+            if escolhido.is_some_and(|c| !tem(c)) {
+                contato.set(None);
+                numero_saiu.set(true);
+            } else if escolhido.is_none() && !*numero_saiu.peek() {
                 contato.set(p.numeros.first().map(|n| n.contato_id));
             }
         }
@@ -238,12 +245,21 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
                     label { class: "campo",
                         span { {t("wa.numero")} }
                         select { id: "wa-numero",
-                            onchange: move |ev| contato.set(ev.value().parse().ok()),
+                            onchange: move |ev| {
+                                numero_saiu.set(false);
+                                contato.set(ev.value().parse().ok());
+                            },
+                            if contato().is_none() {
+                                option { value: "", selected: true, disabled: true, {t("wa.escolha_numero")} }
+                            }
                             for n in p.numeros.clone() {
                                 option { value: "{n.contato_id}", selected: contato() == Some(n.contato_id),
                                     {if n.rotulo.is_empty() { n.valor.clone() } else { format!("{} · {}", n.valor, n.rotulo) }}
                                 }
                             }
+                        }
+                        if numero_saiu() {
+                            small { class: "erro-campo", id: "wa-numero-saiu", role: "status", {t("wa.numero_saiu")} }
                         }
                         if let Some(m) = do_campo("contato_id") { small { class: "erro-campo", "{m}" } }
                     }

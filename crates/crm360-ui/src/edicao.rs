@@ -471,62 +471,70 @@ fn juntar_contatos(
     um_tirou
 }
 
+/// Qual endereco de `antes` cada um da `lista` era (indices). Endereco nao tem numero: o igual e' o mesmo; o que saiu e o
+/// novo que esta' no lugar dele e' uma correcao do texto. Novo no fim da lista nao era nenhum.
+fn que_endereco_era(antes: &[Endereco], lista: &[Endereco]) -> Vec<(usize, usize)> {
+    let onde = |l: &[Endereco], x: &Endereco| l.iter().position(|y| mesmo_endereco(x, y));
+    let mut pares: Vec<(usize, usize)> = (antes.iter().enumerate())
+        .filter_map(|(i, a)| onde(lista, a).map(|j| (i, j)))
+        .collect();
+    let (mut i, mut j) = (0, 0);
+    while let (Some(a), Some(x)) = (antes.get(i), lista.get(j)) {
+        let (ficou, ja_havia) = (onde(lista, a).is_some(), onde(antes, x).is_some());
+        if !ficou && !ja_havia {
+            pares.push((i, j));
+        }
+        // so' um dos dois saiu do lugar: o outro espera o seu par
+        i += usize::from(ja_havia || !ficou);
+        j += usize::from(ficou || !ja_havia);
+    }
+    pares
+}
+
 /// Os enderecos nao tem numero: cada um se reconhece pelo que diz. `true` = os dois mexeram no mesmo.
 fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
+    let (antes, meu, nova) = (&antes.enderecos, &meu.enderecos, fica.enderecos.clone());
     let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
     // um endereco que nem estava la' nem e' meu: o outro pos, ou e' o que ele fez do que estava la'
-    let dele = fica
-        .enderecos
-        .iter()
-        .any(|n| !tem(&antes.enderecos, n) && !tem(&meu.enderecos, n));
-    let sumiu = antes
-        .enderecos
-        .iter()
-        .any(|e| !tem(&meu.enderecos, e) && !tem(&fica.enderecos, e));
-    // o outro passou o principal para um que ja' estava la'
-    let escolha_dele = (fica.enderecos.iter().find(|n| n.principal))
-        .filter(|n| (antes.enderecos.iter()).any(|a| !a.principal && mesmo_endereco(a, n)))
-        .cloned();
-    let quantos = fica.enderecos.len();
-    juntar(
-        &antes.enderecos,
-        &meu.enderecos,
-        &mut fica.enderecos,
-        mesmo_endereco,
-    );
-    let pus = fica.enderecos.len() > quantos;
-    let mut os_dois = sumiu && (dele || pus);
-    let era_o_principal = |e: &Endereco| {
-        antes
-            .enderecos
-            .iter()
-            .any(|a| a.principal && mesmo_endereco(a, e))
+    let dele = nova.iter().any(|n| !tem(antes, n) && !tem(meu, n));
+    let sumiu = antes.iter().any(|e| !tem(meu, e) && !tem(&nova, e));
+    juntar(antes, meu, &mut fica.enderecos, mesmo_endereco);
+    let mut os_dois = sumiu && (dele || fica.enderecos.len() > nova.len());
+
+    // o principal: quem corrigiu o texto dele nao escolheu outro
+    let era_o_principal = antes.iter().position(|a| a.principal);
+    let (meus, os_dele) = (que_endereco_era(antes, meu), que_endereco_era(antes, &nova));
+    let escolha = |lista: &[Endereco], pares: &[(usize, usize)]| {
+        let j = lista.iter().position(|e| e.principal)?;
+        let era = pares.iter().find(|p| p.1 == j).map(|p| p.0);
+        (era.is_none() || era != era_o_principal).then_some((lista[j].clone(), era))
     };
-    if let Some(e) = meu
-        .enderecos
-        .iter()
-        .find(|e| e.principal && !era_o_principal(e))
-    {
-        // o principal de antes saiu e entrou este: foi o texto dele que mudou, e nao a escolha
-        let so_o_texto = !tem(&antes.enderecos, e)
-            && (antes.enderecos.iter()).any(|a| a.principal && !tem(&meu.enderecos, a));
-        let fica_este = match &escolha_dele {
-            Some(dele) if so_o_texto => {
-                os_dois = true;
-                dele
+    let meu_principal = meu.iter().find(|e| e.principal).cloned();
+    let fica_este = match (escolha(meu, &meus), escolha(&nova, &os_dele)) {
+        (None, None) => meu_principal.filter(|e| tem(&fica.enderecos, e)),
+        (Some((e, _)), None) => Some(e),
+        // cada um escolheu o seu: fica o desta pessoa, com o aviso
+        (Some((e, era)), Some((d, era_dele))) => {
+            let o_mesmo = mesmo_endereco(&e, &d) || (era.is_some() && era == era_dele);
+            os_dois |= era_o_principal.is_some() && !o_mesmo;
+            Some(e)
+        }
+        // so' o outro escolheu: vale a dele, no texto que esta pessoa deixou
+        (None, Some((d, era_dele))) => {
+            os_dois |= (meu_principal.iter()).any(|e| !tem(antes, e));
+            match (era_dele, meus.iter().find(|p| Some(p.0) == era_dele)) {
+                (Some(_), Some(&(_, j))) => Some(meu[j].clone()),
+                // esta pessoa tirou o que o outro escolheu
+                (Some(_), None) => {
+                    os_dois = true;
+                    meu_principal
+                }
+                (None, _) => Some(d),
             }
-            // cada um escolheu o seu: fica o desta pessoa, com o aviso
-            Some(dele) => {
-                os_dois |= !mesmo_endereco(dele, e);
-                e
-            }
-            None => e,
-        };
-        match fica
-            .enderecos
-            .iter()
-            .position(|n| mesmo_endereco(n, fica_este))
-        {
+        }
+    };
+    if let Some(e) = fica_este {
+        match fica.enderecos.iter().position(|n| mesmo_endereco(n, &e)) {
             Some(i) => fica.principal_endereco(i),
             None => os_dois = true,
         }
@@ -2060,6 +2068,26 @@ mod testes {
             (tres(false, true, false), 1)
         );
         assert!(r.sobre(com(tres(false, true, false), 5)).1.is_empty());
+        // corrigi o texto do 2 e o outro o fez principal: as duas coisas valem
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("1", true), casa("22", false)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 0));
+        assert_eq!(ficou, [n("1", false), n("22", true)]);
+        // troquei o principal por um endereco novo e o outro escolheu o 2: a minha escolha, com o aviso
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("2", false), casa("3", true)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("2", false), n("3", true)]);
+        // tirei o 2, que o outro escolheu: fica o meu, com o aviso
+        let (_, avisos, ficou) = caso(
+            vec![casa("1", true)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((avisos, ficou), (1, vec![n("1", true)]));
         // sem a escolha dele, o meu segue principal
         let (_, avisos, ficou) = caso(vec![casa("11", true), casa("2", false)], antes.clone());
         assert_eq!((avisos, ficou), (0, vec![n("2", false), n("11", true)]));

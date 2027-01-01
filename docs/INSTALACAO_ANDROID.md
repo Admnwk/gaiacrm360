@@ -45,3 +45,11 @@ chave (aviso "conflito com um pacote existente"). Se aparecer esse aviso, o arqu
 ## 6. Tema
 
 O aplicativo segue o claro ou escuro do celular até você escolher um no menu do usuário; a escolha fica lembrada.
+
+## 7. Arquivos e troca de aparelho
+
+Anexo, lista exportada, cópia do titular e certificado baixados no aplicativo vão para a pasta **Downloads** do celular. Precisa do
+Android 10 ou mais novo; nos anteriores o aplicativo avisa, e o arquivo se baixa pelo computador.
+
+O Android não copia a sessão nem o servidor ligado para a conta Google ou para um celular novo: no aparelho novo, instale, ligue ao
+servidor (passo 4) e entre de novo.

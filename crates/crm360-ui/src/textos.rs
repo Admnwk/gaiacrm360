@@ -652,6 +652,11 @@ const PT_BR: &[(&str, &str)] = &[
     ("wa.sem_numero", "A ficha não tem WhatsApp nem celular. Cadastre um número na edição da ficha."),
     ("wa.numero", "Número"),
     ("wa.modelo", "Modelo"),
+    ("wa.escolha_numero", "Escolha o número"),
+    (
+        "wa.numero_saiu",
+        "O número escolhido não está mais na ficha. Escolha para qual mandar.",
+    ),
     (
         "wa.modelo_saiu",
         "O modelo escolhido não está mais disponível. Escolha outro ou escreva a mensagem.",

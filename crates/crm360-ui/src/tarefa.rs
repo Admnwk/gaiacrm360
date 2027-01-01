@@ -51,6 +51,8 @@ pub(crate) struct RascunhoTarefa {
     pub(crate) responsavel: Option<i64>,
     /// A tarefa gravada, como abriu para editar.
     como_veio: Option<Box<RascunhoTarefa>>,
+    /// As tarefas novas pela metade que deram lugar a esta: voltam quando ela se resolve.
+    guardadas: Vec<RascunhoTarefa>,
 }
 
 impl RascunhoTarefa {
@@ -81,8 +83,32 @@ impl RascunhoTarefa {
             hora: t.hora.clone(),
             responsavel: Some(t.responsavel_id),
             como_veio: None,
+            guardadas: Vec::new(),
         }
         .lembrando_como_veio()
+    }
+
+    /// Da' lugar ao `novo`; a tarefa nova em que ja' se escreveu fica guardada.
+    pub(crate) fn dando_lugar_a(mut self, novo: Self) -> Self {
+        let mut guardadas = std::mem::take(&mut self.guardadas);
+        if self.editando.is_none() && self.digitou() {
+            guardadas.push(self);
+        }
+        Self { guardadas, ..novo }
+    }
+
+    /// Esta se resolveu (gravada, excluida ou descartada): volta a que estava pela metade, ou uma folha limpa.
+    fn a_de_antes(mut self) -> Self {
+        let volta = self.guardadas.pop().unwrap_or_default();
+        Self {
+            guardadas: self.guardadas,
+            ..volta
+        }
+    }
+
+    /// Ha' tarefa nova pela metade, ou mudanca por salvar, nesta ou nas guardadas.
+    pub(crate) fn perderia_algo(&self) -> bool {
+        self.digitou() || !self.guardadas.is_empty()
     }
 
     fn lembrando_como_veio(self) -> Self {
@@ -109,6 +135,7 @@ impl RascunhoTarefa {
                 let agora = Self {
                     como_veio: None,
                     busca: String::new(),
+                    guardadas: Vec::new(),
                     ..self.clone()
                 };
                 agora != **antes
@@ -384,14 +411,15 @@ fn erro_do(campo: &str, local: &[(&str, &str)], servidor: Option<&ErroApi>) -> O
     servidor.and_then(|e| e.do_campo(campo)).map(str::to_string)
 }
 
-/// Abre a folha com o rascunho dado (troca o que estava). A edicao nao fecha com mudancas por salvar sem perguntar: o que
-/// se troca aqui nunca e' mudanca de alguem.
+/// Abre a folha com o rascunho dado. A tarefa nova que estava pela metade fica guardada, e a edicao nao fecha com mudancas
+/// por salvar sem perguntar: aqui nada do que alguem escreveu se perde.
 pub(crate) fn abrir_folha(
     mut folha: Signal<FolhaTarefa>,
     mut rascunho: Signal<RascunhoTarefa>,
     novo: RascunhoTarefa,
 ) {
-    rascunho.set(novo);
+    let estava = rascunho.peek().clone();
+    rascunho.set(estava.dando_lugar_a(novo));
     folha.set(FolhaTarefa(true));
 }
 
@@ -440,6 +468,10 @@ pub(crate) fn Folha() -> Element {
 
     // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
     // a edicao com mudancas pergunta antes de fechar: guardada com a folha fechada, ela voltaria como se fosse da tarefa
+    let mut resolver = move || {
+        let estava = rascunho.peek().clone();
+        rascunho.set(estava.a_de_antes());
+    };
     let mut fechar = move || {
         if enviando() {
             return;
@@ -450,8 +482,9 @@ pub(crate) fn Folha() -> Element {
             descartando.set(true);
             return;
         }
-        if editando {
-            rascunho.set(RascunhoTarefa::default());
+        let outra_espera = !rascunho.peek().guardadas.is_empty() && !rascunho.peek().digitou();
+        if editando || outra_espera {
+            resolver();
         }
         folha.set(FolhaTarefa(false));
     };
@@ -490,7 +523,7 @@ pub(crate) fn Folha() -> Element {
                     // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim
                     let gravou = move |_: &Gravado| {
                         if *rascunho.peek() == r {
-                            rascunho.set(RascunhoTarefa::default());
+                            resolver();
                         }
                         recarga.write().0 += 1;
                     };
@@ -510,7 +543,7 @@ pub(crate) fn Folha() -> Element {
         };
         match resposta {
             Ok(_) => {
-                rascunho.set(RascunhoTarefa::default());
+                resolver();
                 folha.set(FolhaTarefa(false));
                 recarga.write().0 += 1;
             }
@@ -532,7 +565,7 @@ pub(crate) fn Folha() -> Element {
             .await
         {
             Ok(()) => {
-                rascunho.set(RascunhoTarefa::default());
+                resolver();
                 folha.set(FolhaTarefa(false));
                 recarga.write().0 += 1;
             }
@@ -712,7 +745,7 @@ pub(crate) fn Folha() -> Element {
                         ocupado: enviando(),
                         desistiu: move |_| descartando.set(false),
                         confirmou: move |_| {
-                            rascunho.set(RascunhoTarefa::default());
+                            resolver();
                             folha.set(FolhaTarefa(false));
                         },
                     }
@@ -1205,6 +1238,28 @@ mod testes {
         let p = r.pedido(3).unwrap();
         assert_eq!((p.pessoa_id, p.negocio_id), (None, Some(9)));
         assert_eq!(p.titulo, "Ligar");
+    }
+
+    #[test]
+    fn a_tarefa_nova_pela_metade_espera_a_outra_se_resolver() {
+        let nova = |titulo: &str| RascunhoTarefa {
+            titulo: titulo.into(),
+            ..RascunhoTarefa::para(None, None, QUINTA)
+        };
+        let gravada = RascunhoTarefa::de(&tarefa("2026-11-26", "10:00", false));
+        // comecei uma, editei outra, e no meio agendei uma terceira
+        let r = nova("primeira").dando_lugar_a(nova("segunda"));
+        let r = r.dando_lugar_a(gravada.clone());
+        // a edicao sem mudanca nao pergunta ao fechar, mas ha' o que perder ao sair
+        assert_eq!((r.digitou(), r.perderia_algo()), (false, true));
+        let r = r.a_de_antes();
+        assert_eq!((r.titulo.as_str(), r.perderia_algo()), ("segunda", true));
+        let r = r.a_de_antes();
+        assert_eq!(r, nova("primeira"));
+        assert_eq!(r.a_de_antes(), RascunhoTarefa::default());
+        // a que nao tem nada escrito, e a edicao, nao ficam guardadas
+        let r = nova("").dando_lugar_a(gravada.clone());
+        assert_eq!(r.dando_lugar_a(nova("x")), nova("x"));
     }
 
     #[test]

@@ -251,11 +251,12 @@ pub(crate) fn Casca() -> Element {
                 if rascunho_tarefa.peek().editando.is_some()
                     || rascunho_tarefa.peek().dia.is_empty()
                 {
-                    rascunho_tarefa.set(tarefa::RascunhoTarefa::para(
+                    let estava = rascunho_tarefa.peek().clone();
+                    rascunho_tarefa.set(estava.dando_lugar_a(tarefa::RascunhoTarefa::para(
                         None,
                         None,
                         hoje_no_fuso(fuso),
-                    ));
+                    )));
                 }
                 folha_tarefa.set(tarefa::FolhaTarefa(true));
             }

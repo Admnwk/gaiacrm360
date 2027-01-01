@@ -36,7 +36,12 @@ pub(crate) fn FusoHorario() -> Element {
     let atual = use_resource(move || async move {
         // CALADO-OK: so' liga a leitura ao contador; quem falha e' o pedido abaixo, e a tela mostra
         let _ = recarga();
-        api.ler::<FusoDaOrganizacao>("/fuso").await
+        let lido = api.ler::<FusoDaOrganizacao>("/fuso").await;
+        // mudado por outro, ou gravado sem a resposta chegar: esta tela tambem passa a ele
+        if let Ok(f) = &lido {
+            api.mudou_o_fuso(f.minutos);
+        }
+        lido
     });
     if !pode {
         return rsx! {
@@ -102,7 +107,7 @@ fn Editor(
                 recarga += 1;
             }
             Err(e) => {
-                if e.status == 409 {
+                if e.status == 409 || e.incerto() {
                     recarga += 1;
                 }
                 erro.set(Some(e));

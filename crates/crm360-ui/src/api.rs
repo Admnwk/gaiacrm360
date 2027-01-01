@@ -693,6 +693,11 @@ impl Api {
 
     /// O fuso da organizacao mudou: esta tela passa a ele na hora.
     pub(crate) fn mudou_o_fuso(mut self, minutos: i32) {
+        let e_outro =
+            matches!(&*self.situacao.peek(), Situacao::Dentro(eu) if eu.fuso_minutos != minutos);
+        if !e_outro {
+            return;
+        }
         if let Situacao::Dentro(eu) = &mut *self.situacao.write() {
             eu.fuso_minutos = minutos;
         }

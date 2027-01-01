@@ -288,7 +288,7 @@ impl DoUsuario {
             || self.edicoes.read().0.values().any(|r| r.mudou())
             || self.pessoa_nova.read().digitou()
             || self.negocio_novo.read().digitou()
-            || self.tarefa_nova.read().digitou()
+            || self.tarefa_nova.read().perderia_algo()
             || !self.senha_sorteada.read().0.is_empty()
             || !self.segredos.read().0.is_empty()
     }
