@@ -671,17 +671,27 @@ async fn resposta_do_endereco_antigo_nao_mexe_no_novo() {
     let d = ligado(&b, &["pessoa.cadastrada"], false).await;
     ficha(&b, "Ana").await;
     ficha(&b, "Bia").await;
+    ficha(&b, "Caio").await;
+    ficha(&b, "Davi").await;
     let v = uma_rodada(&b, agora()).await;
     let mut a = altera(&saida::por_id(&b, d.id, agora()).await.unwrap());
     a.url = "https://novo.exemplo.com.br/avisos".into();
     saida::alterar(&b, d.id, &a, &eu(), agora()).await.unwrap();
-    for (p, n) in v.iter().zip([410, 500]) {
+    for (p, n) in v.iter().take(2).zip([410, 500]) {
         let r = saida::registrar(&b, p, resposta(n), agora()).await;
         assert_eq!(r.unwrap(), Desfecho::Tentar, "{n}: vai ao endereco novo");
     }
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
     assert!(d.ativo);
-    assert_eq!((d.falhas_seguidas, d.pendentes), (0, 2));
+    assert_eq!((d.falhas_seguidas, d.pendentes), (0, 4));
+    // o novo falha; o sucesso do antigo, que chega depois, nao perdoa nem vira o ultimo sucesso dele
+    let t = agora() + Duration::minutes(1);
+    let novo = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    saida::registrar(&b, &novo, resposta(500), t).await.unwrap();
+    let r = saida::registrar(&b, &v[2], resposta(200), t).await;
+    assert_eq!(r.unwrap(), Desfecho::Entregue);
+    let d = saida::por_id(&b, d.id, t).await.unwrap();
+    assert_eq!((d.falhas_seguidas, d.ultimo_sucesso_em), (1, None));
 }
 
 /// A falha gravada com o relogio adiantado nao segura a contagem ate' aquele dia.

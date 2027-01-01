@@ -1053,16 +1053,18 @@ pub async fn registrar(
     .execute(&mut *tx)
     .await?;
     if !teste {
+        // o endereco mudou com este envio no ar: o sucesso, a falha e o 410 sao do antigo, e nao contam para o novo
         if aceito {
             sqlx::query(
-                "UPDATE saida_destino SET ultimo_sucesso_em = ?, falhas_seguidas = 0, falhas_desde = NULL WHERE id = ?",
+                "UPDATE saida_destino SET ultimo_sucesso_em = ?, falhas_seguidas = 0, falhas_desde = NULL
+                 WHERE id = ? AND url = ?",
             )
             .bind(&em)
             .bind(destino_id)
+            .bind(&p.url)
             .execute(&mut *tx)
             .await?;
         } else {
-            // o endereco mudou com este envio no ar: a falha (e o 410) e' do antigo, e nao conta contra o novo
             let d = sqlx::query(
                 // o comeco la' na frente foi gravado com o relogio adiantado: conta de agora
                 "UPDATE saida_destino SET falhas_seguidas = falhas_seguidas + 1,

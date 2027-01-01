@@ -539,9 +539,11 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
                                             enviando.set(true);
                                             erro.set(None);
                                             match api.fazer::<()>(Metodo::Post, &format!("/saidas/entregas/{}/reenviar", x.entrega_id), None).await {
-                                                Ok(()) => recarga.write().0 += 1,
+                                                Ok(()) => {}
                                                 Err(e) => erro.set(Some(e)),
                                             }
+                                            // recusado tambem: outra pessoa pode ter reenviado esta ou desligado o destino
+                                            recarga.write().0 += 1;
                                             enviando.set(false);
                                         },
                                         {t("avisos.reenviar")}
