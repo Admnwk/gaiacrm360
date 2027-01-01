@@ -413,15 +413,20 @@ fn saida_pendente() -> bool {
 }
 
 /// Espera `pedido` e chama `depois` com a resposta. O pedido segue ate' o fim mesmo que quem espera suma (a tela saiu).
+/// Entrou outro usuario no meio: `depois` nao roda, porque o que ele guarda seria visto por quem nao pediu.
 async fn ate_o_fim<T: 'static>(
+    usuario: crate::DoUsuario,
     pedido: impl Future<Output = Result<T, ErroApi>> + 'static,
     depois: impl FnOnce(&Result<T, ErroApi>) + 'static,
 ) -> Result<T, ErroApi> {
     let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
     let entrega = resposta.clone();
+    let quem = usuario.quem();
     dioxus::core::spawn_forever(async move {
         let r = pedido.await;
-        depois(&r);
+        if usuario.quem() == quem {
+            depois(&r);
+        }
         let acorda = {
             let mut e = entrega.borrow_mut();
             e.0 = Some(r);
@@ -554,6 +559,7 @@ impl Api {
         v["chave_pedido"] = chave.as_str().into();
         let caminho = caminho.to_string();
         ate_o_fim(
+            self.do_usuario,
             async move { self.enviar::<T, _>(Metodo::Post, &caminho, &v).await },
             move |r| {
                 pendentes.write().respondido(&chave, r.as_ref().err());
@@ -577,6 +583,7 @@ impl Api {
         let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
         let caminho = caminho.to_string();
         ate_o_fim(
+            self.do_usuario,
             async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
             move |r| {
                 if let Ok(g) = r {
@@ -615,6 +622,7 @@ impl Api {
         self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
         let caminho = caminho.to_string();
         ate_o_fim(
+            self.do_usuario,
             async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
             move |r| {
                 self.terminou(metodo, &prefixo, r.is_ok());
@@ -673,6 +681,7 @@ impl Api {
         self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
         let caminho = caminho.to_string();
         ate_o_fim(
+            self.do_usuario,
             async move { self.fazer(metodo, &caminho, Some(&v)).await },
             move |r| self.terminou(metodo, &prefixo, r.is_ok()),
         )
@@ -711,7 +720,7 @@ impl Api {
 
     /// Quem esta' dentro ainda e' o `usuario`.
     pub(crate) fn e_de(self, usuario: i64) -> bool {
-        self.do_usuario.e_de(usuario)
+        self.do_usuario.quem() == Some(usuario)
     }
 
     /// Ha' algo que sair (ou recarregar a pagina) perderia: rascunho, texto digitado, senha ou segredo por anotar.

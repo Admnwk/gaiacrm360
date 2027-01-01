@@ -1417,6 +1417,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("funil.todos", "Todos"),
     ("funil.movido", "{titulo} foi para {etapa}."),
     ("funil.ganho", "{titulo}: ganho."),
+    (
+        "funil.mudou_no_meio",
+        "outra pessoa mudou este negócio. Abra-o para ver como está.",
+    ),
     ("funil.perdido", "{titulo}: perdido."),
     ("funil.desfazer", "Desfazer"),
     ("funil.parados", "{n} parados"),

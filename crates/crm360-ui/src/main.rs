@@ -293,9 +293,9 @@ impl DoUsuario {
             || !self.segredos.read().0.is_empty()
     }
 
-    /// Quem esta' dentro ainda e' o `usuario` (a resposta que chega depois nao e' da conta de outro).
-    pub(crate) fn e_de(self, usuario: i64) -> bool {
-        *self.de_quem.peek() == Some(usuario)
+    /// De quem e' o que esta' guardado (a resposta que chega depois nao e' da conta de outro).
+    pub(crate) fn quem(self) -> Option<i64> {
+        *self.de_quem.peek()
     }
 
     /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.

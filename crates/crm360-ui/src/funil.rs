@@ -97,6 +97,8 @@ pub(crate) fn rolagem_na_borda(x: f64, esquerda: f64, direita: f64) -> f64 {
 #[derive(Debug, Clone, PartialEq)]
 struct Aviso {
     texto: String,
+    /// O negocio de que o aviso fala.
+    titulo: String,
     /// (negocio, revisao) para reabrir.
     desfazer: Option<(i64, i64)>,
     erro: bool,
@@ -221,14 +223,25 @@ pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>, BTreeMap<i64, Optio
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AvisoDoQuadro(Option<Aviso>);
 
-/// O aviso da falha, sem tirar da tela o "Desfazer" que ja' estava la' (de outro negocio).
-fn aviso_da_falha(atual: Option<Aviso>, texto: String, desfazer: Option<(i64, i64)>) -> Aviso {
-    let (texto, desfazer) = match atual {
-        Some(a) if a.desfazer.is_some() => (format!("{texto} {}", a.texto), a.desfazer),
-        _ => (texto, desfazer),
+/// O aviso da falha no negocio `titulo`, sem tirar da tela o "Desfazer" que ja' estava la' (de outro negocio).
+fn aviso_da_falha(
+    atual: Option<Aviso>,
+    titulo: String,
+    texto: &str,
+    desfazer: Option<(i64, i64)>,
+) -> Aviso {
+    let texto = if titulo.is_empty() {
+        texto.to_string()
+    } else {
+        format!("{titulo}: {texto}")
+    };
+    let (texto, titulo, desfazer) = match atual {
+        Some(a) if a.desfazer.is_some() => (format!("{texto} {}", a.texto), a.titulo, a.desfazer),
+        _ => (texto, titulo, desfazer),
     };
     Aviso {
         texto,
+        titulo,
         desfazer,
         erro: true,
     }
@@ -403,7 +416,8 @@ fn Vista(
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
     let mut recusado = move |e: ErroApi| {
         let atual = aviso.peek().0.clone();
-        aviso.set(AvisoDoQuadro(Some(aviso_da_falha(atual, e.mensagem, None))));
+        let falha = aviso_da_falha(atual, String::new(), &e.mensagem, None);
+        aviso.set(AvisoDoQuadro(Some(falha)));
         recarga.write().0 += 1;
     };
 
@@ -446,6 +460,7 @@ fn Vista(
                     se_na_tela(anuncio, |a| a.clone_from(&texto));
                     aviso.set(AvisoDoQuadro(Some(Aviso {
                         texto,
+                        titulo: c.titulo.clone(),
                         desfazer: Some((id, rev)),
                         erro: false,
                     })));
@@ -539,9 +554,9 @@ fn Vista(
 
     // fora da vista, que e' refeita a cada quadro que chega: a resposta tem de ser dita mesmo assim
     let mut desfazer = move |id: i64, rev: i64| {
-        if aviso.peek().0.is_none() {
+        let Some(Aviso { titulo, .. }) = aviso.peek().0.clone() else {
             return;
-        }
+        };
         aviso.set(AvisoDoQuadro(None));
         dioxus::core::spawn_forever(async move {
             let r = api
@@ -567,16 +582,18 @@ fn Vista(
                             recarga.write().0 += 1;
                             return;
                         }
-                        // continua ganho: o botao volta, na revisao de agora
-                        Ok(n) if n.estado == EstadoNegocio::Ganho => Some((id, n.rev)),
-                        // outra pessoa o fechou de outro jeito: desfazer apagaria o que ela fez
-                        Ok(_) => None,
-                        Err(_) => Some((id, rev)),
+                        // outra pessoa mexeu no meio: desfazer passaria por cima do que ela fez
+                        Ok(n) if n.rev != rev => None,
+                        Ok(_) | Err(_) => Some((id, rev)),
                     };
                     let atual = aviso.peek().0.clone();
-                    aviso.set(AvisoDoQuadro(Some(aviso_da_falha(
-                        atual, e.mensagem, desfazer,
-                    ))));
+                    let texto = if desfazer.is_some() {
+                        e.mensagem
+                    } else {
+                        t("funil.mudou_no_meio").into()
+                    };
+                    let falha = aviso_da_falha(atual, titulo, &texto, desfazer);
+                    aviso.set(AvisoDoQuadro(Some(falha)));
                     if desfazer.is_none() {
                         recarga.write().0 += 1;
                     }
@@ -983,19 +1000,20 @@ mod testes {
     #[test]
     fn a_falha_nao_tira_o_desfazer_de_outro_negocio() {
         let ganho = Aviso {
-            texto: "Ganho: B.".into(),
+            texto: "B: ganho.".into(),
+            titulo: "B".into(),
             desfazer: Some((2, 5)),
             erro: false,
         };
-        let a = aviso_da_falha(Some(ganho), "Sem resposta.".into(), Some((1, 3)));
+        let a = aviso_da_falha(Some(ganho), "A".into(), "Sem resposta.", Some((1, 3)));
         assert_eq!(
-            (a.texto.as_str(), a.desfazer, a.erro),
-            ("Sem resposta. Ganho: B.", Some((2, 5)), true)
+            (a.texto.as_str(), a.titulo.as_str(), a.desfazer, a.erro),
+            ("A: Sem resposta. B: ganho.", "B", Some((2, 5)), true)
         );
-        let a = aviso_da_falha(None, "Sem resposta.".into(), Some((1, 3)));
+        let a = aviso_da_falha(None, "A".into(), "Sem resposta.", Some((1, 3)));
         assert_eq!(
             (a.texto.as_str(), a.desfazer),
-            ("Sem resposta.", Some((1, 3)))
+            ("A: Sem resposta.", Some((1, 3)))
         );
     }
 
