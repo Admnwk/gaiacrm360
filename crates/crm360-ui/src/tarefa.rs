@@ -99,6 +99,7 @@ impl RascunhoTarefa {
 
     /// Esta se resolveu (gravada, excluida ou descartada): volta a que estava pela metade, ou uma folha limpa.
     fn a_de_antes(mut self) -> Self {
+        // CALADO-OK: nenhuma guardada e' o caso comum, e a folha volta limpa
         let volta = self.guardadas.pop().unwrap_or_default();
         Self {
             guardadas: self.guardadas,
