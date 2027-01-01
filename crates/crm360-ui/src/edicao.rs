@@ -1965,13 +1965,13 @@ mod testes {
         }];
         let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
         r.atual.nome = " Helena  Lima ".into();
-        r.atual.documento = "111.444.777-35".into();
+        r.atual.documento = "123.456.789-09".into();
         r.atual.observacao = "ligar\n".into();
         r.atual.vinculos[0].cargo = "Gerente ".into();
         r.atual.mudar_campo("limite", "R$ 1.500".into());
         f.pessoa.rev = 5;
         f.pessoa.nome = "Helena Lima".into();
-        f.pessoa.documento = "11144477735".into();
+        f.pessoa.documento = "12345678909".into();
         f.pessoa.observacao = "ligar".into();
         f.vinculos[0].cargo = "Gerente".into();
         f.campos[0].valor = "1500,00".into();

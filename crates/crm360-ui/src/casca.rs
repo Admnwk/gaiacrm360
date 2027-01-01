@@ -16,7 +16,7 @@ use crate::busca::BuscaGlobal;
 use crate::configuracoes::em_configuracoes;
 use crate::confirmar::Confirmar;
 use crate::icones::{Icone, NomeIcone};
-use crate::segredo::{Dono, Segredos};
+use crate::segredo::{Alvo, Segredos};
 use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
 
@@ -119,10 +119,10 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
 
 /// A tela do primeiro segredo que ninguem anotou, se a pessoa nao esta' nela.
 fn onde_anotar(s: &Segredos, rota: &Rota) -> Option<Rota> {
-    let dono = s.0.keys().next()?;
-    let tela = match dono {
-        Dono::Canal(_) => Rota::Canais {},
-        Dono::Destino(_) => Rota::Avisos {},
+    let alvo = s.0.keys().next()?;
+    let tela = match alvo {
+        Alvo::Canal(_) => Rota::Canais {},
+        Alvo::Destino(_) => Rota::Avisos {},
     };
     (tela != *rota).then_some(tela)
 }

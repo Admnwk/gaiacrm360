@@ -20,7 +20,7 @@ use crate::api::{use_api, ErroApi, Metodo};
 use crate::confirmar::Confirmar;
 use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
-use crate::segredo::{Dono, Segredo, SegredoNovo, Segredos};
+use crate::segredo::{Alvo, Segredo, SegredoNovo, Segredos};
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
 
@@ -180,7 +180,7 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
                         segredo: c.segredo.clone(),
                         anterior_ate: None,
                     };
-                    segredos.write().0.insert(Dono::Canal(c.origem.id), novo);
+                    segredos.write().0.insert(Alvo::Canal(c.origem.id), novo);
                 }
             })
             .await
@@ -230,8 +230,8 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
             }
             p { class: "legenda", {t("canais.nasce_desligado")} }
             if let Some(x) = e.and_then(|x| x.sem_caixa(&["nome"])) { Falha { erro: x } }
-            for (dono, s) in segredos.read().recentes(true) {
-                Segredo { key: "{dono:?}", dono, s }
+            for (alvo, s) in segredos.read().recentes(true) {
+                Segredo { key: "{alvo:?}", alvo, s }
             }
         }
     }
@@ -251,7 +251,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut teste = use_signal(|| None::<TesteCanal>);
     let mut segredos = use_context::<Signal<Segredos>>();
-    let girado = segredos.read().girado(Dono::Canal(id));
+    let girado = segredos.read().girado(Alvo::Canal(id));
     let mut girando = use_signal(|| false);
     let nome_de_agora = o.nome.clone();
     let mut enviando = use_signal(|| false);
@@ -319,7 +319,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
                     segredo: g.segredo.clone(),
                     anterior_ate: Some(g.anterior_ate.clone()),
                 };
-                segredos.write().0.insert(Dono::Canal(id), novo);
+                segredos.write().0.insert(Alvo::Canal(id), novo);
                 // a revisao mudou por ela mesma: o que digitou no cartao segue junto
                 api.seguir_revisao(&format!("canal-{id}"), rev, g.rev);
             };
@@ -434,7 +434,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
                 div { class: if r.ok { "aviso ok" } else { "aviso" }, "data-resultado-teste": "{id}", role: "status", {cat.texto(&r.codigo)} }
             }
             if let Some(s) = girado.clone() {
-                Segredo { dono: Dono::Canal(id), s }
+                Segredo { alvo: Alvo::Canal(id), s }
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-canal": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("canais.salvar")} }

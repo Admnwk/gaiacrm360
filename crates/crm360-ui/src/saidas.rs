@@ -21,7 +21,7 @@ use crate::confirmar::Confirmar;
 use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
 use crate::formato::{data, hora};
-use crate::segredo::{Dono, Segredo, SegredoNovo, Segredos};
+use crate::segredo::{Alvo, Segredo, SegredoNovo, Segredos};
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
 
@@ -173,7 +173,7 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
                     segredo: c.segredo.clone(),
                     anterior_ate: None,
                 };
-                segredos.write().0.insert(Dono::Destino(c.destino.id), novo);
+                segredos.write().0.insert(Alvo::Destino(c.destino.id), novo);
             })
             .await
         {
@@ -224,8 +224,8 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
             }
             p { class: "legenda", {t("avisos.nasce_desligado")} }
             if let Some(x) = e.and_then(|x| x.sem_caixa(&["eventos", "nome", "url"])) { Falha { erro: x } }
-            for (dono, s) in segredos.read().recentes(false) {
-                Segredo { key: "{dono:?}", dono, s }
+            for (alvo, s) in segredos.read().recentes(false) {
+                Segredo { key: "{alvo:?}", alvo, s }
             }
         }
     }
@@ -248,7 +248,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut teste = use_signal(|| None::<TesteSaida>);
     let mut segredos = use_context::<Signal<Segredos>>();
-    let girado = segredos.read().girado(Dono::Destino(id));
+    let girado = segredos.read().girado(Alvo::Destino(id));
     let mut girando = use_signal(|| false);
     let nome_de_agora = d.nome.clone();
     let mut ver = use_signal(|| false);
@@ -322,7 +322,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                     segredo: g.segredo.clone(),
                     anterior_ate: Some(g.anterior_ate.clone()),
                 };
-                segredos.write().0.insert(Dono::Destino(id), novo);
+                segredos.write().0.insert(Alvo::Destino(id), novo);
                 // a revisao mudou por ela mesma: o que digitou no cartao segue junto
                 api.seguir_revisao(&format!("destino-{id}"), rev, g.rev);
             };
@@ -354,7 +354,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
         {
             Ok(()) => {
                 // o segredo por anotar era dele
-                segredos.write().0.remove(&Dono::Destino(id));
+                segredos.write().0.remove(&Alvo::Destino(id));
                 api.esquecer_digitado(&format!("destino-{id}-"));
                 recarga.write().0 += 1;
             }
@@ -429,7 +429,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                 }
             }
             if let Some(s) = girado.clone() {
-                Segredo { dono: Dono::Destino(id), s }
+                Segredo { alvo: Alvo::Destino(id), s }
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-destino": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("avisos.salvar")} }
