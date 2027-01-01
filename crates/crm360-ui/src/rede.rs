@@ -121,7 +121,7 @@ fn EditorRede(
     let erro_porta = x
         .as_ref()
         .and_then(|x| x.do_campo("porta").map(str::to_string));
-    let geral = x.clone().filter(|x| x.campos.is_empty());
+    let geral = x.clone().and_then(|x| x.sem_caixa(&["porta"]));
     rsx! {
         section { class: "cartao", id: "rede-config",
             label { class: "marcar",
@@ -208,8 +208,8 @@ fn Autoridade(e: EstadoRede) -> Element {
                 p { class: "legenda", id: "rede-sem-autoridade", {t("rede.autoridade_ainda_nao")} }
             } else {
                 div { class: "acoes",
-                    a { class: "botao contorno", id: "rede-baixar", href: "/api/v1/rede/autoridade.crt",
-                        download: "gaiacrm360-autoridade.crt", {t("rede.baixar")} }
+                    crate::arquivo::LinkDeArquivo { class: "botao contorno", id: "rede-baixar", caminho: "/api/v1/rede/autoridade.crt",
+                        nome: "gaiacrm360-autoridade.crt", {t("rede.baixar")} }
                 }
                 p { class: "legenda", {t("rede.impressao")} }
                 code { class: "texto-livre", id: "rede-impressao", "{e.impressao}" }

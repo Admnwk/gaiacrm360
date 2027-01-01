@@ -21,6 +21,7 @@ use crm360_tipos::titular::{FichaDoEnvio, PedidoDoEnvio};
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::digitado::{use_digitado, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{codificar, data, hora};
 use crate::textos::t;
@@ -272,12 +273,21 @@ fn CartaoEntrada(
     let mut recarga = use_context::<Signal<RecargaEntradas>>();
     let pode_negocio = eu.perfil.pode(Permissao::NegocioEscrever);
     let mut abrir_negocio = use_signal(move || pode_negocio);
-    let mut pedindo = use_signal(|| Pedindo::Nada);
+    let digitados = use_context::<Signal<Digitados>>();
+    let descarte = format!("descarte-{}-", e.id);
+    // o motivo que ficou digitado abre o descarte de novo
+    let mut pedindo = use_signal(|| {
+        if digitados.peek().tem(&descarte) {
+            Pedindo::Descartar
+        } else {
+            Pedindo::Nada
+        }
+    });
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut parecidas_do_aceite = use_signal(Vec::<Parecida>::new);
     let mut enviando = use_signal(|| false);
-    let mut motivo = use_signal(|| MotivoDescarte::Spam);
-    let mut texto_motivo = use_signal(String::new);
+    let mut motivo = use_digitado(format!("{descarte}motivo"), || MotivoDescarte::Spam);
+    let mut texto_motivo = use_digitado(format!("{descarte}texto"), String::new);
     let mut busca = use_signal(String::new);
     let achadas = use_resource(move || async move {
         let b = busca();
@@ -304,7 +314,7 @@ fn CartaoEntrada(
         erro.set(None);
         aviso_fila.set(None);
         match api
-            .enviar::<Decidida, _>(Metodo::Post, &caminho, &corpo)
+            .gravar::<Decidida, _>(Metodo::Post, &caminho, &corpo, format!("descarte-{id}-"))
             .await
         {
             Ok(d) => {
@@ -597,7 +607,14 @@ fn CartaoEntrada(
                                 }
                             }
                             div { class: "acoes fim",
-                                button { class: "botao", onclick: move |_| pedindo.set(Pedindo::Nada), {t("geral.cancelar")} }
+                                button { class: "botao",
+                                    onclick: move |_| {
+                                        motivo.set(MotivoDescarte::Spam);
+                                        texto_motivo.set(String::new());
+                                        pedindo.set(Pedindo::Nada);
+                                    },
+                                    {t("geral.cancelar")}
+                                }
                                 button {
                                     class: "botao perigo",
                                     "data-confirmar-descarte": "{id}",

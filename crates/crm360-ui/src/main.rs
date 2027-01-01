@@ -18,10 +18,13 @@ mod canais;
 mod casca;
 mod configuracoes;
 mod configurar;
+mod confirmar;
 mod consentimento;
 mod consulta;
 #[cfg(test)]
 mod contraste;
+mod datas;
+mod digitado;
 mod edicao;
 mod email;
 mod entradas;
@@ -29,8 +32,10 @@ mod entrar;
 mod exemplos;
 mod extras;
 mod ficha;
+mod folha;
 mod formato;
 mod funil;
+mod fuso;
 #[cfg(feature = "nativo")]
 mod guarda;
 mod hoje;
@@ -51,6 +56,7 @@ mod qr;
 mod rede;
 mod saidas;
 mod segmentos;
+mod segredo;
 mod tarefa;
 mod textos;
 mod titular;
@@ -78,6 +84,7 @@ use exemplos::Exemplos;
 use extras::ConfigurarCampos;
 use ficha::Ficha;
 use funil::Funil;
+use fuso::FusoHorario;
 use hoje::Hoje;
 use importar::Importar;
 use incidente::{IncidenteDetalhe, Livro};
@@ -107,9 +114,9 @@ mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Exemplos, Ficha,
-        Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
-        Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular, Trilha,
-        TrilhaDaFicha, UsoPelaRede, Usuarios,
+        Finalidades, Funil, FusoHorario, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar,
+        NaoEncontrado, Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular,
+        Trilha, TrilhaDaFicha, UsoPelaRede, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -149,6 +156,8 @@ mod rota {
         Usuarios {},
         #[route("/configuracoes/rede")]
         UsoPelaRede {},
+        #[route("/configuracoes/fuso")]
+        FusoHorario {},
         #[route("/importar")]
         Importar {},
         #[route("/campos")]
@@ -256,6 +265,12 @@ estado_do_usuario! {
     recarga_entradas: entradas::RecargaEntradas,
     eliminada: titular::Eliminada,
     pendentes: api::Pendentes,
+    incertos: api::Incertos,
+    no_ar: api::NoAr,
+    digitados: digitado::Digitados,
+    // a senha e o segredo sorteados aparecem uma vez: a resposta que chega depois de a pessoa sair da tela espera aqui
+    senha_sorteada: usuarios::SenhaSorteada,
+    segredos: segredo::Segredos,
 }
 
 impl DoUsuario {
@@ -265,6 +280,27 @@ impl DoUsuario {
             self.zerar();
             self.de_quem.set(Some(usuario));
         }
+    }
+
+    /// Ha' algo que sair (ou recarregar a pagina) perderia.
+    pub(crate) fn perderia_algo(self) -> bool {
+        !self.digitados.read().vazio()
+            || self.edicoes.read().0.values().any(|r| r.mudou())
+            || self.pessoa_nova.read().digitou()
+            || self.negocio_novo.read().digitou()
+            || self.tarefa_nova.read().perderia_algo()
+            || !self.senha_sorteada.read().0.is_empty()
+            || !self.segredos.read().0.is_empty()
+    }
+
+    /// De quem e' o que esta' guardado (a resposta que chega depois nao e' da conta de outro).
+    pub(crate) fn quem(self) -> Option<i64> {
+        *self.de_quem.peek()
+    }
+
+    /// Outro usuario entrou desde que o guardado era de `antes`.
+    pub(crate) fn trocou(self, antes: Option<i64>) -> bool {
+        matches!((antes, self.quem()), (Some(a), Some(b)) if a != b)
     }
 
     /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.
@@ -367,6 +403,10 @@ fn App() -> Element {
         }
     });
 
+    // F5 e fechar a aba com algo por salvar: o navegador pergunta antes
+    use_hook(plataforma::segurar_a_pagina);
+    use_effect(move || plataforma::ha_o_que_perder(do_usuario.perderia_algo()));
+
     // no aplicativo, o clique no campo de arquivo abre o seletor do sistema
     use_hook(plataforma::preparar_o_app);
 
@@ -439,7 +479,13 @@ fn App() -> Element {
                         }
                     }
                 },
-                Situacao::Fora { aviso } => rsx! { entrar::Entrar { aviso } },
+                Situacao::Fora { aviso } => rsx! {
+                    entrar::Entrar { aviso }
+                    // quem redefiniu a propria senha so' entra com ela
+                    for s in do_usuario.senha_sorteada.read().0.iter().find(|s| s.propria).cloned() {
+                        usuarios::FolhaSenha { key: "{s.chave()}", s }
+                    }
+                },
                 Situacao::Dentro(eu) if eu.trocar_senha => rsx! { entrar::TrocarSenha { eu } },
                 Situacao::Dentro(_) => rsx! { Router::<Rota> {} },
             }

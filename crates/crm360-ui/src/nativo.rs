@@ -205,6 +205,31 @@ impl Cliente {
     }
 }
 
+impl Cliente {
+    /// Um arquivo de `caminho`: status, tipo e conteudo.
+    async fn baixar(&self, caminho: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
+        let r = self
+            .http
+            .get(format!("{}{caminho}", self.base))
+            .timeout(super::prazo_do_pedido(caminho, 0))
+            .send()
+            .await
+            .map_err(|e| erro_da_conexao(&e))?;
+        let status = r.status().as_u16();
+        let tipo = r
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            // CALADO-OK: sem o tipo, o Android guarda como arquivo qualquer
+            .unwrap_or("application/octet-stream")
+            .trim()
+            .to_string();
+        let corpo = r.bytes().await.map_err(|e| erro_da_conexao(&e))?;
+        Ok((status, tipo, corpo.to_vec()))
+    }
+}
+
 /// `127.0.0.1`, `::1` ou `localhost`: o proprio aparelho (o encaminhamento de porta do desenvolvimento).
 fn eh_o_proprio_aparelho(url: &reqwest::Url) -> bool {
     match url.host() {
@@ -495,6 +520,19 @@ pub(super) async fn pedir(
         .clone();
     match c {
         Some(c) => c.pedir_de(metodo, url, corpo, sem_uso).await,
+        None => Err(ErroApi::rede()),
+    }
+}
+
+/// Um arquivo do servidor atual: status, tipo e conteudo.
+pub(super) async fn baixar(caminho: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
+    let c = ATUAL
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .cliente
+        .clone();
+    match c {
+        Some(c) => c.baixar(caminho).await,
         None => Err(ErroApi::rede()),
     }
 }

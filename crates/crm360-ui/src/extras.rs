@@ -17,6 +17,7 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
 use crate::formato::data_do_dia;
 use crate::textos::t;
@@ -217,7 +218,7 @@ pub(crate) fn EntradaExtra(
                         value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
                 },
                 TipoCampo::Data => rsx! {
-                    input { id: "{id}", r#type: "date", value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
+                    crate::datas::CaixaData { id: id.clone(), campo: format!("campos.{}", v.chave), valor: valor.clone(), erro: erro.clone(), ao_mudar }
                 },
                 TipoCampo::SimNao => rsx! {
                     select { id: "{id}", onchange: move |e| ao_mudar.call(e.value()),
@@ -241,7 +242,8 @@ pub(crate) fn EntradaExtra(
                     {if negocio { t("extra.pendente_explica_negocio") } else { t("extra.pendente_explica") }}
                 }
             }
-            if let Some(m) = erro { small { class: "erro-campo", "{m}" } }
+            // a caixa de data mostra o seu
+            if let Some(m) = erro.filter(|_| v.tipo != TipoCampo::Data) { small { class: "erro-campo", "{m}" } }
         }
     }
 }
@@ -415,7 +417,7 @@ fn resumo(c: &CampoDef) -> String {
 }
 
 /// Uma opcao como o editor guarda.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct OpcaoEditada {
     pub(crate) chave: String,
     pub(crate) rotulo: String,
@@ -454,14 +456,17 @@ fn LinhaCampo(
     mudou: Callback<()>,
 ) -> Element {
     let api = use_api();
-    let mut aberto = use_signal(|| false);
-    let mut rotulo = use_signal(|| c.rotulo.clone());
-    let mut ajuda = use_signal(|| c.ajuda.clone());
-    let mut obrigatorio = use_signal(|| c.obrigatorio);
-    let mut sensivel = use_signal(|| c.sensivel);
-    let mut ativo = use_signal(|| c.ativo);
-    let mut tipo = use_signal(|| c.tipo);
-    let mut opcoes = use_signal(|| {
+    let chave = use_revisao(&format!("campo-{}", c.id), c.rev);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o que ficou digitado abre o editor de novo
+    let mut aberto = use_signal(|| digitados.peek().tem(&chave));
+    let mut rotulo = use_digitado(format!("{chave}rotulo"), || c.rotulo.clone());
+    let mut ajuda = use_digitado(format!("{chave}ajuda"), || c.ajuda.clone());
+    let mut obrigatorio = use_digitado(format!("{chave}obrigatorio"), || c.obrigatorio);
+    let mut sensivel = use_digitado(format!("{chave}sensivel"), || c.sensivel);
+    let mut ativo = use_digitado(format!("{chave}ativo"), || c.ativo);
+    let mut tipo = use_digitado(format!("{chave}tipo"), || c.tipo);
+    let mut opcoes = use_digitado(format!("{chave}opcoes"), || {
         c.opcoes
             .iter()
             .map(|o| OpcaoEditada {
@@ -496,7 +501,12 @@ fn LinhaCampo(
             };
             let pedido = alteracao(&def, base, &opcoes());
             match api
-                .fazer(Metodo::Put, &format!("/campos/{id}"), Some(&pedido))
+                .gravar_sem_corpo(
+                    Metodo::Put,
+                    &format!("/campos/{id}"),
+                    &pedido,
+                    format!("campo-{id}-"),
+                )
                 .await
             {
                 Ok(()) => mudou.call(()),
@@ -515,7 +525,10 @@ fn LinhaCampo(
             .fazer::<()>(Metodo::Delete, &format!("/campos/{id}?rev={rev}"), None)
             .await
         {
-            Ok(()) => mudou.call(()),
+            Ok(()) => {
+                api.esquecer_digitado(&format!("campo-{id}-"));
+                mudou.call(());
+            }
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -527,7 +540,9 @@ fn LinhaCampo(
             .map(str::to_string)
     };
     let erro_opcoes = do_campo("opcoes");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["ajuda", "ativo", "opcoes", "opcoes.*", "rotulo", "tipo"]));
     let classe = if c.ativo {
         "item campo-config"
     } else {
@@ -644,12 +659,13 @@ fn LinhaCampo(
 #[component]
 fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
     let api = use_api();
-    let mut rotulo = use_signal(String::new);
-    let mut tipo = use_signal(|| TipoCampo::Texto);
-    let mut ajuda = use_signal(String::new);
-    let mut obrigatorio = use_signal(|| false);
-    let mut sensivel = use_signal(|| false);
-    let mut opcoes = use_signal(String::new);
+    let novo = format!("campo-novo-{}-", alvo.codigo());
+    let mut rotulo = use_digitado(format!("{novo}rotulo"), String::new);
+    let mut tipo = use_digitado(format!("{novo}tipo"), || TipoCampo::Texto);
+    let mut ajuda = use_digitado(format!("{novo}ajuda"), String::new);
+    let mut obrigatorio = use_digitado(format!("{novo}obrigatorio"), || false);
+    let mut sensivel = use_digitado(format!("{novo}sensivel"), || false);
+    let mut opcoes = use_digitado(format!("{novo}opcoes"), String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -672,18 +688,15 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
             },
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, "/campos", &pedido)
+            .gravar::<Value, _>(
+                Metodo::Post,
+                "/campos",
+                &pedido,
+                format!("campo-novo-{}-", alvo.codigo()),
+            )
             .await
         {
-            Ok(_) => {
-                rotulo.set(String::new());
-                ajuda.set(String::new());
-                opcoes.set(String::new());
-                obrigatorio.set(false);
-                sensivel.set(false);
-                tipo.set(TipoCampo::Texto);
-                mudou.call(());
-            }
+            Ok(_) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -701,7 +714,9 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
             .find(|c| c.campo == "opcoes" || c.campo.starts_with("opcoes."))
             .map(|c| c.mensagem.clone())
     });
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["ajuda", "opcoes", "opcoes.*", "rotulo"]));
     rsx! {
         div { class: "cartao", id: "novo-campo",
             h2 { {t("extra.novo")} }

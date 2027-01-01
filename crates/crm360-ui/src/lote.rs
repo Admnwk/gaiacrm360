@@ -166,6 +166,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
     let mut r = use_signal(|| Rascunho::novo((hoje + time::Duration::days(1)).to_string()));
     let mut erro = use_signal(|| None::<ErroApi>);
+    let mut atalho = use_signal(|| 0_u32);
     let mut resultado = use_signal(|| None::<LoteFeito>);
     let mut enviando = use_signal(|| false);
     let busca = busca_do_filtro(&filtro);
@@ -218,6 +219,11 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
             }
             enviando.set(true);
             erro.set(None);
+            if let Err(e) = crate::datas::conferir(&["folha-lote"]).await {
+                erro.set(Some(e));
+                enviando.set(false);
+                return;
+            }
             let p = PedidoLote {
                 busca,
                 acao: r.peek().acao(),
@@ -245,7 +251,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
     let do_campo = |c: &str| e.as_ref().and_then(|e| e.do_campo(c)).map(str::to_string);
     let geral = e
         .clone()
-        .filter(|e| e.campos.is_empty() || e.do_campo("busca").is_some());
+        .and_then(|e| e.sem_caixa(&["dia", "etiqueta", "hora", "responsavel_id", "titulo"]));
     let acoes: Vec<TipoAcaoLote> = TipoAcaoLote::TODOS
         .iter()
         .copied()
@@ -264,7 +270,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
         .collect();
 
     rsx! {
-        div { class: "veu", onclick: move |_| sair(),
+        crate::folha::Veu { fechar: move |_| sair(), enviando,
             div { class: "folha", id: "folha-lote", role: "dialog", "aria-label": t("lote.titulo"),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
@@ -345,7 +351,7 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                         button {
                                             class: if rr.dia == d.to_string() { "chip ativo" } else { "chip" },
                                             "data-atalho": chave,
-                                            onclick: move |_| r.write().dia = d.to_string(),
+                                            onclick: move |_| { r.write().dia = d.to_string(); atalho += 1; },
                                             {t(chave)}
                                         }
                                     }
@@ -353,15 +359,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                 div { class: "lado-a-lado",
                                     label { class: "campo",
                                         span { class: "so-leitor", {t("tarefa.dia")} }
-                                        input { id: "lote-dia", r#type: "date", min: "{hoje}", value: "{rr.dia}",
-                                            oninput: move |ev| r.write().dia = ev.value() }
-                                        if let Some(m) = do_campo("dia") { small { class: "erro-campo", "{m}" } }
+                                        crate::datas::CaixaData { id: "lote-dia", campo: "dia", min: hoje.to_string(), valor: rr.dia.clone(), atalho: atalho(),
+                                            erro: do_campo("dia"), ao_mudar: move |v| r.write().dia = v }
                                     }
                                     label { class: "campo",
                                         span { {t("tarefa.hora")} }
-                                        input { id: "lote-hora", r#type: "time", value: "{rr.hora}",
-                                            oninput: move |ev| r.write().hora = ev.value() }
-                                        if let Some(m) = do_campo("hora") { small { class: "erro-campo", "{m}" } }
+                                        crate::datas::CaixaData { id: "lote-hora", campo: "hora", hora: true, valor: rr.hora.clone(),
+                                            erro: do_campo("hora"), ao_mudar: move |v| r.write().hora = v }
                                     }
                                 }
                             }

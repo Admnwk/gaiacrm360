@@ -260,7 +260,7 @@ fn EditorConsulta(
         e.as_ref()
             .and_then(|x| x.do_campo(campo).map(str::to_string))
     };
-    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let geral = e.clone().and_then(|x| x.sem_caixa(&["cep", "cnpj"]));
     rsx! {
         div { class: "cartao", id: "consulta-config",
             label { class: "marcar",

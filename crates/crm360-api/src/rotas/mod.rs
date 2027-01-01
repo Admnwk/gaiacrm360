@@ -26,6 +26,7 @@ pub(crate) mod consentimento;
 pub(crate) mod consulta;
 pub(crate) mod email;
 pub(crate) mod entradas;
+pub(crate) mod fuso;
 pub(crate) mod importacao;
 pub(crate) mod incidente;
 pub(crate) mod lote;

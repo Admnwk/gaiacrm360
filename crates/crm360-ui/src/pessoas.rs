@@ -489,7 +489,10 @@ pub(crate) fn Pessoas() -> Element {
     let mut recarga = use_signal(|| 0_u32);
     let segmentos = use_resource(move || async move {
         let _ = recarga();
-        api.ler::<Segmentos>("/segmentos").await.ok()
+        api.ler::<Segmentos>("/segmentos")
+            .await
+            .map_err(|e| api.faltou(e))
+            .ok()
     });
     let mut edicao = use_signal(|| None::<Edicao>);
     let mut lote_aberto = use_signal(|| false);
@@ -571,7 +574,7 @@ pub(crate) fn Pessoas() -> Element {
                     Link { class: "botao contorno pequeno", id: "ir-importar", to: Rota::Importar {}, {t("pessoas.importar")} }
                 }
                 if eu.perfil.pode(Permissao::PessoaExportar) && eu.perfil.pode(Permissao::DadoPessoalVer) {
-                    a { class: "botao contorno pequeno", id: "exportar", href: "/api/v1/pessoas/exportar", download: "pessoas.csv", {t("pessoas.exportar")} }
+                    crate::arquivo::LinkDeArquivo { class: "botao contorno pequeno", id: "exportar", caminho: "/api/v1/pessoas/exportar", nome: "pessoas.csv", {t("pessoas.exportar")} }
                 }
             }
         }
@@ -774,6 +777,7 @@ fn LimiteDaFaixa(
     aplicar: Callback<String>,
 ) -> Element {
     let mut rascunho = use_signal(move || aplicado);
+    let (meia, ver) = crate::datas::use_meia_data(id);
     rsx! {
         label { class: "campo",
             span { "{nome}" }
@@ -784,7 +788,9 @@ fn LimiteDaFaixa(
                 value: "{rascunho}",
                 oninput: move |ev: FormEvent| rascunho.set(ev.value()),
                 onchange: move |ev: FormEvent| aplicar.call(ev.value()),
+                onblur: move |_| ver.call(()),
             }
+            if meia() { small { class: "erro-campo", {t("data.filtro_pela_metade")} } }
         }
     }
 }

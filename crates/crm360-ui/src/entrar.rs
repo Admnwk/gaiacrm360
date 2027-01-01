@@ -151,7 +151,7 @@ pub(crate) fn TrocarSenha(eu: Eu) -> Element {
     };
     let sair = move |_| api.sair();
 
-    let geral = erro().filter(|e| e.campos.is_empty());
+    let geral = erro().and_then(|e| e.sem_caixa(&["atual", "nova"]));
     rsx! {
         div { class: "centro",
             form { class: "cartao estreito", id: "trocar", onsubmit: trocar,

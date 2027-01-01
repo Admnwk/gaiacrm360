@@ -292,6 +292,7 @@ pub mod tipo {
         crate::consulta::tipo::CONFIGURADA,
         crate::email::tipo::CONFIGURADO,
         crate::rede::tipo::CONFIGURADA,
+        crate::fuso::tipo::MUDOU,
         crate::campo::tipo::CONFIGURADO,
         crate::mensagem::tipo::ABERTA,
         crate::mensagem::tipo::ENVIADA,

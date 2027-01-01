@@ -318,18 +318,18 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                 div { class: "acoes",
                     button { class: "botao pequeno", id: "novo-pedido", onclick: move |_| abrindo.set(Some(Abrindo::Novo)), {t("titular.registrar")} }
                     if exportar {
-                        a {
+                        crate::arquivo::LinkDeArquivo {
                             class: "botao pequeno contorno",
                             id: "exportar-json",
-                            href: endereco_da_copia(pessoa_id, "json", &confirmados.read()),
-                            download: "pessoa-{pessoa_id}.json",
+                            caminho: endereco_da_copia(pessoa_id, "json", &confirmados.read()),
+                            nome: "pessoa-{pessoa_id}.json",
                             {t("titular.exportar_json")}
                         }
-                        a {
+                        crate::arquivo::LinkDeArquivo {
                             class: "botao pequeno contorno",
                             id: "exportar-csv",
-                            href: endereco_da_copia(pessoa_id, "csv", &confirmados.read()),
-                            download: "pessoa-{pessoa_id}.csv",
+                            caminho: endereco_da_copia(pessoa_id, "csv", &confirmados.read()),
+                            nome: "pessoa-{pessoa_id}.csv",
                             {t("titular.exportar_csv")}
                         }
                     }
@@ -347,6 +347,7 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
     let mut canal = use_signal(|| CanalPedido::Email);
     let mut recebido = use_signal(String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("form-pedido", erro);
     let mut enviando = use_signal(|| false);
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
     let confirmar = move |_| async move {
@@ -355,6 +356,11 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["form-pedido"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let n = NovoPedido {
             tipo: tipo(),
             canal: canal(),
@@ -401,19 +407,17 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
             }
             label { class: "campo",
                 span { {t("titular.quando_chegou")} }
-                input {
-                    r#type: "date",
+                crate::datas::CaixaData {
                     id: "recebido-pedido",
-                    max: "{hoje}",
-                    value: "{recebido}",
-                    oninput: move |ev| recebido.set(ev.value()),
-                }
-                if let Some(m) = erro().as_ref().and_then(|e| e.do_campo("recebido_em").map(str::to_string)) {
-                    span { class: "erro-campo", "{m}" }
+                    campo: "recebido_em",
+                    max: hoje,
+                    valor: recebido(),
+                    erro: erro().as_ref().and_then(|e| e.do_campo("recebido_em").map(str::to_string)),
+                    ao_mudar: move |v| recebido.set(v),
                 }
             }
             p { class: "legenda", {t("titular.prazo_conta")} }
-            if let Some(e) = erro().filter(|e| e.do_campo("recebido_em").is_none()) { Falha { erro: e } }
+            if let Some(e) = erro().and_then(|e| e.sem_caixa(&["recebido_em"])) { Falha { erro: e } }
             div { class: "acoes",
                 button { class: "botao cheio pequeno", id: "confirmar-pedido", disabled: enviando(), onclick: confirmar, {t("titular.confirmar_pedido")} }
                 button { class: "botao pequeno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }

@@ -17,8 +17,10 @@ use crm360_tipos::pessoa::{Gravado, Revisao};
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
+use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
-use crate::formato::{data, hora};
+use crate::segredo::{Alvo, Segredo, SegredoNovo, Segredos};
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
 
@@ -154,10 +156,10 @@ pub(crate) fn Canais() -> Element {
 #[component]
 fn NovoCanal(recarga: Signal<Recarga>) -> Element {
     let api = use_api();
-    let mut tipo = use_signal(|| TipoOrigem::Formulario);
-    let mut nome = use_signal(String::new);
+    let mut tipo = use_digitado("canal-novo-tipo", || TipoOrigem::Formulario);
+    let mut nome = use_digitado("canal-novo-nome", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
-    let mut segredo = use_signal(|| None::<(String, String)>);
+    let mut segredos = use_context::<Signal<Segredos>>();
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
         if enviando() {
@@ -171,16 +173,19 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
             ..NovaOrigem::default()
         };
         match api
-            .enviar::<OrigemCriada, _>(Metodo::Post, "/canais", &n)
+            .gravar_e::<OrigemCriada, _>(Metodo::Post, "/canais", &n, "canal-novo-", move |c| {
+                if !c.segredo.is_empty() {
+                    let novo = SegredoNovo {
+                        nome: c.origem.nome.clone(),
+                        segredo: c.segredo.clone(),
+                        anterior_ate: None,
+                    };
+                    segredos.write().0.insert(Alvo::Canal(c.origem.id), novo);
+                }
+            })
             .await
         {
-            Ok(c) => {
-                if !c.segredo.is_empty() {
-                    segredo.set(Some((c.origem.nome.clone(), c.segredo)));
-                }
-                nome.set(String::new());
-                recarga.write().0 += 1;
-            }
+            Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -224,27 +229,9 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
                 }
             }
             p { class: "legenda", {t("canais.nasce_desligado")} }
-            if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
-            if let Some((n, s)) = segredo() {
-                Segredo { nome: n, segredo: s, ate: None }
-            }
-        }
-    }
-}
-
-/// O segredo, mostrado uma vez so'.
-#[component]
-fn Segredo(nome: String, segredo: String, ate: Option<String>) -> Element {
-    let eu = use_eu();
-    rsx! {
-        div { class: "aviso segredo", id: "segredo-mostrado", role: "status",
-            div {
-                b { {t("canais.segredo_de").replace("{nome}", &nome)} }
-                code { class: "copiar", "data-segredo": "1", "{segredo}" }
-                div { {t("canais.segredo_uma_vez")} }
-                if let Some(a) = ate {
-                    div { {t("canais.anterior_ate").replace("{quando}", &format!("{} {}", data(&a, eu.fuso_minutos), hora(&a, eu.fuso_minutos)))} }
-                }
+            if let Some(x) = e.and_then(|x| x.sem_caixa(&["nome"])) { Falha { erro: x } }
+            for (alvo, s) in segredos.read().recentes(true) {
+                Segredo { key: "{alvo:?}", alvo, s }
             }
         }
     }
@@ -256,13 +243,17 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
     let catalogo = use_context::<Signal<Catalogo>>();
     let id = o.id;
     let rev = o.rev;
-    let mut nome = use_signal(|| o.nome.clone());
-    let mut ativo = use_signal(|| o.ativo);
-    let mut pede = use_signal(|| o.pede_marketing);
-    let mut sites = use_signal(|| o.sites.join("\n"));
+    let chave = use_revisao(&format!("canal-{id}"), o.rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || o.nome.clone());
+    let mut ativo = use_digitado(format!("{chave}ativo"), || o.ativo);
+    let mut pede = use_digitado(format!("{chave}pede"), || o.pede_marketing);
+    let mut sites = use_digitado(format!("{chave}sites"), || o.sites.join("\n"));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut teste = use_signal(|| None::<TesteCanal>);
-    let mut girado = use_signal(|| None::<SegredoGirado>);
+    let mut segredos = use_context::<Signal<Segredos>>();
+    let girado = segredos.read().girado(Alvo::Canal(id));
+    let mut girando = use_signal(|| false);
+    let nome_de_agora = o.nome.clone();
     let mut enviando = use_signal(|| false);
     let original = (
         o.nome.clone(),
@@ -286,7 +277,12 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             rev,
         };
         match api
-            .enviar::<Gravado, _>(Metodo::Put, &format!("/canais/{id}"), &a)
+            .gravar::<Gravado, _>(
+                Metodo::Put,
+                &format!("/canais/{id}"),
+                &a,
+                format!("canal-{id}-"),
+            )
             .await
         {
             Ok(_) => recarga.write().0 += 1,
@@ -309,24 +305,39 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
         }
         enviando.set(false);
     };
-    let girar = move |_| async move {
-        if enviando() {
-            return;
+    let girar = move |_| {
+        let nome = nome_de_agora.clone();
+        async move {
+            if enviando() {
+                return;
+            }
+            enviando.set(true);
+            erro.set(None);
+            let gravou = move |g: &SegredoGirado| {
+                let novo = SegredoNovo {
+                    nome,
+                    segredo: g.segredo.clone(),
+                    anterior_ate: Some(g.anterior_ate.clone()),
+                };
+                segredos.write().0.insert(Alvo::Canal(id), novo);
+                // a revisao mudou por ela mesma: o que digitou no cartao segue junto
+                api.seguir_revisao(&format!("canal-{id}"), rev, g.rev);
+            };
+            match api
+                .enviar_e::<SegredoGirado, _>(
+                    Metodo::Post,
+                    &format!("/canais/{id}/segredo"),
+                    &Revisao { rev },
+                    gravou,
+                )
+                .await
+            {
+                Ok(_) => recarga.write().0 += 1,
+                Err(e) => erro.set(Some(e)),
+            }
+            girando.set(false);
+            enviando.set(false);
         }
-        enviando.set(true);
-        match api
-            .enviar::<SegredoGirado, _>(
-                Metodo::Post,
-                &format!("/canais/{id}/segredo"),
-                &Revisao { rev },
-            )
-            .await
-        {
-            // o segredo fica na tela; a lista nao rele agora (relida, o cartao novo perderia o segredo mostrado)
-            Ok(g) => girado.set(Some(g)),
-            Err(e) => erro.set(Some(e)),
-        }
-        enviando.set(false);
     };
 
     let b = base();
@@ -342,7 +353,9 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             .find(|c| c.campo.starts_with("sites"))
             .map(|c| c.mensagem.clone())
     });
-    let geral = e.clone().filter(|x| x.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|x| x.sem_caixa(&["nome", "sites", "sites.*"]));
     let cat = catalogo.read().clone();
     let formulario = o.tipo == TipoOrigem::Formulario;
     rsx! {
@@ -420,14 +433,24 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             if let Some(r) = teste() {
                 div { class: if r.ok { "aviso ok" } else { "aviso" }, "data-resultado-teste": "{id}", role: "status", {cat.texto(&r.codigo)} }
             }
-            if let Some(g) = girado() {
-                Segredo { nome: o.nome.clone(), segredo: g.segredo.clone(), ate: Some(g.anterior_ate.clone()) }
+            if let Some(s) = girado.clone() {
+                Segredo { alvo: Alvo::Canal(id), s }
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-canal": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("canais.salvar")} }
                 button { class: "botao", "data-testar-canal": "{id}", disabled: enviando(), onclick: testar, {t("canais.testar")} }
                 if !formulario {
-                    button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado().is_some(), onclick: girar, {t("canais.girar")} }
+                    button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado.is_some() || girando(), onclick: move |_| girando.set(true), {t("canais.girar")} }
+                }
+            }
+            if girando() {
+                Confirmar {
+                    marca: "segredo-{id}",
+                    pergunta: t("segredo.girar_pergunta").replace("{nome}", &o.nome),
+                    sim: t("canais.girar"),
+                    ocupado: enviando(),
+                    desistiu: move |_| girando.set(false),
+                    confirmou: girar,
                 }
             }
         }

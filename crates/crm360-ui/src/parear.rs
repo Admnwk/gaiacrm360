@@ -11,6 +11,7 @@ use dioxus::prelude::*;
 
 use crate::api::{self, ErroApi, Situacao};
 use crate::camera::{Camera, ModoCamera};
+use crate::confirmar::Confirmar;
 use crate::entrar::Falha;
 use crate::plataforma;
 use crate::textos::t;
@@ -127,16 +128,27 @@ pub(crate) fn Parear(aviso: Option<ErroApi>) -> Element {
 #[component]
 pub(crate) fn TrocarServidor() -> Element {
     let api = api::use_api();
+    let mut perguntando = use_signal(|| false);
     if !api::NO_APP {
         return rsx! {};
     }
     rsx! {
-        button {
-            class: "link",
-            id: "trocar-servidor",
-            r#type: "button",
-            onclick: move |_| api.trocar_servidor(),
-            {t("parear.trocar")}
+        if perguntando() {
+            Confirmar {
+                marca: "trocar-servidor",
+                pergunta: t("parear.trocar_pergunta"),
+                sim: t("parear.trocar"),
+                desistiu: move |_| perguntando.set(false),
+                confirmou: move |_| api.trocar_servidor(),
+            }
+        } else {
+            button {
+                class: "link",
+                id: "trocar-servidor",
+                r#type: "button",
+                onclick: move |_| perguntando.set(true),
+                {t("parear.trocar")}
+            }
         }
     }
 }

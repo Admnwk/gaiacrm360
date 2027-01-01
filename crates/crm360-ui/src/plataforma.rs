@@ -133,6 +133,126 @@ pub(crate) fn focar(id: &str) {
     let _ = id;
 }
 
+/// O que recebe o foco do teclado, na ordem da pagina.
+#[cfg(any(target_arch = "wasm32", test, app))]
+const FOCAVEIS: &str = "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary";
+
+#[cfg(target_arch = "wasm32")]
+fn elementos(raiz: &web_sys::Element, seletor: &str) -> Vec<web_sys::HtmlElement> {
+    use wasm_bindgen::JsCast;
+    let Ok(achados) = raiz.query_selector_all(seletor) else {
+        return Vec::new();
+    };
+    (0..achados.length())
+        .filter_map(|i| achados.item(i))
+        .filter_map(|n| n.dyn_into::<web_sys::HtmlElement>().ok())
+        // escondido nao recebe foco
+        .filter(|e| e.offset_width() > 0)
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    /// Onde estava o foco quando cada folha abriu.
+    static FOCOS: std::cell::RefCell<Vec<Option<web_sys::HtmlElement>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Uma folha vai abrir: lembra onde estava o foco.
+pub(crate) fn guardar_foco() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let agora = web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.active_element())
+            .and_then(|e| e.dyn_into().ok());
+        FOCOS.with(|f| f.borrow_mut().push(agora));
+    }
+    #[cfg(app)]
+    app::rodar(SCRIPT_GUARDAR_FOCO);
+}
+
+/// A folha fechou: o foco volta para onde estava, se ainda existe.
+pub(crate) fn devolver_foco() {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = FOCOS.with(|f| f.borrow_mut().pop()).flatten() {
+        // CALADO-OK: quem abriu a folha saiu da tela; o foco fica na pagina
+        let _ = e.focus();
+    }
+    #[cfg(app)]
+    app::rodar(SCRIPT_DEVOLVER_FOCO);
+}
+
+/// O foco vai para a folha do veu `id`; com campo recusado, para a caixa dele.
+pub(crate) fn focar_na_folha(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(veu) = web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.get_element_by_id(id))
+        else {
+            return;
+        };
+        if !focar_erro_em(&veu) {
+            if let Some(folha) = elementos(&veu, ".folha").first() {
+                // CALADO-OK: sem o foco a folha continua na tela e no mouse
+                let _ = folha.set_attribute("tabindex", "-1");
+                let _ = folha.focus(); // CALADO-OK: idem
+            }
+        }
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_na_folha(id));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = id; // CALADO-OK: fora da pagina nao ha' foco
+}
+
+/// O foco vai para a primeira caixa recusada dentro de `id`.
+pub(crate) fn focar_no_erro(id: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(e) = web_sys::window()
+        .and_then(|j| j.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        focar_erro_em(&e);
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_no_erro(id));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = id; // CALADO-OK: fora da pagina nao ha' foco
+}
+
+/// A caixa do primeiro `.erro-campo` que e' de uma caixa (ha' aviso vermelho solto). `false` = nao ha'.
+#[cfg(target_arch = "wasm32")]
+fn focar_erro_em(raiz: &web_sys::Element) -> bool {
+    let Some(caixa) = elementos(raiz, ".erro-campo").iter().find_map(|m| {
+        let c = m.closest(".campo, .linha-ed, .item").ok().flatten()?;
+        elementos(&c, "input, select, textarea").into_iter().next()
+    }) else {
+        return false;
+    };
+    caixa.focus().is_ok()
+}
+
+/// O foco vai para a primeira ou a ultima caixa do veu `id`.
+pub(crate) fn focar_ponta(id: &str, ultima: bool) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(veu) = web_sys::window()
+        .and_then(|j| j.document())
+        .and_then(|d| d.get_element_by_id(id))
+    {
+        let todas = elementos(&veu, FOCAVEIS);
+        if let Some(e) = if ultima { todas.last() } else { todas.first() } {
+            // CALADO-OK: o foco fica na ponta e o Tab seguinte tenta de novo
+            let _ = e.focus();
+        }
+    }
+    #[cfg(app)]
+    app::rodar(&script_focar_ponta(id, ultima));
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    let _ = (id, ultima); // CALADO-OK: fora da pagina nao ha' foco
+}
+
 /// Copia o texto para a area de transferencia e diz depois se deu certo (`false` = o lugar nao deixou). No
 /// navegador e' dentro do clique (um campo escondido, selecionado e copiado: funciona tambem em http pela rede,
 /// onde a API assincrona nao existe). `sensivel` (senha): no Android a copia vai marcada e a previa do sistema nao
@@ -197,6 +317,44 @@ pub(crate) fn compartilhar(titulo: &str, texto: &str) -> bool {
     {
         let _ = (titulo, texto);
         false
+    }
+}
+
+/// Baixar um arquivo e escrever um e-mail passam pelo aparelho (no aplicativo): a WebView dele nao baixa nem entrega o
+/// `mailto:`, e o toque no link nao faria nada.
+pub(crate) const PELO_APARELHO: bool = cfg!(app);
+
+/// Abre o aplicativo de e-mail com o endereco. `quando(false)` = nao ha' aplicativo de e-mail, ou nao e' endereco.
+pub(crate) fn escrever(email: &str, quando: impl FnOnce(bool) + 'static) {
+    #[cfg(all(app, target_os = "android"))]
+    match Pedido::escrever(email) {
+        Some(p) => aparelho::pedir(p, quando),
+        None => quando(false),
+    }
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        // CALADO-OK: fora do aplicativo a tela usa o link `mailto:`
+        let _ = email;
+        quando(false);
+    }
+}
+
+/// Guarda o arquivo na pasta Downloads do aparelho; com `abrir`, mostra em seguida no aplicativo que souber abrir.
+/// `quando(false)` = nao guardou (Android anterior ao 10, sem espaco).
+pub(crate) fn salvar_arquivo(
+    nome: &str,
+    tipo: &str,
+    conteudo: Vec<u8>,
+    abrir: bool,
+    quando: impl FnOnce(bool) + 'static,
+) {
+    #[cfg(all(app, target_os = "android"))]
+    aparelho::pedir(Pedido::salvar(nome, tipo, conteudo, abrir), quando);
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        // CALADO-OK: fora do aplicativo quem baixa e' o navegador
+        let _ = (nome, tipo, conteudo, abrir);
+        quando(false);
     }
 }
 
@@ -279,6 +437,71 @@ pub(crate) async fn arquivo_do_campo(id: &str, teto: i64) -> Option<ArquivoDaPag
     }
 }
 
+/// As caixas de data e hora digitadas pela metade dentro destes `ids` (ou os proprios): o `data-campo` de cada uma.
+/// O navegador entrega essas caixas como vazias.
+pub(crate) async fn datas_pela_metade(ids: &[&str]) -> Vec<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(pagina) = web_sys::window().and_then(|j| j.document()) else {
+            return Vec::new();
+        };
+        let mut metade = Vec::new();
+        for raiz in ids.iter().filter_map(|id| pagina.get_element_by_id(id)) {
+            let mut caixas = vec![raiz.clone()];
+            if let Ok(dentro) = raiz.query_selector_all("input") {
+                caixas.extend(
+                    (0..dentro.length())
+                        .filter_map(|i| dentro.item(i))
+                        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok()),
+                );
+            }
+            metade.extend(
+                caixas
+                    .iter()
+                    .filter_map(|c| c.dyn_ref::<web_sys::HtmlInputElement>())
+                    .filter(|c| c.validity().bad_input())
+                    // CALADO-OK: caixa sem nome: a tela mostra a mensagem geral
+                    .map(|c| c.get_attribute("data-campo").unwrap_or_default()),
+            );
+        }
+        metade
+    }
+    #[cfg(app)]
+    {
+        let achadas = app::perguntar_ja(script_pela_metade(ids)).await;
+        // CALADO-OK: a pagina do aplicativo que nao responde tambem nao mostra nem salva nada
+        achadas.unwrap_or_default()
+    }
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    {
+        // CALADO-OK: fora da pagina nao ha' caixa nenhuma
+        let _ = ids;
+        Vec::new()
+    }
+}
+
+/// A caixa `id` esta' mesmo vazia: nada digitado, nem pela metade.
+pub(crate) async fn caixa_vazia(id: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.get_element_by_id(id))
+            .and_then(|c| c.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .is_some_and(|c| c.value().is_empty() && !c.validity().bad_input())
+    }
+    #[cfg(app)]
+    {
+        app::perguntar_ja::<bool>(script_caixa_vazia(id)).await == Some(true)
+    }
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    {
+        id.is_empty()
+    }
+}
+
 /// Liga a camera de tras no `video` `id`. `Err` leva o nome do erro do navegador (`NotAllowedError`...).
 pub(crate) async fn camera_ligar(id: &str) -> Result<(), String> {
     #[cfg(app)]
@@ -352,6 +575,15 @@ const CHAVE_SENSIVEL: &str = "android.content.extra.IS_SENSITIVE";
 enum Pedido {
     /// Abrir o discador (`ACTION_DIAL`): `tel:` so' com digitos.
     Discar { uri: String },
+    /// Abrir o aplicativo de e-mail (`ACTION_SENDTO`): `mailto:` so' com o endereco.
+    Escrever { uri: String },
+    /// Guardar em Downloads (`MediaStore`, Android 10 em diante) e, se pedido, abrir.
+    Salvar {
+        nome: String,
+        tipo: String,
+        conteudo: Vec<u8>,
+        abrir: bool,
+    },
     /// A folha de compartilhar (`ACTION_SEND` de texto).
     Compartilhar { titulo: String, texto: String },
     /// Imprimir a pagina pela impressao do sistema.
@@ -364,6 +596,17 @@ enum Pedido {
 impl Pedido {
     fn discar(fone: &str) -> Option<Self> {
         uri_de_discar(fone).map(|uri| Pedido::Discar { uri })
+    }
+    fn escrever(email: &str) -> Option<Self> {
+        uri_de_escrever(email).map(|uri| Pedido::Escrever { uri })
+    }
+    fn salvar(nome: &str, tipo: &str, conteudo: Vec<u8>, abrir: bool) -> Self {
+        Pedido::Salvar {
+            nome: nome_de_arquivo(nome),
+            tipo: tipo.into(),
+            conteudo,
+            abrir,
+        }
     }
     fn compartilhar(titulo: &str, texto: &str) -> Self {
         Pedido::Compartilhar {
@@ -395,6 +638,35 @@ fn uri_de_discar(fone: &str) -> Option<String> {
     }
     let mais = if fone.starts_with('+') { "+" } else { "" };
     Some(format!("tel:{mais}{digitos}"))
+}
+
+/// `mailto:` com o endereco e nada mais: `?` e `&` (que acrescentariam copia, assunto e corpo) vao codificados.
+#[cfg(any(test, all(app, target_os = "android")))]
+fn uri_de_escrever(email: &str) -> Option<String> {
+    let (nome, dominio) = email.trim().split_once('@')?;
+    (!nome.is_empty() && !dominio.is_empty()).then(|| {
+        format!(
+            "mailto:{}@{}",
+            crate::formato::codificar(nome),
+            crate::formato::codificar(dominio)
+        )
+    })
+}
+
+/// O nome do arquivo sem pedaco de caminho nem caractere que o sistema de arquivos recusa.
+#[cfg(any(test, all(app, target_os = "android")))]
+fn nome_de_arquivo(nome: &str) -> String {
+    let limpo: String = nome
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    let limpo = limpo.trim().trim_start_matches('.');
+    if limpo.is_empty() {
+        "arquivo".into()
+    } else {
+        limpo.into()
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -683,6 +955,41 @@ pub(crate) fn ouvir_uso(mexeu: impl Fn() + 'static) {
     drop(mexeu);
 }
 
+/// Ha' algo na tela que recarregar a pagina perderia.
+static PERDERIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A tela diz se ha' algo por salvar ([`segurar_a_pagina`] pergunta antes de perder).
+pub(crate) fn ha_o_que_perder(ha: bool) {
+    PERDERIA.store(ha, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// No navegador, F5 e fechar a aba com algo por salvar: ele pergunta antes. O texto da pergunta e' do navegador. No
+/// aplicativo nao ha' recarregar.
+pub(crate) fn segurar_a_pagina() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::closure::Closure;
+        use wasm_bindgen::JsCast;
+        let Some(janela) = web_sys::window() else {
+            return;
+        };
+        let ouvinte = Closure::<dyn FnMut(web_sys::BeforeUnloadEvent)>::new(
+            |e: web_sys::BeforeUnloadEvent| {
+                if PERDERIA.load(std::sync::atomic::Ordering::Relaxed) {
+                    e.prevent_default();
+                    // navegador antigo so' pergunta com isto
+                    e.set_return_value("1");
+                }
+            },
+        );
+        // CALADO-OK: sem o ouvinte o navegador recarrega sem perguntar, como sempre fez
+        let _ = janela
+            .add_event_listener_with_callback("beforeunload", ouvinte.as_ref().unchecked_ref());
+        // vive enquanto a pagina viver
+        ouvinte.forget();
+    }
+}
+
 /// O que conta como mexer na tela.
 #[cfg(any(test, target_arch = "wasm32"))]
 const EVENTOS_DE_USO: [&str; 3] = ["keydown", "pointerdown", "wheel"];
@@ -770,6 +1077,59 @@ pub(crate) fn rolar_na_borda(id: &str, x: f64, conta: fn(f64, f64, f64) -> f64) 
 #[cfg(any(test, app))]
 fn literal(v: impl serde::Serialize) -> String {
     serde_json::to_string(&v).unwrap_or_else(|_| "null".into())
+}
+
+#[cfg(any(test, app))]
+fn script_pela_metade(ids: &[&str]) -> String {
+    let ids: Vec<String> = ids.iter().copied().map(literal).collect();
+    format!(
+        "return [{}].map(i => document.getElementById(i)).filter(r => r).flatMap(r => [r, ...r.querySelectorAll('input')]).filter(c => c.validity && c.validity.badInput).map(c => c.getAttribute('data-campo') || '');",
+        ids.join(",")
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_caixa_vazia(id: &str) -> String {
+    format!(
+        "const c = document.getElementById({}); return !!c && c.value === '' && !c.validity.badInput;",
+        literal(id)
+    )
+}
+
+#[cfg(app)]
+const SCRIPT_GUARDAR_FOCO: &str = "(window.crm360Focos ||= []).push(document.activeElement);";
+
+#[cfg(app)]
+const SCRIPT_DEVOLVER_FOCO: &str =
+    "const e = (window.crm360Focos || []).pop(); if (e && e.isConnected && e.focus) e.focus();";
+
+/// `erro` = a caixa do primeiro campo recusado dentro de `raiz`.
+#[cfg(any(test, app))]
+const JS_CAIXA_DO_ERRO: &str = "const erro = raiz && [...raiz.querySelectorAll('.erro-campo')].filter(x => x.offsetWidth > 0).map(m => m.closest('.campo, .linha-ed, .item')).map(c => c && c.querySelector('input, select, textarea')).find(c => c);";
+
+#[cfg(any(test, app))]
+fn script_focar_na_folha(id: &str) -> String {
+    format!(
+        "const raiz = document.getElementById({}); {JS_CAIXA_DO_ERRO} const f = raiz && raiz.querySelector('.folha'); if (erro) erro.focus(); else if (f) {{ f.tabIndex = -1; f.focus(); }}",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_focar_no_erro(id: &str) -> String {
+    format!(
+        "const raiz = document.getElementById({}); {JS_CAIXA_DO_ERRO} if (erro) erro.focus();",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
+fn script_focar_ponta(id: &str, ultima: bool) -> String {
+    format!(
+        "const raiz = document.getElementById({}); const t = raiz ? [...raiz.querySelectorAll({})].filter(x => x.offsetWidth > 0) : []; const e = {ultima} ? t[t.length - 1] : t[0]; if (e) e.focus();",
+        literal(id),
+        literal(FOCAVEIS)
+    )
 }
 
 #[cfg(any(test, app))]
@@ -1024,7 +1384,7 @@ mod aparelho {
         let (tx, rx) = tokio::sync::oneshot::channel();
         dispatch(move |env, atividade, webview| {
             let ok = env
-                .with_local_frame(16, |env| atender(env, atividade, webview, &p))
+                .with_local_frame(32, |env| atender(env, atividade, webview, &p))
                 .is_ok();
             if !ok {
                 // uma excecao do Java fica pendente no ambiente ate' ser limpa
@@ -1044,23 +1404,22 @@ mod aparelho {
         p: &Pedido,
     ) -> jni::errors::Result<()> {
         match p {
-            Pedido::Discar { uri } => {
-                let texto = env.new_string(uri)?;
-                let uri = env
-                    .call_static_method(
-                        "android/net/Uri",
-                        "parse",
-                        "(Ljava/lang/String;)Landroid/net/Uri;",
-                        &[(&texto).into()],
-                    )?
-                    .l()?;
-                let acao = env.new_string("android.intent.action.DIAL")?;
-                let intencao = env.new_object(
-                    "android/content/Intent",
-                    "(Ljava/lang/String;Landroid/net/Uri;)V",
-                    &[(&acao).into(), (&uri).into()],
-                )?;
-                abrir(env, atividade, &intencao)
+            Pedido::Discar { uri } => abrir_uri(env, atividade, "android.intent.action.DIAL", uri),
+            Pedido::Escrever { uri } => {
+                abrir_uri(env, atividade, "android.intent.action.SENDTO", uri)
+            }
+            Pedido::Salvar {
+                nome,
+                tipo,
+                conteudo,
+                abrir,
+            } => {
+                let uri = salvar(env, atividade, nome, tipo, conteudo)?;
+                if *abrir && mostrar(env, atividade, &uri, tipo).is_err() {
+                    // nenhum aplicativo abre este tipo: o arquivo esta' guardado, e e' o que a tela diz
+                    env.exception_clear()?;
+                }
+                Ok(())
             }
             Pedido::Compartilhar { titulo, texto } => {
                 let acao = env.new_string("android.intent.action.SEND")?;
@@ -1164,6 +1523,146 @@ mod aparelho {
         }
     }
 
+    /// Uma intencao com a `acao` sobre a `uri`.
+    fn abrir_uri(
+        env: &mut JNIEnv,
+        atividade: &JObject,
+        acao: &str,
+        uri: &str,
+    ) -> jni::errors::Result<()> {
+        let texto = env.new_string(uri)?;
+        let uri = env
+            .call_static_method(
+                "android/net/Uri",
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[(&texto).into()],
+            )?
+            .l()?;
+        let acao = env.new_string(acao)?;
+        let intencao = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[(&acao).into(), (&uri).into()],
+        )?;
+        abrir(env, atividade, &intencao)
+    }
+
+    /// Grava em Downloads e devolve o endereco do arquivo. Falhou no meio: o pedaco gravado sai.
+    fn salvar<'a>(
+        env: &mut JNIEnv<'a>,
+        atividade: &JObject,
+        nome: &str,
+        tipo: &str,
+        conteudo: &[u8],
+    ) -> jni::errors::Result<JObject<'a>> {
+        let pasta = env
+            .get_static_field(
+                "android/provider/MediaStore$Downloads",
+                "EXTERNAL_CONTENT_URI",
+                "Landroid/net/Uri;",
+            )?
+            .l()?;
+        let valores = env.new_object("android/content/ContentValues", "()V", &[])?;
+        for (chave, valor) in [("_display_name", nome), ("mime_type", tipo)] {
+            let (chave, valor) = (env.new_string(chave)?, env.new_string(valor)?);
+            env.call_method(
+                &valores,
+                "put",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[(&chave).into(), (&valor).into()],
+            )?;
+        }
+        let arquivos = env
+            .call_method(
+                atividade,
+                "getContentResolver",
+                "()Landroid/content/ContentResolver;",
+                &[],
+            )?
+            .l()?;
+        let uri = env
+            .call_method(
+                &arquivos,
+                "insert",
+                "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
+                &[(&pasta).into(), (&valores).into()],
+            )?
+            .l()?;
+        if uri.is_null() {
+            return Err(jni::errors::Error::NullPtr("insert"));
+        }
+        if let Err(e) = escrever_em(env, &arquivos, &uri, conteudo) {
+            env.exception_clear()?;
+            env.call_method(
+                &arquivos,
+                "delete",
+                "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I",
+                &[
+                    (&uri).into(),
+                    (&JObject::null()).into(),
+                    (&JObject::null()).into(),
+                ],
+            )?;
+            return Err(e);
+        }
+        Ok(uri)
+    }
+
+    fn escrever_em(
+        env: &mut JNIEnv,
+        arquivos: &JObject,
+        uri: &JObject,
+        conteudo: &[u8],
+    ) -> jni::errors::Result<()> {
+        let saida = env
+            .call_method(
+                arquivos,
+                "openOutputStream",
+                "(Landroid/net/Uri;)Ljava/io/OutputStream;",
+                &[uri.into()],
+            )?
+            .l()?;
+        if saida.is_null() {
+            return Err(jni::errors::Error::NullPtr("openOutputStream"));
+        }
+        let bytes = env.byte_array_from_slice(conteudo)?;
+        env.call_method(&saida, "write", "([B)V", &[(&bytes).into()])?;
+        env.call_method(&saida, "close", "()V", &[])?;
+        Ok(())
+    }
+
+    /// Mostra o arquivo no aplicativo que souber abrir o tipo dele (so' leitura).
+    fn mostrar(
+        env: &mut JNIEnv,
+        atividade: &JObject,
+        uri: &JObject,
+        tipo: &str,
+    ) -> jni::errors::Result<()> {
+        // Intent.FLAG_GRANT_READ_URI_PERMISSION
+        const SO_LER: i32 = 1;
+        let acao = env.new_string("android.intent.action.VIEW")?;
+        let intencao = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;)V",
+            &[(&acao).into()],
+        )?;
+        let tipo = env.new_string(tipo)?;
+        env.call_method(
+            &intencao,
+            "setDataAndType",
+            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+            &[uri.into(), (&tipo).into()],
+        )?;
+        env.call_method(
+            &intencao,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[JValue::Int(SO_LER)],
+        )?;
+        abrir(env, atividade, &intencao)
+    }
+
     /// `activity.startActivity(intencao)`.
     fn abrir(env: &mut JNIEnv, atividade: &JObject, intencao: &JObject) -> jni::errors::Result<()> {
         env.call_method(
@@ -1213,6 +1712,11 @@ mod testes {
     #[test]
     fn os_scripts_so_levam_o_valor_como_literal() {
         so_como_literal(&script_focar(MALVADO), MALVADO);
+        so_como_literal(&script_pela_metade(&[MALVADO]), MALVADO);
+        so_como_literal(&script_caixa_vazia(MALVADO), MALVADO);
+        so_como_literal(&script_focar_na_folha(MALVADO), MALVADO);
+        so_como_literal(&script_focar_no_erro(MALVADO), MALVADO);
+        so_como_literal(&script_focar_ponta(MALVADO, true), MALVADO);
         so_como_literal(&script_copiar(MALVADO), MALVADO);
         so_como_literal(&script_abrir(MALVADO), MALVADO);
         so_como_literal(&script_prender(MALVADO, 3), MALVADO);
@@ -1380,7 +1884,10 @@ mod testes {
     #[test]
     fn fora_do_aplicativo_o_aparelho_nao_atende_e_a_tela_usa_o_link() {
         // no navegador o "Ligar" e' o link `tel:` e o compartilhar nao aparece; imprimir existe nos dois
-        assert_eq!([DISCA, COMPARTILHA, IMPRIME], [false, false, true]);
+        assert_eq!(
+            [DISCA, COMPARTILHA, PELO_APARELHO, IMPRIME],
+            [false, false, false, true]
+        );
         assert!(!discar("11 98765-4321"));
         assert!(!compartilhar(
             "Formulario",
@@ -1421,6 +1928,39 @@ mod testes {
             Pedido::imprimir(),
             Pedido::Imprimir {
                 nome: "gaiacrm360".into()
+            }
+        );
+        assert_eq!(
+            Pedido::escrever(" ana+loja@exemplo.com.br "),
+            Some(Pedido::Escrever {
+                uri: "mailto:ana%2Bloja@exemplo.com.br".into()
+            })
+        );
+        // nada do endereco vira copia, assunto ou corpo
+        assert_eq!(
+            uri_de_escrever("a@b.com?bcc=x@y.com&body=oi").as_deref(),
+            Some("mailto:a@b.com%3Fbcc%3Dx%40y.com%26body%3Doi")
+        );
+        assert_eq!(
+            [uri_de_escrever("ana"), uri_de_escrever("@b.com")],
+            [None, None]
+        );
+        for (nome, fica) in [
+            ("contrato assinado.pdf", "contrato assinado.pdf"),
+            ("../../etc/passwd", "_.._etc_passwd"),
+            ("a\\b:c*?.pdf", "a_b_c__.pdf"),
+            (" \n", "arquivo"),
+            ("...", "arquivo"),
+        ] {
+            assert_eq!(nome_de_arquivo(nome), fica);
+        }
+        assert_eq!(
+            Pedido::salvar("a/b.pdf", "application/pdf", vec![1, 2], true),
+            Pedido::Salvar {
+                nome: "a_b.pdf".into(),
+                tipo: "application/pdf".into(),
+                conteudo: vec![1, 2],
+                abrir: true
             }
         );
         // a chave que o Android le para esconder a copia na previa (ClipDescription.EXTRA_IS_SENSITIVE)

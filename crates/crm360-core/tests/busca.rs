@@ -12,11 +12,12 @@ use crm360_core::banco::Banco;
 use crm360_core::busca::{self, Fontes};
 use crm360_core::erro::Erro;
 use crm360_core::evento::Autor;
+use crm360_core::pessoa::Visao;
 use crm360_core::tarefa::Alcance;
 use crm360_core::{negocio, pessoa, tarefa, tempo, titular};
 use crm360_tipos::busca::ResultadoBusca;
 use crm360_tipos::negocio::{AlteraNegocio, NovoNegocio};
-use crm360_tipos::pessoa::{Contato, PessoaEntrada, TipoContato};
+use crm360_tipos::pessoa::{BuscaPessoas, Contato, PessoaEntrada, TipoContato};
 use crm360_tipos::tarefa::{AlteraTarefa, Concluir, EstadoTarefa, NovaTarefa};
 use crm360_tipos::titular::{CanalPedido, NovoPedido, PedidoAnonimizacao, TipoPedido};
 
@@ -158,6 +159,47 @@ async fn acento_caixa_e_palavras_fora_de_ordem() {
     assert_eq!(pessoas(&buscar(&b, "silva joão").await), ["João da Silva"]);
     // todas as palavras precisam estar: "joao prado" nao e' ninguem
     assert!(pessoas(&buscar(&b, "joao prado").await).is_empty());
+}
+
+/// A lista, os seletores, a contagem, a exportacao e o lote usam o mesmo filtro: tem de achar o que o topo acha.
+#[tokio::test]
+async fn a_lista_acha_as_palavras_soltas_como_a_busca_do_topo() {
+    let b = banco().await;
+    let agora = tempo::agora();
+    let visao = Visao { ver_pii: true };
+    let silva = pessoa_de(&b, "Maria da Silva").await;
+    pessoa_de(&b, "Maria Souza").await;
+    pessoa_de(&b, "Joao Silva").await;
+    for (q, acha) in [
+        ("maria silva", vec![silva]),
+        ("SILVA  maria", vec![silva]),
+        ("maria da silva", vec![silva]),
+        ("maria prado", vec![]),
+        ("maria %", vec![]),
+    ] {
+        let f = BuscaPessoas {
+            texto: q.into(),
+            ..Default::default()
+        };
+        let lista = pessoa::listar(&b, &f, visao, agora).await.unwrap();
+        let ids: Vec<i64> = lista.itens.iter().map(|p| p.id).collect();
+        assert_eq!(ids, acha, "lista: {q}");
+        let n = pessoa::contar(&b, &f, visao, agora).await.unwrap();
+        assert_eq!(n, acha.len() as i64, "contagem: {q}");
+        let topo = buscar(&b, q).await;
+        assert_eq!(pessoas(&topo).len(), acha.len(), "topo: {q}");
+    }
+    // texto comprido: o SQL nao cresce sem fim, e o que passa do teto ainda aperta a busca
+    for q in [
+        "maria ".repeat(5_000),
+        format!("{}zulmira", "maria ".repeat(25)),
+    ] {
+        let f = BuscaPessoas {
+            texto: q,
+            ..Default::default()
+        };
+        assert_eq!(pessoa::contar(&b, &f, visao, agora).await.unwrap(), 0);
+    }
 }
 
 #[tokio::test]

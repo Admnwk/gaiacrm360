@@ -19,6 +19,7 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::digitado::use_digitado;
 use crate::entrar::Falha;
 use crate::formato::nome_do_estagio;
 use crate::pessoas::{com_campo, condicoes, Filtro, FiltroCampo};
@@ -293,10 +294,18 @@ pub(crate) fn Editor(
 ) -> Element {
     let api = use_api();
     let alterar = edicao.alterar;
-    let mut nome = use_signal(|| edicao.nome.clone());
-    let mut compartilhado = use_signal(|| edicao.compartilhado);
-    let mut modo = use_signal(|| edicao.definicao.modo);
-    let mut linhas = use_signal(|| edicao.definicao.condicoes.clone());
+    // o mesmo segmento na mesma revisao, ou o mesmo filtro de partida: reencontra o que ficou digitado
+    let chave = match alterar {
+        Some((id, rev)) => format!("segmento-{id}-{rev}-"),
+        None => format!("segmento-novo-{:?}-", edicao.definicao),
+    };
+    let desistir = chave.clone();
+    let mut nome = use_digitado(format!("{chave}nome"), || edicao.nome.clone());
+    let mut compartilhado = use_digitado(format!("{chave}compartilhado"), || edicao.compartilhado);
+    let mut modo = use_digitado(format!("{chave}modo"), || edicao.definicao.modo);
+    let mut linhas = use_digitado(format!("{chave}linhas"), || {
+        edicao.definicao.condicoes.clone()
+    });
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let mut confirmar = use_signal(|| false);
@@ -329,9 +338,14 @@ pub(crate) fn Editor(
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["editor-segmento"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let r = match alterar {
             None => api
-                .enviar::<Criado, _>(
+                .gravar::<Criado, _>(
                     Metodo::Post,
                     "/segmentos",
                     &NovoSegmento {
@@ -339,19 +353,21 @@ pub(crate) fn Editor(
                         compartilhado: compartilhado(),
                         definicao: definicao(),
                     },
+                    "segmento-novo-",
                 )
                 .await
                 .map(|c| c.id),
             Some((id, rev)) => api
-                .fazer(
+                .gravar_sem_corpo(
                     Metodo::Put,
                     &format!("/segmentos/{id}"),
-                    Some(&AlteraSegmento {
+                    &AlteraSegmento {
                         nome: nome(),
                         compartilhado: compartilhado(),
                         definicao: definicao(),
                         rev,
-                    }),
+                    },
+                    format!("segmento-{id}-"),
                 )
                 .await
                 .map(|()| id),
@@ -373,7 +389,10 @@ pub(crate) fn Editor(
             .fazer::<()>(Metodo::Delete, &format!("/segmentos/{id}?rev={rev}"), None)
             .await
         {
-            Ok(()) => salvo.call(None),
+            Ok(()) => {
+                api.esquecer_digitado(&format!("segmento-{id}-"));
+                salvo.call(None);
+            }
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -393,7 +412,9 @@ pub(crate) fn Editor(
         .as_ref()
         .and_then(|e| e.do_campo("condicoes"))
         .map(str::to_string);
-    let sem_campos = e_salvar.clone().filter(|e| e.campos.is_empty());
+    let sem_campos = e_salvar
+        .clone()
+        .and_then(|e| e.sem_caixa(&["condicoes", "condicoes.*", "nome"]));
     let resp = responsaveis.read().clone().unwrap_or_default();
     let tags: Vec<String> = etiquetas
         .read()
@@ -407,7 +428,7 @@ pub(crate) fn Editor(
         div { class: "cartao editor-segmento", id: "editor-segmento",
             div { class: "secao",
                 h2 { if alterar.is_some() { {t("segmento.editor_editar")} } else { {t("segmento.editor_novo")} } }
-                button { class: "link", id: "fechar-segmento", onclick: move |_| fechar.call(()), {t("geral.fechar")} }
+                button { class: "link", id: "fechar-segmento", onclick: move |_| { api.esquecer_digitado(&desistir); fechar.call(()); }, {t("geral.fechar")} }
             }
             label { class: "campo",
                 span { {t("segmento.nome")} }

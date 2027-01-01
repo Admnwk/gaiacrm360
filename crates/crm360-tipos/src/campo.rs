@@ -227,3 +227,74 @@ pub struct BuscaCampos {
     /// Onde aparecem.
     pub alvo: AlvoCampo,
 }
+
+/// Pontos de milhar validos: primeiro grupo de 1 a 3 digitos, os outros de 3.
+fn milhar(inteiro: &str) -> bool {
+    let grupos: Vec<&str> = inteiro.split('.').collect();
+    grupos.len() > 1
+        && (1..=3).contains(&grupos[0].len())
+        && grupos[1..].iter().all(|g| g.len() == 3)
+        && grupos.iter().all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn digitos(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// O numero digitado: `12`, `-3`, `12,5`, `1.234,5`, `1234,5`; `12.5` (o ponto decimal sozinho) tambem. `1.234` e
+/// `12.345.678` sem virgula sao ambiguos (milhar ou decimal?) e voltam `campo.numero_ambiguo`. Sem notacao cientifica e
+/// ate' 15 digitos.
+pub fn ler_numero(t: &str) -> Result<f64, &'static str> {
+    let t = t.trim();
+    let (sinal, s) = match t.strip_prefix('-') {
+        Some(r) => (-1.0, r),
+        None => (1.0, t),
+    };
+    let canonico = match s.split_once(',') {
+        Some((inteiro, frac)) => {
+            if !digitos(frac) || !(digitos(inteiro) || milhar(inteiro)) {
+                return Err("campo.numero_invalido");
+            }
+            format!("{}.{frac}", inteiro.replace('.', ""))
+        }
+        None if milhar(s) => return Err("campo.numero_ambiguo"),
+        None => match s.split_once('.') {
+            Some((inteiro, frac)) if digitos(inteiro) && digitos(frac) => s.to_string(),
+            Some(_) => return Err("campo.numero_invalido"),
+            None if digitos(s) => s.to_string(),
+            None => return Err("campo.numero_invalido"),
+        },
+    };
+    if canonico.bytes().filter(u8::is_ascii_digit).count() > 15 {
+        return Err("campo.numero_invalido");
+    }
+    canonico
+        .parse::<f64>()
+        .map(|v| sinal * v)
+        .map_err(|_| "campo.numero_invalido")
+}
+
+/// O valor em reais digitado, em centavos: `2800`, `2.800`, `2.800,5`, `2800,50`, `R$ 2.800,00`. A virgula separa os
+/// centavos (ate' dois digitos); o ponto so' separa milhar. A mesma regra do valor do negocio na tela.
+pub fn ler_moeda(t: &str) -> Option<i64> {
+    let s: String = t
+        .trim()
+        .trim_start_matches("R$")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let (inteiro, frac) = s.split_once(',').unwrap_or((s.as_str(), ""));
+    if !(digitos(inteiro) || milhar(inteiro))
+        || frac.len() > 2
+        || !frac.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let reais: i64 = inteiro.replace('.', "").parse().ok()?;
+    let centavos: i64 = match frac.len() {
+        0 => 0,
+        1 => frac.parse::<i64>().ok()? * 10,
+        _ => frac.parse().ok()?,
+    };
+    reais.checked_mul(100)?.checked_add(centavos)
+}

@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::atencao::{FaixaAtencao, Onde};
+use crate::digitado::{use_digitado, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{
     classe_da_categoria, classe_do_estagio, cor_do_estagio, data, data_do_dia, dias_sem_contato,
@@ -340,7 +341,9 @@ fn FichaDe(id: i64) -> Element {
     let mut atencao = use_resource(move || async move {
         let _ = recarga_tarefas();
         let _ = recarga_negocios();
-        api.ler::<Atencao>(&format!("/pessoas/{id}/atencao")).await
+        api.ler::<Atencao>(&format!("/pessoas/{id}/atencao"))
+            .await
+            .map_err(|e| api.faltou(e))
     });
     let mut antigos = use_signal(Antigos::default);
     // a aba da linha do tempo sobrevive a recarga da ficha (anotar nao volta para "Tudo")
@@ -403,7 +406,10 @@ fn Conteudo(
     let folha_tarefa = use_context::<Signal<crate::tarefa::FolhaTarefa>>();
     let rascunho_tarefa = use_context::<Signal<crate::tarefa::RascunhoTarefa>>();
     let nome_para_tarefa = p.nome.clone();
-    let mut conversa = use_signal(|| false);
+    let digitados = use_context::<Signal<Digitados>>();
+    // a mensagem que ficou digitada abre a conversa de novo
+    let mut sem_email = use_signal(|| false);
+    let mut conversa = use_signal(|| digitados.peek().tem(&format!("whatsapp-{id}-")));
     // a conversa leva o numero e o nome: so' para quem escreve na ficha e ve dado pessoal, e com telefone na ficha
     let pode_whatsapp = pode_anotar
         && eu.perfil.pode(Permissao::DadoPessoalVer)
@@ -519,7 +525,20 @@ fn Conteudo(
                     }
                 }
                 if let Some(m) = email {
-                    a { class: "botao", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }
+                    if crate::plataforma::PELO_APARELHO {
+                        button {
+                            class: "botao",
+                            id: "escrever",
+                            onclick: { let m = m.clone(); move |_| crate::plataforma::escrever(&m, move |ok| sem_email.set(!ok)) },
+                            Icone { nome: NomeIcone::Email }
+                            {t("ficha.escrever")}
+                        }
+                        if sem_email() {
+                            small { class: "erro-campo", id: "sem-email", role: "status", {t("app.sem_email")} }
+                        }
+                    } else {
+                        a { class: "botao", id: "escrever", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }
+                    }
                 }
                 if eu.perfil.pode(Permissao::PessoaMesclar) {
                     Link { class: "botao", id: "mesclar", to: Rota::Mesclar { id }, {t("ficha.mesclar")} }
@@ -705,9 +724,24 @@ fn o_que_falta_gravar(agora: &str, gravado: &str) -> String {
 #[component]
 fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let api = use_api();
-    let mut texto = use_signal(String::new);
+    // sessao vencida ou outra tela: a nota continua na caixa quando a pessoa volta
+    let mut texto = use_digitado(format!("nota-{id}-texto"), String::new);
+    let digitados = use_context::<Signal<Digitados>>();
     // o meio fica escolhido depois de gravar: quem registra uma ligacao costuma registrar outra
-    let mut meio = use_signal(TipoRegistro::default);
+    let guardado = use_digitado(format!("nota-{id}-meio"), TipoRegistro::default);
+    let mut meio = use_signal(|| *guardado.peek());
+    use_effect(move || {
+        // o meio so' se guarda com texto na caixa: sozinho, nao ha' o que perder
+        let agora = if texto.read().trim().is_empty() {
+            TipoRegistro::default()
+        } else {
+            meio()
+        };
+        if *guardado.peek() != agora {
+            let mut guardado = guardado;
+            guardado.set(agora);
+        }
+    });
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 
@@ -726,8 +760,21 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
             // `criar` poe a chave
             chave_pedido: String::new(),
         };
+        let enviado = nota.texto.clone();
+        let gravou = move |_: &Value| {
+            // a tela pode ja' ter saido: na volta, a caixa so' traz o que a nota gravada nao levou
+            let mut digitados = digitados;
+            let mut d = digitados.write();
+            d.mudar_texto(&format!("nota-{id}-texto"), |agora| {
+                o_que_falta_gravar(agora, &enviado)
+            });
+            // sem texto, o meio sozinho nao e' algo por salvar
+            if !d.tem(&format!("nota-{id}-texto")) {
+                d.esquecer(&format!("nota-{id}-"));
+            }
+        };
         match api
-            .criar::<Value, _>(&format!("/pessoas/{id}/notas"), &nota)
+            .criar_e::<Value, _>(&format!("/pessoas/{id}/notas"), &nota, gravou)
             .await
         {
             Ok(_) => {
@@ -748,7 +795,7 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
         .as_ref()
         .and_then(|e| e.do_campo("texto"))
         .map(str::to_string);
-    let geral = e.filter(|e| e.campos.is_empty());
+    let geral = e.and_then(|e| e.sem_caixa(&["texto"]));
     rsx! {
         form {
             class: "nota",
@@ -945,13 +992,22 @@ fn Abas(resumo: Resumo360, corte: Signal<Corte>) -> Element {
 /// recorte novo: pagina pedida numa aba nunca entra em outra.
 #[component]
 fn Recorte(id: i64, corte: Corte) -> Element {
+    let filtro = filtro_do_corte(corte);
+    rsx! {
+        Historia { caminho: format!("/pessoas/{id}/eventos?{filtro}") }
+    }
+}
+
+/// Os eventos de `caminho` (ja' com o `?`), por dia, com "mais antigos". Quem usa troca a chave para reler.
+#[component]
+pub(crate) fn Historia(caminho: String) -> Element {
     let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
-    // o corte e' Copy: cada closure monta o filtro (a String nao deixaria o `mais` ser Copy)
+    // em sinal: a String nao deixaria o `mais` ser Copy
+    let caminho = use_signal(|| caminho);
     let primeira = use_resource(move || async move {
-        let f = filtro_do_corte(corte);
-        api.ler::<Pagina<Evento>>(&format!("/pessoas/{id}/eventos?{f}limite=20"))
+        api.ler::<Pagina<Evento>>(&format!("{caminho}limite=20"))
             .await
     });
     let mut seguintes = use_signal(|| (Vec::<Evento>::new(), None::<Option<i64>>));
@@ -964,11 +1020,8 @@ fn Recorte(id: i64, corte: Corte) -> Element {
         }
         carregando.set(true);
         erro.set(None);
-        let filtro = filtro_do_corte(corte);
         match api
-            .ler::<Pagina<Evento>>(&format!(
-                "/pessoas/{id}/eventos?{filtro}antes_de={c}&limite=30"
-            ))
+            .ler::<Pagina<Evento>>(&format!("{caminho}antes_de={c}&limite=30"))
             .await
         {
             Ok(p) => {

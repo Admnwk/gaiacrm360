@@ -17,6 +17,8 @@ use dioxus::prelude::*;
 use time::{Date, Duration, Weekday};
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
+use crate::digitado::{use_digitado, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{codificar, hora as hora_do_instante, ler_dia};
 use crate::icones::{Icone, NomeIcone};
@@ -47,6 +49,10 @@ pub(crate) struct RascunhoTarefa {
     pub(crate) hora: String,
     /// `None` = quem esta logado.
     pub(crate) responsavel: Option<i64>,
+    /// Como a folha abriu: a tarefa gravada, ou a nova em branco.
+    como_veio: Option<Box<RascunhoTarefa>>,
+    /// As tarefas novas pela metade que deram lugar a esta: voltam quando ela se resolve.
+    guardadas: Vec<RascunhoTarefa>,
 }
 
 impl RascunhoTarefa {
@@ -62,6 +68,7 @@ impl RascunhoTarefa {
             dia: dia.to_string(),
             ..Default::default()
         }
+        .lembrando_como_veio()
     }
 
     /// A tarefa gravada, para editar.
@@ -76,6 +83,48 @@ impl RascunhoTarefa {
             dia: t.dia.clone(),
             hora: t.hora.clone(),
             responsavel: Some(t.responsavel_id),
+            como_veio: None,
+            guardadas: Vec::new(),
+        }
+        .lembrando_como_veio()
+    }
+
+    /// Da' lugar ao `novo`; a tarefa nova em que ja' se escreveu fica guardada. Para a mesma pessoa e o mesmo negocio, e'
+    /// a guardada que abre: outra em branco convidaria a escrever tudo de novo.
+    pub(crate) fn dando_lugar_a(mut self, novo: Self) -> Self {
+        let mut guardadas = std::mem::take(&mut self.guardadas);
+        if self.editando.is_none() && self.digitou() {
+            guardadas.push(self);
+        }
+        let a_mesma = |g: &Self| (&g.pessoa, &g.negocio) == (&novo.pessoa, &novo.negocio);
+        if novo.editando.is_none() {
+            if let Some(onde) = guardadas.iter().rposition(a_mesma) {
+                let volta = guardadas.remove(onde);
+                return Self { guardadas, ..volta };
+            }
+        }
+        Self { guardadas, ..novo }
+    }
+
+    /// Esta se resolveu (gravada, excluida ou descartada): volta a que estava pela metade, ou uma folha limpa.
+    fn a_de_antes(mut self) -> Self {
+        // CALADO-OK: nenhuma guardada e' o caso comum, e a folha volta limpa
+        let volta = self.guardadas.pop().unwrap_or_default();
+        Self {
+            guardadas: self.guardadas,
+            ..volta
+        }
+    }
+
+    /// Ha' tarefa nova pela metade, ou mudanca por salvar, nesta ou nas guardadas.
+    pub(crate) fn perderia_algo(&self) -> bool {
+        self.digitou() || !self.guardadas.is_empty()
+    }
+
+    fn lembrando_como_veio(self) -> Self {
+        Self {
+            como_veio: Some(Box::new(self.clone())),
+            ..self
         }
     }
 
@@ -86,6 +135,27 @@ impl RascunhoTarefa {
             verbo_do_tipo(self.tipo).into()
         } else {
             t
+        }
+    }
+
+    /// A pessoa ja' escreveu alguma coisa na tarefa nova, ou mudou a que esta' editando.
+    pub(crate) fn digitou(&self) -> bool {
+        match &self.como_veio {
+            Some(antes) => {
+                let agora = Self {
+                    como_veio: None,
+                    // na edicao a busca aberta nao muda a tarefa; na nova, e' a pessoa que se procurava
+                    busca: if self.editando.is_some() {
+                        String::new()
+                    } else {
+                        self.busca.clone()
+                    },
+                    guardadas: Vec::new(),
+                    ..self.clone()
+                };
+                agora != **antes
+            }
+            None => !(self.titulo.trim().is_empty() && self.hora.is_empty()),
         }
     }
 
@@ -356,13 +426,15 @@ fn erro_do(campo: &str, local: &[(&str, &str)], servidor: Option<&ErroApi>) -> O
     servidor.and_then(|e| e.do_campo(campo)).map(str::to_string)
 }
 
-/// Abre a folha com o rascunho dado (troca o que estava).
+/// Abre a folha com o rascunho dado. A tarefa nova que estava pela metade fica guardada, e a edicao nao fecha com mudancas
+/// por salvar sem perguntar: aqui nada do que alguem escreveu se perde.
 pub(crate) fn abrir_folha(
     mut folha: Signal<FolhaTarefa>,
     mut rascunho: Signal<RascunhoTarefa>,
     novo: RascunhoTarefa,
 ) {
-    rascunho.set(novo);
+    let estava = rascunho.peek().clone();
+    rascunho.set(estava.dando_lugar_a(novo));
     folha.set(FolhaTarefa(true));
 }
 
@@ -378,6 +450,9 @@ pub(crate) fn Folha() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+    let mut excluindo = use_signal(|| false);
+    let mut descartando = use_signal(|| false);
+    let mut atalho = use_signal(|| 0_u32);
     let de_todos = eu.perfil.pode(Permissao::TarefaDeTodos);
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
 
@@ -407,16 +482,40 @@ pub(crate) fn Folha() -> Element {
     });
 
     // com o pedido no ar a folha nao fecha nem muda (`inert`): o que se digitasse ali nao iria, e salvar de novo criaria outro
+    // a edicao com mudancas pergunta antes de fechar: guardada com a folha fechada, ela voltaria como se fosse da tarefa
+    let mut resolver = move || {
+        let estava = rascunho.peek().clone();
+        rascunho.set(estava.a_de_antes());
+    };
     let mut fechar = move || {
-        if !enviando() {
-            folha.set(FolhaTarefa(false));
+        if enviando() {
+            return;
         }
+        let editando = rascunho.peek().editando.is_some();
+        if editando && rascunho.peek().digitou() {
+            excluindo.set(false);
+            descartando.set(true);
+            return;
+        }
+        let outra_espera = !rascunho.peek().guardadas.is_empty() && !rascunho.peek().digitou();
+        if editando || outra_espera {
+            resolver();
+        }
+        folha.set(FolhaTarefa(false));
     };
     let salvar = move |_| async move {
         if enviando() {
             return;
         }
         erro.set(None);
+        enviando.set(true);
+        let meia = crate::datas::conferir(&["folha-tarefa"]).await;
+        enviando.set(false);
+        if let Err(e) = meia {
+            locais.set(Vec::new());
+            erro.set(Some(e));
+            return;
+        }
         let r = rascunho.peek().clone();
         let resposta = if r.editando.is_some() {
             match r.alteracao(eu.id) {
@@ -439,7 +538,7 @@ pub(crate) fn Folha() -> Element {
                     // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim
                     let gravou = move |_: &Gravado| {
                         if *rascunho.peek() == r {
-                            rascunho.set(RascunhoTarefa::default());
+                            resolver();
                         }
                         recarga.write().0 += 1;
                     };
@@ -459,7 +558,7 @@ pub(crate) fn Folha() -> Element {
         };
         match resposta {
             Ok(_) => {
-                rascunho.set(RascunhoTarefa::default());
+                resolver();
                 folha.set(FolhaTarefa(false));
                 recarga.write().0 += 1;
             }
@@ -475,17 +574,19 @@ pub(crate) fn Folha() -> Element {
             return;
         }
         enviando.set(true);
+        erro.set(None);
         match api
             .fazer::<()>(Metodo::Delete, &format!("/tarefas/{id}?rev={rev}"), None)
             .await
         {
             Ok(()) => {
-                rascunho.set(RascunhoTarefa::default());
+                resolver();
                 folha.set(FolhaTarefa(false));
                 recarga.write().0 += 1;
             }
             Err(e) => erro.set(Some(e)),
         }
+        excluindo.set(false);
         enviando.set(false);
     };
 
@@ -493,7 +594,16 @@ pub(crate) fn Folha() -> Element {
     let e = erro();
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e.clone().and_then(|e| {
+        e.sem_caixa(&[
+            "dia",
+            "hora",
+            "negocio_id",
+            "pessoa_id",
+            "responsavel_id",
+            "titulo",
+        ])
+    });
     let editando = r.editando.is_some();
     let lista_achadas = achadas.read().clone().unwrap_or_default();
     let pessoas = responsaveis.read().clone().unwrap_or_default();
@@ -506,12 +616,15 @@ pub(crate) fn Folha() -> Element {
     let escolhido = dia_escolhido(&r.dia, hoje);
 
     rsx! {
-        div { class: "veu", onclick: move |_| fechar(),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             div { class: "folha", id: "folha-tarefa", role: "dialog", "aria-label": titulo_folha,
                 "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {titulo_folha} }
+                if !r.guardadas.is_empty() {
+                    p { class: "legenda", id: "tarefa-outra-espera", role: "status", {t("tarefa.outra_espera")} }
+                }
                 div { class: "campo",
                     span { {t("tarefa.tipo")} }
                     div { class: "chips", role: "radiogroup", "aria-label": t("tarefa.tipo"),
@@ -545,7 +658,7 @@ pub(crate) fn Folha() -> Element {
                             button {
                                 class: if r.dia == d.to_string() { "chip ativo" } else { "chip" },
                                 "data-atalho": chave,
-                                onclick: move |_| rascunho.write().dia = d.to_string(),
+                                onclick: move |_| { rascunho.write().dia = d.to_string(); atalho += 1; },
                                 {t(chave)}
                             }
                         }
@@ -553,26 +666,28 @@ pub(crate) fn Folha() -> Element {
                     div { class: "lado-a-lado",
                         label { class: "campo",
                             span { class: "so-leitor", {t("tarefa.dia")} }
-                            input {
+                            crate::datas::CaixaData {
                                 id: "tarefa-dia",
-                                r#type: "date",
-                                min: "{hoje}",
-                                value: "{r.dia}",
-                                oninput: move |ev| rascunho.write().dia = ev.value(),
+                                campo: "dia",
+                                min: hoje.to_string(),
+                                valor: r.dia.clone(),
+                                atalho: atalho(),
+                                erro: erro_de("dia"),
+                                ao_mudar: move |v| rascunho.write().dia = v,
                             }
                             if !escolhido.is_empty() { small { class: "legenda", id: "dia-escolhido", "{escolhido}" } }
-                            if let Some(m) = erro_de("dia") { small { class: "erro-campo", "{m}" } }
                         }
                         label { class: "campo",
                             span { {t("tarefa.hora")} }
-                            input {
+                            crate::datas::CaixaData {
                                 id: "tarefa-hora",
-                                r#type: "time",
-                                value: "{r.hora}",
-                                oninput: move |ev| rascunho.write().hora = ev.value(),
+                                campo: "hora",
+                                hora: true,
+                                valor: r.hora.clone(),
+                                erro: erro_de("hora"),
+                                ao_mudar: move |v| rascunho.write().hora = v,
                             }
                             small { class: "legenda", {t("tarefa.hora_dica")} }
-                            if let Some(m) = erro_de("hora") { small { class: "erro-campo", "{m}" } }
                         }
                     }
                 }
@@ -630,9 +745,32 @@ pub(crate) fn Folha() -> Element {
                 if let Some(e) = geral {
                     Falha { erro: e }
                 }
+                if excluindo() {
+                    Confirmar {
+                        marca: "tarefa-excluir",
+                        pergunta: t("tarefa.excluir_pergunta").replace("{titulo}", &r.titulo),
+                        sim: t("tarefa.excluir"),
+                        ocupado: enviando(),
+                        desistiu: move |_| excluindo.set(false),
+                        confirmou: excluir,
+                    }
+                }
+                if descartando() {
+                    Confirmar {
+                        marca: "tarefa-descartar",
+                        pergunta: t("edicao.descartar_pergunta"),
+                        sim: t("edicao.descartar"),
+                        ocupado: enviando(),
+                        desistiu: move |_| descartando.set(false),
+                        confirmou: move |_| {
+                            resolver();
+                            folha.set(FolhaTarefa(false));
+                        },
+                    }
+                }
                 div { class: "acoes fim",
                     if editando {
-                        button { class: "botao", id: "tarefa-excluir", disabled: enviando(), onclick: excluir, {t("tarefa.excluir")} }
+                        button { class: "botao", id: "tarefa-excluir", disabled: enviando() || excluindo(), onclick: move |_| { descartando.set(false); excluindo.set(true); }, {t("tarefa.excluir")} }
                         div { class: "espaco" }
                     }
                     button { class: "botao", id: "tarefa-fechar", onclick: move |_| fechar(), {t("geral.fechar")} }
@@ -665,7 +803,9 @@ pub(crate) fn LinhaTarefa(
     let folha = use_context::<Signal<FolhaTarefa>>();
     let rascunho = use_context::<Signal<RascunhoTarefa>>();
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
-    let mut concluindo = use_signal(|| false);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o "como foi?" que ficou digitado abre de novo
+    let mut concluindo = use_signal(|| digitados.peek().tem(&format!("resultado-{}-", tarefa.id)));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever)
@@ -771,7 +911,7 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
     let folha = use_context::<Signal<FolhaTarefa>>();
     let rascunho = use_context::<Signal<RascunhoTarefa>>();
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
-    let mut resultado = use_signal(String::new);
+    let mut resultado = use_digitado(format!("resultado-{}-texto", tarefa.id), String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = tarefa.id;
@@ -796,7 +936,12 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
                 resultado: resultado.peek().clone(),
             };
             match api
-                .enviar::<Gravado, _>(Metodo::Post, &format!("/tarefas/{id}/concluir"), &pedido)
+                .gravar::<Gravado, _>(
+                    Metodo::Post,
+                    &format!("/tarefas/{id}/concluir"),
+                    &pedido,
+                    format!("resultado-{id}-"),
+                )
                 .await
             {
                 Ok(_) => {
@@ -841,7 +986,7 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
             div { class: "acoes",
                 button { class: "botao cheio", id: "concluir-{id}", disabled: enviando(), onclick: move |_| concluir_so(false), {t("tarefa.concluir")} }
                 button { class: "botao", id: "concluir-proxima-{id}", disabled: enviando(), onclick: move |_| concluir(true), {t("tarefa.concluir_e_agendar")} }
-                button { class: "link", onclick: move |_| ao_terminar.call(()), {t("geral.cancelar")} }
+                button { class: "link", onclick: move |_| { api.esquecer_digitado(&format!("resultado-{id}-")); ao_terminar.call(()); }, {t("geral.cancelar")} }
             }
         }
     }
@@ -884,9 +1029,10 @@ pub(crate) fn ListaTarefas(
     });
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever);
-    let itens = match &*lista.read() {
-        Some(Ok(v)) => v.clone(),
-        _ => Vec::new(),
+    let (itens, lida, falhou) = match &*lista.read() {
+        Some(Ok(v)) => (v.clone(), true, None),
+        Some(Err(e)) => (Vec::new(), false, Some(e.clone())),
+        None => (Vec::new(), false, None),
     };
     let (abertas, feitas) = separar(itens);
 
@@ -903,7 +1049,8 @@ pub(crate) fn ListaTarefas(
                     }
                 }
             }
-            if abertas.is_empty() && feitas.is_empty() {
+            if let Some(e) = falhou { Falha { erro: e } }
+            if lida && abertas.is_empty() && feitas.is_empty() {
                 p { class: "suave", {t("tarefa.nenhuma")} }
             }
             for tarefa in abertas {
@@ -1109,6 +1256,35 @@ mod testes {
         let p = r.pedido(3).unwrap();
         assert_eq!((p.pessoa_id, p.negocio_id), (None, Some(9)));
         assert_eq!(p.titulo, "Ligar");
+    }
+
+    #[test]
+    fn a_tarefa_nova_pela_metade_espera_a_outra_se_resolver() {
+        let para = |titulo: &str, pessoa: Option<(i64, String)>| RascunhoTarefa {
+            titulo: titulo.into(),
+            ..RascunhoTarefa::para(pessoa, None, QUINTA)
+        };
+        let nova = |titulo: &str| para(titulo, None);
+        let da_ana = |titulo: &str| para(titulo, Some((7, "Ana".into())));
+        let gravada = RascunhoTarefa::de(&tarefa("2026-11-26", "10:00", false));
+        // comecei uma, editei outra, e no meio agendei uma terceira
+        let r = nova("primeira").dando_lugar_a(da_ana("segunda"));
+        let r = r.dando_lugar_a(gravada.clone());
+        // a edicao sem mudanca nao pergunta ao fechar, mas ha' o que perder ao sair
+        assert_eq!((r.digitou(), r.perderia_algo()), (false, true));
+        let r = r.a_de_antes();
+        assert_eq!((r.titulo.as_str(), r.perderia_algo()), ("segunda", true));
+        let r = r.a_de_antes();
+        assert_eq!(r, nova("primeira"));
+        assert_eq!(r.a_de_antes(), RascunhoTarefa::default());
+        // a que nao tem nada escrito, e a edicao, nao ficam guardadas
+        let r = nova("").dando_lugar_a(gravada.clone());
+        assert_eq!(r.dando_lugar_a(nova("x")), nova("x"));
+        // agendar de novo para a mesma pessoa abre a que estava pela metade, mesmo com outra na frente
+        let r = da_ana("pela metade").dando_lugar_a(da_ana(""));
+        assert_eq!(r, da_ana("pela metade"));
+        let r = r.dando_lugar_a(nova("")).dando_lugar_a(da_ana(""));
+        assert_eq!(r, da_ana("pela metade"));
     }
 
     #[test]

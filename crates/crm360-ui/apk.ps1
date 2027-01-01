@@ -53,6 +53,16 @@ try {
     $texto = [IO.File]::ReadAllText($gradle)
     if ($texto -notmatch 'versionCode = 1\b') { throw "o build.gradle.kts gerado nao tem 'versionCode = 1'" }
     [IO.File]::WriteAllText($gradle, ($texto -replace 'versionCode = 1\b', "versionCode = $codigo"))
+    # a pasta do aplicativo tem o cookie da sessao e o servidor pareado: nao vai para a copia do Google nem para outro
+    # aparelho (ate' o Android 11 quem manda e' `allowBackup`; do 12 em diante, tambem as regras)
+    $manifesto = Join-Path $projeto 'app/src/main/AndroidManifest.xml'
+    $texto = [IO.File]::ReadAllText($manifesto)
+    if (([regex]::Matches($texto, '<application ')).Count -ne 1 -or $texto -match 'allowBackup') { throw "o AndroidManifest.xml gerado mudou de forma" }
+    [IO.File]::WriteAllText($manifesto, $texto.Replace('<application ',
+            '<application android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/sem_copia" '))
+    $tudo = ('root', 'file', 'database', 'sharedpref', 'external' | ForEach-Object { "<exclude domain=`"$_`" path=`".`"/>" }) -join ''
+    [IO.File]::WriteAllText((Join-Path $projeto 'app/src/main/res/xml/sem_copia.xml'),
+        "<?xml version=`"1.0`" encoding=`"utf-8`"?><data-extraction-rules><cloud-backup>$tudo</cloud-backup><device-transfer>$tudo</device-transfer></data-extraction-rules>")
     $tarefa = if ($Release) { 'assembleRelease' } else { 'assembleDebug' }
     Push-Location $projeto
     try {

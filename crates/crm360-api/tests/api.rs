@@ -1548,7 +1548,10 @@ async fn tarefa_do_agendar_ao_concluir_e_o_hoje_pela_api() {
     assert_eq!(h.corpo["para_hoje"]["itens"][0]["hora"], "23:59");
     assert_eq!(h.corpo["interessados_novos"]["total"], 0);
     let n = api.get("/api/v1/tarefas/contagem", Some(&v)).await;
-    assert_eq!(n.corpo, json!({"atrasadas": 0, "hoje": 1}));
+    assert_eq!(
+        n.corpo,
+        json!({"atrasadas": 0, "hoje": 1, "fuso_minutos": -180})
+    );
     // concluir, concluir de novo (409), desfazer
     let r = api
         .enviar(
@@ -4779,6 +4782,35 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
         r.corpo["impressao"],
         crm360_core::rede::impressao(&c.autoridade)
     );
+}
+
+#[tokio::test]
+async fn o_fuso_e_do_administrador_e_a_sessao_de_todos_passa_a_ele() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let corpo = json!({"minutos": -240, "rev": 0});
+    for (metodo, c) in [("GET", json!(null)), ("PUT", corpo.clone())] {
+        let r = api.enviar(metodo, "/api/v1/fuso", Some(&gestor), c).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{metodo}");
+    }
+    let r = api.get("/api/v1/fuso", Some(&admin)).await;
+    assert_eq!(r.corpo, json!({"minutos": -180, "rev": 0}));
+    let ruim = json!({"minutos": -200, "rev": 0});
+    let r = api.enviar("PUT", "/api/v1/fuso", Some(&admin), ruim).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "minutos");
+    let r = api
+        .enviar("PUT", "/api/v1/fuso", Some(&admin), corpo.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let r = api.enviar("PUT", "/api/v1/fuso", Some(&admin), corpo).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "a revisao velha");
+    let r = api.get("/api/v1/eu", Some(&gestor)).await;
+    assert_eq!(r.corpo["fuso_minutos"], -240, "{:?}", r.corpo);
+    // e quem ja' estava com a tela aberta sabe pelo pedido de cada minuto
+    let r = api.get("/api/v1/tarefas/contagem", Some(&gestor)).await;
+    assert_eq!(r.corpo["fuso_minutos"], -240, "{:?}", r.corpo);
 }
 
 #[tokio::test]

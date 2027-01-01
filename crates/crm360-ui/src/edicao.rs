@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use crm360_tipos::campo::ValorCampo;
+use crm360_tipos::campo::{ler_moeda, ler_numero, TipoCampo, ValorCampo};
 use crm360_tipos::consulta::{
     ConsultaCep, ConsultaCnpj, EmpresaConsultada, EnderecoConsultado, EstadoConsulta,
     PedidoConsulta,
@@ -314,6 +314,369 @@ impl RascunhoEdicao {
     pub(crate) fn mudou(&self) -> bool {
         self.atual.entrada(false) != self.original.entrada(false)
     }
+
+    /// As mudancas desta pessoa por cima da ficha de agora (`nova`), que outra pessoa gravou no meio. O que so' um dos
+    /// dois mudou fica como ele deixou; onde os dois mudaram a mesma coisa fica o desta pessoa, e o nome do campo volta
+    /// na lista para ela conferir. Se o que ela mudou ja' esta' gravado (a resposta se perdeu), nao sobra nada a salvar e
+    /// a lista vem vazia.
+    pub(crate) fn sobre(&self, nova: Edicao) -> (Self, Vec<String>) {
+        let (antes, meu) = (&self.original, &self.atual);
+        let mut fica = nova.clone();
+        let mut dos_dois: Vec<String> = Vec::new();
+        // os nomes com que a tela mostra os campos
+        let pj = meu.tipo == TipoPessoa::Juridica;
+        // o servidor arruma o que grava (espacos, pontuacao): `$mesmo` compara o digitado com o arrumado
+        macro_rules! simples {
+            ($($campo:ident, $mesmo:expr, $nome:expr;)*) => {$(
+                if meu.$campo != antes.$campo && !$mesmo(&meu.$campo, &nova.$campo) {
+                    if nova.$campo != antes.$campo {
+                        dos_dois.push($nome.to_string());
+                    }
+                    fica.$campo = meu.$campo.clone();
+                }
+            )*};
+        }
+        simples! {
+            tipo, PartialEq::eq, t("campo.tipo");
+            nome, mesmo_texto, if pj { t("edicao.razao_social") } else { t("novo.nome") };
+            fantasia, mesmo_texto, if pj { t("edicao.fantasia") } else { t("edicao.apelido") };
+            documento, mesmo_documento, if pj { t("ficha.cnpj") } else { t("ficha.cpf") };
+            nascimento, PartialEq::eq, if pj { t("ficha.fundacao") } else { t("ficha.nascimento") };
+            estagio, PartialEq::eq, t("campo.estagio");
+            origem, mesmo_texto, t("campo.origem");
+            responsavel_id, PartialEq::eq, t("campo.responsavel_id");
+            observacao, mesma_observacao, t("campo.observacao");
+        }
+        if fica.responsavel_id == meu.responsavel_id {
+            fica.responsavel_nome = meu.responsavel_nome.clone();
+        }
+        juntar(&antes.tags, &meu.tags, &mut fica.tags, |a, b| a == b);
+        if juntar_contatos(antes, meu, &mut fica, &mut dos_dois) {
+            dos_dois.push(t("campo.contatos").to_string());
+        }
+        if juntar_enderecos(antes, meu, &mut fica) {
+            dos_dois.push(t("campo.enderecos").to_string());
+        }
+        if juntar_vinculos(antes, meu, &mut fica) {
+            dos_dois.push(t("campo.vinculos").to_string());
+        }
+        for (chave, valor) in meu.campos_mudados() {
+            match nova.campos.iter().find(|c| c.chave == chave) {
+                Some(n) if mesmo_valor(n.tipo, &n.valor, &valor) => (),
+                Some(n) => {
+                    if Some(&n.valor) != meu.campos_gravados.get(&chave) {
+                        dos_dois.push(n.rotulo.clone());
+                    }
+                    fica.mudar_campo(&chave, valor);
+                }
+                // o campo saiu da ficha: o que se digitou nele nao tem onde ficar
+                None => dos_dois.extend(
+                    meu.campos
+                        .iter()
+                        .filter(|c| c.chave == chave)
+                        .map(|c| c.rotulo.clone()),
+                ),
+            }
+        }
+        let fica = Self {
+            original: nova,
+            atual: fica,
+        };
+        (fica, dos_dois)
+    }
+
+    /// O que a pessoa mudou ja' esta' na ficha de agora.
+    fn ja_gravado(&self, nova: Edicao) -> bool {
+        let (fica, dos_dois) = self.sobre(nova);
+        !fica.mudou() && dos_dois.is_empty()
+    }
+}
+
+/// Leva para `fica` o que `meu` pos e tirou em relacao a `antes`.
+fn juntar<T: Clone>(antes: &[T], meu: &[T], fica: &mut Vec<T>, mesmo: impl Fn(&T, &T) -> bool) {
+    let tem = |lista: &[T], x: &T| lista.iter().any(|y| mesmo(x, y));
+    fica.retain(|x| !tem(antes, x) || tem(meu, x));
+    for x in meu {
+        if !tem(antes, x) && !tem(fica, x) {
+            fica.push(x.clone());
+        }
+    }
+}
+
+/// Os contatos: o que ja' existia tem numero, e cada parte dele se junta por si (mudar o rotulo nao traz de volta o
+/// numero antigo). O nome do tipo entra em `dos_dois` quando os dois mudaram a mesma parte; `true` = um tirou o contato
+/// em que o outro mexeu.
+fn juntar_contatos(
+    antes: &Edicao,
+    meu: &Edicao,
+    fica: &mut Edicao,
+    dos_dois: &mut Vec<String>,
+) -> bool {
+    let mut um_tirou = false;
+    for era in &antes.contatos {
+        let meu = meu.contatos.iter().find(|c| c.id == era.id);
+        let dele = fica.contatos.iter().position(|c| c.id == era.id);
+        match (meu, dele) {
+            (None, None) => (),
+            (None, Some(i)) => {
+                let n = fica.contatos.remove(i);
+                um_tirou |= (n.tipo, &n.valor, &n.rotulo) != (era.tipo, &era.valor, &era.rotulo);
+            }
+            (Some(c), None) => {
+                let mexi = (c.tipo, &c.valor, &c.rotulo) != (era.tipo, &era.valor, &era.rotulo);
+                um_tirou |= mexi || (c.principal && !era.principal);
+                if mexi {
+                    fica.contatos.push(Contato {
+                        id: None,
+                        ..c.clone()
+                    });
+                }
+            }
+            (Some(c), Some(i)) => {
+                let n = &mut fica.contatos[i];
+                let mut os_dois = false;
+                if (c.tipo, &c.valor) != (era.tipo, &era.valor) && !mesmo_contato(c, n) {
+                    os_dois |= (n.tipo, &n.valor) != (era.tipo, &era.valor);
+                    (n.tipo, n.valor) = (c.tipo, c.valor.clone());
+                }
+                if c.rotulo != era.rotulo && !mesmo_texto(&c.rotulo, &n.rotulo) {
+                    os_dois |= n.rotulo != era.rotulo;
+                    n.rotulo = c.rotulo.clone();
+                }
+                if os_dois {
+                    dos_dois.push(nome_do_contato(c.tipo).to_string());
+                }
+            }
+        }
+    }
+    for c in meu.contatos.iter().filter(|c| c.id.is_none()) {
+        if !fica.contatos.iter().any(|n| mesmo_contato(n, c)) {
+            fica.contatos.push(c.clone());
+        }
+    }
+    // um principal por tipo: vale o que esta pessoa marcou
+    for c in meu.contatos.iter().filter(|c| c.principal) {
+        if antes.contatos.iter().any(|a| a.id == c.id && a.principal) {
+            continue;
+        }
+        let i = (fica
+            .contatos
+            .iter()
+            .position(|n| n.id.is_some() && n.id == c.id))
+        .or_else(|| fica.contatos.iter().position(|n| mesmo_contato(n, c)));
+        if let Some(i) = i {
+            fica.principal_contato(i);
+        }
+    }
+    um_tirou
+}
+
+/// Qual endereco de `antes` cada um da `lista` era (indices). Endereco nao tem numero: o igual e' o mesmo; o que saiu e o
+/// novo que esta' no lugar dele e' uma correcao do texto. Novo no fim da lista nao era nenhum.
+fn que_endereco_era(antes: &[Endereco], lista: &[Endereco]) -> Vec<(usize, usize)> {
+    let onde = |l: &[Endereco], x: &Endereco| l.iter().position(|y| mesmo_endereco(x, y));
+    let mut pares: Vec<(usize, usize)> = (antes.iter().enumerate())
+        .filter_map(|(i, a)| onde(lista, a).map(|j| (i, j)))
+        .collect();
+    let (mut i, mut j) = (0, 0);
+    while let (Some(a), Some(x)) = (antes.get(i), lista.get(j)) {
+        let (ficou, ja_havia) = (onde(lista, a).is_some(), onde(antes, x).is_some());
+        if !ficou && !ja_havia {
+            pares.push((i, j));
+        }
+        // so' um dos dois saiu do lugar: o outro espera o seu par
+        i += usize::from(ja_havia || !ficou);
+        j += usize::from(ficou || !ja_havia);
+    }
+    pares
+}
+
+/// Como [`que_endereco_era`], na lista que o servidor devolve com o principal na frente: ali o lugar nao diz nada. Alem
+/// do igual, so' casa o que parece correcao: o unico mudado na mesma rua ou no mesmo CEP. Na duvida nao casa.
+fn o_que_o_outro_fez(antes: &[Endereco], nova: &[Endereco]) -> Vec<(usize, usize)> {
+    let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
+    let perto = |a: &Endereco, b: &Endereco| {
+        let cep = so_digitos(&a.cep);
+        (!cep.is_empty() && cep == so_digitos(&b.cep))
+            || (!a.logradouro.trim().is_empty() && mesmo_texto(&a.logradouro, &b.logradouro))
+    };
+    let mut pares = Vec::new();
+    for (i, a) in antes.iter().enumerate() {
+        if let Some(j) = nova.iter().position(|n| mesmo_endereco(n, a)) {
+            pares.push((i, j));
+            continue;
+        }
+        let mut dele = (nova.iter().enumerate()).filter(|(_, n)| !tem(antes, n) && perto(a, n));
+        if let (Some((j, n)), None) = (dele.next(), dele.next()) {
+            let disputam = antes.iter().filter(|o| !tem(nova, o) && perto(o, n));
+            if disputam.count() == 1 {
+                pares.push((i, j));
+            }
+        }
+    }
+    pares
+}
+
+/// Os enderecos nao tem numero: cada um se reconhece pelo que diz. `true` = os dois mexeram no mesmo.
+fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
+    let (antes, meu, nova) = (&antes.enderecos, &meu.enderecos, fica.enderecos.clone());
+    let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
+    // um endereco que nem estava la' nem e' meu: o outro pos, ou e' o que ele fez do que estava la'
+    let dele = nova.iter().any(|n| !tem(antes, n) && !tem(meu, n));
+    let sumiu = antes.iter().any(|e| !tem(meu, e) && !tem(&nova, e));
+    juntar(antes, meu, &mut fica.enderecos, mesmo_endereco);
+    let mut os_dois = sumiu && (dele || fica.enderecos.len() > nova.len());
+
+    // o principal: quem corrigiu o texto dele nao escolheu outro
+    let era_o_principal = antes.iter().position(|a| a.principal);
+    let meus = que_endereco_era(antes, meu);
+    let os_dele = o_que_o_outro_fez(antes, &nova);
+    let escolha = |lista: &[Endereco], pares: &[(usize, usize)]| {
+        let j = lista.iter().position(|e| e.principal)?;
+        let era = pares.iter().find(|p| p.1 == j).map(|p| p.0);
+        (era.is_none() || era != era_o_principal).then_some((lista[j].clone(), era))
+    };
+    let meu_principal = meu.iter().find(|e| e.principal).cloned();
+    let fica_este = match (escolha(meu, &meus), escolha(&nova, &os_dele)) {
+        (None, None) => meu_principal
+            .filter(|e| tem(&fica.enderecos, e))
+            .map(|e| (e, None)),
+        (Some(minha), None) => {
+            // o principal dele tem outro texto: parece a correcao do que ja' era, mas pode ser um endereco que ele escolheu
+            os_dois |= nova
+                .iter()
+                .any(|e| e.principal && !tem(antes, e) && !mesmo_endereco(e, &minha.0));
+            Some(minha)
+        }
+        // cada um escolheu o seu: fica o desta pessoa, com o aviso
+        (Some((e, era)), Some((d, era_dele))) => {
+            let o_mesmo = mesmo_endereco(&e, &d) || (era.is_some() && era == era_dele);
+            os_dois |= era_o_principal.is_some() && !o_mesmo;
+            Some((e, era))
+        }
+        // so' o outro escolheu: vale a dele. Saiu, ou mudou de texto, com o que esta pessoa fez: nao se adivinha qual e'
+        (None, Some((d, _))) => {
+            os_dois |= (meu_principal.iter()).any(|e| !tem(antes, e));
+            if tem(&fica.enderecos, &d) {
+                Some((d, None))
+            } else {
+                os_dois = true;
+                meu_principal.map(|e| (e, None))
+            }
+        }
+    };
+    if let Some((e, era)) = fica_este {
+        let onde = |x: &Endereco| fica.enderecos.iter().position(|n| mesmo_endereco(n, x));
+        let i = onde(&e).or_else(|| {
+            // o que esta pessoa escolheu tem outro texto agora: parece correcao do outro, e quem confere e' ela
+            os_dois = true;
+            let j = os_dele.iter().find(|p| Some(p.0) == era)?.1;
+            onde(&nova[j])
+        });
+        if let Some(i) = i {
+            fica.principal_endereco(i);
+        }
+    }
+    os_dois
+}
+
+/// Um vinculo por empresa: o cargo mudado volta para a mesma. `true` = os dois mexeram no mesmo.
+fn juntar_vinculos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
+    // esta pessoa tirou o vinculo em que o outro mudou o cargo
+    let mut os_dois = antes.vinculos.iter().any(|a| {
+        let e_este = |v: &&LinhaVinculo| v.empresa_id == a.empresa_id;
+        !meu.vinculos.iter().any(|v| e_este(&v))
+            && (fica.vinculos.iter().find(e_este)).is_some_and(|n| n.cargo != a.cargo)
+    });
+    juntar(
+        &antes.vinculos,
+        &meu.vinculos,
+        &mut fica.vinculos,
+        |a, b| a.empresa_id == b.empresa_id,
+    );
+    for v in &meu.vinculos {
+        let era = antes.vinculos.iter().find(|a| a.empresa_id == v.empresa_id);
+        if era.is_some_and(|a| a.cargo == v.cargo) {
+            continue;
+        }
+        match fica
+            .vinculos
+            .iter_mut()
+            .find(|n| n.empresa_id == v.empresa_id)
+        {
+            Some(n) if mesmo_texto(&n.cargo, &v.cargo) => (),
+            Some(n) => {
+                os_dois |= era.is_none_or(|a| a.cargo != n.cargo);
+                n.cargo = v.cargo.clone();
+            }
+            // o outro tirou o vinculo em que esta pessoa mudou o cargo
+            None => {
+                os_dois = true;
+                fica.vinculos.push(v.clone());
+            }
+        }
+    }
+    os_dois
+}
+
+/// O mesmo texto de uma linha: o servidor tira os espacos que sobram.
+fn mesmo_texto(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+fn mesma_observacao(a: &str, b: &str) -> bool {
+    a.trim() == b.trim()
+}
+
+/// O mesmo CPF ou CNPJ (que tem letra), com ou sem a pontuacao.
+fn mesmo_documento(a: &str, b: &str) -> bool {
+    let limpo = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect()
+    };
+    limpo(a) == limpo(b)
+}
+
+/// O mesmo valor de campo customizado: "R$ 1.500" digitado na moeda volta "1.500,00". So' numero e moeda se comparam pelo
+/// valor (no texto, "007" e "7" sao dois), com a leitura do servidor: o que ele recusa nao e' igual a nada.
+fn mesmo_valor(tipo: TipoCampo, a: &str, b: &str) -> bool {
+    let pelo_valor = || match tipo {
+        TipoCampo::Numero => matches!((ler_numero(a), ler_numero(b)), (Ok(x), Ok(y)) if x == y),
+        TipoCampo::Moeda => ler_moeda(a).is_some_and(|x| ler_moeda(b) == Some(x)),
+        _ => false,
+    };
+    mesmo_texto(a, b) || pelo_valor()
+}
+
+/// O mesmo telefone ou e-mail, com ou sem a mascara que o servidor poe.
+fn mesmo_contato(a: &Contato, b: &Contato) -> bool {
+    if a.tipo != b.tipo {
+        return false;
+    }
+    if a.tipo.e_telefone() {
+        so_digitos(&a.valor) == so_digitos(&b.valor)
+    } else {
+        a.valor.trim().eq_ignore_ascii_case(b.valor.trim())
+    }
+}
+
+/// O mesmo endereco: o servidor grava o CEP so' com digitos, a UF em maiuscula e os textos sem espaco sobrando.
+fn mesmo_endereco(a: &Endereco, b: &Endereco) -> bool {
+    let limpo = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    so_digitos(&a.cep) == so_digitos(&b.cep)
+        && a.uf.trim().eq_ignore_ascii_case(b.uf.trim())
+        && [
+            (&a.rotulo, &b.rotulo),
+            (&a.logradouro, &b.logradouro),
+            (&a.numero, &b.numero),
+            (&a.complemento, &b.complemento),
+            (&a.bairro, &b.bairro),
+            (&a.cidade, &b.cidade),
+        ]
+        .into_iter()
+        .all(|(x, y)| limpo(x) == limpo(y))
 }
 
 /// Os rascunhos de edicao, por ficha.
@@ -390,6 +753,18 @@ fn endereco_vazio(e: &Endereco) -> bool {
     ]
     .iter()
     .all(|c| c.trim().is_empty())
+}
+
+/// A linha em que se pediu a busca do CEP, no lugar `i` de agora (`None` = saiu). Enquanto a resposta vinha, ela pode ter
+/// mudado de CEP.
+fn linha_do_cep<'a>(
+    linhas: &'a mut [Endereco],
+    i: Option<usize>,
+    cep: &str,
+) -> Option<&'a mut Endereco> {
+    linhas
+        .get_mut(i?)
+        .filter(|e| so_digitos(&e.cep) == so_digitos(cep))
 }
 
 /// Usa o endereco que a consulta achou, so' nos campos vazios da linha. Devolve quantos campos mudaram.
@@ -485,10 +860,29 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let catalogo = use_context::<Signal<Catalogo>>();
     let rascunhos = use_context::<Signal<Rascunhos>>();
     let base = use_signal(|| Edicao::da_ficha(&f));
+    // o nome de cada linha de endereco (endereco nao tem numero) e o proximo: removida uma, a busca de CEP da outra segue
+    let mut chaves: ChavesDasLinhas = use_hook(|| CopyValue::new((Vec::new(), 0)));
     let id = f.pessoa.id;
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
+    crate::folha::use_foco_no_erro("edicao", erro);
     let mut descartando = use_signal(|| false);
+    // a ficha mudou no servidor e o que esta pessoa tinha mudado ja' esta' la' (a resposta do Salvar se perdeu)
+    let ja_gravado = use_hook(|| {
+        let agora = base.peek().clone();
+        let feito = rascunhos
+            .peek()
+            .0
+            .get(&id)
+            .is_some_and(|r| r.mudou() && r.original.rev != agora.rev && r.ja_gravado(agora));
+        if feito {
+            let mut w = rascunhos;
+            w.write().0.remove(&id);
+        }
+        feito
+    });
+    // os campos que os dois mudaram, depois de trazer as mudancas para a ficha de agora
+    let mut dos_dois = use_signal(|| None::<Vec<String>>);
     // o rascunho que ja' existia quando a tela abriu (a pessoa saiu no meio e voltou)
     let veio_de_antes = use_hook(|| {
         rascunhos
@@ -547,11 +941,25 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["ed-dados", "ed-campos"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
+        let enviado = r.clone();
+        let gravou = move |_: &Gravado| {
+            // a tela pode ja' ter saido: o rascunho gravado sai mesmo assim
+            let mut w = rascunhos;
+            if w.peek().0.get(&id) == Some(&enviado) {
+                w.write().0.remove(&id);
+            }
+        };
         match api
-            .enviar::<Gravado, _>(
+            .enviar_e::<Gravado, _>(
                 Metodo::Put,
                 &format!("/pessoas/{id}"),
                 &r.atual.entrada(ignorar),
+                gravou,
             )
             .await
         {
@@ -571,15 +979,55 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
             .and_then(|e| e.do_campo(campo))
             .map(str::to_string)
     };
+    let chaves_das_linhas = {
+        let mut c = chaves.write();
+        while c.0.len() < ed.enderecos.len() {
+            let nova = c.1;
+            c.0.push(nova);
+            c.1 += 1;
+        }
+        c.0.truncate(ed.enderecos.len());
+        c.0.clone()
+    };
     let conflito = e.as_ref().is_some_and(|e| e.codigo == "geral.conflito");
+    let talvez_gravado = e.as_ref().is_some_and(|e| e.talvez_gravado);
     let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
     let geral = e
         .clone()
-        .filter(|e| e.codigo != "geral.conflito" && e.parecidas.is_empty());
+        .filter(|e| e.codigo != "geral.conflito" && e.parecidas.is_empty())
+        .map(|e| {
+            // o que nao tem caixa na tela se diz aqui embaixo
+            e.sem_caixa_com(
+                &[
+                    "nome",
+                    "fantasia",
+                    "documento",
+                    "nascimento",
+                    "estagio",
+                    "origem",
+                    "responsavel_id",
+                    "observacao",
+                    "tags",
+                    "contatos.*",
+                    "enderecos.*.bairro",
+                    "enderecos.*.cep",
+                    "enderecos.*.cidade",
+                    "enderecos.*.complemento",
+                    "enderecos.*.logradouro",
+                    "enderecos.*.numero",
+                    "enderecos.*.rotulo",
+                    "enderecos.*.uf",
+                    "vinculos.*",
+                ],
+                &ed.campos,
+            )
+            .unwrap_or(e)
+        });
     let pj = ed.tipo == TipoPessoa::Juridica;
     let opcoes_resp = opcoes_de_responsavel(&responsaveis.read().clone().unwrap_or_default(), &ed);
     let todas_etiquetas = etiquetas.read().clone().unwrap_or_default();
     let mudou = r.mudou();
+    let r_velho = r.clone();
     let cat = catalogo();
     let consulta = estado_consulta.read().unwrap_or(false) && !ed.mascarado;
 
@@ -587,15 +1035,41 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
         div { class: "cabeca",
             h1 { {t("edicao.titulo")} }
         }
-        if veio_de_antes {
+        // depois de trazer as mudancas, o aviso de baixo ja' diz tudo
+        if veio_de_antes && dos_dois().is_none() {
             div { class: "aviso", id: "rascunho-restaurado",
                 span { {t("edicao.continuando")} }
             }
         }
         if desatualizado {
             div { class: "aviso", id: "rascunho-velho",
-                span { {t("edicao.desatualizado")} " "
-                    button { r#type: "button", class: "link", onclick: move |_| sair(), {t("edicao.descartar")} }
+                div {
+                    p { style: "margin:0 0 8px", {t("edicao.desatualizado")} }
+                    div { class: "acoes",
+                        button { r#type: "button", class: "botao cheio pequeno", id: "trazer-mudancas",
+                            onclick: move |_| {
+                                let mut w = rascunhos;
+                                let (novo, nomes) = r_velho.sobre(base.peek().clone());
+                                w.write().0.insert(id, novo);
+                                dos_dois.set(Some(nomes));
+                                erro.set(None);
+                            },
+                            {t("edicao.trazer")}
+                        }
+                        button { r#type: "button", class: "botao pequeno", id: "descartar-velho", onclick: move |_| descartando.set(true), {t("edicao.descartar")} }
+                    }
+                }
+            }
+        }
+        if ja_gravado {
+            div { class: "aviso ok", id: "ja-gravado", role: "status", {t("edicao.ja_gravado")} }
+        }
+        if let Some(nomes) = dos_dois() {
+            div { class: "aviso", id: "mudancas-trazidas", role: "status",
+                if nomes.is_empty() {
+                    {t("edicao.trazidas")}
+                } else {
+                    {t("edicao.trazidas_dos_dois").replace("{campos}", &nomes.join(", "))}
                 }
             }
         }
@@ -640,10 +1114,14 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                                 readonly: ed.mascarado, value: "{ed.documento}",
                                 oninput: move |v| mexer(rascunhos, base, |e| e.documento = v.value()) }
                         }
-                        Campo { rotulo: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") }, erro: do_campo("nascimento"),
-                            input { id: "ed-nascimento", r#type: if ed.mascarado { "text" } else { "date" },
-                                readonly: ed.mascarado, value: "{ed.nascimento}",
-                                oninput: move |v| mexer(rascunhos, base, |e| e.nascimento = v.value()) }
+                        Campo { rotulo: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") }, erro: None,
+                            if ed.mascarado {
+                                input { id: "ed-nascimento", readonly: true, value: "{ed.nascimento}" }
+                            } else {
+                                crate::datas::CaixaData { id: "ed-nascimento", campo: "nascimento", valor: ed.nascimento.clone(),
+                                    erro: do_campo("nascimento"),
+                                    ao_mudar: move |v: String| mexer(rascunhos, base, |e| e.nascimento = v) }
+                            }
                         }
                     }
                     if ed.mascarado {
@@ -742,10 +1220,18 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     if ed.enderecos.is_empty() {
                         p { class: "suave", {t("edicao.sem_enderecos")} }
                     }
-                    for (i, en) in ed.enderecos.iter().cloned().enumerate() {
-                        LinhaEndereco { key: "{i}", i, en, rascunhos, base, consulta,
-                            erro_cep: do_campo(&format!("enderecos.{i}.cep")),
-                            erro_uf: do_campo(&format!("enderecos.{i}.uf")) }
+                    for (i, (en, chave)) in ed.enderecos.iter().cloned().zip(chaves_das_linhas).enumerate() {
+                        LinhaEndereco { key: "{chave}", i, chave, chaves, en, rascunhos, base, consulta,
+                            remover: move |i| {
+                                let linhas = &mut chaves.write().0;
+                                if i < linhas.len() {
+                                    linhas.remove(i);
+                                }
+                                mexer(rascunhos, base, |e| { if i < e.enderecos.len() { e.enderecos.remove(i); } });
+                            },
+                            erros: CAIXAS_DO_ENDERECO.iter()
+                                .filter_map(|c| Some((*c, do_campo(&format!("enderecos.{i}.{c}"))?)))
+                                .collect::<Vec<_>>() }
                     }
                     button { r#type: "button", class: "botao contorno", id: "ed-mais-endereco",
                         onclick: move |_| mexer(rascunhos, base, |e| e.enderecos.push(Endereco::default())),
@@ -780,13 +1266,10 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
         }
         if conflito {
             div { class: "falha", id: "conflito", role: "alert",
-                span { {t("edicao.conflito")} }
+                span { if talvez_gravado { {t("edicao.talvez_gravado")} } else { {t("edicao.conflito")} } }
+                // o que se digitou fica: a ficha de agora abre com a escolha de trazer as mudancas ou descartar
                 button { r#type: "button", class: "botao", id: "recarregar",
-                    onclick: move |_| {
-                        let mut w = rascunhos;
-                        w.write().0.remove(&id);
-                        recarregar.call(());
-                    },
+                    onclick: move |_| recarregar.call(()),
                     {t("edicao.recarregar")}
                 }
             }
@@ -830,13 +1313,15 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
 #[component]
 fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edicao>) -> Element {
     let api = use_api();
-    let mut achado = use_signal(|| None::<ConsultaCnpj>);
+    // a resposta com o documento que se perguntou: mudou na tela, ela ja' nao e' desta empresa
+    let mut achado = use_signal(|| None::<(String, ConsultaCnpj)>);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut buscando = use_signal(|| false);
     let mut usados = use_signal(|| None::<usize>);
     let doc = documento.clone();
     let buscar = move |_| {
         let valor = doc.clone();
+        let perguntado = doc.clone();
         async move {
             if buscando() {
                 return;
@@ -853,13 +1338,17 @@ fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edica
                 )
                 .await
             {
-                Ok(r) => achado.set(Some(r)),
+                Ok(r) => achado.set(Some((perguntado, r))),
                 Err(e) => erro.set(Some(e)),
             }
             buscando.set(false);
         }
     };
-    let resultado = achado();
+    let outro_documento = achado
+        .read()
+        .as_ref()
+        .is_some_and(|(de, _)| !mesmo_documento(de, &documento));
+    let resultado = achado().filter(|_| !outro_documento).map(|(_, r)| r);
     rsx! {
         div { class: "consulta-externa", id: "ed-consulta-cnpj",
             button { r#type: "button", class: "botao contorno pequeno", id: "ed-buscar-cnpj",
@@ -869,6 +1358,9 @@ fn BuscaCnpj(documento: String, rascunhos: Signal<Rascunhos>, base: Signal<Edica
             }
             if let Some(e) = erro() {
                 small { class: "erro-campo", id: "ed-consulta-erro", role: "alert", "{e.mensagem}" }
+            }
+            if outro_documento {
+                small { class: "legenda", id: "ed-consulta-mudou", role: "status", {t("consultar.mudou_no_meio")} }
             }
             if let Some(n) = usados() {
                 small { class: "legenda", id: "ed-consulta-usados", role: "status",
@@ -1006,15 +1498,32 @@ fn LinhaContato(
     }
 }
 
+/// As caixas de cada linha de endereco, com o nome do campo do pedido.
+const CAIXAS_DO_ENDERECO: [&str; 8] = [
+    "rotulo",
+    "cep",
+    "logradouro",
+    "numero",
+    "complemento",
+    "bairro",
+    "cidade",
+    "uf",
+];
+
+/// O nome de cada linha de endereco da tela, e o proximo nome.
+type ChavesDasLinhas = CopyValue<(Vec<u32>, u32)>;
+
 #[component]
 fn LinhaEndereco(
     i: usize,
+    chave: u32,
+    chaves: ChavesDasLinhas,
     en: Endereco,
     rascunhos: Signal<Rascunhos>,
     base: Signal<Edicao>,
     consulta: bool,
-    erro_cep: Option<String>,
-    erro_uf: Option<String>,
+    remover: Callback<usize>,
+    erros: Vec<(&'static str, String)>,
 ) -> Element {
     let api = use_api();
     let mut aviso = use_signal(|| None::<String>);
@@ -1022,6 +1531,7 @@ fn LinhaEndereco(
     let cep_digitado = en.cep.clone();
     let buscar_cep = move |_| {
         let cep = cep_digitado.clone();
+        let pedido = cep.clone();
         async move {
             if buscando() {
                 return;
@@ -1041,13 +1551,17 @@ fn LinhaEndereco(
                     provedor,
                     ..
                 }) => {
-                    let mut n = 0;
+                    // a linha pode ter mudado de lugar ou de CEP enquanto a resposta vinha
+                    let mut usou = None;
+                    let onde = chaves.peek().0.iter().position(|c| *c == chave);
                     mexer(rascunhos, base, |e| {
-                        if let Some(linha) = e.enderecos.get_mut(i) {
-                            n = usar_endereco(linha, &achado);
+                        if let Some(linha) = linha_do_cep(&mut e.enderecos, onde, &pedido) {
+                            usou = Some(usar_endereco(linha, &achado));
                         }
                     });
-                    if n == 0 {
+                    if usou.is_none() {
+                        t("consultar.mudou_no_meio").to_string()
+                    } else if usou == Some(0) {
                         t("consultar.nada_a_usar").to_string()
                     } else {
                         t("consultar.cep_usado").replace("{p}", &provedor)
@@ -1061,37 +1575,37 @@ fn LinhaEndereco(
         }
     };
     // cada campo do endereco escreve no proprio pedaco da linha `i`
-    let campo =
-        move |nome: &'static str, valor: String, rotulo: &'static str, classe: &'static str| {
-            rsx! {
-                label { class: "campo {classe}",
-                    span { {t(rotulo)} }
-                    input { class: "ed-end-{nome}", autocomplete: "off", value: "{valor}",
-                        oninput: move |v| mexer(rascunhos, base, |e| {
-                            if let Some(en) = e.enderecos.get_mut(i) {
-                                let alvo = match nome {
-                                    "cep" => &mut en.cep,
-                                    "logradouro" => &mut en.logradouro,
-                                    "numero" => &mut en.numero,
-                                    "complemento" => &mut en.complemento,
-                                    "bairro" => &mut en.bairro,
-                                    "cidade" => &mut en.cidade,
-                                    "uf" => &mut en.uf,
-                                    _ => &mut en.rotulo,
-                                };
-                                *alvo = v.value();
-                            }
-                        }) }
-                }
+    let campo = |nome: &'static str, valor: String, rotulo: &'static str, classe: &'static str| {
+        let erro = erros.iter().find(|e| e.0 == nome).map(|e| e.1.clone());
+        rsx! {
+            label { class: "campo {classe}",
+                span { {t(rotulo)} }
+                input { class: "ed-end-{nome}", autocomplete: "off", value: "{valor}",
+                    oninput: move |v| mexer(rascunhos, base, |e| {
+                        if let Some(en) = e.enderecos.get_mut(i) {
+                            let alvo = match nome {
+                                "cep" => &mut en.cep,
+                                "logradouro" => &mut en.logradouro,
+                                "numero" => &mut en.numero,
+                                "complemento" => &mut en.complemento,
+                                "bairro" => &mut en.bairro,
+                                "cidade" => &mut en.cidade,
+                                "uf" => &mut en.uf,
+                                _ => &mut en.rotulo,
+                            };
+                            *alvo = v.value();
+                        }
+                    }) }
+                if let Some(m) = erro { small { class: "erro-campo", "{m}" } }
             }
-        };
+        }
+    };
     rsx! {
         div { class: "linha-ed ed-endereco",
             div { class: "lado-a-lado",
                 {campo("cep", en.cep.clone(), "edicao.cep", "")}
                 {campo("rotulo", en.rotulo.clone(), "edicao.rotulo", "")}
             }
-            if let Some(m) = erro_cep { small { class: "erro-campo", "{m}" } }
             if consulta {
                 div { class: "acoes",
                     button { r#type: "button", class: "botao contorno pequeno ed-buscar-cep",
@@ -1112,7 +1626,6 @@ fn LinhaEndereco(
                 {campo("cidade", en.cidade.clone(), "edicao.cidade", "")}
                 {campo("uf", en.uf.clone(), "edicao.uf", "uf")}
             }
-            if let Some(m) = erro_uf { small { class: "erro-campo", "{m}" } }
             div { class: "acoes",
                 button { r#type: "button", class: if en.principal { "chip ativo" } else { "chip" },
                     "aria-pressed": if en.principal { "true" } else { "false" },
@@ -1120,7 +1633,7 @@ fn LinhaEndereco(
                     {t("edicao.principal")}
                 }
                 button { r#type: "button", class: "botao contorno ed-remover-endereco",
-                    onclick: move |_| mexer(rascunhos, base, |e| { if i < e.enderecos.len() { e.enderecos.remove(i); } }),
+                    onclick: move |_| remover.call(i),
                     {t("edicao.remover")}
                 }
             }
@@ -1347,6 +1860,393 @@ mod testes {
         assert!(!r.mudou(), "voltar ao valor de antes nao e' mudanca");
         r.atual.vinculos[0].cargo = "Gerente".into();
         assert!(r.mudou());
+    }
+
+    fn novo_contato(tipo: TipoContato, valor: &str) -> Contato {
+        Contato {
+            id: None,
+            tipo,
+            valor: valor.into(),
+            rotulo: String::new(),
+            principal: false,
+        }
+    }
+
+    #[test]
+    fn as_mudancas_vao_para_a_ficha_de_agora_sem_apagar_as_do_outro() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.observacao = "minha".into();
+        r.atual.fantasia = "Lena".into();
+        r.atual.tags = vec!["feira".into()];
+        r.atual.contatos[0].rotulo = "recado".into();
+        r.atual.contatos.remove(1);
+        r.atual
+            .contatos
+            .push(novo_contato(TipoContato::Email, "h@exemplo.com"));
+        r.atual.vinculos[0].cargo = "Gerente".into();
+        // o outro: nome, apelido, etiqueta, telefone e endereco
+        f.pessoa.rev = 5;
+        f.pessoa.nome = "Helena P. Souza".into();
+        f.pessoa.fantasia = "Helo".into();
+        f.tags = vec!["vip".into(), "sul".into()];
+        f.contatos.push(ContatoGravado {
+            id: 13,
+            tipo: TipoContato::Telefone,
+            valor: "(34) 98888-0000".into(),
+            rotulo: String::new(),
+            principal: false,
+        });
+        f.enderecos = vec![Endereco {
+            cidade: "Uberlandia".into(),
+            ..Endereco::default()
+        }];
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        let a = &r.atual;
+        assert_eq!((a.rev, r.original.rev), (5, 5));
+        assert_eq!(a.nome, "Helena P. Souza", "so' o outro mudou");
+        assert_eq!(a.observacao, "minha");
+        assert_eq!(a.fantasia, "Lena");
+        assert_eq!(dos_dois, [t("edicao.apelido")]);
+        assert_eq!(
+            a.tags,
+            ["sul", "feira"],
+            "tirei vip, ele pos sul, eu pus feira"
+        );
+        let c: Vec<_> = a
+            .contatos
+            .iter()
+            .map(|c| (c.id, c.rotulo.as_str()))
+            .collect();
+        assert_eq!(c, [(Some(11), "recado"), (Some(13), ""), (None, "")]);
+        assert_eq!(a.enderecos.len(), 1);
+        assert_eq!(a.vinculos[0].cargo, "Gerente");
+        assert!(r.mudou());
+    }
+
+    #[test]
+    fn se_o_que_mudei_ja_esta_gravado_nao_sobra_nada_a_salvar() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.nome = "Helena Lima".into();
+        r.atual
+            .contatos
+            .push(novo_contato(TipoContato::Telefone, "34 97777-1111"));
+        r.atual.enderecos.push(Endereco {
+            cep: "38400-000".into(),
+            uf: "mg".into(),
+            cidade: "Uberlandia ".into(),
+            ..Endereco::default()
+        });
+        // o servidor gravou (a resposta se perdeu) e arrumou o telefone, o CEP e a UF
+        f.pessoa.rev = 5;
+        f.pessoa.nome = "Helena Lima".into();
+        f.contatos.push(ContatoGravado {
+            id: 13,
+            tipo: TipoContato::Telefone,
+            valor: "(34) 97777-1111".into(),
+            rotulo: String::new(),
+            principal: false,
+        });
+        f.enderecos = vec![Endereco {
+            cep: "38400000".into(),
+            uf: "MG".into(),
+            cidade: "Uberlandia".into(),
+            ..Endereco::default()
+        }];
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert!(!r.mudou(), "{:?}", r.atual.entrada(false));
+        assert!(dos_dois.is_empty(), "{dos_dois:?}");
+    }
+
+    #[test]
+    fn o_que_o_servidor_arrumou_ao_gravar_nao_parece_mudanca_de_outro() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        f.campos = vec![ValorCampo {
+            id: 1,
+            chave: "limite".into(),
+            rotulo: "Limite".into(),
+            tipo: TipoCampo::Moeda,
+            ..ValorCampo::default()
+        }];
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.nome = " Helena  Lima ".into();
+        r.atual.documento = "123.456.789-09".into();
+        r.atual.observacao = "ligar\n".into();
+        r.atual.vinculos[0].cargo = "Gerente ".into();
+        r.atual.mudar_campo("limite", "R$ 1.500".into());
+        f.pessoa.rev = 5;
+        f.pessoa.nome = "Helena Lima".into();
+        f.pessoa.documento = "12345678909".into();
+        f.pessoa.observacao = "ligar".into();
+        f.vinculos[0].cargo = "Gerente".into();
+        f.campos[0].valor = "1500,00".into();
+        assert!(
+            r.ja_gravado(Edicao::da_ficha(&f)),
+            "{:?}",
+            r.sobre(Edicao::da_ficha(&f))
+        );
+        f.campos[0].valor = "1500,01".into();
+        assert!(!r.ja_gravado(Edicao::da_ficha(&f)));
+        // o campo saiu da ficha: nao se diz que gravou
+        f.campos.clear();
+        assert!(!r.ja_gravado(Edicao::da_ficha(&f)));
+    }
+
+    #[test]
+    fn so_numero_e_moeda_se_comparam_pelo_valor() {
+        use TipoCampo::{Moeda, Numero, Texto};
+        for (tipo, a, b, mesmo) in [
+            (Texto, "007", "7", false),
+            (Texto, "1.02", "102", false),
+            (Texto, " Galo  Doido ", "Galo Doido", true),
+            (Numero, "12.5", "125", false),
+            (Numero, "12.5", "12,50", true),
+            (Numero, "1.234,5", "1234,5", true),
+            (Numero, "-3", "3", false),
+            (Moeda, "R$ 1.500", "1.500,00", true),
+            (Moeda, "1,5", "15", false),
+            (Numero, "1,5", "1.500", false),
+            (Numero, "1", "1.000", false),
+            (Moeda, "15,00", "1.5", false),
+            (Moeda, "R$ 0,50", "0,5", true),
+            (Moeda, "1,50", "1,500", false),
+            (Moeda, "mil", "dois mil", false),
+            (Numero, "mil", "dois mil", false),
+        ] {
+            assert_eq!(mesmo_valor(tipo, a, b), mesmo, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn tirei_o_vinculo_em_que_o_outro_mudou_o_cargo() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.vinculos.clear();
+        assert!(r.sobre(Edicao::da_ficha(&f)).1.is_empty());
+        f.vinculos[0].cargo = "Outro cargo".into();
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(dos_dois, [t("campo.vinculos")]);
+        assert!(r.atual.vinculos.is_empty());
+    }
+
+    #[test]
+    fn o_cep_atrasado_vai_para_a_linha_que_perguntou() {
+        let com = |cep: &str| Endereco {
+            cep: cep.into(),
+            ..Endereco::default()
+        };
+        let mut l = vec![com("38400-000"), com("38400-100"), com("38400-100")];
+        linha_do_cep(&mut l, Some(2), "38400100").unwrap().cidade = "A".into();
+        assert_eq!(
+            (l[1].cidade.as_str(), l[2].cidade.as_str()),
+            ("", "A"),
+            "a vizinha de mesmo CEP"
+        );
+        // o CEP mudou, ou a linha saiu: nao ha' para onde ir
+        assert!(linha_do_cep(&mut l, Some(0), "01000-000").is_none());
+        assert!(linha_do_cep(&mut l, None, "38400-100").is_none());
+        assert!(linha_do_cep(&mut [], Some(0), "01000-000").is_none());
+    }
+
+    #[test]
+    fn os_dois_mexeram_no_mesmo_endereco() {
+        let casa = |numero: &str, principal| Endereco {
+            logradouro: "Rua A".into(),
+            numero: numero.into(),
+            principal,
+            ..Endereco::default()
+        };
+        let com = |lista: Vec<Endereco>, rev| {
+            let mut f = ficha(TipoPessoa::Fisica);
+            f.pessoa.rev = rev;
+            f.enderecos = lista;
+            Edicao::da_ficha(&f)
+        };
+        let antes = vec![casa("1", true), casa("2", false)];
+        // o novo no comeco nao e' correcao do que continua la'
+        let com_novo = [casa("9", false), casa("1", true), casa("2", false)];
+        assert_eq!(que_endereco_era(&antes, &com_novo), [(0, 1), (1, 2)]);
+        let caso = |meu: Vec<Endereco>, nova: Vec<Endereco>| {
+            let mut r = RascunhoEdicao::novo(com(antes.clone(), 4));
+            r.atual.enderecos = meu;
+            let gravou = r.ja_gravado(com(nova.clone(), 5));
+            let (r, dos_dois) = r.sobre(com(nova, 5));
+            let ficou: Vec<(String, bool)> = (r.atual.enderecos.into_iter())
+                .map(|e| (e.numero, e.principal))
+                .collect();
+            (gravou, dos_dois.len(), ficou)
+        };
+        let n = |x: &str, p| (x.to_string(), p);
+        // tirei o 2 e o outro corrigiu o 2
+        let (gravou, avisos, _) = caso(
+            vec![casa("1", true)],
+            vec![casa("1", true), casa("22", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        // pus o 2 como principal e o outro corrigiu o 2: a minha escolha segue no texto dele, com o aviso
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("1", false), casa("2", true)],
+            vec![casa("1", true), casa("22", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("1", false), n("22", true)]);
+        // o outro corrigiu o 2 e o fez principal, e eu nao toquei em endereco: nada a avisar
+        let dele = vec![casa("22", true), casa("1", false)];
+        let (_, avisos, ficou) = caso(antes.clone(), dele);
+        assert_eq!((avisos, ficou), (0, vec![n("22", true), n("1", false)]));
+        // so' o principal, e o outro nao mexeu
+        let (gravou, avisos, ficou) = caso(vec![casa("1", false), casa("2", true)], antes.clone());
+        assert_eq!((gravou, avisos), (false, 0));
+        assert_eq!(ficou, [n("1", false), n("2", true)]);
+        // corrigi o 2 e a resposta se perdeu
+        let meu = vec![casa("1", true), casa("3", false)];
+        assert!(caso(meu.clone(), meu.clone()).0);
+        // corrigi o texto do principal e o outro passou o principal para o 2: a escolha dele fica, com o aviso
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("11", true), casa("2", false)],
+            vec![casa("1", false), casa("2", true)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("2", true), n("11", false)]);
+        // cada um passou o principal para um: fica o meu, com o aviso
+        let tres = |a, b, c| vec![casa("1", a), casa("2", b), casa("3", c)];
+        let mut r = RascunhoEdicao::novo(com(tres(true, false, false), 4));
+        r.atual.enderecos = tres(false, true, false);
+        let (fica, dos_dois) = r.sobre(com(tres(false, false, true), 5));
+        assert_eq!(
+            (fica.atual.enderecos, dos_dois.len()),
+            (tres(false, true, false), 1)
+        );
+        assert!(r.sobre(com(tres(false, true, false), 5)).1.is_empty());
+        // e o outro tambem corrigiu o que escolhi: o servidor poe o principal dele na frente
+        let nova = vec![casa("3", true), casa("1", false), casa("22", false)];
+        let (fica, dos_dois) = r.sobre(com(nova, 5));
+        let principal = fica.atual.enderecos.iter().find(|e| e.principal);
+        assert_eq!(
+            (principal.map(|e| e.numero.as_str()), dos_dois.len()),
+            (Some("22"), 1)
+        );
+        // sem par certo nao se adivinha: o aviso, e ninguem vira principal sem alguem ter escolhido
+        let longe = Endereco {
+            logradouro: "Rua Z".into(),
+            ..casa("9", false)
+        };
+        for (nova, fica_com) in [
+            (
+                vec![casa("33", true), casa("1", false), casa("22", false)],
+                "33",
+            ),
+            (
+                vec![casa("33", true), casa("11", false), casa("2", false)],
+                "2",
+            ),
+            (vec![casa("1", true), casa("3", false), longe], "1"),
+            // um so' no lugar de dois: pode ser o 2 ou o 3
+            (vec![casa("1", true), casa("23", false)], "1"),
+            // o principal dele, na mesma rua: a correcao do 1, ou um novo que ele escolheu? fica o meu, com o aviso
+            (
+                vec![casa("7", true), casa("2", false), casa("3", false)],
+                "2",
+            ),
+        ] {
+            let (fica, dos_dois) = r.sobre(com(nova, 5));
+            let principais: Vec<&str> = (fica.atual.enderecos.iter())
+                .filter(|e| e.principal)
+                .map(|e| e.numero.as_str())
+                .collect();
+            assert_eq!((principais, dos_dois.len()), (vec![fica_com], 1));
+        }
+        // mudei o 2 (corrigi, ou troquei por outro: nao se sabe) e o outro o fez principal: o aviso, e o novo nao vira
+        // principal sem ninguem escolher
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("1", true), casa("22", false)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("1", true), n("22", false)]);
+        // troquei o principal por um endereco novo e o outro escolheu o 2: a minha escolha, com o aviso
+        let (gravou, avisos, ficou) = caso(
+            vec![casa("2", false), casa("3", true)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("2", false), n("3", true)]);
+        // tirei o 2, que o outro escolheu: fica o meu, com o aviso
+        let (_, avisos, ficou) = caso(
+            vec![casa("1", true)],
+            vec![casa("2", true), casa("1", false)],
+        );
+        assert_eq!((avisos, ficou), (1, vec![n("1", true)]));
+        // sem a escolha dele, o meu segue principal
+        let (_, avisos, ficou) = caso(vec![casa("11", true), casa("2", false)], antes.clone());
+        assert_eq!((avisos, ficou), (0, vec![n("2", false), n("11", true)]));
+        // corrigimos o 2, cada um de um jeito
+        let (gravou, avisos, _) = caso(meu, vec![casa("1", true), casa("22", false)]);
+        assert_eq!((gravou, avisos), (false, 1));
+    }
+
+    #[test]
+    fn os_dois_mexeram_no_mesmo_contato_e_no_mesmo_campo() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        f.campos = vec![ValorCampo {
+            id: 1,
+            chave: "time".into(),
+            rotulo: "Time".into(),
+            valor: "Galo".into(),
+            ..ValorCampo::default()
+        }];
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.contatos[0].valor = "(34) 96666-0000".into();
+        r.atual.mudar_campo("time", "Cruzeiro".into());
+        // marquei um telefone novo como principal
+        r.atual
+            .contatos
+            .push(novo_contato(TipoContato::Telefone, "34 95555-0000"));
+        r.atual.principal_contato(2);
+        f.pessoa.rev = 5;
+        f.contatos[0].valor = "(34) 94444-0000".into();
+        f.campos[0].valor = "America".into();
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(dos_dois, [nome_do_contato(TipoContato::Telefone), "Time"]);
+        assert_eq!(r.atual.contatos[0].valor, "(34) 96666-0000");
+        assert_eq!(r.atual.campos[0].valor, "Cruzeiro");
+        let principais: Vec<_> = r
+            .atual
+            .contatos
+            .iter()
+            .filter(|c| c.tipo == TipoContato::Telefone && c.principal)
+            .map(|c| c.valor.as_str())
+            .collect();
+        assert_eq!(principais, ["34 95555-0000"]);
+
+        // mudar so' o rotulo, ou so' o principal, nao traz de volta o numero que o outro corrigiu
+        let mut antes = f.clone();
+        antes.contatos[0].valor = "(34) 90000-0000".into();
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&antes));
+        r.atual.contatos[0].rotulo = "recado".into();
+        r.atual
+            .contatos
+            .push(novo_contato(TipoContato::Telefone, "34 95555-0000"));
+        r.atual.principal_contato(2);
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(r.atual.contatos[0].valor, "(34) 94444-0000");
+        assert_eq!(r.atual.contatos[0].rotulo, "recado");
+        assert!(dos_dois.is_empty(), "{dos_dois:?}");
+
+        // o outro apagou o contato que eu mudei: ele volta como contato novo, e a tela diz
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.contatos[0].rotulo = "recado".into();
+        f.contatos.remove(0);
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(dos_dois, [t("campo.contatos")]);
+        let volta = r
+            .atual
+            .contatos
+            .iter()
+            .find(|c| c.rotulo == "recado")
+            .unwrap();
+        assert_eq!(volta.id, None);
     }
 
     #[test]

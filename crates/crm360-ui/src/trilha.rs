@@ -98,6 +98,8 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
     let mut usuario = use_signal(|| None::<i64>);
     let mut desde = use_signal(String::new);
     let mut ate = use_signal(String::new);
+    let (meio_desde, ver_desde) = crate::datas::use_meia_data("filtro-desde");
+    let (meio_ate, ver_ate) = crate::datas::use_meia_data("filtro-ate");
     let pode = eu.perfil.pode(Permissao::TrilhaLer);
     let pessoas_da_equipe = use_resource(move || async move {
         if !pode {
@@ -163,11 +165,13 @@ fn PaginaTrilha(pessoa: Option<i64>) -> Element {
                 }
                 label { class: "campo",
                     span { {t("trilha.desde")} }
-                    input { r#type: "date", id: "filtro-desde", value: "{desde}", oninput: move |ev| desde.set(ev.value()) }
+                    input { r#type: "date", id: "filtro-desde", value: "{desde}", oninput: move |ev| desde.set(ev.value()), onblur: move |_| ver_desde.call(()) }
+                    if meio_desde() { small { class: "erro-campo", id: "filtro-desde-meia", {t("data.filtro_pela_metade")} } }
                 }
                 label { class: "campo",
                     span { {t("trilha.ate")} }
-                    input { r#type: "date", id: "filtro-ate", value: "{ate}", oninput: move |ev| ate.set(ev.value()) }
+                    input { r#type: "date", id: "filtro-ate", value: "{ate}", oninput: move |ev| ate.set(ev.value()), onblur: move |_| ver_ate.call(()) }
+                    if meio_ate() { small { class: "erro-campo", id: "filtro-ate-meia", {t("data.filtro_pela_metade")} } }
                     if !desde().is_empty() && !ate().is_empty() && desde() > ate() {
                         small { class: "erro-campo", id: "trilha-ao-contrario", {t("trilha.ao_contrario")} }
                     }

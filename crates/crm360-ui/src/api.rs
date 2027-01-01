@@ -13,11 +13,13 @@
 #![allow(clippy::result_large_err)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
 use crm360_tipos::acesso::Eu;
+use crm360_tipos::campo::ValorCampo;
 use crm360_tipos::erro::{Envelope, ErroCampo};
 use crm360_tipos::pessoa::Parecida;
 use dioxus::prelude::*;
@@ -58,6 +60,8 @@ pub(crate) struct ErroApi {
     pub(crate) campos: Vec<ErroCampo>,
     /// As fichas parecidas, na duplicidade.
     pub(crate) parecidas: Vec<Parecida>,
+    /// Uma tentativa anterior do mesmo pedido ficou sem resposta e pode ter gravado.
+    pub(crate) talvez_gravado: bool,
 }
 
 /// O codigo da configuracao gravada que nao se le (gravar por cima e' o conserto).
@@ -69,6 +73,15 @@ impl ErroApi {
         Self {
             codigo: "rede".into(),
             mensagem: t("erro.rede").into(),
+            ..Default::default()
+        }
+    }
+
+    /// Recusado aqui mesmo, sem falar com o servidor.
+    pub(crate) fn local(codigo: &str, texto: &'static str) -> Self {
+        Self {
+            codigo: codigo.into(),
+            mensagem: t(texto).into(),
             ..Default::default()
         }
     }
@@ -108,6 +121,18 @@ impl ErroApi {
         matches!(self.status, 401 | 403 | 408 | 429)
     }
 
+    /// A recusa de quem repetiu um pedido que ficou sem resposta: o primeiro pode ter sido feito.
+    fn talvez_nosso(mut self) -> Self {
+        if self.codigo == "geral.conflito" {
+            self.mensagem = t("erro.talvez_gravado").into();
+            self.talvez_gravado = true;
+        } else if matches!(self.status, 404 | 409) && self.parecidas.is_empty() {
+            self.mensagem = format!("{} {}", self.mensagem, t("erro.talvez_gravado"));
+            self.talvez_gravado = true;
+        }
+        self
+    }
+
     /// O erro a partir do status e do corpo. Corpo fora do formato unico (proxy no caminho, pagina de erro) vira
     /// um erro generico com o status, sem mostrar o corpo.
     pub(crate) fn da_resposta(status: u16, corpo: &str) -> Self {
@@ -119,6 +144,7 @@ impl ErroApi {
                 id: erro.id,
                 campos: erro.campos,
                 parecidas: erro.parecidas,
+                talvez_gravado: false,
             },
             Err(_) => Self {
                 status,
@@ -127,6 +153,57 @@ impl ErroApi {
                 ..Default::default()
             },
         }
+    }
+
+    /// O que mostrar fora das caixas: o erro geral ou o de campo que esta tela nao tem (`caixas` = os que ela tem; `*` vale
+    /// por um pedaco do caminho ou pelo resto dele). Sem isto o pedido e' recusado e nada na tela diz por que.
+    pub(crate) fn sem_caixa(&self, caixas: &[&str]) -> Option<Self> {
+        if self.campos.is_empty() {
+            return Some(self.clone());
+        }
+        let casa = |caixa: &str, campo: &str| {
+            let (mut c, mut p) = (caixa.split('.').peekable(), campo.split('.'));
+            while let Some(parte) = c.next() {
+                match p.next() {
+                    Some(_) if parte == "*" && c.peek().is_none() => return true,
+                    Some(x) if parte == "*" || parte == x => (),
+                    _ => return false,
+                }
+            }
+            p.next().is_none()
+        };
+        let fora: Vec<String> = self
+            .campos
+            .iter()
+            .filter(|p| !caixas.iter().any(|c| casa(c, &p.campo)))
+            .map(|p| {
+                let chave = format!("campo.{}", p.campo);
+                let nome = t(&chave);
+                if let Some(extra) = p.campo.strip_prefix("campos.") {
+                    t("erro.campo_extra")
+                        .replace("{campo}", extra)
+                        .replace("{erro}", &p.mensagem)
+                } else if nome == chave {
+                    p.mensagem.clone()
+                } else {
+                    format!("{nome}: {}", p.mensagem)
+                }
+            })
+            .collect();
+        (!fora.is_empty()).then(|| Self {
+            mensagem: fora.join(" "),
+            ..self.clone()
+        })
+    }
+
+    /// Como [`Self::sem_caixa`], com as caixas dos campos customizados que a tela desenhou (o oculto nao tem).
+    pub(crate) fn sem_caixa_com(&self, caixas: &[&str], extras: &[ValorCampo]) -> Option<Self> {
+        let extras: Vec<String> = (extras.iter().filter(|c| !c.oculto))
+            .map(|c| format!("campos.{}", c.chave))
+            .collect();
+        let mut todas = caixas.to_vec();
+        todas.extend(extras.iter().map(String::as_str));
+        self.sem_caixa(&todas)
     }
 
     /// A mensagem do campo `campo`, se o servidor apontou esse campo.
@@ -204,6 +281,91 @@ impl Pendentes {
     }
 }
 
+/// As gravacoes que ficaram sem resposta: o registro, a revisao que a tela tinha e o corpo. Se a tentativa seguinte
+/// sobre a mesma revisao e' recusada por conflito, quem mudou o registro pode ter sido ela mesma, e nao "outra pessoa".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Incertos(
+    /// O pedido, e se a pessoa ja' foi avisada de que ele pode ter gravado.
+    BTreeMap<String, bool>,
+);
+
+impl Incertos {
+    /// O registro e a revisao do pedido: `/negocios/5/ganhar` e `/negocios/5?rev=3` falam do mesmo negocio. Sem revisao,
+    /// o pedido inteiro. `None` = leitura, ou pedido com chave propria (repetir ja' devolve o que foi feito).
+    fn qual(metodo: Metodo, caminho: &str, corpo: Option<&str>) -> Option<String> {
+        if metodo == Metodo::Get {
+            return None;
+        }
+        let (rota, busca) = caminho.split_once('?').unwrap_or((caminho, ""));
+        let json: Option<serde_json::Value> = corpo.and_then(|c| serde_json::from_str(c).ok());
+        let do_corpo = |campo: &str| json.as_ref().and_then(|j| j.get(campo));
+        if do_corpo("chave_pedido").is_some() {
+            return None;
+        }
+        let da_busca = busca.split('&').find_map(|p| p.strip_prefix("rev="));
+        let rev = do_corpo("rev")
+            .and_then(serde_json::Value::as_i64)
+            .map(|r| r.to_string())
+            .or(da_busca.map(str::to_string));
+        Some(match rev {
+            Some(r) => {
+                let registro: Vec<&str> =
+                    rota.split('/').filter(|p| !p.is_empty()).take(2).collect();
+                format!("{}#{r}", registro.join("/"))
+            }
+            // CALADO-OK: pedido sem corpo; nada falhou
+            None => format!("{caminho}#{}", corpo.unwrap_or_default()),
+        })
+    }
+
+    /// O pedido vai sair: ate' a resposta chegar ele e' duvida, mesmo que a tela saia antes. Devolve se ja' era.
+    fn vai_sair(&mut self, qual: &str) -> bool {
+        self.0.insert(qual.to_string(), false).is_some()
+    }
+
+    /// Criar de novo o que ficou sem resposta faria dois: avisa uma vez, e o pedido seguinte vai (ainda em duvida: a
+    /// recusa dele pode ser por causa do primeiro).
+    fn avisar_antes_de_repetir(&mut self, qual: &str) -> bool {
+        match self.0.get_mut(qual) {
+            Some(avisada) => !std::mem::replace(avisada, true),
+            None => false,
+        }
+    }
+
+    /// Anota como o pedido `qual` terminou (`duvida` = ja' havia um igual sem resposta). Devolve o erro como a pessoa deve ler: o conflito depois de uma tentativa sem
+    /// resposta diz que ela mesma pode ter gravado. Fica anotado ate' gravar ou a tela passar a outra revisao.
+    fn respondido(
+        &mut self,
+        qual: &str,
+        duvida: bool,
+        r: Result<String, ErroApi>,
+    ) -> Result<String, ErroApi> {
+        match r {
+            Ok(v) => {
+                self.0.remove(qual);
+                Ok(v)
+            }
+            Err(e) if e.incerto() => {
+                self.0.insert(qual.to_string(), false);
+                Err(e)
+            }
+            Err(e) if duvida => {
+                // este foi recusado; do primeiro, a pessoa ja' sabe
+                self.0.insert(qual.to_string(), true);
+                Err(e.talvez_nosso())
+            }
+            Err(e) => {
+                self.0.remove(qual);
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Os formularios com o pedido no ar, pelo prefixo das caixas deles.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NoAr(BTreeSet<String>);
+
 /// O que uma tela pediu para se completar (listas de escolha, sugestoes) e nao chegou. A casca avisa.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Faltou(pub(crate) Option<ErroApi>);
@@ -248,6 +410,43 @@ const SAIR_PENDENTE: &str = "crm360_sair_pendente";
 /// Ha' um "Sair" que o servidor ainda nao confirmou neste navegador ou aparelho.
 fn saida_pendente() -> bool {
     crate::plataforma::guardado(SAIR_PENDENTE).is_some_and(|v| v == "1")
+}
+
+/// Espera `pedido` e chama `depois` com a resposta. O pedido segue ate' o fim mesmo que quem espera suma (a tela saiu).
+/// Entrou outro usuario no meio: `depois` nao roda, porque o que ele guarda seria visto por quem nao pediu.
+async fn ate_o_fim<T: 'static>(
+    usuario: crate::DoUsuario,
+    pedido: impl Future<Output = Result<T, ErroApi>> + 'static,
+    depois: impl FnOnce(&Result<T, ErroApi>) + 'static,
+) -> Result<T, ErroApi> {
+    let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
+    let entrega = resposta.clone();
+    let quem = usuario.quem();
+    dioxus::core::spawn_forever(async move {
+        let r = pedido.await;
+        if usuario.quem() == quem {
+            depois(&r);
+        }
+        let acorda = {
+            let mut e = entrega.borrow_mut();
+            e.0 = Some(r);
+            e.1.take()
+        };
+        if let Some(w) = acorda {
+            w.wake();
+        }
+    });
+    std::future::poll_fn(move |cx| {
+        let mut e = resposta.borrow_mut();
+        match e.0.take() {
+            Some(r) => Poll::Ready(r),
+            None => {
+                e.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    })
+    .await
 }
 
 impl Api {
@@ -359,34 +558,174 @@ impl Api {
         );
         v["chave_pedido"] = chave.as_str().into();
         let caminho = caminho.to_string();
-        let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
-        let entrega = resposta.clone();
-        dioxus::core::spawn_forever(async move {
-            let r = self.enviar::<T, _>(Metodo::Post, &caminho, &v).await;
-            pendentes.write().respondido(&chave, r.as_ref().err());
-            if let Ok(g) = &r {
-                gravou(g);
-            }
-            let acorda = {
-                let mut e = entrega.borrow_mut();
-                e.0 = Some(r);
-                e.1.take()
-            };
-            if let Some(w) = acorda {
-                w.wake();
-            }
-        });
-        std::future::poll_fn(move |cx| {
-            let mut e = resposta.borrow_mut();
-            match e.0.take() {
-                Some(r) => Poll::Ready(r),
-                None => {
-                    e.1 = Some(cx.waker().clone());
-                    Poll::Pending
+        ate_o_fim(
+            self.do_usuario,
+            async move { self.enviar::<T, _>(Metodo::Post, &caminho, &v).await },
+            move |r| {
+                pendentes.write().respondido(&chave, r.as_ref().err());
+                if let Ok(g) = r {
+                    gravou(g);
                 }
-            }
-        })
+            },
+        )
         .await
+    }
+
+    /// Como [`Self::enviar`], e segue ate' a resposta mesmo que a tela saia: `gravou` recebe o que so' se mostra uma vez
+    /// (senha, segredo) ou limpa o rascunho do que foi gravado. Valem as regras do [`Self::criar_e`].
+    pub(crate) async fn enviar_e<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        gravou: impl FnOnce(&T) + 'static,
+    ) -> Result<T, ErroApi> {
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        let caminho = caminho.to_string();
+        ate_o_fim(
+            self.do_usuario,
+            async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
+            move |r| {
+                if let Ok(g) = r {
+                    gravou(g);
+                }
+            },
+        )
+        .await
+    }
+
+    /// Grava um formulario cujas caixas usam [`crate::digitado::use_digitado`]: gravou, o que estava guardado com o
+    /// `prefixo` se esquece, mesmo que a tela ja' tenha saido.
+    pub(crate) async fn gravar<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+    ) -> Result<T, ErroApi> {
+        self.gravar_e(metodo, caminho, corpo, prefixo, |_: &T| ())
+            .await
+    }
+
+    /// Como [`Self::gravar`], e `gravou` recebe a resposta mesmo que a tela ja' tenha saido. Valem as regras do
+    /// [`Self::criar_e`].
+    pub(crate) async fn gravar_e<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+        gravou: impl FnOnce(&T) + 'static,
+    ) -> Result<T, ErroApi> {
+        let prefixo = prefixo.into();
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
+        let caminho = caminho.to_string();
+        ate_o_fim(
+            self.do_usuario,
+            async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
+            move |r| {
+                self.terminou(metodo, &prefixo, r.is_ok());
+                if let Ok(g) = r {
+                    gravou(g);
+                }
+            },
+        )
+        .await
+    }
+
+    /// Um formulario de cada vez: quem saiu e voltou com o pedido no ar encontra as caixas cheias, e salvar de novo
+    /// criaria outro. O que ficou sem resposta tambem avisa antes de repetir.
+    fn pode_gravar(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &str,
+        prefixo: &str,
+    ) -> Result<(), ErroApi> {
+        let (mut no_ar, mut incertos) = (self.do_usuario.no_ar, self.do_usuario.incertos);
+        if no_ar.peek().0.contains(prefixo) {
+            return Err(ErroApi::local("rede.no_ar", "erro.no_ar"));
+        }
+        let repete = metodo == Metodo::Post
+            && Incertos::qual(metodo, caminho, Some(corpo))
+                .is_some_and(|q| incertos.write().avisar_antes_de_repetir(&q));
+        if repete {
+            return Err(ErroApi::local("rede.talvez_criado", "erro.talvez_criado"));
+        }
+        no_ar.write().0.insert(prefixo.to_string());
+        Ok(())
+    }
+
+    fn terminou(self, metodo: Metodo, prefixo: &str, gravou: bool) {
+        let (mut no_ar, mut digitados) = (self.do_usuario.no_ar, self.do_usuario.digitados);
+        no_ar.write().0.remove(prefixo);
+        match metodo {
+            _ if !gravou => (),
+            // criou: o formulario volta ao comeco. Alterou: a tela fica como esta' ate' reler o registro
+            Metodo::Post => digitados.write().zerar(prefixo),
+            _ => digitados.write().esquecer(prefixo),
+        }
+    }
+
+    /// Como [`Self::gravar`], quando a resposta nao tem corpo (204).
+    pub(crate) async fn gravar_sem_corpo<C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+    ) -> Result<(), ErroApi> {
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        let prefixo = prefixo.into();
+        self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
+        let caminho = caminho.to_string();
+        ate_o_fim(
+            self.do_usuario,
+            async move { self.fazer(metodo, &caminho, Some(&v)).await },
+            move |r| self.terminou(metodo, &prefixo, r.is_ok()),
+        )
+        .await
+    }
+
+    /// Gravou ou desistiu: as caixas guardadas com o `prefixo` somem.
+    pub(crate) fn esquecer_digitado(self, prefixo: &str) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().esquecer(prefixo);
+    }
+
+    /// Criou: as caixas guardadas com o `prefixo` voltam ao comeco, tambem na tela que se abriu de novo.
+    pub(crate) fn zerar_digitado(self, prefixo: &str) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().zerar(prefixo);
+    }
+
+    /// O fuso da organizacao mudou: esta tela passa a ele na hora.
+    pub(crate) fn mudou_o_fuso(mut self, minutos: i32) {
+        let e_outro =
+            matches!(&*self.situacao.peek(), Situacao::Dentro(eu) if eu.fuso_minutos != minutos);
+        if !e_outro {
+            return;
+        }
+        if let Situacao::Dentro(eu) = &mut *self.situacao.write() {
+            eu.fuso_minutos = minutos;
+        }
+    }
+
+    /// A pessoa mudou a revisao do registro sem passar pelo formulario dele: o digitado segue para a nova.
+    pub(crate) fn seguir_revisao(self, registro: &str, de: i64, para: i64) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().mudar_revisao(registro, de, para);
+    }
+
+    /// Quem esta' dentro ainda e' o `usuario`.
+    pub(crate) fn e_de(self, usuario: i64) -> bool {
+        self.do_usuario.quem() == Some(usuario)
+    }
+
+    /// Ha' algo que sair (ou recarregar a pagina) perderia: rascunho, texto digitado, senha ou segredo por anotar.
+    pub(crate) fn perderia_algo(self) -> bool {
+        self.do_usuario.perderia_algo()
     }
 
     /// POST/PUT com corpo e resposta JSON.
@@ -421,7 +760,18 @@ impl Api {
         caminho: &str,
         corpo: Option<String>,
     ) -> Result<String, ErroApi> {
-        self.pedir_de(metodo, caminho, corpo, false).await
+        let Some(qual) = Incertos::qual(metodo, caminho, corpo.as_deref()) else {
+            return self.pedir_de(metodo, caminho, corpo, false).await;
+        };
+        let mut incertos = self.do_usuario.incertos;
+        let quem = self.do_usuario.quem();
+        let duvida = incertos.write().vai_sair(&qual);
+        let r = self.pedir_de(metodo, caminho, corpo, false).await;
+        if self.do_usuario.trocou(quem) {
+            return r;
+        }
+        let r = incertos.write().respondido(&qual, duvida, r);
+        r
     }
 
     async fn pedir_de(
@@ -431,12 +781,23 @@ impl Api {
         corpo: Option<String>,
         sem_uso: bool,
     ) -> Result<String, ErroApi> {
-        let (status, texto) =
-            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo, sem_uso).await?;
+        let quem = self.do_usuario.quem();
+        let resposta =
+            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo, sem_uso).await;
+        // o pedido era de quem saiu: a resposta nao encerra a sessao de quem entrou, nem aparece para ele
+        if self.do_usuario.trocou(quem) {
+            return Err(ErroApi::rede());
+        }
+        let (status, texto) = resposta?;
         if (200..300).contains(&status) {
             return Ok(texto);
         }
-        let erro = ErroApi::da_resposta(status, &texto);
+        Err(self.recusado(status, &texto))
+    }
+
+    /// A recusa do servidor, com o que ela muda na sessao desta tela.
+    fn recusado(&mut self, status: u16, texto: &str) -> ErroApi {
+        let erro = ErroApi::da_resposta(status, texto);
         // so' quem estava dentro "perde" a sessao; na primeira carga, 401 e' so' "ainda nao entrou"
         let dentro = matches!(&*self.situacao.peek(), Situacao::Dentro(_));
         if dentro && erro.sessao_terminou() {
@@ -448,7 +809,22 @@ impl Api {
                 eu.trocar_senha = true;
             }
         }
-        Err(erro)
+        erro
+    }
+
+    /// O arquivo de `caminho` (com o `/api/v1`), no aplicativo: o tipo e o conteudo. No navegador quem baixa e' ele.
+    pub(crate) async fn baixar(mut self, caminho: &str) -> Result<(String, Vec<u8>), ErroApi> {
+        let quem = self.do_usuario.quem();
+        let resposta = transporte::baixar(caminho).await;
+        // saiu no meio: o arquivo nao se guarda nem se abre na tela de entrada
+        if self.do_usuario.quem() != quem {
+            return Err(ErroApi::rede());
+        }
+        let (status, tipo, conteudo) = resposta?;
+        if (200..300).contains(&status) {
+            return Ok((tipo, conteudo));
+        }
+        Err(self.recusado(status, &String::from_utf8_lossy(&conteudo)))
     }
 }
 
@@ -503,6 +879,11 @@ mod transporte {
         let texto = r.text().await.map_err(|_| falhou())?;
         Ok((status, texto))
     }
+
+    /// No navegador o arquivo sai pelo link da pagina.
+    pub(super) async fn baixar(_: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
+        Err(ErroApi::rede())
+    }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
@@ -520,6 +901,11 @@ mod transporte {
         _: Option<String>,
         _: bool,
     ) -> Result<(u16, String), ErroApi> {
+        Err(ErroApi::rede())
+    }
+
+    /// No navegador o arquivo sai pelo link da pagina.
+    pub(super) async fn baixar(_: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
         Err(ErroApi::rede())
     }
 }
@@ -578,7 +964,7 @@ pub(crate) async fn esperar(ms: u32) {
 
 #[cfg(test)]
 mod testes {
-    use super::{prazo_do_pedido, ErroApi, Metodo, Pendentes};
+    use super::{prazo_do_pedido, ErroApi, Incertos, Metodo, Pendentes};
 
     /// Quem cria registro por um formulario que pode sair segura o formulario ate' a resposta. Sem isso ele sai, o
     /// registro nasce sem ninguem ver, e criar de novo faz outro.
@@ -643,6 +1029,125 @@ mod testes {
     }
 
     #[test]
+    fn conflito_depois_de_tentativa_sem_resposta_nao_culpa_outra_pessoa() {
+        let conflito = || ErroApi {
+            status: 409,
+            codigo: "geral.conflito".into(),
+            mensagem: "Outra pessoa mudou.".into(),
+            ..Default::default()
+        };
+        let nosso = crate::textos::t("erro.talvez_gravado");
+        let qual =
+            |caminho: &str, corpo: &str| Incertos::qual(Metodo::Put, caminho, Some(corpo)).unwrap();
+        let mut i = Incertos::default();
+        // o pedido sai e a resposta chega
+        fn responder(
+            i: &mut Incertos,
+            q: &str,
+            r: Result<String, ErroApi>,
+        ) -> Result<String, ErroApi> {
+            let duvida = i.vai_sair(q);
+            i.respondido(q, duvida, r)
+        }
+        let q = qual("/pessoas/7", r#"{"nome":"Ana","rev":3}"#);
+        // sem tentativa antes, foi mesmo outra pessoa
+        let e = responder(&mut i, &q, Err(conflito())).unwrap_err();
+        assert!(!e.talvez_gravado && e.mensagem != nosso);
+        // ficou sem resposta; a pessoa muda mais uma letra e salva de novo sobre a mesma revisao
+        assert!(responder(&mut i, &q, Err(ErroApi::rede())).is_err());
+        let q2 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":3}"#);
+        let e = responder(&mut i, &q2, Err(conflito())).unwrap_err();
+        assert!(e.talvez_gravado && e.mensagem == nosso, "{e:?}");
+        // tentou outra vez sem recarregar: continua valendo
+        assert!(
+            responder(&mut i, &q2, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // recarregou: a revisao e' outra, e o conflito agora e' de outra pessoa
+        let q3 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":4}"#);
+        assert!(
+            !responder(&mut i, &q3, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // gravou: esquece
+        assert!(responder(&mut i, &q, Ok(String::new())).is_ok());
+        assert!(
+            !responder(&mut i, &q, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // a tela saiu no meio do pedido e ninguem viu a resposta: e' duvida do mesmo jeito
+        let q4 = qual("/negocios/9", r#"{"rev":1}"#);
+        i.vai_sair(&q4);
+        assert!(
+            responder(&mut i, &q4, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // criar de novo o que ficou sem resposta avisa uma vez so'
+        let novo = Incertos::qual(Metodo::Post, "/canais", Some(r#"{"nome":"Loja"}"#)).unwrap();
+        assert!(!i.avisar_antes_de_repetir(&novo));
+        assert!(responder(&mut i, &novo, Err(ErroApi::rede())).is_err());
+        assert!(i.avisar_antes_de_repetir(&novo));
+        assert!(!i.avisar_antes_de_repetir(&novo));
+        // o que se repetiu segue em duvida: o conflito pode ser com o primeiro
+        let e = responder(&mut i, &novo, Err(conflito())).unwrap_err();
+        assert!(e.talvez_gravado);
+        // o servidor recusou: nada a avisar de novo
+        let recusa = ErroApi::da_resposta(422, "");
+        assert!(responder(&mut i, &novo, Err(recusa)).is_err());
+        assert!(!i.avisar_antes_de_repetir(&novo));
+    }
+
+    #[test]
+    fn o_incerto_e_do_registro_e_da_revisao_e_nao_da_rota() {
+        let q = |m, c: &str, b: Option<&str>| Incertos::qual(m, c, b);
+        let n5 = Some("negocios/5#3".to_string());
+        assert_eq!(
+            q(Metodo::Post, "/negocios/5/ganhar", Some(r#"{"rev":3}"#)),
+            n5
+        );
+        assert_eq!(q(Metodo::Delete, "/negocios/5?rev=3", None), n5);
+        assert_eq!(
+            q(Metodo::Delete, "/etapas/5?rev=3&destino=2", None).as_deref(),
+            Some("etapas/5#3")
+        );
+        assert_ne!(q(Metodo::Delete, "/negocios/5?rev=4", None), n5);
+        // leitura nao grava, e quem leva chave propria pode repetir sem medo
+        assert_eq!(q(Metodo::Get, "/negocios/5", None), None);
+        assert_eq!(
+            q(Metodo::Post, "/negocios", Some(r#"{"chave_pedido":"k"}"#)),
+            None
+        );
+        // sem revisao, so' o pedido igual
+        let lote = |c| q(Metodo::Post, "/entradas/descartar", Some(c));
+        assert_eq!(lote(r#"{"itens":[1]}"#), lote(r#"{"itens":[1]}"#));
+        assert_ne!(lote(r#"{"itens":[1]}"#), lote(r#"{"itens":[2]}"#));
+    }
+
+    #[test]
+    fn a_recusa_que_nao_e_conflito_continua_dizendo_o_que_e() {
+        let nosso = crate::textos::t("erro.talvez_gravado");
+        let e = ErroApi {
+            status: 409,
+            codigo: "incidente.ja_comunicado".into(),
+            mensagem: "Ja' comunicado.".into(),
+            ..Default::default()
+        }
+        .talvez_nosso();
+        assert!(e.mensagem.starts_with("Ja' comunicado.") && e.mensagem.ends_with(nosso));
+        let e = ErroApi {
+            status: 422,
+            mensagem: "Confira.".into(),
+            ..Default::default()
+        }
+        .talvez_nosso();
+        assert_eq!(e.mensagem, "Confira.");
+    }
+
+    #[test]
     fn a_resposta_que_nao_se_le_diz_que_foi_feito() {
         let e = ErroApi::ilegivel(200, Metodo::Post);
         assert_eq!(e.mensagem, crate::textos::t("erro.feito_sem_resposta"));
@@ -655,6 +1160,49 @@ mod testes {
         assert_eq!(prazo_do_pedido("/api/v1/backups", 2).as_secs(), 600);
         // 10 MB em base64
         assert!(prazo_do_pedido("/api/v1/pessoas/1/anexos", 13_981_016).as_secs() > 800);
+    }
+
+    #[test]
+    fn o_erro_de_campo_sem_caixa_na_tela_aparece_fora_dela() {
+        let com = |campos: &[&str]| ErroApi {
+            mensagem: "Confira os campos.".into(),
+            campos: campos
+                .iter()
+                .map(|c| crm360_tipos::erro::ErroCampo {
+                    campo: c.to_string(),
+                    codigo: "x".into(),
+                    mensagem: "Preencha.".into(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let caixas = ["nome", "campos.*", "enderecos.*.cep"];
+        let geral = |campos: &[&str]| com(campos).sem_caixa(&caixas).map(|e| e.mensagem);
+        assert_eq!(geral(&[]).as_deref(), Some("Confira os campos."));
+        assert_eq!(geral(&["nome", "campos.time", "enderecos.2.cep"]), None);
+        assert_eq!(
+            geral(&["nome", "origem"]).as_deref(),
+            Some("Origem: Preencha.")
+        );
+        assert_eq!(geral(&["enderecos.2.cidade"]).as_deref(), Some("Preencha."));
+        assert_eq!(geral(&["nome.x"]).as_deref(), Some("Preencha."));
+        // o campo customizado so' tem caixa se a tela o desenhou
+        let extra = |chave: &str, oculto| super::ValorCampo {
+            chave: chave.into(),
+            oculto,
+            ..super::ValorCampo::default()
+        };
+        let extras = [extra("time", false), extra("renda", true)];
+        let geral_com = |campo: &str| {
+            let e = com(&[campo]).sem_caixa_com(&["nome"], &extras);
+            e.map(|e| e.mensagem)
+        };
+        assert_eq!(geral_com("campos.time"), None);
+        for c in ["renda", "novo"] {
+            let m = geral_com(&format!("campos.{c}")).unwrap();
+            assert!(m.contains(c) && m.contains("Preencha."), "{m}");
+        }
+        assert_eq!(geral(&["campos"]).as_deref(), Some("Preencha."));
     }
 
     #[test]

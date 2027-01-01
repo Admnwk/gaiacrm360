@@ -14,6 +14,7 @@ use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
 use crate::textos::{nome_do_perfil, t};
 use crate::use_eu;
@@ -79,6 +80,28 @@ impl SituacaoUsuario {
     }
 }
 
+/// A senha que acabou de ser sorteada, para quem criou ou redefiniu entregar. Mora acima das telas: a senha ja' trocou no
+/// servidor, e a resposta que chega com a folha fechada ainda tem de aparecer. Some no "Ja' anotei".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SenhaSorteada(pub(crate) Vec<Sorteada>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sorteada {
+    /// De quem a sorteou. O servidor encerra a sessao dessa pessoa, e so' com esta senha ela entra de novo: aparece
+    /// tambem na tela de entrada.
+    pub(crate) propria: bool,
+    nome: String,
+    login: String,
+    senha: String,
+}
+
+impl Sorteada {
+    /// A chave da folha: a senha seguinte da fila nao herda o "Copiada" da anterior.
+    pub(crate) fn chave(&self) -> String {
+        format!("{}-{}", self.login, self.senha)
+    }
+}
+
 /// A folha aberta na tela.
 #[derive(Debug, Clone, PartialEq)]
 enum Aberta {
@@ -86,12 +109,6 @@ enum Aberta {
     Novo,
     Editar(Usuario),
     Redefinir(Usuario),
-    /// A senha que acabou de ser sorteada, para quem criou ou redefiniu entregar.
-    Senha {
-        nome: String,
-        login: String,
-        senha: String,
-    },
 }
 
 #[component]
@@ -102,8 +119,11 @@ pub(crate) fn Usuarios() -> Element {
     let mut aberta = use_signal(|| Aberta::Nenhuma);
     let mut erro_lista = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
+    let sorteada = use_context::<Signal<SenhaSorteada>>();
     let lista = use_resource(move || async move {
-        let _ = recarga();
+        // a senha sorteada muda a situacao do usuario: rele quando ela aparece e quando some
+        // CALADO-OK: so' liga a releitura
+        let _ = (recarga(), sorteada());
         api.ler::<Vec<Usuario>>("/usuarios").await
     });
     if !eu.perfil.pode(Permissao::UsuarioGerir) {
@@ -199,7 +219,6 @@ pub(crate) fn Usuarios() -> Element {
             Aberta::Novo => rsx! { FolhaNovo { aberta } },
             Aberta::Editar(u) => rsx! { FolhaEditar { u, aberta, recarga } },
             Aberta::Redefinir(u) => rsx! { FolhaRedefinir { u, aberta } },
-            Aberta::Senha { nome, login, senha } => rsx! { FolhaSenha { nome, login, senha, aberta, recarga } },
         }
     }
 }
@@ -233,11 +252,18 @@ fn EscolhaDoPerfil(id: &'static str, perfil: Signal<Perfil>, erro: Option<String
 fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let api = use_api();
     let mut aberta = aberta;
-    let mut nome = use_signal(String::new);
-    let mut login = use_signal(String::new);
-    let mut email = use_signal(String::new);
-    let perfil = use_signal(|| Perfil::Vendedor);
+    let mut nome = use_digitado("usuario-novo-nome", String::new);
+    let mut login = use_digitado("usuario-novo-login", String::new);
+    let mut email = use_digitado("usuario-novo-email", String::new);
+    let perfil = use_digitado("usuario-novo-perfil", || Perfil::Vendedor);
+    let mut sorteada = use_context::<Signal<SenhaSorteada>>();
     let mut enviando = use_signal(|| false);
+    // com o pedido no ar a folha nao fecha: a senha sorteada so' aparece na resposta
+    let mut fechar = move || {
+        if !enviando() {
+            aberta.set(Aberta::Nenhuma);
+        }
+    };
     let mut erro = use_signal(|| None::<ErroApi>);
     let criar = move |e: FormEvent| async move {
         e.prevent_default();
@@ -253,18 +279,22 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
             senha: String::new(),
             email: email().trim().to_string(),
         };
+        let (nome, login) = (nome(), novo.login.clone());
+        let gravou = move |c: &UsuarioCriado| {
+            // sem senha na resposta nao acontece (o pedido foi sem senha); a lista mostra o novo
+            if let Some(senha) = c.senha.clone() {
+                sorteada.write().0.push(Sorteada {
+                    propria: false,
+                    nome,
+                    login,
+                    senha,
+                });
+            }
+        };
         match api
-            .enviar::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo)
+            .gravar_e::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo, "usuario-novo-", gravou)
             .await
         {
-            Ok(UsuarioCriado {
-                senha: Some(senha), ..
-            }) => aberta.set(Aberta::Senha {
-                nome: nome(),
-                login: novo.login,
-                senha,
-            }),
-            // sem senha na resposta nao acontece (o pedido foi sem senha); fecha e a lista mostra o novo
             Ok(_) => aberta.set(Aberta::Nenhuma),
             Err(e) => erro.set(Some(e)),
         }
@@ -276,10 +306,13 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let erro_login = do_campo("login");
     let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["email", "login", "nome", "perfil"]));
     rsx! {
-        div { class: "veu", onclick: move |_| aberta.set(Aberta::Nenhuma),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             form { class: "folha", id: "folha-usuario", role: "dialog", "aria-label": t("usuarios.novo"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 onsubmit: criar,
                 div { class: "pega" }
@@ -315,7 +348,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", r#type: "button", onclick: move |_| aberta.set(Aberta::Nenhuma), {t("geral.cancelar")} }
+                    button { class: "botao", r#type: "button", onclick: move |_| { api.esquecer_digitado("usuario-novo-"); fechar(); }, {t("geral.cancelar")} }
                     button { class: "botao cheio", id: "criar-usuario", r#type: "submit", disabled: enviando(), {t("usuarios.criar")} }
                 }
             }
@@ -329,11 +362,20 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let (mut aberta, mut recarga) = (aberta, recarga);
     let id = u.id;
     let rev = u.rev;
-    let mut nome = use_signal(|| u.nome.clone());
-    let mut email = use_signal(|| u.email.clone().unwrap_or_default());
-    let perfil = use_signal(|| u.perfil);
-    let mut ativo = use_signal(|| u.ativo);
+    let chave = use_revisao(&format!("usuario-{id}"), rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || u.nome.clone());
+    let mut email = use_digitado(format!("{chave}email"), || {
+        // CALADO-OK: usuario sem e-mail abre a caixa vazia
+        u.email.clone().unwrap_or_default()
+    });
+    let perfil = use_digitado(format!("{chave}perfil"), || u.perfil);
+    let mut ativo = use_digitado(format!("{chave}ativo"), || u.ativo);
     let mut enviando = use_signal(|| false);
+    let mut fechar = move || {
+        if !enviando() {
+            aberta.set(Aberta::Nenhuma);
+        }
+    };
     let mut erro = use_signal(|| None::<ErroApi>);
     let gravar = move |e: FormEvent| async move {
         e.prevent_default();
@@ -351,7 +393,12 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
             rev,
         };
         match api
-            .fazer(Metodo::Put, &format!("/usuarios/{id}"), Some(&alt))
+            .gravar_sem_corpo(
+                Metodo::Put,
+                &format!("/usuarios/{id}"),
+                &alt,
+                format!("usuario-{id}-"),
+            )
             .await
         {
             Ok(()) => {
@@ -367,10 +414,13 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let erro_nome = do_campo("nome");
     let erro_email = do_campo("email");
     let erro_perfil = do_campo("perfil");
-    let geral = e.clone().filter(|e| e.campos.is_empty());
+    let geral = e
+        .clone()
+        .and_then(|e| e.sem_caixa(&["email", "nome", "perfil"]));
     rsx! {
-        div { class: "veu", onclick: move |_| aberta.set(Aberta::Nenhuma),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             form { class: "folha", id: "folha-editar-usuario", role: "dialog", "aria-label": t("usuarios.editar"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 onsubmit: gravar,
                 div { class: "pega" }
@@ -396,7 +446,7 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", r#type: "button", onclick: move |_| aberta.set(Aberta::Nenhuma), {t("geral.cancelar")} }
+                    button { class: "botao", r#type: "button", onclick: move |_| { api.esquecer_digitado(&format!("usuario-{id}-")); fechar(); }, {t("geral.cancelar")} }
                     button { class: "botao cheio", id: "gravar-usuario", r#type: "submit", disabled: enviando(), {t("usuarios.gravar")} }
                 }
             }
@@ -408,9 +458,17 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
 fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
     let api = use_api();
     let mut aberta = aberta;
+    let mut sorteada = use_context::<Signal<SenhaSorteada>>();
     let mut enviando = use_signal(|| false);
+    // com o pedido no ar a folha nao fecha: a senha ja' trocou, e a nova so' aparece na resposta
+    let mut fechar = move || {
+        if !enviando() {
+            aberta.set(Aberta::Nenhuma);
+        }
+    };
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = u.id;
+    let propria = id == use_eu().id;
     let nome = u.nome.clone();
     let login = u.login.clone();
     let redefinir = move |_| {
@@ -421,27 +479,33 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
             }
             enviando.set(true);
             erro.set(None);
+            let gravou = move |s: &SenhaProvisoria| {
+                sorteada.write().0.push(Sorteada {
+                    propria,
+                    nome,
+                    login,
+                    senha: s.senha.clone(),
+                });
+            };
             match api
-                .enviar::<SenhaProvisoria, _>(
+                .enviar_e::<SenhaProvisoria, _>(
                     Metodo::Post,
                     &format!("/usuarios/{id}/senha"),
                     &serde_json::json!({}),
+                    gravou,
                 )
                 .await
             {
-                Ok(s) => aberta.set(Aberta::Senha {
-                    nome,
-                    login,
-                    senha: s.senha,
-                }),
+                Ok(_) => aberta.set(Aberta::Nenhuma),
                 Err(e) => erro.set(Some(e)),
             }
             enviando.set(false);
         }
     };
     rsx! {
-        div { class: "veu", onclick: move |_| aberta.set(Aberta::Nenhuma),
+        crate::folha::Veu { fechar: move |_| fechar(), enviando,
             div { class: "folha", id: "folha-redefinir", role: "dialog", "aria-label": t("usuarios.redefinir"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("usuarios.redefinir_titulo").replace("{nome}", &u.nome)} }
@@ -450,7 +514,7 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", onclick: move |_| aberta.set(Aberta::Nenhuma), {t("geral.cancelar")} }
+                    button { class: "botao", onclick: move |_| fechar(), {t("geral.cancelar")} }
                     button { class: "botao cheio", id: "confirmar-redefinir", disabled: enviando(), onclick: redefinir, {t("usuarios.redefinir")} }
                 }
             }
@@ -459,20 +523,19 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
 }
 
 /// A senha sorteada, uma vez. Sem fechar por fora nem por Esc: so' o "Ja' anotei".
+/// A casca a mostra por cima de qualquer tela.
 #[component]
-fn FolhaSenha(
-    nome: String,
-    login: String,
-    senha: String,
-    aberta: Signal<Aberta>,
-    recarga: Signal<u32>,
-) -> Element {
-    let (mut aberta, mut recarga) = (aberta, recarga);
+pub(crate) fn FolhaSenha(s: Sorteada) -> Element {
+    let esta = s.clone();
+    let Sorteada {
+        nome, login, senha, ..
+    } = s;
+    let mut sorteada = use_context::<Signal<SenhaSorteada>>();
     // None = nao tentou; Some(false) = o navegador nao deixou copiar
     let copiada = use_signal(|| None::<bool>);
     let para_copiar = senha.clone();
     rsx! {
-        div { class: "veu",
+        crate::folha::Veu {
             div { class: "folha", id: "folha-senha", role: "alertdialog", "aria-label": t("usuarios.senha_titulo"),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("usuarios.senha_titulo")} }
@@ -499,8 +562,8 @@ fn FolhaSenha(
                         class: "botao cheio",
                         id: "ja-anotei",
                         onclick: move |_| {
-                            recarga += 1;
-                            aberta.set(Aberta::Nenhuma);
+                            // so' esta: a proxima, se houver, aparece em seguida
+                            sorteada.write().0.retain(|x| *x != esta);
                         },
                         {t("usuarios.ja_anotei")}
                     }
@@ -565,6 +628,27 @@ mod testes {
             ..livre
         };
         assert_eq!(situacao(&ilegivel, agora), SituacaoUsuario::Bloqueado);
+    }
+
+    /// A senha troca no servidor antes de a resposta chegar: fechar a folha nesse meio a perderia.
+    #[test]
+    fn com_o_pedido_no_ar_a_folha_nao_fecha_e_a_senha_chega_sem_ela() {
+        let fonte = include_str!("usuarios.rs");
+        let fonte = &fonte[..fonte.find("mod testes").unwrap()];
+        for folha in ["fn FolhaNovo(", "fn FolhaEditar(", "fn FolhaRedefinir("] {
+            let trecho = &fonte[fonte.find(folha).unwrap()..];
+            let trecho = &trecho[..trecho.find("\n}\n").unwrap()];
+            assert!(
+                trecho.contains("Veu { fechar: move |_| fechar(), enviando"),
+                "{folha}"
+            );
+            assert!(!trecho.contains("onclick: move |_| aberta.set"), "{folha}");
+        }
+        assert_eq!(
+            fonte.matches(".enviar_e::<").count() + fonte.matches(".gravar_e::<").count(),
+            2,
+            "a senha espera a folha"
+        );
     }
 
     #[test]

@@ -325,6 +325,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("evento.consentimento.concedido", "Consentiu"),
     ("evento.consentimento.revogado", "Revogou o consentimento"),
     ("evento.finalidade.configurada", "Finalidade configurada"),
+    ("fuso.invalido", "Escolha um dos fusos da lista."),
     ("titular.prazo_invalido", "O prazo vai de 1 a 30 dias."),
     ("titular.data_invalida", "Data inválida."),
     ("titular.data_futura", "O pedido não pode ter chegado depois de hoje."),
@@ -501,6 +502,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("rede.autoridade_ilegivel", "A autoridade desta instalação está gravada e não pôde ser lida. Restaure um backup de antes do problema: criar outra derrubaria os computadores e celulares que já instalaram esta."),
     ("rede.porta_invalida", "Porta inválida. Use de 1024 a 65535 (a padrão é 8361)."),
     ("evento.rede.configurada", "Uso pela rede configurado"),
+    ("evento.fuso.mudou", "Mudou o fuso horário da empresa."),
     ("email.hora_invalida", "Hora inválida. Use de 0 a 23."),
     ("email.endereco_invalido", "Endereço inválido. Use o endereço que a equipe abre no navegador, começando por http:// ou https://."),
     // avisos por e-mail

@@ -195,10 +195,11 @@ pub(crate) fn AnexosDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                             if v.mascarado {
                                 b { class: "nome-anexo", {rotulo(&anx)} }
                             } else {
-                                a {
+                                crate::arquivo::LinkDeArquivo {
                                     class: "nome-anexo",
-                                    href: "/api/v1/anexos/{anx.id}",
-                                    download: "{anx.nome}",
+                                    caminho: "/api/v1/anexos/{anx.id}",
+                                    nome: anx.nome.clone(),
+                                    abrir: true,
                                     title: t("anexo.baixar"),
                                     "{anx.nome}"
                                 }

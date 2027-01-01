@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::api::{self, use_api};
 use crate::busca::BuscaGlobal;
 use crate::configuracoes::em_configuracoes;
+use crate::confirmar::Confirmar;
 use crate::icones::{Icone, NomeIcone};
+use crate::segredo::{Alvo, Segredos};
 use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
 
@@ -97,6 +99,7 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
             | Rota::ConsultaExterna {}
             | Rota::ServidorDeEmail {}
             | Rota::UsoPelaRede {}
+            | Rota::FusoHorario {}
             | Rota::Importar {}
             | Rota::ConfigurarCampos {}
             | Rota::Configurar {}
@@ -112,6 +115,16 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
             | Rota::Preferencias {}
             | Rota::Usuarios {}
     )
+}
+
+/// A tela do primeiro segredo que ninguem anotou, se a pessoa nao esta' nela.
+fn onde_anotar(s: &Segredos, rota: &Rota) -> Option<Rota> {
+    let alvo = s.0.keys().next()?;
+    let tela = match alvo {
+        Alvo::Canal(_) => Rota::Canais {},
+        Alvo::Destino(_) => Rota::Avisos {},
+    };
+    (tela != *rota).then_some(tela)
 }
 
 fn barra_guardada_recolhida() -> bool {
@@ -141,6 +154,9 @@ pub(crate) fn Casca() -> Element {
     let recarga_tarefas = use_context::<Signal<tarefa::RecargaTarefas>>();
     let mut menu_novo = use_signal(|| false);
     let mut menu_usuario = use_signal(|| false);
+    let mut saindo = use_signal(|| false);
+    let sorteada = use_context::<Signal<crate::usuarios::SenhaSorteada>>();
+    let segredos = use_context::<Signal<Segredos>>();
     let mut recolhida = use_signal(barra_guardada_recolhida);
     let perfil = textos::nome_do_perfil(eu.perfil);
     // a ficha e' parte de Pessoas: o item continua marcado dentro dela
@@ -179,9 +195,16 @@ pub(crate) fn Casca() -> Element {
     });
     let contagem = use_resource(move || async move {
         let _ = (minuto(), recarga_tarefas());
-        api.ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
+        let c = api
+            .ler_sozinha::<crm360_tipos::tarefa::Contagem>("/tarefas/contagem", *sem_uso.peek())
             .await
-            .ok()
+            // CALADO-OK: a falha aparece como `?` no numero do menu
+            .ok();
+        // o administrador mudou o fuso com esta tela aberta: o "hoje" daqui e' o do servidor
+        if let Some(m) = c.and_then(|c| c.fuso_minutos) {
+            api.mudou_o_fuso(m);
+        }
+        c
     });
     let (atrasadas, para_hoje) = match *contagem.read() {
         Some(Some(c)) => (c.atrasadas, c.hoje),
@@ -215,6 +238,10 @@ pub(crate) fn Casca() -> Element {
         // CALADO-OK: so' liga o efeito a' troca de tela
         let _ = rota;
         faltou.set(api::Faltou::default());
+        // no aplicativo nao ha' o minuto: a contagem se rele' a cada tela
+        if cfg!(app) {
+            minuto += 1;
+        }
     }));
     let em_entradas = matches!(rota, Rota::Entradas {});
     let rotulo_menu = t("casca.hoje_contagem")
@@ -235,11 +262,12 @@ pub(crate) fn Casca() -> Element {
                 if rascunho_tarefa.peek().editando.is_some()
                     || rascunho_tarefa.peek().dia.is_empty()
                 {
-                    rascunho_tarefa.set(tarefa::RascunhoTarefa::para(
+                    let estava = rascunho_tarefa.peek().clone();
+                    rascunho_tarefa.set(estava.dando_lugar_a(tarefa::RascunhoTarefa::para(
                         None,
                         None,
                         hoje_no_fuso(fuso),
-                    ));
+                    )));
                 }
                 folha_tarefa.set(tarefa::FolhaTarefa(true));
             }
@@ -376,7 +404,14 @@ pub(crate) fn Casca() -> Element {
                                 role: "menuitem",
                                 id: "sair",
                                 // a tela sai de qualquer jeito; sem confirmacao do servidor, a saida fica pendente
-                                onclick: move |_| api.sair(),
+                                onclick: move |_| async move {
+                                    menu_usuario.set(false);
+                                    if api.perderia_algo() {
+                                        saindo.set(true);
+                                    } else {
+                                        api.sair().await;
+                                    }
+                                },
                                 {t("casca.sair")}
                             }
                         }
@@ -384,6 +419,23 @@ pub(crate) fn Casca() -> Element {
                 }
             }
             main {
+                if saindo() {
+                    Confirmar {
+                        marca: "sair",
+                        pergunta: t("casca.sair_pergunta"),
+                        sim: t("casca.sair"),
+                        desistiu: move |_| saindo.set(false),
+                        confirmou: move |_| api.sair(),
+                    }
+                }
+                // o segredo que chegou depois de a pessoa sair da tela: o caminho de volta ate' ele
+                if let Some(volta) = onde_anotar(&segredos.read(), &rota) {
+                    div { class: "aviso", id: "segredo-esperando", role: "status",
+                        {t("segredo.esperando")}
+                        " "
+                        Link { class: "link", to: volta, {t("segredo.ver")} }
+                    }
+                }
                 if let Some(e) = faltou().0 {
                     div { class: "aviso", id: "faltou", role: "alert",
                         {t("casca.faltou").replace("{erro}", &e.mensagem)}
@@ -495,6 +547,9 @@ pub(crate) fn Casca() -> Element {
             }
             if folha_tarefa().0 {
                 tarefa::Folha {}
+            }
+            for s in sorteada.read().0.first().cloned() {
+                crate::usuarios::FolhaSenha { key: "{s.chave()}", s }
             }
         }
     }

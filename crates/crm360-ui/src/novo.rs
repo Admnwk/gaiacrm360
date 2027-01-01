@@ -34,6 +34,14 @@ pub(crate) struct Rascunho {
 }
 
 impl Rascunho {
+    /// A pessoa ja' escreveu alguma coisa na ficha nova.
+    pub(crate) fn digitou(&self) -> bool {
+        [&self.nome, &self.contato, &self.origem]
+            .into_iter()
+            .chain(self.extras.values())
+            .any(|v| !v.trim().is_empty())
+    }
+
     /// Pode salvar quando ha' nome, sem contar espacos (o contato e' opcional: ha' quem chegue so' com o nome).
     pub(crate) fn completo(&self) -> bool {
         !self.nome.trim().is_empty()
@@ -104,6 +112,7 @@ pub(crate) fn Folha() -> Element {
         };
         api.enviar::<Vec<Parecida>, _>(Metodo::Post, "/pessoas/parecidas", &pedido)
             .await
+            .map_err(|e| api.faltou(e))
             .unwrap_or_default()
     });
 
@@ -140,6 +149,11 @@ pub(crate) fn Folha() -> Element {
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["folha"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let entrada = enviado.entrada(ignorar);
         // a folha pode sair antes da resposta: o rascunho gravado sai mesmo assim
         let gravou = move |_: &Gravado| {
@@ -171,9 +185,11 @@ pub(crate) fn Folha() -> Element {
         .and_then(|e| e.do_campo(CAMPO_CONTATO))
         .map(str::to_string);
     let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
-    let geral = e
-        .clone()
-        .filter(|e| e.campos.is_empty() && e.parecidas.is_empty());
+    let geral = e.clone().filter(|e| e.parecidas.is_empty()).and_then(|e| {
+        // CALADO-OK: sem a lista nenhuma caixa foi desenhada, e a recusa aparece no geral
+        let desenhados = obrigatorios.read().clone().unwrap_or_default();
+        e.sem_caixa_com(&["nome", CAMPO_CONTATO], &desenhados)
+    });
     // o aviso ao digitar some quando o erro de duplicidade ja' mostra as mesmas fichas
     let avisar: Vec<Parecida> = if duplicidade.is_some() {
         vec![]
@@ -183,9 +199,9 @@ pub(crate) fn Folha() -> Element {
     let cat = catalogo();
 
     rsx! {
-        div {
-            class: "veu",
-            onclick: move |_| fechar(),
+        crate::folha::Veu {
+            fechar: move |_| fechar(),
+            enviando,
             form {
                 class: "folha",
                 id: "folha",

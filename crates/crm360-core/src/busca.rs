@@ -48,7 +48,7 @@ struct Termo {
 impl Termo {
     fn de(t: &str) -> Self {
         let inteiro = texto::comparavel(t);
-        let palavras = inteiro.split(' ').map(texto::escapar_like).collect();
+        let palavras = texto::palavras_do_like(t);
         Self { inteiro, palavras }
     }
 

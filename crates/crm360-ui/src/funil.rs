@@ -15,7 +15,9 @@
 use std::collections::BTreeMap;
 
 use crm360_tipos::acesso::{Perfil, Permissao};
-use crm360_tipos::negocio::{Cartao, Funil as DadosFunil, Mover as PedidoMover, Quadro};
+use crm360_tipos::negocio::{
+    Cartao, EstadoNegocio, Funil as DadosFunil, Mover as PedidoMover, Negocio, Quadro,
+};
 use crm360_tipos::pessoa::{Gravado, Revisao};
 use dioxus::prelude::*;
 use time::Date;
@@ -94,10 +96,36 @@ pub(crate) fn rolagem_na_borda(x: f64, esquerda: f64, direita: f64) -> f64 {
 /// Um aviso no pe' do quadro, com "Desfazer" quando da'.
 #[derive(Debug, Clone, PartialEq)]
 struct Aviso {
+    /// O que falhou (vazio = nada).
+    falha: String,
+    /// O que deu certo (vazio = nada).
     texto: String,
+    /// O negocio de que o aviso fala.
+    titulo: String,
     /// (negocio, revisao) para reabrir.
     desfazer: Option<(i64, i64)>,
-    erro: bool,
+}
+
+impl Aviso {
+    /// O que sobra do aviso quando a pessoa volta a' tela: a falha (com o botao de tentar de novo dela), e nao o ganho de
+    /// antes.
+    fn de_volta(self) -> Option<Self> {
+        if self.falha.is_empty() || self.texto.is_empty() {
+            return (!self.falha.is_empty()).then_some(self);
+        }
+        Some(Self {
+            texto: String::new(),
+            desfazer: None,
+            ..self
+        })
+    }
+
+    fn tudo(&self) -> String {
+        [self.falha.as_str(), self.texto.as_str()]
+            .join(" ")
+            .trim()
+            .to_string()
+    }
 }
 
 /// Move o cartao para a etapa no quadro local, acertando os numeros das duas colunas. Devolve `false` se o cartao
@@ -219,6 +247,41 @@ pub(crate) struct FilaDoQuadro(BTreeMap<i64, Option<Passo>>, BTreeMap<i64, Optio
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct AvisoDoQuadro(Option<Aviso>);
 
+/// O aviso da falha no negocio `titulo`, sem tirar da tela o "Desfazer" que ja' estava la' (de outro negocio).
+fn aviso_da_falha(
+    atual: Option<Aviso>,
+    titulo: String,
+    texto: &str,
+    desfazer: Option<(i64, i64)>,
+) -> Aviso {
+    let falha = format!("{titulo}: {texto}");
+    match atual {
+        // o botao e' de uma falha anterior: ela continua dita, ao lado dele
+        Some(a) if a.desfazer.is_some() && a.texto.is_empty() => Aviso {
+            falha: format!("{falha} {}", a.falha),
+            ..a
+        },
+        Some(a) if a.desfazer.is_some() => Aviso { falha, ..a },
+        _ => Aviso {
+            falha,
+            texto: String::new(),
+            titulo,
+            desfazer,
+        },
+    }
+}
+
+/// O aviso do ganho, sem tirar da tela a falha de outro negocio que ninguem leu ainda.
+fn aviso_do_ganho(atual: Option<Aviso>, titulo: String, desfazer: (i64, i64)) -> Aviso {
+    Aviso {
+        // CALADO-OK: sem aviso na tela nao ha' falha a guardar
+        falha: atual.map(|a| a.falha).unwrap_or_default(),
+        texto: t("funil.ganho").replace("{titulo}", &titulo),
+        titulo,
+        desfazer: Some(desfazer),
+    }
+}
+
 /// O cartao pode mandar o passo agora? Se outro dele ainda nao voltou, fica guardado o mais novo.
 fn entrar_na_vez(fila: &mut FilaDoQuadro, id: i64, passo: Passo) -> bool {
     match fila.0.get_mut(&id) {
@@ -254,7 +317,7 @@ fn proximo_passo(fila: &mut FilaDoQuadro, id: i64, feito: Passo) -> Option<Passo
 }
 
 /// Muda o sinal de uma tela que pode ja' ter saido; `false` = saiu.
-fn se_na_tela<T: 'static>(mut s: Signal<T>, muda: impl FnOnce(&mut T)) -> bool {
+pub(crate) fn se_na_tela<T: 'static>(mut s: Signal<T>, muda: impl FnOnce(&mut T)) -> bool {
     match s.try_write() {
         Ok(mut v) => {
             muda(&mut v);
@@ -294,8 +357,10 @@ pub(crate) fn Funil() -> Element {
     let mut aviso = use_context::<Signal<AvisoDoQuadro>>();
     // de volta a' tela: a recusa ainda interessa, o "Desfazer" de antes nao
     use_hook(move || {
-        if aviso.peek().0.as_ref().is_some_and(|a| !a.erro) {
-            aviso.set(AvisoDoQuadro(None));
+        let antes = aviso.peek().0.clone();
+        let agora = antes.clone().and_then(Aviso::de_volta);
+        if agora != antes {
+            aviso.set(AvisoDoQuadro(agora));
         }
     });
     let anuncio = use_signal(String::new);
@@ -386,12 +451,10 @@ fn Vista(
     let meus = so_meus().0.unwrap_or(padrao_meus);
 
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
-    let mut recusado = move |e: ErroApi| {
-        aviso.set(AvisoDoQuadro(Some(Aviso {
-            texto: e.mensagem.clone(),
-            desfazer: None,
-            erro: true,
-        })));
+    let mut recusado = move |titulo: String, e: ErroApi| {
+        let atual = aviso.peek().0.clone();
+        let falha = aviso_da_falha(atual, titulo, &e.mensagem, None);
+        aviso.set(AvisoDoQuadro(Some(falha)));
         recarga.write().0 += 1;
     };
 
@@ -425,18 +488,15 @@ fn Vista(
                     Ok(g) => rev = g.rev,
                     Err(e) => {
                         passo_recusado(&mut fila.write(), id);
-                        recusado(e);
+                        recusado(c.titulo.clone(), e);
                         return;
                     }
                 }
                 if passo == Passo::Ganhar {
-                    let texto = t("funil.ganho").replace("{titulo}", &c.titulo);
-                    se_na_tela(anuncio, |a| a.clone_from(&texto));
-                    aviso.set(AvisoDoQuadro(Some(Aviso {
-                        texto,
-                        desfazer: Some((id, rev)),
-                        erro: false,
-                    })));
+                    let atual = aviso.peek().0.clone();
+                    let ganho = aviso_do_ganho(atual, c.titulo.clone(), (id, rev));
+                    se_na_tela(anuncio, |a| a.clone_from(&ganho.texto));
+                    aviso.set(AvisoDoQuadro(Some(ganho)));
                 }
                 let mesma_vista = se_na_tela(vista, |q| acertar_rev(q, id, rev));
                 let proximo = proximo_passo(&mut fila.write(), id, passo);
@@ -525,22 +585,55 @@ fn Vista(
         });
     };
 
-    let desfazer = move |id: i64, rev: i64| async move {
-        if aviso.peek().0.is_none() {
+    // fora da vista, que e' refeita a cada quadro que chega: a resposta tem de ser dita mesmo assim
+    let mut desfazer = move |id: i64, rev: i64| {
+        let Some(Aviso { titulo, .. }) = aviso.peek().0.clone() else {
             return;
-        }
+        };
         aviso.set(AvisoDoQuadro(None));
-        match api
-            .enviar::<Gravado, _>(
-                Metodo::Post,
-                &format!("/negocios/{id}/reabrir"),
-                &Revisao { rev },
-            )
-            .await
-        {
-            Ok(_) => recarga.write().0 += 1,
-            Err(e) => recusado(e),
-        }
+        dioxus::core::spawn_forever(async move {
+            let r = api
+                .enviar::<Gravado, _>(
+                    Metodo::Post,
+                    &format!("/negocios/{id}/reabrir"),
+                    &Revisao { rev },
+                )
+                .await;
+            if !api.e_de(eu.id) {
+                return;
+            }
+            match r {
+                Ok(_) => recarga.write().0 += 1,
+                Err(e) if e.incerto() => {
+                    // ficou sem resposta: pode ter reaberto
+                    let agora = api.ler::<Negocio>(&format!("/negocios/{id}")).await;
+                    if !api.e_de(eu.id) {
+                        return;
+                    }
+                    let desfazer = match &agora {
+                        Ok(n) if n.estado == EstadoNegocio::Aberto => {
+                            recarga.write().0 += 1;
+                            return;
+                        }
+                        // outra pessoa mexeu no meio: desfazer passaria por cima do que ela fez
+                        Ok(n) if n.rev != rev => None,
+                        Ok(_) | Err(_) => Some((id, rev)),
+                    };
+                    let atual = aviso.peek().0.clone();
+                    let texto = if desfazer.is_some() {
+                        e.mensagem
+                    } else {
+                        t("funil.mudou_no_meio").into()
+                    };
+                    let falha = aviso_da_falha(atual, titulo, &texto, desfazer);
+                    aviso.set(AvisoDoQuadro(Some(falha)));
+                    if desfazer.is_none() {
+                        recarga.write().0 += 1;
+                    }
+                }
+                Err(e) => recusado(titulo, e),
+            }
+        });
     };
 
     let mut soltar = move |id: i64, alvo: Alvo| {
@@ -625,8 +718,8 @@ fn Vista(
             }
         }
         if let Some(av) = aviso().0 {
-            div { class: if av.erro { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
-                span { "{av.texto}" }
+            div { class: if !av.falha.is_empty() { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
+                span { {av.tudo()} }
                 if let Some((id, rev)) = av.desfazer {
                     button { class: "link", id: "desfazer", onclick: move |_| desfazer(id, rev), {t("funil.desfazer")} }
                 }
@@ -874,9 +967,8 @@ pub(crate) fn MenuMover(
     ao_escolher: EventHandler<Option<Alvo>>,
 ) -> Element {
     rsx! {
-        div {
-            class: "veu",
-            onclick: move |_| ao_escolher.call(None),
+        crate::folha::Veu {
+            fechar: move |_| ao_escolher.call(None),
             div {
                 class: "folha",
                 id: "menu-mover",
@@ -937,6 +1029,41 @@ fn capturar(negocio: i64, pointer: i32) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn a_falha_nao_tira_o_desfazer_de_outro_negocio() {
+        let ganho = |atual| aviso_do_ganho(atual, "B".into(), (2, 5));
+        let falha = |atual| aviso_da_falha(atual, "A".into(), "Sem resposta.", Some((1, 3)));
+        let a = falha(Some(ganho(None)));
+        assert_eq!(
+            (a.tudo().as_str(), a.titulo.as_str(), a.desfazer),
+            ("A: Sem resposta. B: ganho.", "B", Some((2, 5)))
+        );
+        let a = falha(None);
+        assert_eq!(
+            (a.tudo().as_str(), a.desfazer),
+            ("A: Sem resposta.", Some((1, 3)))
+        );
+        // na outra ordem: o ganho que chega depois nao apaga o motivo da falha
+        let a = ganho(Some(a));
+        assert_eq!(
+            (a.tudo().as_str(), a.desfazer),
+            ("A: Sem resposta. B: ganho.", Some((2, 5)))
+        );
+        // de volta a' tela, fica a falha; o ganho de antes e o botao dele, nao
+        let volta = a.clone().de_volta().unwrap();
+        assert_eq!(
+            (volta.tudo().as_str(), volta.desfazer),
+            ("A: Sem resposta.", None)
+        );
+        assert_eq!(ganho(None).de_volta(), None);
+        assert_eq!(
+            falha(None).de_volta().and_then(|a| a.desfazer),
+            Some((1, 3))
+        );
+        // e a falha seguinte toma o lugar da anterior, sem empilhar
+        assert_eq!(falha(Some(a)).tudo(), "A: Sem resposta. B: ganho.");
+    }
 
     #[test]
     fn o_cartao_solto_de_novo_antes_da_resposta_segue_para_o_ultimo_lugar() {

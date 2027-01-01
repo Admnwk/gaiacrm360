@@ -54,6 +54,9 @@ a.redondo.ativa{color:var(--sobre-primaria-suave);background:var(--primaria-suav
 .busca-global input{width:100%;min-height:48px;padding:0 12px 0 42px;border-radius:999px;font:inherit;
   color:var(--texto);background:var(--superficie);border:1px solid var(--contorno)}
 .busca-global input:focus{outline:2px solid var(--primaria);border-color:transparent}
+.atalho-da-busca{display:none;position:absolute;right:16px;font:inherit;font-size:13px;color:var(--texto-suave);pointer-events:none}
+@media (min-width:720px){.busca-global input:placeholder-shown:not(:focus)+.atalho-da-busca{display:block}}
+.ponta{position:fixed;width:1px;height:1px;overflow:hidden;opacity:0}
 .resultados-busca{left:0;right:0;margin:0;list-style:none;max-height:min(70vh,480px);overflow:auto;
   grid-template-columns:minmax(0,1fr)}
 .resultados-busca .item-menu{cursor:pointer;justify-content:space-between}
@@ -188,6 +191,8 @@ input.codigo-digitado{font-family:ui-monospace,Consolas,monospace;letter-spacing
 .aviso .link{color:inherit}
 .aviso.em-bloco{display:block}
 .aviso.em-bloco .marcar{display:flex}
+.aviso.confirmar{flex-wrap:wrap;align-items:center;margin-top:10px}
+.aviso.confirmar>.meio{flex:1 1 220px;min-width:0}
 .atencao-agora{margin-top:12px;border-left:4px solid var(--atencao)}
 .titulo-atencao{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:15px;color:var(--atencao)}
 .avisos-atencao{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
@@ -657,3 +662,4 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .meios{padding-top:0}
 .evento.com-ladrilho::before{display:none}
 .evento .tipo-ladrilho{position:absolute;left:-33px;top:-4px}
+button.nome-anexo.baixa-aqui{background:none;border:0;padding:0;min-height:48px;font:inherit;text-align:left;color:var(--primaria);text-decoration:underline;cursor:pointer}
