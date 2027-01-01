@@ -683,6 +683,41 @@ pub(crate) fn ouvir_uso(mexeu: impl Fn() + 'static) {
     drop(mexeu);
 }
 
+/// Ha' algo na tela que recarregar a pagina perderia.
+static PERDERIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A tela diz se ha' algo por salvar ([`segurar_a_pagina`] pergunta antes de perder).
+pub(crate) fn ha_o_que_perder(ha: bool) {
+    PERDERIA.store(ha, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// No navegador, F5 e fechar a aba com algo por salvar: ele pergunta antes. O texto da pergunta e' do navegador. No
+/// aplicativo nao ha' recarregar.
+pub(crate) fn segurar_a_pagina() {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::closure::Closure;
+        use wasm_bindgen::JsCast;
+        let Some(janela) = web_sys::window() else {
+            return;
+        };
+        let ouvinte = Closure::<dyn FnMut(web_sys::BeforeUnloadEvent)>::new(
+            |e: web_sys::BeforeUnloadEvent| {
+                if PERDERIA.load(std::sync::atomic::Ordering::Relaxed) {
+                    e.prevent_default();
+                    // navegador antigo so' pergunta com isto
+                    e.set_return_value("1");
+                }
+            },
+        );
+        // CALADO-OK: sem o ouvinte o navegador recarrega sem perguntar, como sempre fez
+        let _ = janela
+            .add_event_listener_with_callback("beforeunload", ouvinte.as_ref().unchecked_ref());
+        // vive enquanto a pagina viver
+        ouvinte.forget();
+    }
+}
+
 /// O que conta como mexer na tela.
 #[cfg(any(test, target_arch = "wasm32"))]
 const EVENTOS_DE_USO: [&str; 3] = ["keydown", "pointerdown", "wheel"];

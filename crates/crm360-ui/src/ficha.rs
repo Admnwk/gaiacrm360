@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::api::{use_api, ErroApi, Metodo};
 use crate::atencao::{FaixaAtencao, Onde};
+use crate::digitado::{use_digitado, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{
     classe_da_categoria, classe_do_estagio, cor_do_estagio, data, data_do_dia, dias_sem_contato,
@@ -403,7 +404,9 @@ fn Conteudo(
     let folha_tarefa = use_context::<Signal<crate::tarefa::FolhaTarefa>>();
     let rascunho_tarefa = use_context::<Signal<crate::tarefa::RascunhoTarefa>>();
     let nome_para_tarefa = p.nome.clone();
-    let mut conversa = use_signal(|| false);
+    let digitados = use_context::<Signal<Digitados>>();
+    // a mensagem que ficou digitada abre a conversa de novo
+    let mut conversa = use_signal(|| digitados.peek().tem(&format!("whatsapp-{id}-")));
     // a conversa leva o numero e o nome: so' para quem escreve na ficha e ve dado pessoal, e com telefone na ficha
     let pode_whatsapp = pode_anotar
         && eu.perfil.pode(Permissao::DadoPessoalVer)
@@ -705,7 +708,9 @@ fn o_que_falta_gravar(agora: &str, gravado: &str) -> String {
 #[component]
 fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let api = use_api();
-    let mut texto = use_signal(String::new);
+    // sessao vencida ou outra tela: a nota continua na caixa quando a pessoa volta
+    let mut texto = use_digitado(format!("nota-{id}-texto"), String::new);
+    let digitados = use_context::<Signal<Digitados>>();
     // o meio fica escolhido depois de gravar: quem registra uma ligacao costuma registrar outra
     let mut meio = use_signal(TipoRegistro::default);
     let mut enviando = use_signal(|| false);
@@ -726,8 +731,18 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
             // `criar` poe a chave
             chave_pedido: String::new(),
         };
+        let enviado = nota.texto.clone();
+        let gravou = move |_: &Value| {
+            // a tela pode ja' ter saido: na volta, a caixa so' traz o que a nota gravada nao levou
+            let mut digitados = digitados;
+            digitados
+                .write()
+                .mudar_texto(&format!("nota-{id}-texto"), |agora| {
+                    o_que_falta_gravar(agora, &enviado)
+                });
+        };
         match api
-            .criar::<Value, _>(&format!("/pessoas/{id}/notas"), &nota)
+            .criar_e::<Value, _>(&format!("/pessoas/{id}/notas"), &nota, gravou)
             .await
         {
             Ok(_) => {

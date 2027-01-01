@@ -14,7 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::api::{self, use_api};
 use crate::busca::BuscaGlobal;
 use crate::configuracoes::em_configuracoes;
+use crate::confirmar::Confirmar;
 use crate::icones::{Icone, NomeIcone};
+use crate::segredo::{Dono, Segredos};
 use crate::textos::{self, t};
 use crate::{entradas, hoje_no_fuso, negocio, novo, tarefa, tema, use_eu, FolhaAberta, Rota};
 
@@ -114,6 +116,16 @@ pub(crate) fn mostra_novo(rota: &Rota) -> bool {
     )
 }
 
+/// A tela do primeiro segredo que ninguem anotou, se a pessoa nao esta' nela.
+fn onde_anotar(s: &Segredos, rota: &Rota) -> Option<Rota> {
+    let dono = s.0.keys().next()?;
+    let tela = match dono {
+        Dono::Canal(_) => Rota::Canais {},
+        Dono::Destino(_) => Rota::Avisos {},
+    };
+    (tela != *rota).then_some(tela)
+}
+
 fn barra_guardada_recolhida() -> bool {
     crate::plataforma::guardado(CHAVE_BARRA).is_some_and(|v| v == "1")
 }
@@ -141,6 +153,9 @@ pub(crate) fn Casca() -> Element {
     let recarga_tarefas = use_context::<Signal<tarefa::RecargaTarefas>>();
     let mut menu_novo = use_signal(|| false);
     let mut menu_usuario = use_signal(|| false);
+    let mut saindo = use_signal(|| false);
+    let sorteada = use_context::<Signal<crate::usuarios::SenhaSorteada>>();
+    let segredos = use_context::<Signal<Segredos>>();
     let mut recolhida = use_signal(barra_guardada_recolhida);
     let perfil = textos::nome_do_perfil(eu.perfil);
     // a ficha e' parte de Pessoas: o item continua marcado dentro dela
@@ -376,7 +391,14 @@ pub(crate) fn Casca() -> Element {
                                 role: "menuitem",
                                 id: "sair",
                                 // a tela sai de qualquer jeito; sem confirmacao do servidor, a saida fica pendente
-                                onclick: move |_| api.sair(),
+                                onclick: move |_| async move {
+                                    menu_usuario.set(false);
+                                    if api.perderia_algo() {
+                                        saindo.set(true);
+                                    } else {
+                                        api.sair().await;
+                                    }
+                                },
                                 {t("casca.sair")}
                             }
                         }
@@ -384,6 +406,23 @@ pub(crate) fn Casca() -> Element {
                 }
             }
             main {
+                if saindo() {
+                    Confirmar {
+                        marca: "sair",
+                        pergunta: t("casca.sair_pergunta"),
+                        sim: t("casca.sair"),
+                        desistiu: move |_| saindo.set(false),
+                        confirmou: move |_| api.sair(),
+                    }
+                }
+                // o segredo que chegou depois de a pessoa sair da tela: o caminho de volta ate' ele
+                if let Some(volta) = onde_anotar(&segredos.read(), &rota) {
+                    div { class: "aviso", id: "segredo-esperando", role: "status",
+                        {t("segredo.esperando")}
+                        " "
+                        Link { class: "link", to: volta, {t("segredo.ver")} }
+                    }
+                }
                 if let Some(e) = faltou().0 {
                     div { class: "aviso", id: "faltou", role: "alert",
                         {t("casca.faltou").replace("{erro}", &e.mensagem)}
@@ -495,6 +534,9 @@ pub(crate) fn Casca() -> Element {
             }
             if folha_tarefa().0 {
                 tarefa::Folha {}
+            }
+            if let Some(s) = sorteada().0 {
+                crate::usuarios::FolhaSenha { s }
             }
         }
     }

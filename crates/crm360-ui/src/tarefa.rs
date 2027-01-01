@@ -17,6 +17,8 @@ use dioxus::prelude::*;
 use time::{Date, Duration, Weekday};
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
+use crate::digitado::{use_digitado, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{codificar, hora as hora_do_instante, ler_dia};
 use crate::icones::{Icone, NomeIcone};
@@ -87,6 +89,11 @@ impl RascunhoTarefa {
         } else {
             t
         }
+    }
+
+    /// A pessoa ja' escreveu alguma coisa na tarefa nova (a editada vem preenchida com o gravado e nao conta).
+    pub(crate) fn digitou(&self) -> bool {
+        self.editando.is_none() && !(self.titulo.trim().is_empty() && self.hora.is_empty())
     }
 
     /// Os campos a corrigir antes de mandar (campo, chave do texto) e a hora arrumada.
@@ -378,6 +385,7 @@ pub(crate) fn Folha() -> Element {
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut locais = use_signal(Vec::<(&'static str, &'static str)>::new);
+    let mut excluindo = use_signal(|| false);
     let de_todos = eu.perfil.pode(Permissao::TarefaDeTodos);
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos);
 
@@ -475,6 +483,7 @@ pub(crate) fn Folha() -> Element {
             return;
         }
         enviando.set(true);
+        erro.set(None);
         match api
             .fazer::<()>(Metodo::Delete, &format!("/tarefas/{id}?rev={rev}"), None)
             .await
@@ -486,6 +495,7 @@ pub(crate) fn Folha() -> Element {
             }
             Err(e) => erro.set(Some(e)),
         }
+        excluindo.set(false);
         enviando.set(false);
     };
 
@@ -630,9 +640,19 @@ pub(crate) fn Folha() -> Element {
                 if let Some(e) = geral {
                     Falha { erro: e }
                 }
+                if excluindo() {
+                    Confirmar {
+                        marca: "tarefa-excluir",
+                        pergunta: t("tarefa.excluir_pergunta").replace("{titulo}", &r.titulo),
+                        sim: t("tarefa.excluir"),
+                        ocupado: enviando(),
+                        desistiu: move |_| excluindo.set(false),
+                        confirmou: excluir,
+                    }
+                }
                 div { class: "acoes fim",
                     if editando {
-                        button { class: "botao", id: "tarefa-excluir", disabled: enviando(), onclick: excluir, {t("tarefa.excluir")} }
+                        button { class: "botao", id: "tarefa-excluir", disabled: enviando() || excluindo(), onclick: move |_| excluindo.set(true), {t("tarefa.excluir")} }
                         div { class: "espaco" }
                     }
                     button { class: "botao", id: "tarefa-fechar", onclick: move |_| fechar(), {t("geral.fechar")} }
@@ -665,7 +685,9 @@ pub(crate) fn LinhaTarefa(
     let folha = use_context::<Signal<FolhaTarefa>>();
     let rascunho = use_context::<Signal<RascunhoTarefa>>();
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
-    let mut concluindo = use_signal(|| false);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o "como foi?" que ficou digitado abre de novo
+    let mut concluindo = use_signal(|| digitados.peek().tem(&format!("resultado-{}-", tarefa.id)));
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let pode = eu.perfil.pode(Permissao::TarefaEscrever)
@@ -771,7 +793,7 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
     let folha = use_context::<Signal<FolhaTarefa>>();
     let rascunho = use_context::<Signal<RascunhoTarefa>>();
     let mut recarga = use_context::<Signal<RecargaTarefas>>();
-    let mut resultado = use_signal(String::new);
+    let mut resultado = use_digitado(format!("resultado-{}-texto", tarefa.id), String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = tarefa.id;
@@ -796,7 +818,12 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
                 resultado: resultado.peek().clone(),
             };
             match api
-                .enviar::<Gravado, _>(Metodo::Post, &format!("/tarefas/{id}/concluir"), &pedido)
+                .gravar::<Gravado, _>(
+                    Metodo::Post,
+                    &format!("/tarefas/{id}/concluir"),
+                    &pedido,
+                    format!("resultado-{id}-"),
+                )
                 .await
             {
                 Ok(_) => {
@@ -841,7 +868,7 @@ fn ConcluirTarefa(tarefa: Tarefa, ao_terminar: EventHandler<()>) -> Element {
             div { class: "acoes",
                 button { class: "botao cheio", id: "concluir-{id}", disabled: enviando(), onclick: move |_| concluir_so(false), {t("tarefa.concluir")} }
                 button { class: "botao", id: "concluir-proxima-{id}", disabled: enviando(), onclick: move |_| concluir(true), {t("tarefa.concluir_e_agendar")} }
-                button { class: "link", onclick: move |_| ao_terminar.call(()), {t("geral.cancelar")} }
+                button { class: "link", onclick: move |_| { api.esquecer_digitado(&format!("resultado-{id}-")); ao_terminar.call(()); }, {t("geral.cancelar")} }
             }
         }
     }

@@ -15,6 +15,7 @@ use crm360_tipos::incidente::{
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
+use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
 use crate::formato::{data, data_do_dia};
 use crate::textos::t;
@@ -106,7 +107,14 @@ pub(crate) fn Livro() -> Element {
     let api = use_api();
     let eu = use_eu();
     let recarga = use_signal(|| 0_u32);
-    let mut abrindo = use_signal(|| None::<&'static str>);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o que ficou digitado abre o formulario de novo
+    let mut abrindo = use_signal(|| {
+        let d = digitados.peek();
+        ["novo", "controlador"]
+            .into_iter()
+            .find(|f| d.tem(&format!("incidente-{f}-")))
+    });
     // o registro no ar segura o formulario: sair no meio esconderia o incidente gravado, e registrar de novo criaria outro
     let enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
@@ -179,9 +187,9 @@ pub(crate) fn Livro() -> Element {
 fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element {
     let api = use_api();
     let eu = use_eu();
-    let mut titulo = use_signal(String::new);
-    let mut conhecido = use_signal(String::new);
-    let mut ocorrido = use_signal(String::new);
+    let mut titulo = use_digitado("incidente-novo-titulo", String::new);
+    let mut conhecido = use_digitado("incidente-novo-conhecido", String::new);
+    let mut ocorrido = use_digitado("incidente-novo-ocorrido", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = enviando;
     let nav = use_navigator();
@@ -198,7 +206,8 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
             ocorrido_em: ocorrido(),
             chave_pedido: String::new(),
         };
-        match api.criar::<Incidente, _>("/incidentes", &n).await {
+        let gravou = move |_: &Incidente| api.esquecer_digitado("incidente-novo-");
+        match api.criar_e::<Incidente, _>("/incidentes", &n, gravou).await {
             Ok(i) => {
                 nav.push(Rota::IncidenteDetalhe { id: i.id });
             }
@@ -236,7 +245,7 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
             if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
             div { class: "acoes",
                 button { class: "botao", id: "registrar-incidente", disabled: enviando(), onclick: confirmar, {t("incidente.registrar")} }
-                button { class: "botao contorno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }
+                button { class: "botao contorno", onclick: move |_| { api.esquecer_digitado("incidente-novo-"); cancelar.call(()); }, {t("geral.cancelar")} }
             }
         }
     }
@@ -247,6 +256,8 @@ fn ControladorForm(fechar: Callback<()>) -> Element {
     let api = use_api();
     // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
     let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    // a revisao que acabou de ser gravada: o aviso aparece no formulario ja' montado sobre ela
+    let salvo = use_signal(|| None::<i64>);
     let atual = use_resource(move || async move {
         recarga();
         api.ler::<ConfigIncidente>("/controlador").await
@@ -256,12 +267,12 @@ fn ControladorForm(fechar: Callback<()>) -> Element {
         None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
         Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
             div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro }
+            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro, salvo }
         },
         Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
         Some(Ok(c)) => rsx! {
             for c in [c] {
-                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro }
+                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro, salvo }
             }
         },
     }
@@ -273,25 +284,26 @@ fn ControladorCampos(
     fechar: Callback<()>,
     recarga: Signal<u32>,
     erro: Signal<Option<ErroApi>>,
+    salvo: Signal<Option<i64>>,
 ) -> Element {
     let api = use_api();
-    let mut controlador = use_signal(|| c.controlador.clone());
-    let mut documento = use_signal(|| c.documento.clone());
-    let mut pequeno = use_signal(|| c.pequeno_porte);
-    let mut encarregado = use_signal(|| c.encarregado.clone());
-    let mut contato = use_signal(|| c.contato_encarregado.clone());
-    let mut feriados = use_signal(|| c.feriados.join("\n"));
-    let (mut recarga, mut erro) = (recarga, erro);
-    let mut salvo = use_signal(|| false);
+    let chave = use_revisao("incidente-controlador", c.rev);
+    let mut controlador = use_digitado(format!("{chave}controlador"), || c.controlador.clone());
+    let mut documento = use_digitado(format!("{chave}documento"), || c.documento.clone());
+    let mut pequeno = use_digitado(format!("{chave}pequeno"), || c.pequeno_porte);
+    let mut encarregado = use_digitado(format!("{chave}encarregado"), || c.encarregado.clone());
+    let mut contato = use_digitado(format!("{chave}contato"), || c.contato_encarregado.clone());
+    let mut feriados = use_digitado(format!("{chave}feriados"), || c.feriados.join("\n"));
+    let (mut recarga, mut erro, mut salvo) = (recarga, erro, salvo);
     let mut enviando = use_signal(|| false);
-    let mut rev = use_signal(|| c.rev);
+    let rev = c.rev;
     let salvar = move |_| async move {
         if enviando() {
             return;
         }
         enviando.set(true);
         erro.set(None);
-        salvo.set(false);
+        salvo.set(None);
         let n = ConfigIncidente {
             controlador: controlador(),
             documento: documento(),
@@ -304,16 +316,16 @@ fn ControladorCampos(
                 .filter(|l| !l.is_empty())
                 .map(str::to_string)
                 .collect(),
-            rev: rev(),
+            rev,
         };
         match api
-            .enviar::<ConfigIncidente, _>(Metodo::Put, "/controlador", &n)
+            .gravar::<ConfigIncidente, _>(Metodo::Put, "/controlador", &n, "incidente-controlador-")
             .await
         {
+            // o que voltou e' o gravado (arrumado): a recarga monta o formulario sobre ele
             Ok(c) => {
-                feriados.set(c.feriados.join("\n"));
-                rev.set(c.rev);
-                salvo.set(true);
+                salvo.set(Some(c.rev));
+                recarga += 1;
             }
             Err(e) => {
                 if e.status == 409 {
@@ -363,10 +375,10 @@ fn ControladorCampos(
                 if let Some(m) = erro_de("feriados") { span { class: "erro-campo", "{m}" } }
             }
             if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
-            if salvo() { div { class: "aviso ok", role: "status", id: "controlador-salvo", {t("incidente.controlador_salvo")} } }
+            if salvo() == Some(rev) { div { class: "aviso ok", role: "status", id: "controlador-salvo", {t("incidente.controlador_salvo")} } }
             div { class: "acoes",
                 button { class: "botao", id: "salvar-controlador", disabled: enviando(), onclick: salvar, {t("incidente.salvar")} }
-                button { class: "botao contorno", onclick: move |_| fechar.call(()), {t("geral.fechar")} }
+                button { class: "botao contorno", onclick: move |_| { api.esquecer_digitado("incidente-controlador-"); fechar.call(()); }, {t("geral.fechar")} }
             }
         }
     }
@@ -467,7 +479,14 @@ fn linha_de_prazo(
 #[component]
 fn Detalhe(i: Incidente, gravado: Callback<()>) -> Element {
     let eu = use_eu();
-    let mut abrindo = use_signal(|| None::<TipoPasso>);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o passo que ficou digitado abre de novo
+    let mut abrindo = use_signal(|| {
+        let d = digitados.peek();
+        possiveis(&i)
+            .into_iter()
+            .find(|p| d.tem(&chave_do_passo(i.id, *p)))
+    });
     let (rotulo_estado, classe_estado) = match i.estado {
         EstadoIncidente::Encerrado => (t("incidente.encerrado"), "p-ina"),
         EstadoIncidente::Aberto => (t("incidente.aberto"), "p-int"),
@@ -574,7 +593,7 @@ fn Detalhe(i: Incidente, gravado: Callback<()>) -> Element {
             }
         }
         if let Some(tipo) = abrindo() {
-            PassoForm { i: i2, tipo, gravado, cancelar: move |_| abrindo.set(None) }
+            PassoForm { key: "{tipo.codigo()}", i: i2, tipo, gravado, cancelar: move |_| abrindo.set(None) }
         }
         FormularioCartao { id: i.id, rev: i.rev }
         div { class: "cartao", style: "margin-top:12px", id: "historia",
@@ -823,6 +842,11 @@ fn alternar<T: PartialEq + Copy>(v: &mut Vec<T>, x: T, ligado: bool) {
     }
 }
 
+/// O comeco das chaves do que se digita num passo do incidente.
+fn chave_do_passo(id: i64, tipo: TipoPasso) -> String {
+    format!("incidente-{id}-{}-", tipo.codigo())
+}
+
 #[component]
 fn PassoForm(
     i: Incidente,
@@ -834,35 +858,46 @@ fn PassoForm(
     let eu = use_eu();
     let hoje = crate::hoje_no_fuso(eu.fuso_minutos).to_string();
     let base = i.avaliacao.clone().unwrap_or_default();
+    let passo = chave_do_passo(i.id, tipo);
+    // a avaliacao edita a gravada: o digitado e' daquela revisao; os outros passos comecam em branco
+    let da_rev = use_revisao(&format!("{passo}avaliacao"), i.rev);
     // avaliacao
-    let mut circunstancias = use_signal(|| base.circunstancias.clone());
-    let mut causa = use_signal(|| base.causa.clone());
-    let mut natureza = use_signal(|| base.natureza);
-    let mut categorias = use_signal(|| base.categorias.clone());
-    let mut titulares = use_signal(|| {
+    let mut circunstancias = use_digitado(format!("{da_rev}circunstancias"), || {
+        base.circunstancias.clone()
+    });
+    let mut causa = use_digitado(format!("{da_rev}causa"), || base.causa.clone());
+    let mut natureza = use_digitado(format!("{da_rev}natureza"), || base.natureza);
+    let mut categorias = use_digitado(format!("{da_rev}categorias"), || base.categorias.clone());
+    let mut titulares = use_digitado(format!("{da_rev}titulares"), || {
         if i.avaliacao.is_some() {
             base.titulares.to_string()
         } else {
             String::new()
         }
     });
-    let mut criancas = use_signal(|| base.criancas.to_string());
-    let mut adolescentes = use_signal(|| base.adolescentes.to_string());
-    let mut idosos = use_signal(|| base.idosos.to_string());
-    let mut total = use_signal(|| base.total_tratados.to_string());
-    let mut medidas_antes = use_signal(|| base.medidas_antes.clone());
-    let mut medidas_depois = use_signal(|| base.medidas_depois.clone());
-    let mut riscos = use_signal(|| base.riscos.clone());
-    let mut operador = use_signal(|| base.operador.clone());
-    let mut afeta = use_signal(|| base.afeta_direitos);
-    let mut criterios = use_signal(|| base.criterios.clone());
+    let mut criancas = use_digitado(format!("{da_rev}criancas"), || base.criancas.to_string());
+    let mut adolescentes = use_digitado(format!("{da_rev}adolescentes"), || {
+        base.adolescentes.to_string()
+    });
+    let mut idosos = use_digitado(format!("{da_rev}idosos"), || base.idosos.to_string());
+    let mut total = use_digitado(format!("{da_rev}total"), || base.total_tratados.to_string());
+    let mut medidas_antes = use_digitado(format!("{da_rev}medidas_antes"), || {
+        base.medidas_antes.clone()
+    });
+    let mut medidas_depois = use_digitado(format!("{da_rev}medidas_depois"), || {
+        base.medidas_depois.clone()
+    });
+    let mut riscos = use_digitado(format!("{da_rev}riscos"), || base.riscos.clone());
+    let mut operador = use_digitado(format!("{da_rev}operador"), || base.operador.clone());
+    let mut afeta = use_digitado(format!("{da_rev}afeta"), || base.afeta_direitos);
+    let mut criterios = use_digitado(format!("{da_rev}criterios"), || base.criterios.clone());
     // comunicados
-    let mut em = use_signal(|| hoje.clone());
-    let mut protocolo = use_signal(String::new);
-    let mut conteudo = use_signal(String::new);
-    let mut motivo = use_signal(String::new);
-    let mut meios = use_signal(Vec::<Meio>::new);
-    let mut individual = use_signal(|| true);
+    let mut em = use_digitado(format!("{passo}em"), || hoje.clone());
+    let mut protocolo = use_digitado(format!("{passo}protocolo"), String::new);
+    let mut conteudo = use_digitado(format!("{passo}conteudo"), String::new);
+    let mut motivo = use_digitado(format!("{passo}motivo"), String::new);
+    let mut meios = use_digitado(format!("{passo}meios"), Vec::<Meio>::new);
+    let mut individual = use_digitado(format!("{passo}individual"), || true);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let (id, rev) = (i.id, i.rev);
@@ -931,7 +966,12 @@ fn PassoForm(
         erro.set(None);
         let n = NovoPasso { rev, passo };
         match api
-            .enviar::<Incidente, _>(Metodo::Post, &format!("/incidentes/{id}/passos"), &n)
+            .gravar::<Incidente, _>(
+                Metodo::Post,
+                &format!("/incidentes/{id}/passos"),
+                &n,
+                chave_do_passo(id, tipo),
+            )
             .await
         {
             Ok(_) => gravado.call(()),
@@ -1142,7 +1182,7 @@ fn PassoForm(
             if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
             div { class: "acoes",
                 button { class: "botao", id: "gravar-passo", disabled: enviando(), onclick: confirmar, {t("incidente.gravar")} }
-                button { class: "botao contorno", onclick: move |_| cancelar.call(()), {t("geral.cancelar")} }
+                button { class: "botao contorno", onclick: move |_| { api.esquecer_digitado(&chave_do_passo(id, tipo)); cancelar.call(()); }, {t("geral.cancelar")} }
             }
         }
     }

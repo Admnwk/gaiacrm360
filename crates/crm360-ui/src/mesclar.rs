@@ -16,6 +16,7 @@ use crm360_tipos::pessoa::{
 use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
 use crate::entrar::Falha;
 use crate::formato::{codificar, data, hora, nome_do_estagio};
 use crate::textos::t;
@@ -339,6 +340,32 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut aviso = use_signal(|| None::<String>);
     let mut enviando = use_signal(|| false);
+    // a mescla que a pessoa pediu para desfazer, esperando a confirmacao
+    let mut desfazendo = use_signal(|| None::<i64>);
+    let desfazer = move |mescla: i64, rev: i64| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<MesclaDesfeita, _>(
+                Metodo::Post,
+                &format!("/mescla/{mescla}/desfazer"),
+                &Revisao { rev },
+            )
+            .await
+        {
+            Ok(d) => {
+                aviso.set(Some(aviso_de_desfeita(&d)));
+                recarga += 1;
+                recarregar.call(());
+            }
+            Err(e) => erro.set(Some(e)),
+        }
+        desfazendo.set(None);
+        enviando.set(false);
+    };
     let v = lista.read().clone().unwrap_or_default();
     if v.is_empty() {
         return rsx! {};
@@ -360,25 +387,20 @@ pub(crate) fn MesclasDaFicha(id: i64, recarregar: Callback<()>) -> Element {
                             button {
                                 class: "botao pequeno",
                                 "data-desfazer-mescla": "{m.id}",
-                                disabled: enviando(),
-                                onclick: move |_| async move {
-                                    if enviando() {
-                                        return;
-                                    }
-                                    enviando.set(true);
-                                    erro.set(None);
-                                    match api.enviar::<MesclaDesfeita, _>(Metodo::Post, &format!("/mescla/{}/desfazer", m.id), &Revisao { rev: m.rev }).await {
-                                        Ok(d) => {
-                                            aviso.set(Some(aviso_de_desfeita(&d)));
-                                            recarga += 1;
-                                            recarregar.call(());
-                                        }
-                                        Err(e) => erro.set(Some(e)),
-                                    }
-                                    enviando.set(false);
-                                },
+                                disabled: enviando() || desfazendo() == Some(m.id),
+                                onclick: move |_| desfazendo.set(Some(m.id)),
                                 {t("mesclar.desfazer")}
                             }
+                        }
+                    }
+                    if desfazendo() == Some(m.id) {
+                        Confirmar {
+                            marca: "mescla-{m.id}",
+                            pergunta: t("mesclar.desfazer_pergunta").replace("{nome}", &m.saiu_nome),
+                            sim: t("mesclar.desfazer"),
+                            ocupado: enviando(),
+                            desistiu: move |_| desfazendo.set(None),
+                            confirmou: move |_| desfazer(m.id, m.rev),
                         }
                     }
                 }

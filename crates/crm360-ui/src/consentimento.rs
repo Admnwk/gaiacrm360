@@ -15,6 +15,7 @@ use crm360_tipos::pessoa::Gravado;
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
 use crate::formato::data;
 use crate::textos::t;
@@ -454,7 +455,7 @@ fn TermoVigente(termo: Termo, fuso: i32) -> Element {
 #[component]
 fn NovaFinalidadeForm(recarga: Signal<Recarga>) -> Element {
     let api = use_api();
-    let mut nome = use_signal(String::new);
+    let mut nome = use_digitado("finalidade-nova-nome", String::new);
     let base = use_signal(|| BaseLegal::Consentimento);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -470,7 +471,7 @@ fn NovaFinalidadeForm(recarga: Signal<Recarga>) -> Element {
             ..Default::default()
         };
         match api
-            .enviar::<Finalidade, _>(Metodo::Post, "/finalidades", &n)
+            .gravar::<Finalidade, _>(Metodo::Post, "/finalidades", &n, "finalidade-nova-")
             .await
         {
             Ok(_) => {
@@ -532,14 +533,17 @@ fn EditorFinalidade(f: Finalidade, recarga: Signal<Recarga>) -> Element {
     let eu = use_eu();
     let id = f.id;
     let rev = f.rev;
-    let mut nome = use_signal(|| f.nome.clone());
-    let descricao = use_signal(|| f.descricao.clone());
-    let dados = use_signal(|| f.dados.clone());
-    let base = use_signal(|| f.base_legal);
-    let retencao = use_signal(|| f.retencao.clone());
-    let acesso = use_signal(|| f.acesso.clone());
-    let compartilhamento = use_signal(|| f.compartilhamento.clone());
-    let mut ativo = use_signal(|| f.ativo);
+    let chave = use_revisao(&format!("finalidade-{id}"), rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || f.nome.clone());
+    let descricao = use_digitado(format!("{chave}descricao"), || f.descricao.clone());
+    let dados = use_digitado(format!("{chave}dados"), || f.dados.clone());
+    let base = use_digitado(format!("{chave}base"), || f.base_legal);
+    let retencao = use_digitado(format!("{chave}retencao"), || f.retencao.clone());
+    let acesso = use_digitado(format!("{chave}acesso"), || f.acesso.clone());
+    let compartilhamento = use_digitado(format!("{chave}compartilhamento"), || {
+        f.compartilhamento.clone()
+    });
+    let mut ativo = use_digitado(format!("{chave}ativo"), || f.ativo);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let original = (
@@ -581,7 +585,12 @@ fn EditorFinalidade(f: Finalidade, recarga: Signal<Recarga>) -> Element {
             rev,
         };
         match api
-            .enviar::<Gravado, _>(Metodo::Put, &format!("/finalidades/{id}"), &a)
+            .gravar::<Gravado, _>(
+                Metodo::Put,
+                &format!("/finalidades/{id}"),
+                &a,
+                format!("finalidade-{id}-"),
+            )
             .await
         {
             Ok(_) => recarga.write().0 += 1,
@@ -672,7 +681,7 @@ fn EditorFinalidade(f: Finalidade, recarga: Signal<Recarga>) -> Element {
 #[component]
 fn PublicarTermo(finalidade_id: i64, versao_atual: i64, recarga: Signal<Recarga>) -> Element {
     let api = use_api();
-    let mut texto = use_signal(String::new);
+    let mut texto = use_digitado(format!("termo-{finalidade_id}-texto"), String::new);
     let mut pede_renovar = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -688,10 +697,11 @@ fn PublicarTermo(finalidade_id: i64, versao_atual: i64, recarga: Signal<Recarga>
             versao_atual,
         };
         match api
-            .enviar::<Termo, _>(
+            .gravar::<Termo, _>(
                 Metodo::Post,
                 &format!("/finalidades/{finalidade_id}/termos"),
                 &n,
+                format!("termo-{finalidade_id}-"),
             )
             .await
         {

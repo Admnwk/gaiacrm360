@@ -13,6 +13,7 @@ use crm360_tipos::email::{
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo, ILEGIVEL};
+use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
@@ -251,6 +252,8 @@ pub(crate) fn ServidorDeEmail() -> Element {
     let eu = use_eu();
     // fora do editor: depois de um conflito ele nasce de novo com o gravado, e a pessoa ainda le o porque
     let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
+    // a revisao que acabou de ser gravada: o aviso aparece no formulario ja' montado sobre ela
+    let ok = use_signal(|| None::<i64>);
     let config = use_resource(move || async move {
         recarga();
         api.ler::<ConfigEmail>("/email/config").await
@@ -275,12 +278,12 @@ pub(crate) fn ServidorDeEmail() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
                 div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro }
+                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro, ok }
             },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(c)) => rsx! {
                 for c in [c] {
-                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro }
+                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro, ok }
                 }
             },
         }
@@ -294,24 +297,26 @@ fn EditorEmail(
     refazer: bool,
     recarga: Signal<u32>,
     erro: Signal<Option<ErroApi>>,
+    ok: Signal<Option<i64>>,
 ) -> Element {
     let api = use_api();
-    let mut refazendo = use_signal(|| refazer);
+    let chave = use_revisao("email", c.rev);
     let catalogo = use_context::<Signal<Catalogo>>();
-    let mut ligado = use_signal(|| c.ligado);
-    let mut servidor = use_signal(|| c.servidor.clone());
-    let mut porta = use_signal(|| c.porta);
-    let mut seguranca = use_signal(|| c.seguranca);
-    let mut usuario = use_signal(|| c.usuario.clone());
+    let mut ligado = use_digitado(format!("{chave}ligado"), || c.ligado);
+    let mut servidor = use_digitado(format!("{chave}servidor"), || c.servidor.clone());
+    let mut porta = use_digitado(format!("{chave}porta"), || c.porta);
+    let mut seguranca = use_digitado(format!("{chave}seguranca"), || c.seguranca);
+    let mut usuario = use_digitado(format!("{chave}usuario"), || c.usuario.clone());
     let mut senha = use_signal(String::new);
     let mut apagar = use_signal(|| false);
-    let mut remetente = use_signal(|| c.remetente.clone());
-    let mut nome_remetente = use_signal(|| c.nome_remetente.clone());
-    let mut hora_resumo = use_signal(|| c.hora_resumo);
-    let mut endereco = use_signal(|| c.endereco.clone());
-    let mut gravada = use_signal(|| c.clone());
-    let (mut recarga, mut erro) = (recarga, erro);
-    let mut ok = use_signal(|| false);
+    let mut remetente = use_digitado(format!("{chave}remetente"), || c.remetente.clone());
+    let mut nome_remetente = use_digitado(format!("{chave}nome_remetente"), || {
+        c.nome_remetente.clone()
+    });
+    let mut hora_resumo = use_digitado(format!("{chave}hora_resumo"), || c.hora_resumo);
+    let mut endereco = use_digitado(format!("{chave}endereco"), || c.endereco.clone());
+    let gravada = use_signal(|| c.clone());
+    let (mut recarga, mut erro, mut ok) = (recarga, erro, ok);
     let mut resultado = use_signal(|| None::<Result<TesteEmail, ErroApi>>);
     let mut enviando = use_signal(|| false);
     let pedido = move || SalvaEmail {
@@ -320,37 +325,29 @@ fn EditorEmail(
         porta: porta(),
         seguranca: seguranca(),
         usuario: usuario(),
-        senha: senha_do_pedido(apagar(), refazendo(), &senha()),
+        senha: senha_do_pedido(apagar(), refazer, &senha()),
         remetente: remetente(),
         nome_remetente: nome_remetente(),
         hora_resumo: hora_resumo(),
         endereco: endereco(),
         rev: gravada().rev,
     };
-    let mudou_agora = refazendo() || mudou(&pedido(), &gravada());
+    let mudou_agora = refazer || mudou(&pedido(), &gravada());
     let salvar = move |_| async move {
         if enviando() {
             return;
         }
         enviando.set(true);
         erro.set(None);
-        ok.set(false);
+        ok.set(None);
         match api
-            .enviar::<ConfigEmail, _>(Metodo::Put, "/email/config", &pedido())
+            .gravar::<ConfigEmail, _>(Metodo::Put, "/email/config", &pedido(), "email-")
             .await
         {
+            // o que voltou e' o gravado (arrumado): a recarga monta o formulario sobre ele
             Ok(g) => {
-                // o que voltou e' o gravado (normalizado): a tela passa a mostrar isso
-                servidor.set(g.servidor.clone());
-                usuario.set(g.usuario.clone());
-                remetente.set(g.remetente.clone());
-                nome_remetente.set(g.nome_remetente.clone());
-                endereco.set(g.endereco.clone());
-                senha.set(String::new());
-                apagar.set(false);
-                gravada.set(g);
-                refazendo.set(false);
-                ok.set(true);
+                ok.set(Some(g.rev));
+                recarga += 1;
             }
             Err(e) => {
                 if e.status == 409 {
@@ -471,7 +468,7 @@ fn EditorEmail(
             }
             p { class: "legenda", {t("email_cfg.avisos_explica")} }
             if let Some(e) = geral { Falha { erro: e } }
-            if ok() && !mudou_agora {
+            if ok() == Some(gravada().rev) && !mudou_agora {
                 p { class: "legenda", id: "email-gravada", {t("email_cfg.gravada")} }
             }
             div { class: "acoes",

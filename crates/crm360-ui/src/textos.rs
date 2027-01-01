@@ -82,6 +82,10 @@ const PT_BR: &[(&str, &str)] = &[
         "O servidor demorou demais para responder. O que você pediu pode ter sido feito: confira antes de repetir.",
     ),
     (
+        "erro.talvez_gravado",
+        "A tentativa anterior ficou sem resposta e pode ter gravado: recarregue e confira antes de repetir.",
+    ),
+    (
         "erro.feito_sem_resposta",
         "O servidor recebeu o pedido, mas a resposta não pôde ser lida. Confira se foi feito antes de repetir.",
     ),
@@ -103,6 +107,20 @@ const PT_BR: &[(&str, &str)] = &[
     ("casca.sem_contagem", "Não foi possível contar agora"),
     ("casca.novo", "Novo"),
     ("casca.sair", "Sair"),
+    (
+        "casca.sair_pergunta",
+        "Há algo que você digitou e não salvou, ou uma senha ou segredo que ainda não anotou. Sair agora perde isso.",
+    ),
+    ("segredo.ja_anotei", "Já anotei"),
+    (
+        "segredo.girar_pergunta",
+        "Girar o segredo de {nome}? O outro sistema precisa receber o novo antes de o atual deixar de valer.",
+    ),
+    (
+        "segredo.esperando",
+        "Há um segredo novo que você ainda não anotou. Ele não aparece de novo depois que você sair.",
+    ),
+    ("segredo.ver", "Ver o segredo"),
     (
         "casca.sair_sem_conexao",
         "Você saiu, mas sem conexão o servidor não soube: a sessão será encerrada lá assim que este aparelho voltar a falar com ele.",
@@ -173,6 +191,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("parear.parear", "Ligar"),
     ("parear.pareando", "Ligando..."),
     ("parear.trocar", "Trocar de servidor"),
+    (
+        "parear.trocar_pergunta",
+        "Trocar de servidor? Este aparelho esquece o pareamento e o que você digitou, e será preciso parear de novo.",
+    ),
     ("parear.ler_qr", "Ler o QR do computador"),
     ("parear.ou_digite", "ou digite o endereço e o código"),
     ("rede.app_titulo", "Aplicativo do celular"),
@@ -844,7 +866,7 @@ const PT_BR: &[(&str, &str)] = &[
     ),
     (
         "edicao.desatualizado",
-        "Outra pessoa alterou esta ficha depois que você começou.",
+        "Outra pessoa alterou esta ficha depois que você começou. Você pode levar o que mudou para a ficha de agora e conferir antes de salvar.",
     ),
     ("edicao.descartar", "Descartar o que mudei"),
     ("edicao.descartar_pergunta", "Descartar as mudanças?"),
@@ -892,9 +914,26 @@ const PT_BR: &[(&str, &str)] = &[
     ),
     (
         "edicao.conflito",
-        "Outra pessoa salvou esta ficha enquanto você editava. Recarregue para ver a versão nova.",
+        "Outra pessoa salvou esta ficha enquanto você editava. Abra a versão de agora: nada do que você digitou se perde.",
     ),
-    ("edicao.recarregar", "Descartar e recarregar"),
+    (
+        "edicao.talvez_gravado",
+        "A tentativa anterior ficou sem resposta e pode ter gravado. Abra a versão de agora para conferir: nada do que você digitou se perde.",
+    ),
+    ("edicao.recarregar", "Ver a versão de agora"),
+    ("edicao.trazer", "Levar o que mudei para a ficha de agora"),
+    (
+        "edicao.trazidas",
+        "O que você mudou está sobre a ficha de agora. Confira e salve.",
+    ),
+    (
+        "edicao.trazidas_dos_dois",
+        "O que você mudou está sobre a ficha de agora. Vocês dois mudaram: {campos}. Ficou o seu valor; confira antes de salvar.",
+    ),
+    (
+        "edicao.ja_gravado",
+        "O que você tinha mudado já está gravado.",
+    ),
     // nomes dos campos (o evento de alteracao guarda so' o nome do campo)
     ("campo.tipo", "Tipo"),
     ("campo.nome", "Nome"),
@@ -1014,6 +1053,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("mesclar.da_ficha", "Fichas mescladas nesta"),
     ("mesclar.desfeita", "Desfeita"),
     ("mesclar.desfazer", "Desfazer"),
+    (
+        "mesclar.desfazer_pergunta",
+        "Desfazer a mescla com {nome}? A outra ficha volta com o que era dela.",
+    ),
     ("mesclar.desfeita_ok", "Mescla desfeita: a outra ficha voltou."),
     ("mesclar.desfeita_mantidos", "Mescla desfeita. Mudaram depois e ficaram como estão: {campos}."),
     ("mesclar.faltou_um", "Um item que veio dela não voltou: confira as duas fichas."),
@@ -1132,7 +1175,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("avisos.girar", "Girar segredo"),
     ("avisos.entregas", "Entregas"),
     ("avisos.excluir", "Excluir"),
-    ("avisos.excluir_confirma", "Confirmar exclusão"),
+    (
+        "avisos.excluir_pergunta",
+        "Excluir {nome}? Os avisos que ainda não saíram para ele não serão enviados.",
+    ),
     ("avisos.sem_entregas", "Nenhuma tentativa ainda."),
     ("avisos.tipo_teste", "Teste"),
     ("avisos.tentativa", "tentativa {n}"),
@@ -1336,6 +1382,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("config.subir_curto", "Subir"),
     ("config.descer_curto", "Descer"),
     ("config.arquivar", "Arquivar"),
+    (
+        "config.arquivar_etapa_pergunta",
+        "Arquivar a etapa \"{nome}\"? Ela sai do quadro e não volta por aqui.",
+    ),
     ("config.arquivar_mover", "Mover e arquivar"),
     ("config.escolha_destino", "Escolha a etapa"),
     ("config.nova_etapa", "Nova etapa (entra no fim)"),
@@ -1464,6 +1514,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("tarefa.agendar", "Agendar"),
     ("tarefa.salvar", "Salvar"),
     ("tarefa.excluir", "Excluir"),
+    (
+        "tarefa.excluir_pergunta",
+        "Excluir a tarefa \"{titulo}\"? Ela não volta.",
+    ),
     ("tarefa.escolha_dia", "Escolha o dia."),
     ("tarefa.hora_invalida", "Hora no formato 14:30, ou deixe vazia para o dia todo."),
     ("tarefa.feita_as", "feita às {hora}"),

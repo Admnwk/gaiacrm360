@@ -21,6 +21,7 @@ use dioxus::prelude::*;
 
 use crate::api::{esperar, use_api, ErroApi, Metodo};
 use crate::atencao::{FaixaAtencao, Onde};
+use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
 use crate::ficha::PorDia;
 use crate::formato::{
@@ -90,6 +91,16 @@ impl RascunhoNegocio {
             // quem poe e' `Api::criar`
             chave_pedido: String::new(),
         })
+    }
+}
+
+impl RascunhoNegocio {
+    /// A pessoa ja' escreveu alguma coisa (a ficha de onde a folha abriu vem pronta e nao conta).
+    pub(crate) fn digitou(&self) -> bool {
+        [&self.titulo, &self.valor, &self.previsao]
+            .into_iter()
+            .chain(self.extras.values())
+            .any(|v| !v.trim().is_empty())
     }
 }
 
@@ -407,8 +418,8 @@ pub(crate) fn FolhaPerda(
     let api = use_api();
     let motivos =
         use_resource(move || async move { api.ler::<Vec<MotivoPerda>>("/motivos-perda").await });
-    let mut escolhido = use_signal(|| None::<i64>);
-    let mut texto = use_signal(String::new);
+    let mut escolhido = use_digitado(format!("perda-{id}-escolhido"), || None::<i64>);
+    let mut texto = use_digitado(format!("perda-{id}-texto"), String::new);
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let desistir = move || {
@@ -437,7 +448,12 @@ pub(crate) fn FolhaPerda(
             rev,
         };
         match api
-            .enviar::<Gravado, _>(Metodo::Post, &format!("/negocios/{id}/perder"), &pedido)
+            .gravar::<Gravado, _>(
+                Metodo::Post,
+                &format!("/negocios/{id}/perder"),
+                &pedido,
+                format!("perda-{id}-"),
+            )
             .await
         {
             Ok(_) => ao_terminar.call(FimDaFolha::Gravou),
@@ -456,6 +472,7 @@ pub(crate) fn FolhaPerda(
     rsx! {
         div { class: "veu", onclick: move |_| desistir(),
             div { class: "folha", id: "folha-perda", role: "dialog", "aria-label": t("negocio.por_que_perdeu"),
+                "inert": enviando().then_some(""),
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {t("negocio.por_que_perdeu")} }
@@ -489,7 +506,7 @@ pub(crate) fn FolhaPerda(
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", onclick: move |_| desistir(), {t("geral.cancelar")} }
+                    button { class: "botao", onclick: move |_| { api.esquecer_digitado(&format!("perda-{id}-")); desistir(); }, {t("geral.cancelar")} }
                     button {
                         class: "botao perigo",
                         id: "confirmar-perda",
@@ -597,10 +614,13 @@ fn Detalhe(
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let mut perdendo = use_signal(|| false);
-    let mut editando = use_signal(|| false);
     let mut confirmando = use_signal(|| false);
     let id = n.id;
     let rev = n.rev;
+    let chave = use_revisao(&format!("negocio-{id}"), rev);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o que ficou digitado abre a edicao de novo
+    let mut editando = use_signal(|| digitados.peek().tem(&chave));
 
     let acao = move |caminho: &'static str| async move {
         if enviando() {
@@ -949,11 +969,14 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
             .await
             .map_err(|e| api.faltou(e))
     });
-    let mut titulo = use_signal(|| n.titulo.clone());
-    let mut valor = use_signal(|| reais_para_editar(n.valor_centavos));
-    let mut previsao = use_signal(|| n.previsao.clone());
-    let mut responsavel = use_signal(|| n.responsavel_id);
-    let mut extras = use_signal(|| n.campos.clone());
+    let chave = use_revisao(&format!("negocio-{}", n.id), n.rev);
+    let mut titulo = use_digitado(format!("{chave}titulo"), || n.titulo.clone());
+    let mut valor = use_digitado(format!("{chave}valor"), || {
+        reais_para_editar(n.valor_centavos)
+    });
+    let mut previsao = use_digitado(format!("{chave}previsao"), || n.previsao.clone());
+    let mut responsavel = use_digitado(format!("{chave}responsavel"), || n.responsavel_id);
+    let mut extras = use_digitado(format!("{chave}extras"), || n.campos.clone());
     let gravados = n.campos.clone();
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -990,7 +1013,12 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
                 rev,
             };
             match api
-                .enviar::<Gravado, _>(Metodo::Put, &format!("/negocios/{id}"), &pedido)
+                .gravar::<Gravado, _>(
+                    Metodo::Put,
+                    &format!("/negocios/{id}"),
+                    &pedido,
+                    format!("negocio-{id}-"),
+                )
                 .await
             {
                 Ok(_) => ao_terminar.call(FimDaFolha::Gravou),
@@ -1074,7 +1102,7 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
                 Falha { erro: e }
             }
             div { class: "acoes fim",
-                button { class: "botao", onclick: move |_| desistir(), {t("geral.cancelar")} }
+                button { class: "botao", onclick: move |_| { api.esquecer_digitado(&format!("negocio-{id}-")); desistir(); }, {t("geral.cancelar")} }
                 button { class: "botao cheio", id: "salvar-negocio", disabled: enviando(), onclick: salvar, {t("negocio.salvar")} }
             }
         }

@@ -17,6 +17,7 @@ use dioxus::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
 use crate::textos::t;
 use crate::{use_eu, Rota};
@@ -38,9 +39,9 @@ pub(crate) fn contagem(texto: &str, max: i64) -> String {
 #[component]
 pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callback<()>) -> Element {
     let api = use_api();
-    let mut modelo = use_signal(|| None::<i64>);
+    let mut modelo = use_digitado(format!("whatsapp-{pessoa_id}-modelo"), || None::<i64>);
     let mut contato = use_signal(|| None::<i64>);
-    let mut texto = use_signal(String::new);
+    let mut texto = use_digitado(format!("whatsapp-{pessoa_id}-texto"), String::new);
     let mut aberta = use_signal(|| None::<ConversaAberta>);
     let mut bloqueada = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -49,11 +50,15 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         api.ler::<Previa>(&caminho_da_previa(pessoa_id, modelo()))
             .await
     });
-    // o texto do modelo escolhido entra na caixa (a pessoa pode mudar antes de abrir)
+    // o texto do modelo escolhido entra na caixa uma vez (a pessoa pode mudar antes de abrir); o que ficou digitado da
+    // outra vez nao se troca pelo do modelo
+    let mut posto = use_signal(|| (!texto.peek().is_empty()).then(|| modelo()));
     use_effect(move || {
         if let Some(Ok(p)) = &*previa.read() {
-            if p.modelo_id == *modelo.peek() {
+            let m = *modelo.peek();
+            if p.modelo_id == m && *posto.peek() != Some(m) {
                 texto.set(p.texto.clone());
+                posto.set(Some(m));
             }
             if contato.peek().is_none() {
                 contato.set(p.numeros.first().map(|n| n.contato_id));
@@ -90,6 +95,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             .await
         {
             Ok(r) => {
+                api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
                 bloqueada.set(!crate::plataforma::abrir_fora(&r.url));
                 aberta.set(Some(r));
             }
@@ -122,6 +128,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     };
     let sair = move |_| {
         let abriu = aberta().is_some();
+        api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
         fechar.call(());
         if abriu {
             recarregar.call(());
@@ -334,11 +341,14 @@ fn LinhaModelo(
     mudou: Callback<()>,
 ) -> Element {
     let api = use_api();
-    let mut aberto = use_signal(|| false);
-    let mut nome = use_signal(|| m.nome.clone());
-    let mut finalidade = use_signal(|| m.finalidade_id);
-    let mut corpo = use_signal(|| m.corpo.clone());
-    let mut ativo = use_signal(|| m.ativo);
+    let chave = use_revisao(&format!("modelo-{}", m.id), m.rev);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o que ficou digitado abre o editor de novo
+    let mut aberto = use_signal(|| digitados.peek().tem(&chave));
+    let mut nome = use_digitado(format!("{chave}nome"), || m.nome.clone());
+    let mut finalidade = use_digitado(format!("{chave}finalidade"), || m.finalidade_id);
+    let mut corpo = use_digitado(format!("{chave}corpo"), || m.corpo.clone());
+    let mut ativo = use_digitado(format!("{chave}ativo"), || m.ativo);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let id = m.id;
@@ -357,7 +367,12 @@ fn LinhaModelo(
             rev,
         };
         match api
-            .fazer(Metodo::Put, &format!("/modelos/{id}"), Some(&pedido))
+            .gravar_sem_corpo(
+                Metodo::Put,
+                &format!("/modelos/{id}"),
+                &pedido,
+                format!("modelo-{id}-"),
+            )
             .await
         {
             Ok(()) => mudou.call(()),
@@ -452,9 +467,9 @@ fn NovoModeloForm(
 ) -> Element {
     let api = use_api();
     let primeira = finalidades.first().map_or(0, |f| f.0);
-    let mut nome = use_signal(String::new);
+    let mut nome = use_digitado("modelo-novo-nome", String::new);
     let mut finalidade = use_signal(|| primeira);
-    let mut corpo = use_signal(String::new);
+    let mut corpo = use_digitado("modelo-novo-corpo", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -469,7 +484,7 @@ fn NovoModeloForm(
             corpo: corpo(),
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, "/modelos", &pedido)
+            .gravar::<Value, _>(Metodo::Post, "/modelos", &pedido, "modelo-novo-")
             .await
         {
             Ok(_) => {

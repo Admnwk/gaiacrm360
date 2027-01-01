@@ -17,8 +17,11 @@ use crm360_tipos::saida::{
 use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
+use crate::digitado::{use_digitado, use_revisao};
 use crate::entrar::Falha;
 use crate::formato::{data, hora};
+use crate::segredo::{Dono, Segredo, SegredoNovo, Segredos};
 use crate::textos::t;
 use crate::{use_eu, Catalogo, Rota};
 
@@ -141,13 +144,13 @@ fn Eventos(marcados: Signal<Vec<String>>, todos: Vec<EventoAssinavel>, prefixo: 
 #[component]
 fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> Element {
     let api = use_api();
-    let mut nome = use_signal(String::new);
-    let mut url = use_signal(String::new);
+    let mut nome = use_digitado("destino-novo-nome", String::new);
+    let mut url = use_digitado("destino-novo-url", String::new);
     let eventos = use_signal(Vec::<String>::new);
     let mut interna = use_signal(|| false);
     let mut contato = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
-    let mut segredo = use_signal(|| None::<(String, String)>);
+    let mut segredos = use_context::<Signal<Segredos>>();
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
         if enviando() {
@@ -163,11 +166,18 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
             rede_interna: interna(),
         };
         match api
-            .enviar::<DestinoCriado, _>(Metodo::Post, "/saidas", &n)
+            .enviar_e::<DestinoCriado, _>(Metodo::Post, "/saidas", &n, move |c| {
+                api.esquecer_digitado("destino-novo-");
+                let novo = SegredoNovo {
+                    nome: c.destino.nome.clone(),
+                    segredo: c.segredo.clone(),
+                    anterior_ate: None,
+                };
+                segredos.write().0.insert(Dono::Destino(c.destino.id), novo);
+            })
             .await
         {
-            Ok(c) => {
-                segredo.set(Some((c.destino.nome.clone(), c.segredo)));
+            Ok(_) => {
                 nome.set(String::new());
                 url.set(String::new());
                 recarga.write().0 += 1;
@@ -218,26 +228,8 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
             }
             p { class: "legenda", {t("avisos.nasce_desligado")} }
             if let Some(x) = e.filter(|x| x.campos.is_empty()) { Falha { erro: x } }
-            if let Some((n, s)) = segredo() {
-                Segredo { nome: n, segredo: s, ate: None }
-            }
-        }
-    }
-}
-
-/// O segredo, mostrado uma vez so'.
-#[component]
-fn Segredo(nome: String, segredo: String, ate: Option<String>) -> Element {
-    let eu = use_eu();
-    rsx! {
-        div { class: "aviso segredo", id: "segredo-mostrado", role: "status",
-            div {
-                b { {t("avisos.segredo_de").replace("{nome}", &nome)} }
-                code { class: "copiar", "data-segredo": "1", "{segredo}" }
-                div { {t("avisos.segredo_uma_vez")} }
-                if let Some(a) = ate {
-                    div { {t("avisos.anterior_ate").replace("{quando}", &format!("{} {}", data(&a, eu.fuso_minutos), hora(&a, eu.fuso_minutos)))} }
-                }
+            for (dono, s) in segredos.read().recentes(false) {
+                Segredo { key: "{dono:?}", dono, s }
             }
         }
     }
@@ -249,16 +241,21 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
     let id = d.id;
-    let rev = d.rev;
-    let mut nome = use_signal(|| d.nome.clone());
-    let mut url = use_signal(|| d.url.clone());
-    let eventos = use_signal(|| d.eventos.clone());
-    let mut interna = use_signal(|| d.rede_interna);
-    let mut contato = use_signal(|| d.com_contato);
-    let mut ativo = use_signal(|| d.ativo);
+    // girar o segredo muda a revisao sem reler a lista (relida, o que se digitou no cartao sumiria)
+    let mut rev = use_signal(|| d.rev);
+    let chave = use_revisao(&format!("destino-{id}"), d.rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || d.nome.clone());
+    let mut url = use_digitado(format!("{chave}url"), || d.url.clone());
+    let eventos = use_digitado(format!("{chave}eventos"), || d.eventos.clone());
+    let mut interna = use_digitado(format!("{chave}interna"), || d.rede_interna);
+    let mut contato = use_digitado(format!("{chave}contato"), || d.com_contato);
+    let mut ativo = use_digitado(format!("{chave}ativo"), || d.ativo);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut teste = use_signal(|| None::<TesteSaida>);
-    let mut girado = use_signal(|| None::<SegredoGirado>);
+    let mut segredos = use_context::<Signal<Segredos>>();
+    let girado = segredos.read().girado(Dono::Destino(id));
+    let mut girando = use_signal(|| false);
+    let nome_de_agora = d.nome.clone();
     let mut ver = use_signal(|| false);
     let mut enviando = use_signal(|| false);
     let mut confirmar = use_signal(|| false);
@@ -285,10 +282,15 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
             com_contato: contato(),
             rede_interna: interna(),
             ativo: ativo(),
-            rev,
+            rev: rev(),
         };
         match api
-            .enviar::<Destino, _>(Metodo::Put, &format!("/saidas/{id}"), &a)
+            .gravar::<Destino, _>(
+                Metodo::Put,
+                &format!("/saidas/{id}"),
+                &a,
+                format!("destino-{id}-"),
+            )
             .await
         {
             Ok(_) => recarga.write().0 += 1,
@@ -311,37 +313,58 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
         }
         enviando.set(false);
     };
-    let girar = move |_| async move {
+    let girar = move |_| {
+        let nome = nome_de_agora.clone();
+        async move {
+            if enviando() {
+                return;
+            }
+            enviando.set(true);
+            erro.set(None);
+            let gravou = move |g: &SegredoGirado| {
+                let novo = SegredoNovo {
+                    nome,
+                    segredo: g.segredo.clone(),
+                    anterior_ate: Some(g.anterior_ate.clone()),
+                };
+                segredos.write().0.insert(Dono::Destino(id), novo);
+            };
+            match api
+                .enviar_e::<SegredoGirado, _>(
+                    Metodo::Post,
+                    &format!("/saidas/{id}/segredo"),
+                    &Revisao { rev: rev() },
+                    gravou,
+                )
+                .await
+            {
+                Ok(g) => rev.set(g.rev),
+                Err(e) => erro.set(Some(e)),
+            }
+            girando.set(false);
+            enviando.set(false);
+        }
+    };
+    let excluir = move |_| async move {
         if enviando() {
             return;
         }
         enviando.set(true);
+        erro.set(None);
         match api
-            .enviar::<SegredoGirado, _>(
-                Metodo::Post,
-                &format!("/saidas/{id}/segredo"),
-                &Revisao { rev },
-            )
+            .fazer::<()>(Metodo::Delete, &format!("/saidas/{id}?rev={}", rev()), None)
             .await
         {
-            // o segredo fica na tela; a lista nao rele agora (relida, o cartao novo perderia o segredo mostrado)
-            Ok(g) => girado.set(Some(g)),
+            Ok(()) => {
+                // o segredo por anotar era dele
+                segredos.write().0.remove(&Dono::Destino(id));
+                api.esquecer_digitado(&format!("destino-{id}-"));
+                recarga.write().0 += 1;
+            }
             Err(e) => erro.set(Some(e)),
         }
+        confirmar.set(false);
         enviando.set(false);
-    };
-    let excluir = move |_| async move {
-        if !confirmar() {
-            confirmar.set(true);
-            return;
-        }
-        match api
-            .fazer::<()>(Metodo::Delete, &format!("/saidas/{id}?rev={rev}"), None)
-            .await
-        {
-            Ok(()) => recarga.write().0 += 1,
-            Err(e) => erro.set(Some(e)),
-        }
     };
 
     let e = erro();
@@ -406,16 +429,34 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                     if let Some(n) = r.resposta { " " {t("avisos.resposta").replace("{n}", &n.to_string())} }
                 }
             }
-            if let Some(g) = girado() {
-                Segredo { nome: d.nome.clone(), segredo: g.segredo.clone(), ate: Some(g.anterior_ate.clone()) }
+            if let Some(s) = girado.clone() {
+                Segredo { dono: Dono::Destino(id), s }
             }
             div { class: "acoes",
                 button { class: "botao cheio", "data-salvar-destino": "{id}", disabled: enviando() || !mudou, onclick: salvar, {t("avisos.salvar")} }
                 button { class: "botao", "data-testar-destino": "{id}", disabled: enviando() || mudou, title: if mudou { t("avisos.salve_antes") } else { "" }, onclick: testar, {t("avisos.testar")} }
-                button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado().is_some(), onclick: girar, {t("avisos.girar")} }
+                button { class: "botao", "data-girar": "{id}", disabled: enviando() || girado.is_some() || girando(), onclick: move |_| girando.set(true), {t("avisos.girar")} }
                 button { class: "botao", "data-ver-entregas": "{id}", "aria-expanded": if ver() { "true" } else { "false" }, onclick: move |_| ver.set(!ver()), {t("avisos.entregas")} }
-                button { class: "botao perigo", "data-excluir-destino": "{id}", onclick: excluir,
-                    if confirmar() { {t("avisos.excluir_confirma")} } else { {t("avisos.excluir")} }
+                button { class: "botao perigo", "data-excluir-destino": "{id}", disabled: enviando() || confirmar(), onclick: move |_| confirmar.set(true), {t("avisos.excluir")} }
+            }
+            if girando() {
+                Confirmar {
+                    marca: "segredo-{id}",
+                    pergunta: t("segredo.girar_pergunta").replace("{nome}", &d.nome),
+                    sim: t("avisos.girar"),
+                    ocupado: enviando(),
+                    desistiu: move |_| girando.set(false),
+                    confirmou: girar,
+                }
+            }
+            if confirmar() {
+                Confirmar {
+                    marca: "destino-{id}",
+                    pergunta: t("avisos.excluir_pergunta").replace("{nome}", &d.nome),
+                    sim: t("avisos.excluir"),
+                    ocupado: enviando(),
+                    desistiu: move |_| confirmar.set(false),
+                    confirmou: excluir,
                 }
             }
             if ver() { Entregas { id, recarga } }

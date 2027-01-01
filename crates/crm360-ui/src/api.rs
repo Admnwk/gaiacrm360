@@ -13,7 +13,8 @@
 #![allow(clippy::result_large_err)]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 
@@ -58,6 +59,8 @@ pub(crate) struct ErroApi {
     pub(crate) campos: Vec<ErroCampo>,
     /// As fichas parecidas, na duplicidade.
     pub(crate) parecidas: Vec<Parecida>,
+    /// Uma tentativa anterior do mesmo pedido ficou sem resposta e pode ter gravado.
+    pub(crate) talvez_gravado: bool,
 }
 
 /// O codigo da configuracao gravada que nao se le (gravar por cima e' o conserto).
@@ -108,6 +111,18 @@ impl ErroApi {
         matches!(self.status, 401 | 403 | 408 | 429)
     }
 
+    /// A recusa de quem repetiu um pedido que ficou sem resposta: o primeiro pode ter sido feito.
+    fn talvez_nosso(mut self) -> Self {
+        if self.codigo == "geral.conflito" {
+            self.mensagem = t("erro.talvez_gravado").into();
+            self.talvez_gravado = true;
+        } else if matches!(self.status, 404 | 409) && self.parecidas.is_empty() {
+            self.mensagem = format!("{} {}", self.mensagem, t("erro.talvez_gravado"));
+            self.talvez_gravado = true;
+        }
+        self
+    }
+
     /// O erro a partir do status e do corpo. Corpo fora do formato unico (proxy no caminho, pagina de erro) vira
     /// um erro generico com o status, sem mostrar o corpo.
     pub(crate) fn da_resposta(status: u16, corpo: &str) -> Self {
@@ -119,6 +134,7 @@ impl ErroApi {
                 id: erro.id,
                 campos: erro.campos,
                 parecidas: erro.parecidas,
+                talvez_gravado: false,
             },
             Err(_) => Self {
                 status,
@@ -204,6 +220,57 @@ impl Pendentes {
     }
 }
 
+/// As gravacoes que ficaram sem resposta: o registro, a revisao que a tela tinha e o corpo. Se a tentativa seguinte
+/// sobre a mesma revisao e' recusada por conflito, quem mudou o registro pode ter sido ela mesma, e nao "outra pessoa".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Incertos(BTreeSet<String>);
+
+impl Incertos {
+    /// O registro e a revisao do pedido: `/negocios/5/ganhar` e `/negocios/5?rev=3` falam do mesmo negocio. Sem revisao,
+    /// o pedido inteiro. `None` = leitura, ou pedido com chave propria (repetir ja' devolve o que foi feito).
+    fn qual(metodo: Metodo, caminho: &str, corpo: Option<&str>) -> Option<String> {
+        if metodo == Metodo::Get {
+            return None;
+        }
+        let (rota, busca) = caminho.split_once('?').unwrap_or((caminho, ""));
+        let json: Option<serde_json::Value> = corpo.and_then(|c| serde_json::from_str(c).ok());
+        let do_corpo = |campo: &str| json.as_ref().and_then(|j| j.get(campo));
+        if do_corpo("chave_pedido").is_some() {
+            return None;
+        }
+        let da_busca = busca.split('&').find_map(|p| p.strip_prefix("rev="));
+        let rev = do_corpo("rev")
+            .and_then(serde_json::Value::as_i64)
+            .map(|r| r.to_string())
+            .or(da_busca.map(str::to_string));
+        Some(match rev {
+            Some(r) => {
+                let registro: Vec<&str> =
+                    rota.split('/').filter(|p| !p.is_empty()).take(2).collect();
+                format!("{}#{r}", registro.join("/"))
+            }
+            None => format!("{caminho}#{}", corpo.unwrap_or_default()),
+        })
+    }
+
+    /// Anota como o pedido `qual` terminou. Devolve o erro como a pessoa deve ler: o conflito depois de uma tentativa sem
+    /// resposta diz que ela mesma pode ter gravado. Fica anotado ate' gravar ou a tela passar a outra revisao.
+    fn respondido(&mut self, qual: &str, r: Result<String, ErroApi>) -> Result<String, ErroApi> {
+        match r {
+            Ok(v) => {
+                self.0.remove(qual);
+                Ok(v)
+            }
+            Err(e) if e.incerto() => {
+                self.0.insert(qual.to_string());
+                Err(e)
+            }
+            Err(e) if self.0.contains(qual) => Err(e.talvez_nosso()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// O que uma tela pediu para se completar (listas de escolha, sugestoes) e nao chegou. A casca avisa.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Faltou(pub(crate) Option<ErroApi>);
@@ -248,6 +315,38 @@ const SAIR_PENDENTE: &str = "crm360_sair_pendente";
 /// Ha' um "Sair" que o servidor ainda nao confirmou neste navegador ou aparelho.
 fn saida_pendente() -> bool {
     crate::plataforma::guardado(SAIR_PENDENTE).is_some_and(|v| v == "1")
+}
+
+/// Espera `pedido` e chama `depois` com a resposta. O pedido segue ate' o fim mesmo que quem espera suma (a tela saiu).
+async fn ate_o_fim<T: 'static>(
+    pedido: impl Future<Output = Result<T, ErroApi>> + 'static,
+    depois: impl FnOnce(&Result<T, ErroApi>) + 'static,
+) -> Result<T, ErroApi> {
+    let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
+    let entrega = resposta.clone();
+    dioxus::core::spawn_forever(async move {
+        let r = pedido.await;
+        depois(&r);
+        let acorda = {
+            let mut e = entrega.borrow_mut();
+            e.0 = Some(r);
+            e.1.take()
+        };
+        if let Some(w) = acorda {
+            w.wake();
+        }
+    });
+    std::future::poll_fn(move |cx| {
+        let mut e = resposta.borrow_mut();
+        match e.0.take() {
+            Some(r) => Poll::Ready(r),
+            None => {
+                e.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    })
+    .await
 }
 
 impl Api {
@@ -359,34 +458,86 @@ impl Api {
         );
         v["chave_pedido"] = chave.as_str().into();
         let caminho = caminho.to_string();
-        let resposta = Rc::new(RefCell::new((None, None::<Waker>)));
-        let entrega = resposta.clone();
-        dioxus::core::spawn_forever(async move {
-            let r = self.enviar::<T, _>(Metodo::Post, &caminho, &v).await;
-            pendentes.write().respondido(&chave, r.as_ref().err());
-            if let Ok(g) = &r {
-                gravou(g);
-            }
-            let acorda = {
-                let mut e = entrega.borrow_mut();
-                e.0 = Some(r);
-                e.1.take()
-            };
-            if let Some(w) = acorda {
-                w.wake();
-            }
-        });
-        std::future::poll_fn(move |cx| {
-            let mut e = resposta.borrow_mut();
-            match e.0.take() {
-                Some(r) => Poll::Ready(r),
-                None => {
-                    e.1 = Some(cx.waker().clone());
-                    Poll::Pending
+        ate_o_fim(
+            async move { self.enviar::<T, _>(Metodo::Post, &caminho, &v).await },
+            move |r| {
+                pendentes.write().respondido(&chave, r.as_ref().err());
+                if let Ok(g) = r {
+                    gravou(g);
                 }
-            }
+            },
+        )
+        .await
+    }
+
+    /// Como [`Self::enviar`], e segue ate' a resposta mesmo que a tela saia: `gravou` recebe o que so' se mostra uma vez
+    /// (senha, segredo) ou limpa o rascunho do que foi gravado. Valem as regras do [`Self::criar_e`].
+    pub(crate) async fn enviar_e<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        gravou: impl FnOnce(&T) + 'static,
+    ) -> Result<T, ErroApi> {
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        let caminho = caminho.to_string();
+        ate_o_fim(
+            async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
+            move |r| {
+                if let Ok(g) = r {
+                    gravou(g);
+                }
+            },
+        )
+        .await
+    }
+
+    /// Grava um formulario cujas caixas usam [`crate::digitado::use_digitado`]: gravou, o que estava guardado com o
+    /// `prefixo` se esquece, mesmo que a tela ja' tenha saido.
+    pub(crate) async fn gravar<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+    ) -> Result<T, ErroApi> {
+        let prefixo = prefixo.into();
+        self.enviar_e(metodo, caminho, corpo, move |_: &T| {
+            self.esquecer_digitado(&prefixo);
         })
         .await
+    }
+
+    /// Como [`Self::gravar`], quando a resposta nao tem corpo (204).
+    pub(crate) async fn gravar_sem_corpo<C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+    ) -> Result<(), ErroApi> {
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        let (caminho, prefixo) = (caminho.to_string(), prefixo.into());
+        ate_o_fim(
+            async move { self.fazer(metodo, &caminho, Some(&v)).await },
+            move |r| {
+                if r.is_ok() {
+                    self.esquecer_digitado(&prefixo);
+                }
+            },
+        )
+        .await
+    }
+
+    /// Gravou ou desistiu: as caixas guardadas com o `prefixo` somem.
+    pub(crate) fn esquecer_digitado(self, prefixo: &str) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().esquecer(prefixo);
+    }
+
+    /// Ha' algo que sair (ou recarregar a pagina) perderia: rascunho, texto digitado, senha ou segredo por anotar.
+    pub(crate) fn perderia_algo(self) -> bool {
+        self.do_usuario.perderia_algo()
     }
 
     /// POST/PUT com corpo e resposta JSON.
@@ -421,7 +572,13 @@ impl Api {
         caminho: &str,
         corpo: Option<String>,
     ) -> Result<String, ErroApi> {
-        self.pedir_de(metodo, caminho, corpo, false).await
+        let Some(qual) = Incertos::qual(metodo, caminho, corpo.as_deref()) else {
+            return self.pedir_de(metodo, caminho, corpo, false).await;
+        };
+        let mut incertos = self.do_usuario.incertos;
+        let r = self.pedir_de(metodo, caminho, corpo, false).await;
+        let r = incertos.write().respondido(&qual, r);
+        r
     }
 
     async fn pedir_de(
@@ -578,7 +735,7 @@ pub(crate) async fn esperar(ms: u32) {
 
 #[cfg(test)]
 mod testes {
-    use super::{prazo_do_pedido, ErroApi, Metodo, Pendentes};
+    use super::{prazo_do_pedido, ErroApi, Incertos, Metodo, Pendentes};
 
     /// Quem cria registro por um formulario que pode sair segura o formulario ate' a resposta. Sem isso ele sai, o
     /// registro nasce sem ninguem ver, e criar de novo faz outro.
@@ -640,6 +797,95 @@ mod testes {
         // a resposta atrasada de um pedido anterior nao encerra o de agora
         p.respondido("k5", None);
         assert_eq!(p.chave("/x", "b", depois, sorteio), "k6");
+    }
+
+    #[test]
+    fn conflito_depois_de_tentativa_sem_resposta_nao_culpa_outra_pessoa() {
+        let conflito = || ErroApi {
+            status: 409,
+            codigo: "geral.conflito".into(),
+            mensagem: "Outra pessoa mudou.".into(),
+            ..Default::default()
+        };
+        let nosso = crate::textos::t("erro.talvez_gravado");
+        let qual =
+            |caminho: &str, corpo: &str| Incertos::qual(Metodo::Put, caminho, Some(corpo)).unwrap();
+        let mut i = Incertos::default();
+        let q = qual("/pessoas/7", r#"{"nome":"Ana","rev":3}"#);
+        // sem tentativa antes, foi mesmo outra pessoa
+        let e = i.respondido(&q, Err(conflito())).unwrap_err();
+        assert!(!e.talvez_gravado && e.mensagem != nosso);
+        // ficou sem resposta; a pessoa muda mais uma letra e salva de novo sobre a mesma revisao
+        assert!(i.respondido(&q, Err(ErroApi::rede())).is_err());
+        let q2 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":3}"#);
+        let e = i.respondido(&q2, Err(conflito())).unwrap_err();
+        assert!(e.talvez_gravado && e.mensagem == nosso, "{e:?}");
+        // tentou outra vez sem recarregar: continua valendo
+        assert!(
+            i.respondido(&q2, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // recarregou: a revisao e' outra, e o conflito agora e' de outra pessoa
+        let q3 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":4}"#);
+        assert!(
+            !i.respondido(&q3, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // gravou: esquece
+        assert!(i.respondido(&q, Ok(String::new())).is_ok());
+        assert!(
+            !i.respondido(&q, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+    }
+
+    #[test]
+    fn o_incerto_e_do_registro_e_da_revisao_e_nao_da_rota() {
+        let q = |m, c: &str, b: Option<&str>| Incertos::qual(m, c, b);
+        let n5 = Some("negocios/5#3".to_string());
+        assert_eq!(
+            q(Metodo::Post, "/negocios/5/ganhar", Some(r#"{"rev":3}"#)),
+            n5
+        );
+        assert_eq!(q(Metodo::Delete, "/negocios/5?rev=3", None), n5);
+        assert_eq!(
+            q(Metodo::Delete, "/etapas/5?rev=3&destino=2", None).as_deref(),
+            Some("etapas/5#3")
+        );
+        assert_ne!(q(Metodo::Delete, "/negocios/5?rev=4", None), n5);
+        // leitura nao grava, e quem leva chave propria pode repetir sem medo
+        assert_eq!(q(Metodo::Get, "/negocios/5", None), None);
+        assert_eq!(
+            q(Metodo::Post, "/negocios", Some(r#"{"chave_pedido":"k"}"#)),
+            None
+        );
+        // sem revisao, so' o pedido igual
+        let lote = |c| q(Metodo::Post, "/entradas/descartar", Some(c));
+        assert_eq!(lote(r#"{"itens":[1]}"#), lote(r#"{"itens":[1]}"#));
+        assert_ne!(lote(r#"{"itens":[1]}"#), lote(r#"{"itens":[2]}"#));
+    }
+
+    #[test]
+    fn a_recusa_que_nao_e_conflito_continua_dizendo_o_que_e() {
+        let nosso = crate::textos::t("erro.talvez_gravado");
+        let e = ErroApi {
+            status: 409,
+            codigo: "incidente.ja_comunicado".into(),
+            mensagem: "Ja' comunicado.".into(),
+            ..Default::default()
+        }
+        .talvez_nosso();
+        assert!(e.mensagem.starts_with("Ja' comunicado.") && e.mensagem.ends_with(nosso));
+        let e = ErroApi {
+            status: 422,
+            mensagem: "Confira.".into(),
+            ..Default::default()
+        }
+        .talvez_nosso();
+        assert_eq!(e.mensagem, "Confira.");
     }
 
     #[test]

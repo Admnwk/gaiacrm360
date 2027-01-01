@@ -188,6 +188,8 @@ input.codigo-digitado{font-family:ui-monospace,Consolas,monospace;letter-spacing
 .aviso .link{color:inherit}
 .aviso.em-bloco{display:block}
 .aviso.em-bloco .marcar{display:flex}
+.aviso.confirmar{flex-wrap:wrap;align-items:center;margin-top:10px}
+.aviso.confirmar>.meio{flex:1 1 220px;min-width:0}
 .atencao-agora{margin-top:12px;border-left:4px solid var(--atencao)}
 .titulo-atencao{display:flex;gap:8px;align-items:center;margin:0 0 8px;font-size:15px;color:var(--atencao)}
 .avisos-atencao{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}

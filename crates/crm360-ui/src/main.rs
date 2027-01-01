@@ -18,10 +18,12 @@ mod canais;
 mod casca;
 mod configuracoes;
 mod configurar;
+mod confirmar;
 mod consentimento;
 mod consulta;
 #[cfg(test)]
 mod contraste;
+mod digitado;
 mod edicao;
 mod email;
 mod entradas;
@@ -51,6 +53,7 @@ mod qr;
 mod rede;
 mod saidas;
 mod segmentos;
+mod segredo;
 mod tarefa;
 mod textos;
 mod titular;
@@ -256,6 +259,11 @@ estado_do_usuario! {
     recarga_entradas: entradas::RecargaEntradas,
     eliminada: titular::Eliminada,
     pendentes: api::Pendentes,
+    incertos: api::Incertos,
+    digitados: digitado::Digitados,
+    // a senha e o segredo sorteados aparecem uma vez: a resposta que chega depois de a pessoa sair da tela espera aqui
+    senha_sorteada: usuarios::SenhaSorteada,
+    segredos: segredo::Segredos,
 }
 
 impl DoUsuario {
@@ -265,6 +273,18 @@ impl DoUsuario {
             self.zerar();
             self.de_quem.set(Some(usuario));
         }
+    }
+
+    /// Ha' algo que sair (ou recarregar a pagina) perderia.
+    pub(crate) fn perderia_algo(self) -> bool {
+        let pessoa = self.pessoa_nova.read();
+        !self.digitados.read().vazio()
+            || self.edicoes.read().0.values().any(|r| r.mudou())
+            || !(pessoa.nome.trim().is_empty() && pessoa.contato.trim().is_empty())
+            || self.negocio_novo.read().digitou()
+            || self.tarefa_nova.read().digitou()
+            || self.senha_sorteada.read().0.is_some()
+            || !self.segredos.read().0.is_empty()
     }
 
     /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.
@@ -366,6 +386,10 @@ fn App() -> Element {
             plataforma::escuro_do_sistema_depois(move |e| escuro.set(e));
         }
     });
+
+    // F5 e fechar a aba com algo por salvar: o navegador pergunta antes
+    use_hook(plataforma::segurar_a_pagina);
+    use_effect(move || plataforma::ha_o_que_perder(do_usuario.perderia_algo()));
 
     // no aplicativo, o clique no campo de arquivo abre o seletor do sistema
     use_hook(plataforma::preparar_o_app);

@@ -17,6 +17,8 @@ use dioxus::prelude::*;
 use serde_json::Value;
 
 use crate::api::{use_api, ErroApi, Metodo};
+use crate::confirmar::Confirmar;
+use crate::digitado::{use_digitado, use_revisao, Digitados};
 use crate::entrar::Falha;
 use crate::negocio::RecargaNegocios;
 use crate::textos::t;
@@ -163,7 +165,8 @@ fn erro_de(e: &Option<ErroApi>, campo: &str) -> Option<String> {
 #[component]
 fn EditorDoFunil(f: Funil, mudou: Callback<()>, ao_arquivar: Callback<()>) -> Element {
     let api = use_api();
-    let mut nome = use_signal(|| f.nome.clone());
+    let chave = use_revisao(&format!("funil-{}", f.id), f.rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || f.nome.clone());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let mut confirmando = use_signal(|| false);
@@ -180,7 +183,12 @@ fn EditorDoFunil(f: Funil, mudou: Callback<()>, ao_arquivar: Callback<()>) -> El
         erro.set(None);
         let pedido = AlteraFunil { nome: nome(), rev };
         match api
-            .fazer(Metodo::Put, &format!("/funis/{id}"), Some(&pedido))
+            .gravar_sem_corpo(
+                Metodo::Put,
+                &format!("/funis/{id}"),
+                &pedido,
+                format!("funil-{id}-"),
+            )
             .await
         {
             Ok(()) => mudou.call(()),
@@ -281,8 +289,10 @@ fn LinhaEtapa(
     mudou: Callback<()>,
 ) -> Element {
     let api = use_api();
-    let mut nome = use_signal(|| etapa.nome.clone());
-    let mut dias = use_signal(|| etapa.dias_parado.to_string());
+    let chave = use_revisao(&format!("etapa-{}", etapa.id), etapa.rev);
+    let mut nome = use_digitado(format!("{chave}nome"), || etapa.nome.clone());
+    let mut dias = use_digitado(format!("{chave}dias"), || etapa.dias_parado.to_string());
+    let mut arquivando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let mut destino = use_signal(|| None::<i64>);
@@ -314,7 +324,12 @@ fn LinhaEtapa(
             rev,
         };
         match api
-            .fazer(Metodo::Put, &format!("/etapas/{id}"), Some(&pedido))
+            .gravar_sem_corpo(
+                Metodo::Put,
+                &format!("/etapas/{id}"),
+                &pedido,
+                format!("etapa-{id}-"),
+            )
             .await
         {
             Ok(()) => mudou.call(()),
@@ -364,13 +379,17 @@ fn LinhaEtapa(
             None => format!("/etapas/{id}?rev={rev}"),
         };
         match api.fazer::<()>(Metodo::Delete, &alvo, None).await {
-            Ok(()) => mudou.call(()),
+            Ok(()) => {
+                api.esquecer_digitado(&format!("etapa-{id}-"));
+                mudou.call(());
+            }
             Err(e) if pede_destino(&e) => {
                 pedindo_destino.set(true);
                 erro.set(Some(e));
             }
             Err(e) => erro.set(Some(e)),
         }
+        arquivando.set(false);
         enviando.set(false);
     };
 
@@ -418,7 +437,17 @@ fn LinhaEtapa(
                     {t("config.descer_curto")}
                 }
                 if !pedindo_destino() {
-                    button { class: "botao contorno pequeno arquivar-etapa", disabled: enviando(), onclick: arquivar, {t("config.arquivar")} }
+                    button { class: "botao contorno pequeno arquivar-etapa", disabled: enviando() || arquivando(), onclick: move |_| arquivando.set(true), {t("config.arquivar")} }
+                }
+            }
+            if arquivando() {
+                Confirmar {
+                    marca: "etapa-{id}",
+                    pergunta: t("config.arquivar_etapa_pergunta").replace("{nome}", &etapa.nome),
+                    sim: t("config.arquivar"),
+                    ocupado: enviando(),
+                    desistiu: move |_| arquivando.set(false),
+                    confirmou: arquivar,
                 }
             }
             if pedindo_destino() {
@@ -437,7 +466,7 @@ fn LinhaEtapa(
                         }
                         div { class: "acoes", style: "margin-top:8px",
                             button { class: "botao pequeno", onclick: move |_| { pedindo_destino.set(false); destino.set(None); erro.set(None); }, {t("geral.cancelar")} }
-                            button { class: "botao perigo pequeno arquivar-mover", disabled: enviando() || destino().is_none(), onclick: arquivar, {t("config.arquivar_mover")} }
+                            button { class: "botao perigo pequeno arquivar-mover", disabled: enviando() || destino().is_none(), onclick: move |_| arquivar(()), {t("config.arquivar_mover")} }
                         }
                     }
                 }
@@ -455,7 +484,7 @@ fn LinhaEtapa(
 #[component]
 fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
     let api = use_api();
-    let mut nome = use_signal(String::new);
+    let mut nome = use_digitado(format!("etapa-nova-{funil_id}-nome"), String::new);
     let mut dias = use_signal(|| "7".to_string());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -473,7 +502,12 @@ fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
             dias_parado: d,
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, &format!("/funis/{funil_id}/etapas"), &pedido)
+            .gravar::<Value, _>(
+                Metodo::Post,
+                &format!("/funis/{funil_id}/etapas"),
+                &pedido,
+                format!("etapa-nova-{funil_id}-"),
+            )
             .await
         {
             Ok(_) => {
@@ -521,9 +555,11 @@ struct Criado {
 #[component]
 fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
     let api = use_api();
-    let mut aberto = use_signal(|| false);
-    let mut nome = use_signal(String::new);
-    let mut etapas = use_signal(String::new);
+    let digitados = use_context::<Signal<Digitados>>();
+    // o que ficou digitado abre o formulario de novo
+    let mut aberto = use_signal(|| digitados.peek().tem("funil-novo-"));
+    let mut nome = use_digitado("funil-novo-nome", String::new);
+    let mut etapas = use_digitado("funil-novo-etapas", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -537,7 +573,7 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
             etapas: etapas_digitadas(&etapas()),
         };
         match api
-            .enviar::<Criado, _>(Metodo::Post, "/funis", &pedido)
+            .gravar::<Criado, _>(Metodo::Post, "/funis", &pedido, "funil-novo-")
             .await
         {
             Ok(c) => {
@@ -593,7 +629,7 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
                     Falha { erro: e }
                 }
                 div { class: "acoes fim",
-                    button { class: "botao", onclick: move |_| aberto.set(false), {t("geral.cancelar")} }
+                    button { class: "botao", onclick: move |_| { nome.set(String::new()); etapas.set(String::new()); aberto.set(false); }, {t("geral.cancelar")} }
                     button {
                         class: "botao cheio",
                         id: "criar-funil",
@@ -610,7 +646,7 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
 #[component]
 fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
     let api = use_api();
-    let mut novo = use_signal(String::new);
+    let mut novo = use_digitado("motivo-novo-novo", String::new);
     let mut pede = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -626,7 +662,7 @@ fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
             ativo: true,
         };
         match api
-            .enviar::<Value, _>(Metodo::Post, "/motivos-perda", &pedido)
+            .gravar::<Value, _>(Metodo::Post, "/motivos-perda", &pedido, "motivo-novo-")
             .await
         {
             Ok(_) => {
