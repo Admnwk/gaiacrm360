@@ -450,7 +450,7 @@ fn EditorEmail(
                 span { {t("email_cfg.senha")} }
                 input { id: "email-senha", r#type: "password", autocomplete: "new-password", disabled: apagar(),
                     value: "{senha}", oninput: move |ev| senha.set(ev.value()) }
-                if g.senha_definida {
+                if g.senha_definida && erro_de("senha").is_none() {
                     if outro_servidor(&servidor(), &g.servidor) && !apagar() {
                         small { class: "legenda", id: "email-senha-de-outro", {t("email_cfg.senha_de_outro")} }
                     } else {
