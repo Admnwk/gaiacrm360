@@ -84,11 +84,16 @@ pub(crate) fn CaixaData(
     let preenchida = !valor.is_empty();
     let ver = use_callback(move |()| {
         let caixa = caixa.clone();
+        let vez = nascida.peek().0;
         spawn(async move {
             let metade = !crate::plataforma::datas_pela_metade(&[&caixa])
                 .await
                 .is_empty();
-            let agora = metade.then(|| nascida.peek().0);
+            // a caixa nasceu de novo enquanto a pagina respondia: a resposta era da outra
+            if nascida.peek().0 != vez {
+                return;
+            }
+            let agora = metade.then_some(vez);
             if *meia.peek() != agora {
                 meia.set(agora);
             }

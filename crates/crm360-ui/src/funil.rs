@@ -230,11 +230,7 @@ fn aviso_da_falha(
     texto: &str,
     desfazer: Option<(i64, i64)>,
 ) -> Aviso {
-    let texto = if titulo.is_empty() {
-        texto.to_string()
-    } else {
-        format!("{titulo}: {texto}")
-    };
+    let texto = format!("{titulo}: {texto}");
     let (texto, titulo, desfazer) = match atual {
         Some(a) if a.desfazer.is_some() => (format!("{texto} {}", a.texto), a.titulo, a.desfazer),
         _ => (texto, titulo, desfazer),
@@ -414,9 +410,9 @@ fn Vista(
     let meus = so_meus().0.unwrap_or(padrao_meus);
 
     // o servidor recusou: o quadro volta ao que ele diz e a pessoa le o porque
-    let mut recusado = move |e: ErroApi| {
+    let mut recusado = move |titulo: String, e: ErroApi| {
         let atual = aviso.peek().0.clone();
-        let falha = aviso_da_falha(atual, String::new(), &e.mensagem, None);
+        let falha = aviso_da_falha(atual, titulo, &e.mensagem, None);
         aviso.set(AvisoDoQuadro(Some(falha)));
         recarga.write().0 += 1;
     };
@@ -451,7 +447,7 @@ fn Vista(
                     Ok(g) => rev = g.rev,
                     Err(e) => {
                         passo_recusado(&mut fila.write(), id);
-                        recusado(e);
+                        recusado(c.titulo.clone(), e);
                         return;
                     }
                 }
@@ -598,7 +594,7 @@ fn Vista(
                         recarga.write().0 += 1;
                     }
                 }
-                Err(e) => recusado(e),
+                Err(e) => recusado(titulo, e),
             }
         });
     };

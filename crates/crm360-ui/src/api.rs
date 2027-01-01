@@ -816,7 +816,8 @@ impl Api {
     pub(crate) async fn baixar(mut self, caminho: &str) -> Result<(String, Vec<u8>), ErroApi> {
         let quem = self.do_usuario.quem();
         let resposta = transporte::baixar(caminho).await;
-        if self.do_usuario.trocou(quem) {
+        // saiu no meio: o arquivo nao se guarda nem se abre na tela de entrada
+        if self.do_usuario.quem() != quem {
             return Err(ErroApi::rede());
         }
         let (status, tipo, conteudo) = resposta?;

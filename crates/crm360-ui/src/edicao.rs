@@ -827,6 +827,8 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let catalogo = use_context::<Signal<Catalogo>>();
     let rascunhos = use_context::<Signal<Rascunhos>>();
     let base = use_signal(|| Edicao::da_ficha(&f));
+    // o nome de cada linha de endereco (endereco nao tem numero) e o proximo: removida uma, a busca de CEP da outra segue
+    let mut chaves = use_hook(|| CopyValue::new((Vec::<u32>::new(), 0_u32)));
     let id = f.pessoa.id;
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -943,6 +945,16 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
         e.as_ref()
             .and_then(|e| e.do_campo(campo))
             .map(str::to_string)
+    };
+    let chaves_das_linhas = {
+        let mut c = chaves.write();
+        while c.0.len() < ed.enderecos.len() {
+            let nova = c.1;
+            c.0.push(nova);
+            c.1 += 1;
+        }
+        c.0.truncate(ed.enderecos.len());
+        c.0.clone()
     };
     let conflito = e.as_ref().is_some_and(|e| e.codigo == "geral.conflito");
     let talvez_gravado = e.as_ref().is_some_and(|e| e.talvez_gravado);
@@ -1169,8 +1181,15 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     if ed.enderecos.is_empty() {
                         p { class: "suave", {t("edicao.sem_enderecos")} }
                     }
-                    for (i, en) in ed.enderecos.iter().cloned().enumerate() {
-                        LinhaEndereco { key: "{i}", i, en, rascunhos, base, consulta,
+                    for (i, (en, chave)) in ed.enderecos.iter().cloned().zip(chaves_das_linhas).enumerate() {
+                        LinhaEndereco { key: "{chave}", i, en, rascunhos, base, consulta,
+                            remover: move |i| {
+                                let linhas = &mut chaves.write().0;
+                                if i < linhas.len() {
+                                    linhas.remove(i);
+                                }
+                                mexer(rascunhos, base, |e| { if i < e.enderecos.len() { e.enderecos.remove(i); } });
+                            },
                             erro_cep: do_campo(&format!("enderecos.{i}.cep")),
                             erro_uf: do_campo(&format!("enderecos.{i}.uf")) }
                     }
@@ -1446,6 +1465,7 @@ fn LinhaEndereco(
     rascunhos: Signal<Rascunhos>,
     base: Signal<Edicao>,
     consulta: bool,
+    remover: Callback<usize>,
     erro_cep: Option<String>,
     erro_uf: Option<String>,
 ) -> Element {
@@ -1557,7 +1577,7 @@ fn LinhaEndereco(
                     {t("edicao.principal")}
                 }
                 button { r#type: "button", class: "botao contorno ed-remover-endereco",
-                    onclick: move |_| mexer(rascunhos, base, |e| { if i < e.enderecos.len() { e.enderecos.remove(i); } }),
+                    onclick: move |_| remover.call(i),
                     {t("edicao.remover")}
                 }
             }

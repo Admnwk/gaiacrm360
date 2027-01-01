@@ -88,11 +88,19 @@ impl RascunhoTarefa {
         .lembrando_como_veio()
     }
 
-    /// Da' lugar ao `novo`; a tarefa nova em que ja' se escreveu fica guardada.
+    /// Da' lugar ao `novo`; a tarefa nova em que ja' se escreveu fica guardada. Para a mesma pessoa e o mesmo negocio, e'
+    /// a guardada que abre: outra em branco convidaria a escrever tudo de novo.
     pub(crate) fn dando_lugar_a(mut self, novo: Self) -> Self {
         let mut guardadas = std::mem::take(&mut self.guardadas);
         if self.editando.is_none() && self.digitou() {
             guardadas.push(self);
+        }
+        let a_mesma = |g: &Self| (&g.pessoa, &g.negocio) == (&novo.pessoa, &novo.negocio);
+        if novo.editando.is_none() {
+            if let Some(onde) = guardadas.iter().rposition(a_mesma) {
+                let volta = guardadas.remove(onde);
+                return Self { guardadas, ..volta };
+            }
         }
         Self { guardadas, ..novo }
     }
@@ -608,6 +616,9 @@ pub(crate) fn Folha() -> Element {
                 onclick: move |ev| ev.stop_propagation(),
                 div { class: "pega" }
                 h2 { class: "titulo-folha", {titulo_folha} }
+                if !r.guardadas.is_empty() {
+                    p { class: "legenda", id: "tarefa-outra-espera", role: "status", {t("tarefa.outra_espera")} }
+                }
                 div { class: "campo",
                     span { {t("tarefa.tipo")} }
                     div { class: "chips", role: "radiogroup", "aria-label": t("tarefa.tipo"),
@@ -1243,13 +1254,15 @@ mod testes {
 
     #[test]
     fn a_tarefa_nova_pela_metade_espera_a_outra_se_resolver() {
-        let nova = |titulo: &str| RascunhoTarefa {
+        let para = |titulo: &str, pessoa: Option<(i64, String)>| RascunhoTarefa {
             titulo: titulo.into(),
-            ..RascunhoTarefa::para(None, None, QUINTA)
+            ..RascunhoTarefa::para(pessoa, None, QUINTA)
         };
+        let nova = |titulo: &str| para(titulo, None);
+        let da_ana = |titulo: &str| para(titulo, Some((7, "Ana".into())));
         let gravada = RascunhoTarefa::de(&tarefa("2026-11-26", "10:00", false));
         // comecei uma, editei outra, e no meio agendei uma terceira
-        let r = nova("primeira").dando_lugar_a(nova("segunda"));
+        let r = nova("primeira").dando_lugar_a(da_ana("segunda"));
         let r = r.dando_lugar_a(gravada.clone());
         // a edicao sem mudanca nao pergunta ao fechar, mas ha' o que perder ao sair
         assert_eq!((r.digitou(), r.perderia_algo()), (false, true));
@@ -1261,6 +1274,11 @@ mod testes {
         // a que nao tem nada escrito, e a edicao, nao ficam guardadas
         let r = nova("").dando_lugar_a(gravada.clone());
         assert_eq!(r.dando_lugar_a(nova("x")), nova("x"));
+        // agendar de novo para a mesma pessoa abre a que estava pela metade, mesmo com outra na frente
+        let r = da_ana("pela metade").dando_lugar_a(da_ana(""));
+        assert_eq!(r, da_ana("pela metade"));
+        let r = r.dando_lugar_a(nova("")).dando_lugar_a(da_ana(""));
+        assert_eq!(r, da_ana("pela metade"));
     }
 
     #[test]

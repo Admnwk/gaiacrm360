@@ -1560,6 +1560,10 @@ const PT_BR: &[(&str, &str)] = &[
     ("semana.sabado", "sábado"),
     ("semana.domingo", "domingo"),
     // tarefa
+    (
+        "tarefa.outra_espera",
+        "Há outra tarefa começada. Ela volta quando você gravar ou fechar esta.",
+    ),
     ("tarefa.nova", "Nova tarefa"),
     ("tarefa.editar", "Editar tarefa"),
     ("tarefa.tipo", "Tipo"),
