@@ -11,6 +11,7 @@ use dioxus::prelude::*;
 
 use crate::api::{use_api, ErroApi};
 use crate::entrar::Falha;
+use crate::funil::se_na_tela;
 use crate::plataforma;
 use crate::textos::t;
 
@@ -86,31 +87,35 @@ pub(crate) fn LinkDeArquivo(
         };
     }
     let baixar = move |_| {
+        if baixando() {
+            return;
+        }
+        baixando.set(true);
+        guardou.set(false);
+        erro.set(None);
         let (caminho, nome) = (caminho.clone(), nome.clone());
-        async move {
-            if baixando() {
-                return;
+        // quem troca de tela no meio ainda recebe o arquivo; se falhou, a tela de agora diz
+        let falhou = move |e: ErroApi| {
+            se_na_tela(baixando, |b| *b = false);
+            if !se_na_tela(erro, |x| *x = Some(e.clone())) {
+                api.faltou(e);
             }
-            baixando.set(true);
-            guardou.set(false);
-            erro.set(None);
+        };
+        dioxus::core::spawn_forever(async move {
             match api.baixar(&caminho).await {
                 Ok((tipo, conteudo)) => {
                     plataforma::salvar_arquivo(&nome, &tipo, conteudo, abrir, move |ok| {
                         if ok {
-                            guardou.set(true);
+                            se_na_tela(baixando, |b| *b = false);
+                            se_na_tela(guardou, |g| *g = true);
                         } else {
-                            erro.set(Some(ErroApi::local("app.nao_salvou", "app.nao_salvou")));
+                            falhou(ErroApi::local("app.nao_salvou", "app.nao_salvou"));
                         }
-                        baixando.set(false);
                     });
                 }
-                Err(e) => {
-                    erro.set(Some(e));
-                    baixando.set(false);
-                }
+                Err(e) => falhou(e),
             }
-        }
+        });
     };
     rsx! {
         button { r#type: "button", id, class: "{class} baixa-aqui", title, disabled: baixando(), onclick: baixar, {children} }

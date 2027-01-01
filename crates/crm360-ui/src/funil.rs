@@ -282,7 +282,7 @@ fn proximo_passo(fila: &mut FilaDoQuadro, id: i64, feito: Passo) -> Option<Passo
 }
 
 /// Muda o sinal de uma tela que pode ja' ter saido; `false` = saiu.
-fn se_na_tela<T: 'static>(mut s: Signal<T>, muda: impl FnOnce(&mut T)) -> bool {
+pub(crate) fn se_na_tela<T: 'static>(mut s: Signal<T>, muda: impl FnOnce(&mut T)) -> bool {
     match s.try_write() {
         Ok(mut v) => {
             muda(&mut v);

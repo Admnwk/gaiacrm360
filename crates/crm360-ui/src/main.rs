@@ -298,6 +298,11 @@ impl DoUsuario {
         *self.de_quem.peek()
     }
 
+    /// Outro usuario entrou desde que o guardado era de `antes`.
+    pub(crate) fn trocou(self, antes: Option<i64>) -> bool {
+        matches!((antes, self.quem()), (Some(a), Some(b)) if a != b)
+    }
+
     /// "Sair" e "Trocar de servidor": nada do que foi digitado fica para a proxima entrada.
     pub(crate) fn esquecer(mut self) {
         self.zerar();

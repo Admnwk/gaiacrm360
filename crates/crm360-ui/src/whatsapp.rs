@@ -52,6 +52,13 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     let aberta = use_digitado(format!("whatsapp-{pessoa_id}-aberta"), || {
         None::<ConversaAberta>
     });
+    // a da tela: aberto o WhatsApp, nao ha' mais o que guardar, e ela segue aqui ate' a pessoa dizer se enviou
+    let mut mostrada = use_signal(|| aberta.peek().clone());
+    use_effect(move || {
+        if let Some(a) = aberta() {
+            mostrada.set(Some(a));
+        }
+    });
     let mut abriu = use_signal(|| false);
     let mut modelo_saiu = use_signal(|| false);
     // texto guardado sem numero: o que se escolheu saiu da ficha, e a pessoa ainda nao escolheu outro
@@ -162,7 +169,14 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             )
             .await
         {
-            Ok(r) => abriu.set(crate::plataforma::abrir_fora(&r.url)),
+            Ok(r) => {
+                let ok = crate::plataforma::abrir_fora(&r.url);
+                mostrada.set(Some(r));
+                abriu.set(ok);
+                if ok {
+                    api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
+                }
+            }
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -171,7 +185,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         if enviando() {
             return;
         }
-        let Some(a) = aberta() else { return };
+        let Some(a) = mostrada() else { return };
         enviando.set(true);
         erro.set(None);
         // `gravar`: marcou com a pessoa noutra tela, e o link nao volta
@@ -193,7 +207,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         enviando.set(false);
     };
     let sair = move |_| {
-        let abriu = aberta().is_some();
+        let abriu = mostrada().is_some();
         api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
         fechar.call(());
         if abriu {
@@ -223,12 +237,13 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             }
             if p.numeros.is_empty() {
                 p { class: "suave", id: "wa-sem-numero", {t("wa.sem_numero")} }
-            } else if let Some(a) = aberta() {
+            } else if let Some(a) = mostrada() {
                 div { id: "wa-aberta",
                     p { {t("wa.aberta")} }
                     if !abriu() {
                         p {
                             a { class: "botao cheio", id: "wa-link", href: "{a.url}", target: "_blank", rel: "noopener noreferrer",
+                                onclick: move |_| api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-")),
                                 {t("wa.ir")}
                             }
                         }
@@ -556,11 +571,26 @@ fn NovoModeloForm(
     let api = use_api();
     let primeira = finalidades.first().map_or(0, |f| f.0);
     let mut nome = use_digitado("modelo-novo-nome", String::new);
-    let mut guardada = use_digitado("modelo-novo-finalidade", || primeira);
+    // 0 = ainda nao escreveu: vale a primeira
+    let mut guardada = use_digitado("modelo-novo-finalidade", || 0_i64);
+    let finalidade = if guardada() == 0 {
+        primeira
+    } else {
+        guardada()
+    };
     // a finalidade guardada pode ter sido desativada: a tela pede outra, em vez de trocar calada
-    let existe = finalidades.iter().any(|f| f.0 == guardada());
-    let finalidade = guardada();
+    let existe = finalidades.iter().any(|f| f.0 == finalidade);
     let mut corpo = use_digitado("modelo-novo-corpo", String::new);
+    // escreveu: a que estava na tela e' a dele, mesmo que seja a primeira
+    use_effect(move || {
+        let escreveu = !nome.read().is_empty() || !corpo.read().is_empty();
+        let agora = *guardada.peek();
+        if escreveu && agora == 0 {
+            guardada.set(primeira);
+        } else if !escreveu && agora == primeira {
+            guardada.set(0);
+        }
+    });
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {

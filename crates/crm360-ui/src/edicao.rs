@@ -521,31 +521,27 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
             os_dois |= era_o_principal.is_some() && !o_mesmo;
             Some((e, era))
         }
-        // so' o outro escolheu: vale a dele
-        (None, Some((d, era_dele))) => {
+        // so' o outro escolheu: vale a dele. Saiu, ou mudou de texto, com o que esta pessoa fez: nao se adivinha qual e'
+        (None, Some((d, _))) => {
             os_dois |= (meu_principal.iter()).any(|e| !tem(antes, e));
-            let tirei = era_dele.is_some() && !meus.iter().any(|p| Some(p.0) == era_dele);
-            os_dois |= tirei;
-            if tirei {
-                meu_principal.map(|e| (e, None))
+            if tem(&fica.enderecos, &d) {
+                Some((d, None))
             } else {
-                Some((d, era_dele))
+                os_dois = true;
+                meu_principal.map(|e| (e, None))
             }
         }
     };
     if let Some((e, era)) = fica_este {
         let onde = |x: &Endereco| fica.enderecos.iter().position(|n| mesmo_endereco(n, x));
-        // um escolheu e o outro corrigiu o texto: e' o mesmo endereco, no texto que ficou
-        let corrigido = |lista: &[Endereco], pares: &[(usize, usize)]| {
-            let j = pares.iter().find(|p| Some(p.0) == era)?.1;
-            onde(&lista[j])
-        };
-        let i = onde(&e)
-            .or_else(|| corrigido(meu, &meus))
-            .or_else(|| corrigido(&nova, &os_dele));
-        match i {
-            Some(i) => fica.principal_endereco(i),
-            None => os_dois = true,
+        let i = onde(&e).or_else(|| {
+            // o que esta pessoa escolheu tem outro texto agora: parece correcao do outro, e quem confere e' ela
+            os_dois = true;
+            let j = os_dele.iter().find(|p| Some(p.0) == era)?.1;
+            onde(&nova[j])
+        });
+        if let Some(i) = i {
+            fica.principal_endereco(i);
         }
     }
     os_dois
@@ -2007,12 +2003,12 @@ mod testes {
             vec![casa("1", true), casa("22", false)],
         );
         assert_eq!((gravou, avisos), (false, 1));
-        // pus o 2 como principal e o outro corrigiu o 2: as duas coisas valem
+        // pus o 2 como principal e o outro corrigiu o 2: a minha escolha segue no texto dele, com o aviso
         let (gravou, avisos, ficou) = caso(
             vec![casa("1", false), casa("2", true)],
             vec![casa("1", true), casa("22", false)],
         );
-        assert_eq!((gravou, avisos), (false, 0));
+        assert_eq!((gravou, avisos), (false, 1));
         assert_eq!(ficou, [n("1", false), n("22", true)]);
         // o outro corrigiu o 2 e o fez principal, e eu nao toquei em endereco: nada a avisar
         let dele = vec![casa("22", true), casa("1", false)];
@@ -2042,13 +2038,14 @@ mod testes {
             (tres(false, true, false), 1)
         );
         assert!(r.sobre(com(tres(false, true, false), 5)).1.is_empty());
-        // corrigi o texto do 2 e o outro o fez principal: as duas coisas valem
+        // mudei o 2 (corrigi, ou troquei por outro: nao se sabe) e o outro o fez principal: o aviso, e o novo nao vira
+        // principal sem ninguem escolher
         let (gravou, avisos, ficou) = caso(
             vec![casa("1", true), casa("22", false)],
             vec![casa("2", true), casa("1", false)],
         );
-        assert_eq!((gravou, avisos), (false, 0));
-        assert_eq!(ficou, [n("1", false), n("22", true)]);
+        assert_eq!((gravou, avisos), (false, 1));
+        assert_eq!(ficou, [n("1", true), n("22", false)]);
         // troquei o principal por um endereco novo e o outro escolheu o 2: a minha escolha, com o aviso
         let (gravou, avisos, ficou) = caso(
             vec![casa("2", false), casa("3", true)],

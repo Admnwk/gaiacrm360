@@ -764,8 +764,12 @@ impl Api {
             return self.pedir_de(metodo, caminho, corpo, false).await;
         };
         let mut incertos = self.do_usuario.incertos;
+        let quem = self.do_usuario.quem();
         let duvida = incertos.write().vai_sair(&qual);
         let r = self.pedir_de(metodo, caminho, corpo, false).await;
+        if self.do_usuario.trocou(quem) {
+            return r;
+        }
         let r = incertos.write().respondido(&qual, duvida, r);
         r
     }
@@ -777,8 +781,14 @@ impl Api {
         corpo: Option<String>,
         sem_uso: bool,
     ) -> Result<String, ErroApi> {
-        let (status, texto) =
-            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo, sem_uso).await?;
+        let quem = self.do_usuario.quem();
+        let resposta =
+            transporte::pedir(metodo, &format!("/api/v1{caminho}"), corpo, sem_uso).await;
+        // o pedido era de quem saiu: a resposta nao encerra a sessao de quem entrou, nem aparece para ele
+        if self.do_usuario.trocou(quem) {
+            return Err(ErroApi::rede());
+        }
+        let (status, texto) = resposta?;
         if (200..300).contains(&status) {
             return Ok(texto);
         }
@@ -804,7 +814,12 @@ impl Api {
 
     /// O arquivo de `caminho` (com o `/api/v1`), no aplicativo: o tipo e o conteudo. No navegador quem baixa e' ele.
     pub(crate) async fn baixar(mut self, caminho: &str) -> Result<(String, Vec<u8>), ErroApi> {
-        let (status, tipo, conteudo) = transporte::baixar(caminho).await?;
+        let quem = self.do_usuario.quem();
+        let resposta = transporte::baixar(caminho).await;
+        if self.do_usuario.trocou(quem) {
+            return Err(ErroApi::rede());
+        }
+        let (status, tipo, conteudo) = resposta?;
         if (200..300).contains(&status) {
             return Ok((tipo, conteudo));
         }

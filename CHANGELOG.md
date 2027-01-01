@@ -33,6 +33,7 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 * Desfazer no funil sem rede: o botão volta para tentar de novo.
 * CNPJ ou CEP que respondia atrasado podia cair em outro documento ou em outro endereço.
 * Recusa do servidor em campo que a tela não mostra não aparecia em lugar nenhum.
+* A resposta de uma gravação que chegava depois de outro usuário entrar no mesmo navegador aparecia para ele.
 * No aplicativo do celular, baixar anexo, lista, cópia do titular e certificado, e o "Escrever" do e-mail, não faziam nada. Agora o
   arquivo vai para a pasta Downloads (Android 10 ou mais novo) e o e-mail abre no aplicativo de e-mail.
 
