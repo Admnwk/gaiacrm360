@@ -5,7 +5,8 @@
 //! A borda da rede de saida. Avisos para outro sistema (webhook de saida): a regra da fila e o corpo sao do nucleo
 //! (`crm360_core::saida`); aqui ficam a rede segura ([`rede`]), o envio assinado ([`Saida::enviar`]) e a rotina que
 //! anda a fila ([`rodada`], [`iniciar`]). Consulta de CNPJ e CEP num servico publico: [`consulta`]. O servidor de
-//! e-mail (SMTP): [`email`]; a rotina dos avisos por e-mail para a equipe: [`avisos`].
+//! e-mail (SMTP): [`email`]; a rotina dos avisos por e-mail para a equipe: [`avisos`]. Como as duas filas param:
+//! [`rotina`].
 //!
 //! Este e' o unico crate do workspace que abre conexao para fora.
 
@@ -13,6 +14,7 @@ pub mod avisos;
 pub mod consulta;
 pub mod email;
 pub mod rede;
+pub mod rotina;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -208,19 +210,15 @@ pub async fn testar(b: &Banco, s: &Saida, destino_id: i64) -> Resultado<(Desfech
     Ok((d, t))
 }
 
-/// A rotina: uma [`rodada`] a cada [`INTERVALO`], ate' o programa sair.
-pub fn iniciar(b: Banco, s: Arc<Saida>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut relogio = tokio::time::interval(INTERVALO);
-        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            relogio.tick().await;
-            crm360_core::panico::volta("fila de avisos", async {
-                if let Err(e) = rodada(&b, &s).await {
-                    tracing::error!(codigo = e.codigo(), "fila de avisos falhou");
-                }
-            })
-            .await;
+/// A rotina: uma [`rodada`] a cada [`INTERVALO`]. Ao parar, a rodada no ar termina (os envios vao juntos, e o mais lento
+/// tem [`TEMPO_DE_RESPOSTA`]).
+pub fn iniciar(b: Banco, s: Arc<Saida>) -> rotina::Rotina {
+    rotina::Rotina::nova("fila de avisos", INTERVALO, move |_| {
+        let (b, s) = (b.clone(), Arc::clone(&s));
+        async move {
+            if let Err(e) = rodada(&b, &s).await {
+                tracing::error!(codigo = e.codigo(), "fila de avisos falhou");
+            }
         }
     })
 }

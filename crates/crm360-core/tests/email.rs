@@ -226,6 +226,70 @@ async fn a_senha_nao_volta_ausente_mantem_e_vazia_apaga() {
     assert_eq!(email::servidor(&b).await.unwrap().senha, "");
 }
 
+/// A senha gravada e' do servidor que estava la': trocado o servidor, ela nao vai junto (o Testar a mandaria para ele).
+#[tokio::test]
+async fn servidor_novo_pede_a_senha_de_novo() {
+    let b = banco().await;
+    salvar_config(&b, &bom(), &eu()).await.unwrap();
+    let sem_senha = SalvaEmail {
+        senha: None,
+        ..bom()
+    };
+    for outro in ["smtp.outro.com.br", "192.168.0.9", ""] {
+        let s = SalvaEmail {
+            ligado: false,
+            servidor: outro.into(),
+            ..sem_senha.clone()
+        };
+        assert_eq!(
+            campo(salvar_config(&b, &s, &eu()).await),
+            ("senha".to_string(), "email.senha_de_outro_servidor"),
+            "{outro}"
+        );
+    }
+    let g = email::servidor(&b).await.unwrap();
+    assert_eq!(
+        (g.servidor.as_str(), g.senha.as_str()),
+        ("smtp.exemplo.com.br", "senha do servidor"),
+        "nada mudou"
+    );
+    // o mesmo servidor escrito de outro jeito, ou so' a porta: a senha fica
+    let mesmo = SalvaEmail {
+        servidor: " SMTP.Exemplo.com.br. ".into(),
+        porta: 587,
+        seguranca: Seguranca::Starttls,
+        ..sem_senha.clone()
+    };
+    assert!(
+        salvar_config(&b, &mesmo, &eu())
+            .await
+            .unwrap()
+            .senha_definida
+    );
+    // com a senha do novo, ou apagando a gravada, troca
+    let nova = SalvaEmail {
+        servidor: "smtp.outro.com.br".into(),
+        senha: Some("a do outro".into()),
+        ..bom()
+    };
+    salvar_config(&b, &nova, &eu()).await.unwrap();
+    assert_eq!(email::servidor(&b).await.unwrap().senha, "a do outro");
+    let sem_login = SalvaEmail {
+        servidor: "smtp.terceiro.com.br".into(),
+        usuario: String::new(),
+        senha: Some(String::new()),
+        ..bom()
+    };
+    salvar_config(&b, &sem_login, &eu()).await.unwrap();
+    // sem senha gravada nao ha' o que pedir
+    let quarto = SalvaEmail {
+        servidor: "smtp.quarto.com.br".into(),
+        senha: None,
+        ..sem_login
+    };
+    salvar_config(&b, &quarto, &eu()).await.unwrap();
+}
+
 #[tokio::test]
 async fn grava_normalizado_e_o_nome_sem_quebra_de_linha() {
     let b = banco().await;

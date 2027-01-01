@@ -48,25 +48,31 @@ pub const TIPOS: &[Codigo] = &[
 pub const TESTE: &str = "teste";
 
 /// A espera depois de cada tentativa que falhou (a 1a espera vem depois da 1a falha). Depois da ultima, a entrega
-/// desiste: sao `RETENTATIVAS.len() + 1` tentativas ao todo.
-pub const RETENTATIVAS: [Duration; 7] = [
+/// desiste: sao `RETENTATIVAS.len() + 1` tentativas ao todo, em uns 3 dias (um fim de semana sem internet nao perde
+/// aviso).
+pub const RETENTATIVAS: [Duration; 9] = [
     Duration::seconds(5),
     Duration::minutes(5),
     Duration::minutes(30),
     Duration::hours(2),
     Duration::hours(5),
     Duration::hours(10),
-    Duration::hours(10),
+    Duration::hours(14),
+    Duration::hours(20),
+    Duration::hours(24),
 ];
 
 /// A maior das esperas, com os 10% de [`espera`].
-const ESPERA_MAXIMA: Duration = Duration::hours(11);
+const ESPERA_MAXIMA: Duration = Duration::hours(27);
 
 /// Quantas tentativas uma entrega tem.
 pub const TENTATIVAS_MAX: i64 = RETENTATIVAS.len() as i64 + 1;
 
-/// Dias seguidos sem nenhuma entrega aceita (com falha) que desligam o destino.
+/// Dias seguidos so' de falha, contados da primeira, que desligam o destino quando uma entrega acaba as tentativas.
 pub const DIAS_SEM_SUCESSO: Duration = Duration::days(5);
+
+/// Ate' quantos dias atras [`reenviar_todas`] busca o que nao chegou.
+pub const REENVIO_DIAS: i64 = 30;
 
 /// Quanto uma entrega reservada fica presa antes de voltar para a fila (queda no meio do envio).
 pub const RESERVA: Duration = Duration::minutes(2);
@@ -217,9 +223,29 @@ async fn registrar_destino(
     Ok(())
 }
 
+/// O que nao chegou e ainda se reenvia: falhou, foi cancelada com o destino ou espera depois de uma falha. Fica de fora o
+/// teste, a ficha anonimizada e o que e' velho demais. O `?` e' a hora de agora.
+fn nao_chegou() -> String {
+    format!(
+        "e.estado <> 'entregue' AND (e.estado IN ('falhou', 'cancelada') OR (e.estado = 'pendente' AND e.tentativas > 0))
+         AND e.tipo <> '{TESTE}' AND e.ultimo_codigo <> 'saida.anonimizado'
+         AND e.criada_em >= strftime('%Y-%m-%dT%H:%M:%SZ', ?, '-{REENVIO_DIAS} days')"
+    )
+}
+
+/// A leitura do destino. O primeiro `?` e' a hora de agora.
+fn select_destino() -> String {
+    format!(
+        "SELECT {COLUNAS}, (SELECT count(*) FROM saida_entrega e WHERE e.destino_id = d.id AND {})
+         FROM saida_destino d WHERE d.excluido_em IS NULL",
+        nao_chegou()
+    )
+}
+
 const COLUNAS: &str = "d.id, d.nome, d.url, d.eventos, d.com_contato, d.rede_interna, d.ativo, d.desligado_motivo,
     d.desligado_em, d.ultimo_sucesso_em, d.falhas_seguidas, d.segredo_anterior_ate, d.rev, d.criado_em,
-    (SELECT count(*) FROM saida_entrega e WHERE e.destino_id = d.id AND e.estado IN ('pendente', 'enviando'))";
+    (SELECT count(*) FROM saida_entrega e WHERE e.destino_id = d.id AND e.estado <> 'entregue'
+        AND e.estado IN ('pendente', 'enviando'))";
 
 fn destino_da_linha(r: &sqlx::sqlite::SqliteRow, em: &str) -> Destino {
     let eventos: String = r.get(3);
@@ -238,6 +264,7 @@ fn destino_da_linha(r: &sqlx::sqlite::SqliteRow, em: &str) -> Destino {
         ultimo_sucesso_em: r.get(9),
         falhas_seguidas: r.get(10),
         pendentes: r.get(14),
+        nao_entregues: r.get(15),
         segredo_anterior_ate: anterior_ate.filter(|a| a.as_str() > em),
         rev: r.get(12),
         criado_em: r.get(13),
@@ -246,8 +273,10 @@ fn destino_da_linha(r: &sqlx::sqlite::SqliteRow, em: &str) -> Destino {
 
 async fn destino_vivo(c: &mut SqliteConnection, id: i64, em: &str) -> Resultado<Destino> {
     let r = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUNAS} FROM saida_destino d WHERE d.id = ? AND d.excluido_em IS NULL"
+        "{} AND d.id = ?",
+        select_destino()
     )))
+    .bind(em)
     .bind(id)
     .fetch_optional(&mut *c)
     .await?
@@ -259,8 +288,10 @@ async fn destino_vivo(c: &mut SqliteConnection, id: i64, em: &str) -> Resultado<
 pub async fn listar(b: &Banco, agora: OffsetDateTime) -> Resultado<Vec<Destino>> {
     let em = tempo::texto(agora);
     let linhas = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUNAS} FROM saida_destino d WHERE d.excluido_em IS NULL ORDER BY d.nome COLLATE NOCASE, d.id"
+        "{} ORDER BY d.nome COLLATE NOCASE, d.id",
+        select_destino()
     )))
+    .bind(&em)
     .fetch_all(b.pool())
     .await?;
     Ok(linhas.iter().map(|r| destino_da_linha(r, &em)).collect())
@@ -363,7 +394,8 @@ async fn cancelar_pendentes(
     .rows_affected())
 }
 
-/// Muda o destino. Ligar (de novo) zera as falhas e comeca do evento mais novo; desligar cancela o que esperava.
+/// Muda o destino. Ligar (de novo) zera as falhas e comeca do evento mais novo; desligar cancela o que esperava. Endereco
+/// novo tambem zera as falhas: eram do outro.
 pub async fn alterar(
     b: &Banco,
     id: i64,
@@ -415,7 +447,8 @@ pub async fn alterar(
                 desligado_motivo = CASE WHEN ?1 THEN '' ELSE desligado_motivo END,
                 desligado_em = CASE WHEN ?1 THEN NULL WHEN ?2 THEN ?3 ELSE desligado_em END,
                 ligado_em = CASE WHEN ?1 THEN ?3 ELSE ligado_em END,
-                falhas_seguidas = CASE WHEN ?1 THEN 0 ELSE falhas_seguidas END,
+                falhas_seguidas = CASE WHEN ?1 OR url <> ?6 THEN 0 ELSE falhas_seguidas END,
+                falhas_desde = CASE WHEN ?1 OR url <> ?6 THEN NULL ELSE falhas_desde END,
                 ultimo_evento = CASE WHEN ?1 THEN ?4 ELSE ultimo_evento END,
                 rev = rev + 1, atualizado_em = ?3
          WHERE id = ?11 AND rev = ?12",
@@ -945,8 +978,9 @@ pub fn espera(feitas: i64) -> Option<Duration> {
 }
 
 /// Registra o resultado da tentativa e decide o que vem depois: 2xx entregue; 410 desliga o destino na hora;
-/// o resto tenta de novo ate' [`TENTATIVAS_MAX`] e, se o destino passa [`DIAS_SEM_SUCESSO`] sem nenhuma entrega,
-/// desliga. O teste tem uma tentativa so' e nunca desliga o destino.
+/// o resto tenta de novo ate' [`TENTATIVAS_MAX`]. A entrega que acaba as tentativas desliga o destino que so' falha ha'
+/// [`DIAS_SEM_SUCESSO`]: uma falha solta, depois de dias sem evento ou com o servidor desligado, nao basta. O teste tem
+/// uma tentativa so' e nunca desliga o destino.
 pub async fn registrar(
     b: &Banco,
     p: &Pacote,
@@ -1021,7 +1055,7 @@ pub async fn registrar(
     if !teste {
         if aceito {
             sqlx::query(
-                "UPDATE saida_destino SET ultimo_sucesso_em = ?, falhas_seguidas = 0 WHERE id = ?",
+                "UPDATE saida_destino SET ultimo_sucesso_em = ?, falhas_seguidas = 0, falhas_desde = NULL WHERE id = ?",
             )
             .bind(&em)
             .bind(destino_id)
@@ -1029,9 +1063,12 @@ pub async fn registrar(
             .await?;
         } else {
             let d = sqlx::query(
-                "UPDATE saida_destino SET falhas_seguidas = falhas_seguidas + 1 WHERE id = ?
-                 RETURNING ativo, coalesce(ultimo_sucesso_em, ligado_em, criado_em)",
+                // o comeco la' na frente foi gravado com o relogio adiantado: conta de agora
+                "UPDATE saida_destino SET falhas_seguidas = falhas_seguidas + 1,
+                        falhas_desde = CASE WHEN falhas_desde <= ?1 THEN falhas_desde ELSE ?1 END
+                 WHERE id = ?2 RETURNING ativo, falhas_desde",
             )
+            .bind(&em)
             .bind(destino_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -1039,7 +1076,7 @@ pub async fn registrar(
             let desde = tempo::ler(&d.get::<String, _>(1)).unwrap_or(agora);
             let motivo = if removido {
                 Some("removido")
-            } else if agora - desde >= DIAS_SEM_SUCESSO {
+            } else if desfecho == Desfecho::Falhou && agora - desde >= DIAS_SEM_SUCESSO {
                 Some("falhas")
             } else {
                 None
@@ -1121,6 +1158,47 @@ pub async fn reenviar(b: &Banco, entrega_id: i64, agora: OffsetDateTime) -> Resu
     } else {
         Err(Erro::Conflito("saida.nao_reenvia"))
     }
+}
+
+/// Poe na fila, para ja', tudo o que nao chegou a este destino nos ultimos [`REENVIO_DIAS`] dias (mesmo `msg_id`,
+/// tentativas do zero). So' com o destino ligado. Devolve quantas.
+pub async fn reenviar_todas(
+    b: &Banco,
+    id: i64,
+    autor: &Autor,
+    agora: OffsetDateTime,
+) -> Resultado<u64> {
+    let em = tempo::texto(agora);
+    let mut tx = b.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let d = destino_vivo(&mut tx, id, &em).await?;
+    if !d.ativo {
+        return Err(Erro::Conflito("saida.nao_reenvia"));
+    }
+    let n = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE saida_entrega AS e SET estado = 'pendente', tentativas = 0, proxima_em = ?, encerrada_em = NULL,
+                ultimo_codigo = ''
+         WHERE e.destino_id = ? AND {}",
+        nao_chegou()
+    )))
+    .bind(&em)
+    .bind(id)
+    .bind(&em)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(Erro::Conflito("saida.nada_a_reenviar"));
+    }
+    registrar_destino(
+        &mut tx,
+        autor,
+        &em,
+        id,
+        json!({ "acao": "reenviado", "nome": d.nome, "entregas": n }),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(n)
 }
 
 /// As tentativas mais novas de um destino.

@@ -1201,7 +1201,7 @@ const PT_BR: &[(&str, &str)] = &[
     // canais
     ("canais.avisos", "Avisos para outro sistema"),
     ("avisos.titulo", "Avisos para outro sistema"),
-    ("avisos.explica", "Cada evento escolhido vai, assinado, para o endereço do outro sistema (ERP, planilha, automação). Se o outro sistema não responde, o envio é tentado de novo por até um dia e meio."),
+    ("avisos.explica", "Cada evento escolhido vai, assinado, para o endereço do outro sistema (ERP, planilha, automação). Se o outro sistema não responde, o envio é tentado de novo por até três dias."),
     ("avisos.voltar", "Canais de entrada"),
     ("avisos.sem_acesso", "Só o administrador configura os avisos para outro sistema."),
     ("avisos.nenhum", "Nenhum destino ainda."),
@@ -1241,6 +1241,9 @@ const PT_BR: &[(&str, &str)] = &[
     ("avisos.tipo_teste", "Teste"),
     ("avisos.tentativa", "tentativa {n}"),
     ("avisos.reenviar", "Reenviar"),
+    ("avisos.nao_entregues", "Avisos dos últimos 30 dias que não chegaram: {n}."),
+    ("avisos.reenviar_todas", "Enviar de novo agora"),
+    ("avisos.reenviar_ligue", "Ligue o destino para enviar de novo."),
     // consulta de CNPJ e CEP
     ("canais.consulta", "Consulta de CNPJ e CEP"),
     ("consulta_cfg.titulo", "Consulta de CNPJ e CEP"),
@@ -1287,6 +1290,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("email_cfg.usuario", "Usuário (em branco se o servidor não pede login)"),
     ("email_cfg.senha", "Senha"),
     ("email_cfg.senha_gravada", "Há uma senha gravada. Em branco, ela fica como está."),
+    ("email_cfg.senha_de_outro", "O servidor mudou, e a senha gravada é do anterior. Digite a senha deste ou apague a gravada."),
     ("email_cfg.apagar_senha", "Apagar a senha gravada"),
     ("email_cfg.remetente", "E-mail do remetente"),
     ("email_cfg.nome_remetente", "Nome do remetente"),

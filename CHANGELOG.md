@@ -4,7 +4,8 @@ O formato segue a ideia de "mantenha um registro de mudanças": uma seção por 
 
 ## Não publicado
 
-O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco depois dela: o formato não mudou.
+O banco da 0.10.0 abre nesta versão sem passo extra. O formato mudou: a 0.10.0 não abre o banco depois dela. Para voltar,
+restaure o backup que o programa guarda antes de atualizar.
 
 ### Adicionado
 
@@ -14,9 +15,13 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 * API: o endereço da pessoa traz `id`, como o contato já trazia. Devolvido no `PUT /pessoas/{id}`, mudar a rua ou o número corrige o
   mesmo endereço, e desfazer uma mescla o devolve à ficha de onde veio. Sem o `id`, vale como antes: o endereço se reconhece pelo
   que diz.
+* Avisos para outro sistema: a tela conta os que não chegaram nos últimos 30 dias, e um botão manda todos de novo. API:
+  `nao_entregues` no destino e `POST /saidas/{id}/reenviar`.
 
 ### Mudou
 
+* Avisos para outro sistema: o envio que falha é tentado por uns 3 dias (era pouco mais de um): um fim de semana sem internet não
+  perde aviso.
 * A lista de pessoas acha as palavras soltas, como a busca do topo: "maria silva" acha "Maria da Silva".
 * As janelas que abrem por cima da tela prendem o foco do teclado, fecham com Esc e devolvem o foco a quem as abriu. Campo
   recusado leva o cursor até ele.
@@ -42,9 +47,15 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 * A resposta de uma gravação que chegava depois de outro usuário entrar no mesmo navegador aparecia para ele.
 * No aplicativo do celular, baixar anexo, lista, cópia do titular e certificado, e o "Escrever" do e-mail, não faziam nada. Agora o
   arquivo vai para a pasta Downloads (Android 10 ou mais novo) e o e-mail abre no aplicativo de e-mail.
+* Avisos para outro sistema: depois de 5 dias sem evento, ou logo depois de ligar de novo, a primeira falha desligava o destino.
+  Agora contam só os dias seguidos de falha.
+* Parar o programa no meio do envio de um e-mail podia mandar o mesmo e-mail de novo na próxima partida. Agora ele termina o que
+  está no ar antes de sair.
 
 ### Segurança
 
+* Trocar o servidor de e-mail mantinha a senha do anterior, e o Testar a mandava para o novo. Agora a senha é pedida de novo. API:
+  422 com o código `email.senha_de_outro_servidor`.
 * O Android não copia mais a pasta do aplicativo, onde fica a sessão, para a conta Google nem para outro aparelho.
 
 ## 0.10.0 - 2026-12-31

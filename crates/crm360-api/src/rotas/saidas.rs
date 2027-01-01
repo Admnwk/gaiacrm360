@@ -17,7 +17,8 @@ use crm360_tipos::entrada::SegredoGirado;
 use crm360_tipos::erro::Envelope;
 use crm360_tipos::pessoa::Revisao;
 use crm360_tipos::saida::{
-    AlteraDestino, Destino, DestinoCriado, EventoAssinavel, NovoDestino, Tentativa, TesteSaida,
+    AlteraDestino, Destino, DestinoCriado, EventoAssinavel, NovoDestino, Reenviadas, Tentativa,
+    TesteSaida,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -37,6 +38,7 @@ pub(crate) fn rotas() -> OpenApiRouter<Estado> {
         .routes(routes!(testar_destino))
         .routes(routes!(tentativas_do_destino))
         .routes(routes!(reenviar_entrega))
+        .routes(routes!(reenviar_todas_do_destino))
 }
 
 fn conferir(e: &Estado, url: &str, rede_interna: bool) -> Result<(), Erro> {
@@ -209,4 +211,21 @@ async fn reenviar_entrega(
     s.exigir(Permissao::IntegracaoGerir)?;
     saida::reenviar(&e.banco, id, tempo::agora()).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Poe na fila, para ja', tudo o que nao chegou a este destino nos ultimos 30 dias (os mesmos ids de mensagem). So' com
+/// o destino ligado.
+#[utoipa::path(post, path = "/saidas/{id}/reenviar", tag = "saida",
+    params(("id" = i64, Path, description = "Id do destino")),
+    security(("cookie" = []), ("token" = [])),
+    responses((status = 200, body = Reenviadas), (status = 404, body = Envelope), (status = 409, body = Envelope),
+        (status = 401, body = Envelope), (status = 403, body = Envelope)))]
+async fn reenviar_todas_do_destino(
+    State(e): State<Estado>,
+    Logado(s): Logado,
+    Caminho(id): Caminho<i64>,
+) -> Res<Json<Reenviadas>> {
+    s.exigir(Permissao::IntegracaoGerir)?;
+    let entregas = saida::reenviar_todas(&e.banco, id, &s.autor(), tempo::agora()).await?;
+    Ok(Json(Reenviadas { entregas }))
 }

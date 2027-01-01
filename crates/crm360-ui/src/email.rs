@@ -41,6 +41,14 @@ pub(crate) fn senha_do_pedido(apagar: bool, refazendo: bool, digitada: &str) -> 
     }
 }
 
+/// O servidor digitado nao e' o gravado: a senha gravada nao serve para ele (o servidor recusaria o pedido sem senha).
+pub(crate) fn outro_servidor(digitado: &str, gravado: &str) -> bool {
+    let d = digitado.trim();
+    !d.strip_suffix('.')
+        .unwrap_or(d)
+        .eq_ignore_ascii_case(gravado)
+}
+
 /// O pedido tem mudanca em relacao ao gravado (a senha pendente conta).
 pub(crate) fn mudou(p: &SalvaEmail, g: &ConfigEmail) -> bool {
     p.senha.is_some()
@@ -443,7 +451,11 @@ fn EditorEmail(
                 input { id: "email-senha", r#type: "password", autocomplete: "new-password", disabled: apagar(),
                     value: "{senha}", oninput: move |ev| senha.set(ev.value()) }
                 if g.senha_definida {
-                    small { class: "legenda", id: "email-senha-gravada", {t("email_cfg.senha_gravada")} }
+                    if outro_servidor(&servidor(), &g.servidor) && !apagar() {
+                        small { class: "legenda", id: "email-senha-de-outro", {t("email_cfg.senha_de_outro")} }
+                    } else {
+                        small { class: "legenda", id: "email-senha-gravada", {t("email_cfg.senha_gravada")} }
+                    }
                 }
                 if let Some(m) = erro_de("senha") { small { class: "erro-campo", id: "erro-senha", "{m}" } }
             }
@@ -540,6 +552,16 @@ mod testes {
         // refazendo, o servidor sem senha tambem grava
         assert_eq!(senha_do_pedido(false, true, ""), Some(String::new()));
         assert_eq!(senha_do_pedido(false, true, "x y"), Some("x y".into()));
+    }
+
+    #[test]
+    fn o_servidor_escrito_de_outro_jeito_e_o_mesmo() {
+        assert!(!outro_servidor(
+            " SMTP.Exemplo.com.br. ",
+            "smtp.exemplo.com.br"
+        ));
+        assert!(outro_servidor("smtp.outro.com.br", "smtp.exemplo.com.br"));
+        assert!(outro_servidor("", "smtp.exemplo.com.br"));
     }
 
     #[test]

@@ -84,6 +84,8 @@ struct Recebido {
 struct Falso {
     modo: Modo,
     recusa_rcpt: bool,
+    /// Quanto demora a aceitar o e-mail depois de receber o texto.
+    demora: Duration,
     tls: Arc<ServerConfig>,
     recebido: Arc<Mutex<Recebido>>,
 }
@@ -93,12 +95,22 @@ async fn subir(
     recusa_rcpt: bool,
     c: &Certificados,
 ) -> (SocketAddr, Arc<Mutex<Recebido>>) {
+    subir_lento(modo, recusa_rcpt, c, Duration::ZERO).await
+}
+
+async fn subir_lento(
+    modo: Modo,
+    recusa_rcpt: bool,
+    c: &Certificados,
+    demora: Duration,
+) -> (SocketAddr, Arc<Mutex<Recebido>>) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let end = l.local_addr().unwrap();
     let recebido = Arc::new(Mutex::new(Recebido::default()));
     let f = Falso {
         modo,
         recusa_rcpt,
+        demora,
         tls: Arc::clone(&c.servidor),
         recebido: Arc::clone(&recebido),
     };
@@ -221,6 +233,7 @@ async fn conversa<S: AsyncRead + AsyncWrite + Unpin>(
                 dados.push_str(&linha);
             }
             f.recebido.lock().unwrap().dados = dados;
+            tokio::time::sleep(f.demora).await;
             s.write_all(b"250 2.0.0 aceito\r\n").await?;
         } else if maiusc == "QUIT" {
             s.write_all(b"221 2.0.0 tchau\r\n").await?;
@@ -663,6 +676,70 @@ mod rotina {
             u64::try_from(crm360_core::aviso_email::RESERVA.whole_seconds()).unwrap(),
         );
         assert!(rodada < reserva, "{rodada:?} >= {reserva:?}");
+    }
+
+    /// Dois avisos na fila, o servidor de e-mail demora a aceitar o primeiro, e o programa para nesse meio.
+    async fn parar_no_meio(demora: Duration, prazo: Duration) -> (bool, Vec<(String, i64)>, usize) {
+        let c = certificados();
+        let (end, rec) = subir_lento(Modo::Starttls, false, &c, demora).await;
+        let b = banco_com(end.port(), SENHA).await;
+        let agora = tempo::agora();
+        usuario::criar(
+            &b,
+            NovoUsuario {
+                login: "bia".into(),
+                nome: "Bia Reis".into(),
+                perfil: Perfil::Vendedor,
+                senha: "cafe com leite toda manha".into(),
+                email: "bia@exemplo.com.br".into(),
+            },
+            &Autor::sistema(),
+        )
+        .await
+        .unwrap();
+        // so' o aviso de entradas: o resumo sairia se o teste rodasse de manha
+        sqlx::query("UPDATE usuario SET aviso_resumo = 0")
+            .execute(b.pool())
+            .await
+            .unwrap();
+        entrada_em(&b, agora - time::Duration::minutes(1)).await;
+        let rotina = avisos::iniciar(b.clone(), Arc::new(email(&c)));
+        for _ in 0..1000 {
+            if !rec.lock().unwrap().dados.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let terminou = rotina.parar(prazo).await;
+        let fila = sqlx::query_as("SELECT estado, tentativas FROM aviso_email ORDER BY id")
+            .fetch_all(b.pool())
+            .await
+            .unwrap();
+        let sairam = rec.lock().unwrap().rcpt.len();
+        (terminou, fila, sairam)
+    }
+
+    /// O e-mail que esta' no ar termina e fica gravado: na proxima partida ele nao sai de novo. O outro nem comeca, e
+    /// fica na fila sem gastar tentativa.
+    #[tokio::test]
+    async fn parar_termina_o_e_mail_no_ar_e_deixa_o_outro_na_fila() {
+        let (terminou, fila, sairam) =
+            parar_no_meio(Duration::from_millis(500), Duration::from_secs(20)).await;
+        assert!(terminou);
+        assert_eq!(sairam, 1);
+        assert_eq!(
+            fila,
+            [("enviado".to_string(), 1), ("pendente".to_string(), 0)]
+        );
+    }
+
+    #[tokio::test]
+    async fn parar_nao_espera_alem_do_prazo() {
+        let inicio = std::time::Instant::now();
+        let (terminou, _, _) =
+            parar_no_meio(Duration::from_secs(12), Duration::from_millis(200)).await;
+        assert!(!terminou);
+        assert!(inicio.elapsed() < Duration::from_secs(11));
     }
 
     #[tokio::test]

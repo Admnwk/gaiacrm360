@@ -4148,6 +4148,51 @@ async fn testar_envia_de_verdade_e_fica_nas_tentativas() {
     assert_eq!(r.corpo["erro"]["codigo"], "saida.nao_reenvia");
 }
 
+#[tokio::test]
+async fn reenviar_todas_do_destino_pela_api() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let r = api
+        .enviar(
+            "POST",
+            "/api/v1/saidas",
+            Some(&admin),
+            destino_novo("https://erp.exemplo.com.br/avisos", false),
+        )
+        .await;
+    let id = r.corpo["destino"]["id"].as_i64().unwrap();
+    let agora = crm360_core::tempo::agora_texto();
+    sqlx::query("UPDATE saida_destino SET ativo = 1 WHERE id = ?")
+        .bind(id)
+        .execute(api.banco.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO saida_entrega (destino_id, tipo, msg_id, estado, tentativas, proxima_em, criada_em)
+         VALUES (?1, 'pessoa.cadastrada', 'msg_a', 'falhou', 10, ?2, ?2)",
+    )
+    .bind(id)
+    .bind(&agora)
+    .execute(api.banco.pool())
+    .await
+    .unwrap();
+    let rota = format!("/api/v1/saidas/{id}/reenviar");
+    let r = api.enviar("POST", &rota, Some(&gestor), json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let d = api
+        .get(&format!("/api/v1/saidas/{id}"), Some(&admin))
+        .await
+        .corpo;
+    assert_eq!(d["nao_entregues"], 1);
+    let r = api.enviar("POST", &rota, Some(&admin), json!({})).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    assert_eq!(r.corpo["entregas"], 1);
+    let r = api.enviar("POST", &rota, Some(&admin), json!({})).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.corpo["erro"]["codigo"], "saida.nada_a_reenviar");
+}
+
 // ------------------------------------------------------------------ consulta de CNPJ e CEP
 
 /// Servicos de consulta falsos neste computador: respondem a empresa e o endereco do Testar.
