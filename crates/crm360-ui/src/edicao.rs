@@ -491,6 +491,32 @@ fn que_endereco_era(antes: &[Endereco], lista: &[Endereco]) -> Vec<(usize, usize
     pares
 }
 
+/// Como [`que_endereco_era`], na lista que o servidor devolve com o principal na frente: ali o lugar nao diz nada. Alem
+/// do igual, so' casa o par certo: o unico corrigido na mesma rua ou no mesmo CEP. Na duvida nao casa.
+fn o_que_o_outro_fez(antes: &[Endereco], nova: &[Endereco]) -> Vec<(usize, usize)> {
+    let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
+    let perto = |a: &Endereco, b: &Endereco| {
+        let cep = so_digitos(&a.cep);
+        (!cep.is_empty() && cep == so_digitos(&b.cep))
+            || (!a.logradouro.trim().is_empty() && mesmo_texto(&a.logradouro, &b.logradouro))
+    };
+    let mut pares = Vec::new();
+    for (i, a) in antes.iter().enumerate() {
+        if let Some(j) = nova.iter().position(|n| mesmo_endereco(n, a)) {
+            pares.push((i, j));
+            continue;
+        }
+        let mut dele = (nova.iter().enumerate()).filter(|(_, n)| !tem(antes, n) && perto(a, n));
+        if let (Some((j, n)), None) = (dele.next(), dele.next()) {
+            let disputam = antes.iter().filter(|o| !tem(nova, o) && perto(o, n));
+            if disputam.count() == 1 {
+                pares.push((i, j));
+            }
+        }
+    }
+    pares
+}
+
 /// Os enderecos nao tem numero: cada um se reconhece pelo que diz. `true` = os dois mexeram no mesmo.
 fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
     let (antes, meu, nova) = (&antes.enderecos, &meu.enderecos, fica.enderecos.clone());
@@ -504,17 +530,7 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
     // o principal: quem corrigiu o texto dele nao escolheu outro
     let era_o_principal = antes.iter().position(|a| a.principal);
     let meus = que_endereco_era(antes, meu);
-    // o servidor devolve o principal primeiro: na lista dele o lugar nao diz nada, e os que sobram se casam na ordem
-    let sobra = |a: &[Endereco], b: &[Endereco]| -> Vec<usize> {
-        (0..a.len()).filter(|i| !tem(b, &a[*i])).collect()
-    };
-    let mut os_dele: Vec<(usize, usize)> = (sobra(antes, &nova).into_iter())
-        .zip(sobra(&nova, antes))
-        .collect();
-    os_dele.extend((0..antes.len()).filter_map(|i| {
-        let j = nova.iter().position(|n| mesmo_endereco(n, &antes[i]))?;
-        Some((i, j))
-    }));
+    let os_dele = o_que_o_outro_fez(antes, &nova);
     let escolha = |lista: &[Endereco], pares: &[(usize, usize)]| {
         let j = lista.iter().position(|e| e.principal)?;
         let era = pares.iter().find(|p| p.1 == j).map(|p| p.0);
@@ -2100,6 +2116,31 @@ mod testes {
             (principal.map(|e| e.numero.as_str()), dos_dois.len()),
             (Some("22"), 1)
         );
+        // sem par certo nao se adivinha: o aviso, e ninguem vira principal sem alguem ter escolhido
+        let longe = Endereco {
+            logradouro: "Rua Z".into(),
+            ..casa("9", false)
+        };
+        for (nova, fica_com) in [
+            (
+                vec![casa("33", true), casa("1", false), casa("22", false)],
+                "33",
+            ),
+            (
+                vec![casa("33", true), casa("11", false), casa("2", false)],
+                "2",
+            ),
+            (vec![casa("1", true), casa("3", false), longe], "1"),
+            // um so' no lugar de dois: pode ser o 2 ou o 3
+            (vec![casa("1", true), casa("23", false)], "1"),
+        ] {
+            let (fica, dos_dois) = r.sobre(com(nova, 5));
+            let principais: Vec<&str> = (fica.atual.enderecos.iter())
+                .filter(|e| e.principal)
+                .map(|e| e.numero.as_str())
+                .collect();
+            assert_eq!((principais, dos_dois.len()), (vec![fica_com], 1));
+        }
         // mudei o 2 (corrigi, ou troquei por outro: nao se sabe) e o outro o fez principal: o aviso, e o novo nao vira
         // principal sem ninguem escolher
         let (gravou, avisos, ficou) = caso(
