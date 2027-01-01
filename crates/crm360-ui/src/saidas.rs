@@ -499,7 +499,7 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
-        let _ = recarga();
+        recarga();
         api.ler::<Vec<Tentativa>>(&format!("/saidas/{id}/tentativas"))
             .await
     });
