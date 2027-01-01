@@ -218,7 +218,7 @@ pub(crate) fn EntradaExtra(
                         value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
                 },
                 TipoCampo::Data => rsx! {
-                    input { id: "{id}", r#type: "date", value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
+                    input { id: "{id}", r#type: "date", "data-campo": "campos.{v.chave}", value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
                 },
                 TipoCampo::SimNao => rsx! {
                     select { id: "{id}", onchange: move |e| ao_mudar.call(e.value()),

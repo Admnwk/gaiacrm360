@@ -355,6 +355,11 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["form-pedido"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let n = NovoPedido {
             tipo: tipo(),
             canal: canal(),
@@ -403,6 +408,7 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
                 span { {t("titular.quando_chegou")} }
                 input {
                     r#type: "date",
+                    "data-campo": "recebido_em",
                     id: "recebido-pedido",
                     max: "{hoje}",
                     value: "{recebido}",

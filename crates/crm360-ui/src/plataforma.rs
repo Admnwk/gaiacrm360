@@ -279,6 +279,49 @@ pub(crate) async fn arquivo_do_campo(id: &str, teto: i64) -> Option<ArquivoDaPag
     }
 }
 
+/// As caixas de data e hora digitadas pela metade dentro destes `ids` (ou os proprios): o `data-campo` de cada uma.
+/// O navegador entrega essas caixas como vazias.
+pub(crate) async fn datas_pela_metade(ids: &[&str]) -> Vec<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(pagina) = web_sys::window().and_then(|j| j.document()) else {
+            return Vec::new();
+        };
+        let mut metade = Vec::new();
+        for raiz in ids.iter().filter_map(|id| pagina.get_element_by_id(id)) {
+            let mut caixas = vec![raiz.clone()];
+            if let Ok(dentro) = raiz.query_selector_all("input") {
+                caixas.extend(
+                    (0..dentro.length())
+                        .filter_map(|i| dentro.item(i))
+                        .filter_map(|n| n.dyn_into::<web_sys::Element>().ok()),
+                );
+            }
+            metade.extend(
+                caixas
+                    .iter()
+                    .filter_map(|c| c.dyn_ref::<web_sys::HtmlInputElement>())
+                    .filter(|c| c.validity().bad_input())
+                    .map(|c| c.get_attribute("data-campo").unwrap_or_default()),
+            );
+        }
+        metade
+    }
+    #[cfg(app)]
+    {
+        // CALADO-OK: a pagina do aplicativo que nao responde tambem nao mostra nem salva nada
+        app::perguntar_ja(script_pela_metade(ids))
+            .await
+            .unwrap_or_default()
+    }
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    {
+        let _ = ids;
+        Vec::new()
+    }
+}
+
 /// Liga a camera de tras no `video` `id`. `Err` leva o nome do erro do navegador (`NotAllowedError`...).
 pub(crate) async fn camera_ligar(id: &str) -> Result<(), String> {
     #[cfg(app)]
@@ -808,6 +851,15 @@ fn literal(v: impl serde::Serialize) -> String {
 }
 
 #[cfg(any(test, app))]
+fn script_pela_metade(ids: &[&str]) -> String {
+    let ids: Vec<String> = ids.iter().map(|id| literal(id)).collect();
+    format!(
+        "return [{}].map(i => document.getElementById(i)).filter(r => r).flatMap(r => [r, ...r.querySelectorAll('input')]).filter(c => c.validity && c.validity.badInput).map(c => c.getAttribute('data-campo') || '');",
+        ids.join(",")
+    )
+}
+
+#[cfg(any(test, app))]
 fn script_focar(id: &str) -> String {
     format!(
         "const el = document.getElementById({}); if (el) {{ el.scrollIntoView(); if (el.focus) el.focus(); }}",
@@ -1248,6 +1300,7 @@ mod testes {
     #[test]
     fn os_scripts_so_levam_o_valor_como_literal() {
         so_como_literal(&script_focar(MALVADO), MALVADO);
+        so_como_literal(&script_pela_metade(&[MALVADO]), MALVADO);
         so_como_literal(&script_copiar(MALVADO), MALVADO);
         so_como_literal(&script_abrir(MALVADO), MALVADO);
         so_como_literal(&script_prender(MALVADO, 3), MALVADO);

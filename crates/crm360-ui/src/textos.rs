@@ -82,6 +82,14 @@ const PT_BR: &[(&str, &str)] = &[
         "O servidor demorou demais para responder. O que você pediu pode ter sido feito: confira antes de repetir.",
     ),
     (
+        "data.pela_metade",
+        "Falta completar: preencha inteiro, ou apague tudo.",
+    ),
+    (
+        "data.filtro_pela_metade",
+        "Data incompleta: o filtro ainda não vale.",
+    ),
+    (
         "erro.talvez_gravado",
         "A tentativa anterior ficou sem resposta e pode ter gravado: recarregue e confira antes de repetir.",
     ),

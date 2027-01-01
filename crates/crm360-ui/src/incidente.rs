@@ -200,6 +200,11 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["form-incidente"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let n = NovoIncidente {
             titulo: titulo(),
             conhecido_em: conhecido(),
@@ -232,13 +237,13 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
             div { class: "grade g2",
                 label { class: "campo",
                     span { {t("incidente.campo.conhecido_em")} }
-                    input { r#type: "date", id: "conhecido-incidente", max: "{hoje}", value: "{conhecido}", oninput: move |ev| conhecido.set(ev.value()) }
+                    input { r#type: "date", id: "conhecido-incidente", "data-campo": "conhecido_em", max: "{hoje}", value: "{conhecido}", oninput: move |ev| conhecido.set(ev.value()) }
                     span { class: "legenda", {t("incidente.conhecido_explica")} }
                     if let Some(m) = erro_de("conhecido_em") { span { class: "erro-campo", "{m}" } }
                 }
                 label { class: "campo",
                     span { {t("incidente.campo.ocorrido_em")} }
-                    input { r#type: "date", id: "ocorrido-incidente", max: "{hoje}", value: "{ocorrido}", oninput: move |ev| ocorrido.set(ev.value()) }
+                    input { r#type: "date", id: "ocorrido-incidente", "data-campo": "ocorrido_em", max: "{hoje}", value: "{ocorrido}", oninput: move |ev| ocorrido.set(ev.value()) }
                     if let Some(m) = erro_de("ocorrido_em") { span { class: "erro-campo", "{m}" } }
                 }
             }
@@ -964,6 +969,11 @@ fn PassoForm(
         };
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["form-passo"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let n = NovoPasso { rev, passo };
         match api
             .gravar::<Incidente, _>(
@@ -1121,7 +1131,7 @@ fn PassoForm(
             if com_data {
                 label { class: "campo",
                     span { {t("incidente.campo.em")} }
-                    input { r#type: "date", id: "em-passo", max: "{hoje}", value: "{em}", oninput: move |ev| em.set(ev.value()) }
+                    input { r#type: "date", id: "em-passo", "data-campo": "em", max: "{hoje}", value: "{em}", oninput: move |ev| em.set(ev.value()) }
                     if let Some(p) = prazo.as_deref() {
                         span { class: if atrasado { "legenda t-perigo" } else { "legenda" }, id: "prazo-passo",
                             {t("incidente.ate").replace("{dia}", &data_do_dia(p))}

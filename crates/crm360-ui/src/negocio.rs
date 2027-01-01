@@ -201,6 +201,11 @@ pub(crate) fn Folha() -> Element {
         };
         locais.set(Vec::new());
         enviando.set(true);
+        if let Err(e) = crate::datas::conferir(&["folha-negocio"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         // a folha pode fechar antes da resposta: o rascunho gravado sai mesmo assim, e o que mudou nesse meio fica
         let gravou = move |_: &Gravado| {
             if *rascunho.peek() == enviado {
@@ -318,6 +323,7 @@ pub(crate) fn Folha() -> Element {
                         input {
                             id: "negocio-previsao",
                             r#type: "date",
+                            "data-campo": "previsao",
                             value: "{r.previsao}",
                             oninput: move |ev| rascunho.write().previsao = ev.value(),
                         }
@@ -1004,6 +1010,11 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
             locais.set(Vec::new());
             enviando.set(true);
             erro.set(None);
+            if let Err(e) = crate::datas::conferir(&["edicao-negocio"]).await {
+                erro.set(Some(e));
+                enviando.set(false);
+                return;
+            }
             let pedido = AlteraNegocio {
                 titulo: titulo(),
                 valor_centavos: v,
@@ -1061,7 +1072,7 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
                 }
                 label { class: "campo",
                     span { {t("negocio.previsao")} }
-                    input { id: "editar-previsao", r#type: "date", value: "{previsao}", oninput: move |ev| previsao.set(ev.value()) }
+                    input { id: "editar-previsao", r#type: "date", "data-campo": "previsao", value: "{previsao}", oninput: move |ev| previsao.set(ev.value()) }
                     if let Some(m) = erro_de("previsao") { small { class: "erro-campo", "{m}" } }
                 }
             }

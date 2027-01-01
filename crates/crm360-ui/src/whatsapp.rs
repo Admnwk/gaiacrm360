@@ -52,7 +52,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
     });
     // o texto do modelo escolhido entra na caixa uma vez (a pessoa pode mudar antes de abrir); o que ficou digitado da
     // outra vez nao se troca pelo do modelo
-    let mut posto = use_signal(|| (!texto.peek().is_empty()).then(|| modelo()));
+    let mut posto = use_signal(|| (!texto.peek().is_empty()).then_some(modelo()));
     use_effect(move || {
         if let Some(Ok(p)) = &*previa.read() {
             let m = *modelo.peek();

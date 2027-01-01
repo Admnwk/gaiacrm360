@@ -244,6 +244,8 @@ pub(crate) fn Painel() -> Element {
     let mut periodo = use_signal(|| Periodo::Dias30);
     let mut de = use_signal(String::new);
     let mut ate = use_signal(String::new);
+    let (meio_de, ver_de) = crate::datas::use_meia_data("painel-de");
+    let (meio_ate, ver_ate) = crate::datas::use_meia_data("painel-ate");
     let mut funil = use_signal(|| None::<i64>);
     let mut responsavel = use_signal(|| None::<i64>);
     let funis = use_resource(move || async move {
@@ -321,13 +323,15 @@ pub(crate) fn Painel() -> Element {
                 label { class: "campo",
                     span { {t("painel.de")} }
                     input { id: "painel-de", r#type: "date", max: "{hoje}", value: "{de}",
-                        onchange: move |ev| de.set(ev.value()) }
+                        onchange: move |ev| de.set(ev.value()), onblur: move |_| ver_de.call(()) }
+                    if meio_de() { small { class: "erro-campo", id: "painel-de-meia", {t("data.filtro_pela_metade")} } }
                     if let Some(m) = campo_de { small { class: "erro-campo", id: "erro-painel-de", "{m}" } }
                 }
                 label { class: "campo",
                     span { {t("painel.ate")} }
                     input { id: "painel-ate", r#type: "date", max: "{hoje}", value: "{ate}",
-                        onchange: move |ev| ate.set(ev.value()) }
+                        onchange: move |ev| ate.set(ev.value()), onblur: move |_| ver_ate.call(()) }
+                    if meio_ate() { small { class: "erro-campo", id: "painel-ate-meia", {t("data.filtro_pela_metade")} } }
                     if let Some(m) = campo_ate { small { class: "erro-campo", id: "erro-painel-ate", "{m}" } }
                 }
             }

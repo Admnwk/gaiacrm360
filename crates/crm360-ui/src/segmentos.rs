@@ -338,6 +338,11 @@ pub(crate) fn Editor(
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["editor-segmento"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let r = match alterar {
             None => api
                 .gravar::<Criado, _>(

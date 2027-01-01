@@ -218,6 +218,11 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
             }
             enviando.set(true);
             erro.set(None);
+            if let Err(e) = crate::datas::conferir(&["folha-lote"]).await {
+                erro.set(Some(e));
+                enviando.set(false);
+                return;
+            }
             let p = PedidoLote {
                 busca,
                 acao: r.peek().acao(),
@@ -353,13 +358,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                 div { class: "lado-a-lado",
                                     label { class: "campo",
                                         span { class: "so-leitor", {t("tarefa.dia")} }
-                                        input { id: "lote-dia", r#type: "date", min: "{hoje}", value: "{rr.dia}",
+                                        input { id: "lote-dia", r#type: "date", "data-campo": "dia", min: "{hoje}", value: "{rr.dia}",
                                             oninput: move |ev| r.write().dia = ev.value() }
                                         if let Some(m) = do_campo("dia") { small { class: "erro-campo", "{m}" } }
                                     }
                                     label { class: "campo",
                                         span { {t("tarefa.hora")} }
-                                        input { id: "lote-hora", r#type: "time", value: "{rr.hora}",
+                                        input { id: "lote-hora", r#type: "time", "data-campo": "hora", value: "{rr.hora}",
                                             oninput: move |ev| r.write().hora = ev.value() }
                                         if let Some(m) = do_campo("hora") { small { class: "erro-campo", "{m}" } }
                                     }

@@ -774,6 +774,7 @@ fn LimiteDaFaixa(
     aplicar: Callback<String>,
 ) -> Element {
     let mut rascunho = use_signal(move || aplicado);
+    let (meia, ver) = crate::datas::use_meia_data(id);
     rsx! {
         label { class: "campo",
             span { "{nome}" }
@@ -784,7 +785,9 @@ fn LimiteDaFaixa(
                 value: "{rascunho}",
                 oninput: move |ev: FormEvent| rascunho.set(ev.value()),
                 onchange: move |ev: FormEvent| aplicar.call(ev.value()),
+                onblur: move |_| ver.call(()),
             }
+            if meia() { small { class: "erro-campo", {t("data.filtro_pela_metade")} } }
         }
     }
 }

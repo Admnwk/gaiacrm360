@@ -23,6 +23,7 @@ mod consentimento;
 mod consulta;
 #[cfg(test)]
 mod contraste;
+mod datas;
 mod digitado;
 mod edicao;
 mod email;

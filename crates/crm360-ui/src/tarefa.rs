@@ -425,6 +425,14 @@ pub(crate) fn Folha() -> Element {
             return;
         }
         erro.set(None);
+        enviando.set(true);
+        let meia = crate::datas::conferir(&["folha-tarefa"]).await;
+        enviando.set(false);
+        if let Err(e) = meia {
+            locais.set(Vec::new());
+            erro.set(Some(e));
+            return;
+        }
         let r = rascunho.peek().clone();
         let resposta = if r.editando.is_some() {
             match r.alteracao(eu.id) {
@@ -566,6 +574,7 @@ pub(crate) fn Folha() -> Element {
                             input {
                                 id: "tarefa-dia",
                                 r#type: "date",
+                                "data-campo": "dia",
                                 min: "{hoje}",
                                 value: "{r.dia}",
                                 oninput: move |ev| rascunho.write().dia = ev.value(),
@@ -578,6 +587,7 @@ pub(crate) fn Folha() -> Element {
                             input {
                                 id: "tarefa-hora",
                                 r#type: "time",
+                                "data-campo": "hora",
                                 value: "{r.hora}",
                                 oninput: move |ev| rascunho.write().hora = ev.value(),
                             }

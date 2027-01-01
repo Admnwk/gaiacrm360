@@ -729,6 +729,11 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
         }
         enviando.set(true);
         erro.set(None);
+        if let Err(e) = crate::datas::conferir(&["ed-dados", "ed-campos"]).await {
+            erro.set(Some(e));
+            enviando.set(false);
+            return;
+        }
         let enviado = r.clone();
         let gravou = move |_: &Gravado| {
             // a tela pode ja' ter saido: o rascunho gravado sai mesmo assim
@@ -860,7 +865,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                                 oninput: move |v| mexer(rascunhos, base, |e| e.documento = v.value()) }
                         }
                         Campo { rotulo: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") }, erro: do_campo("nascimento"),
-                            input { id: "ed-nascimento", r#type: if ed.mascarado { "text" } else { "date" },
+                            input { id: "ed-nascimento", r#type: if ed.mascarado { "text" } else { "date" }, "data-campo": "nascimento",
                                 readonly: ed.mascarado, value: "{ed.nascimento}",
                                 oninput: move |v| mexer(rascunhos, base, |e| e.nascimento = v.value()) }
                         }
