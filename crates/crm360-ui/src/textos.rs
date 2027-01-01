@@ -1562,7 +1562,7 @@ const PT_BR: &[(&str, &str)] = &[
     // tarefa
     (
         "tarefa.outra_espera",
-        "Há outra tarefa começada. Ela volta quando você gravar ou fechar esta.",
+        "Há outra tarefa começada. Ela volta depois que você gravar esta.",
     ),
     ("tarefa.nova", "Nova tarefa"),
     ("tarefa.editar", "Editar tarefa"),

@@ -503,7 +503,18 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
 
     // o principal: quem corrigiu o texto dele nao escolheu outro
     let era_o_principal = antes.iter().position(|a| a.principal);
-    let (meus, os_dele) = (que_endereco_era(antes, meu), que_endereco_era(antes, &nova));
+    let meus = que_endereco_era(antes, meu);
+    // o servidor devolve o principal primeiro: na lista dele o lugar nao diz nada, e os que sobram se casam na ordem
+    let sobra = |a: &[Endereco], b: &[Endereco]| -> Vec<usize> {
+        (0..a.len()).filter(|i| !tem(b, &a[*i])).collect()
+    };
+    let mut os_dele: Vec<(usize, usize)> = (sobra(antes, &nova).into_iter())
+        .zip(sobra(&nova, antes))
+        .collect();
+    os_dele.extend((0..antes.len()).filter_map(|i| {
+        let j = nova.iter().position(|n| mesmo_endereco(n, &antes[i]))?;
+        Some((i, j))
+    }));
     let escolha = |lista: &[Endereco], pares: &[(usize, usize)]| {
         let j = lista.iter().position(|e| e.principal)?;
         let era = pares.iter().find(|p| p.1 == j).map(|p| p.0);
@@ -2081,6 +2092,14 @@ mod testes {
             (tres(false, true, false), 1)
         );
         assert!(r.sobre(com(tres(false, true, false), 5)).1.is_empty());
+        // e o outro tambem corrigiu o que escolhi: o servidor poe o principal dele na frente
+        let nova = vec![casa("3", true), casa("1", false), casa("22", false)];
+        let (fica, dos_dois) = r.sobre(com(nova, 5));
+        let principal = fica.atual.enderecos.iter().find(|e| e.principal);
+        assert_eq!(
+            (principal.map(|e| e.numero.as_str()), dos_dois.len()),
+            (Some("22"), 1)
+        );
         // mudei o 2 (corrigi, ou troquei por outro: nao se sabe) e o outro o fez principal: o aviso, e o novo nao vira
         // principal sem ninguem escolher
         let (gravou, avisos, ficou) = caso(

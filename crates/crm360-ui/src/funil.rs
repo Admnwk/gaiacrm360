@@ -107,6 +107,19 @@ struct Aviso {
 }
 
 impl Aviso {
+    /// O que sobra do aviso quando a pessoa volta a' tela: a falha (com o botao de tentar de novo dela), e nao o ganho de
+    /// antes.
+    fn de_volta(self) -> Option<Self> {
+        if self.falha.is_empty() || self.texto.is_empty() {
+            return (!self.falha.is_empty()).then_some(self);
+        }
+        Some(Self {
+            texto: String::new(),
+            desfazer: None,
+            ..self
+        })
+    }
+
     fn tudo(&self) -> String {
         [self.falha.as_str(), self.texto.as_str()]
             .join(" ")
@@ -344,8 +357,10 @@ pub(crate) fn Funil() -> Element {
     let mut aviso = use_context::<Signal<AvisoDoQuadro>>();
     // de volta a' tela: a recusa ainda interessa, o "Desfazer" de antes nao
     use_hook(move || {
-        if aviso.peek().0.as_ref().is_some_and(|a| a.falha.is_empty()) {
-            aviso.set(AvisoDoQuadro(None));
+        let antes = aviso.peek().0.clone();
+        let agora = antes.clone().and_then(Aviso::de_volta);
+        if agora != antes {
+            aviso.set(AvisoDoQuadro(agora));
         }
     });
     let anuncio = use_signal(String::new);
@@ -1034,6 +1049,17 @@ mod testes {
         assert_eq!(
             (a.tudo().as_str(), a.desfazer),
             ("A: Sem resposta. B: ganho.", Some((2, 5)))
+        );
+        // de volta a' tela, fica a falha; o ganho de antes e o botao dele, nao
+        let volta = a.clone().de_volta().unwrap();
+        assert_eq!(
+            (volta.tudo().as_str(), volta.desfazer),
+            ("A: Sem resposta.", None)
+        );
+        assert_eq!(ganho(None).de_volta(), None);
+        assert_eq!(
+            falha(None).de_volta().and_then(|a| a.desfazer),
+            Some((1, 3))
         );
         // e a falha seguinte toma o lugar da anterior, sem empilhar
         assert_eq!(falha(Some(a)).tudo(), "A: Sem resposta. B: ganho.");
