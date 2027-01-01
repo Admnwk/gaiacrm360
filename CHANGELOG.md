@@ -2,10 +2,11 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
-## Não publicado
+## 0.11.0 - 2027-01-01
 
 O banco da 0.10.0 abre nesta versão sem passo extra. O formato mudou: a 0.10.0 não abre o banco depois dela. Para voltar,
-restaure o backup que o programa guarda antes de atualizar.
+restaure com a 0.10.0 o backup que o programa guarda antes de atualizar; o que se gravou depois dele fica de fora. O aplicativo
+0.10.0 continua funcionando com este servidor; baixar arquivos, o "Escrever" do e-mail e o fuso da empresa no celular pedem o novo.
 
 ### Adicionado
 
