@@ -2234,6 +2234,10 @@ mod testes {
         let mut com_apto = sem_cep.clone();
         com_apto[0].complemento = "apto 3".into();
         assert_eq!(junta(&sem_cep, &com_cep, &com_apto).1, 0);
+        // e o CEP sem nenhum digito, onde nao havia CEP, nao some calado: o servidor o recusa no campo
+        let mut nao_sei = sem_cep.clone();
+        nao_sei[0].cep = "nao sei".into();
+        assert_eq!(junta(&sem_cep, &nao_sei, &com_apto).2[0].cep, "nao sei");
         // nem o numero que faltava
         let sem_numero = com(|e| e.numero.clear());
         let mut apto = sem_numero.clone();
