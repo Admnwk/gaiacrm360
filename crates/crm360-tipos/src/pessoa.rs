@@ -151,6 +151,9 @@ pub struct Contato {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Endereco {
+    /// O id do endereco gravado; vazio no endereco novo. Com o id, mudar a rua ou o numero corrige o mesmo endereco.
+    #[serde(default)]
+    pub id: Option<i64>,
     /// Etiqueta livre: "entrega", "cobranca".
     #[serde(default)]
     pub rotulo: String,

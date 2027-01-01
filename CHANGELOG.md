@@ -11,6 +11,9 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 * Fuso horário da empresa em Configurações (UTC−2 a UTC−5; o padrão é o de Brasília). Vale na hora, sem reiniciar, e nas telas já
   abertas em até um minuto. Antes, no Amazonas, no Mato Grosso ou no Acre, a tarefa atrasava e o "hoje" virava uma ou duas
   horas cedo. API: `GET` e `PUT /fuso`; `fuso_minutos` em `GET /tarefas/contagem`.
+* API: o endereço da pessoa traz `id`, como o contato já trazia. Devolvido no `PUT /pessoas/{id}`, mudar a rua ou o número corrige o
+  mesmo endereço, e desfazer uma mescla o devolve à ficha de onde veio. Sem o `id`, vale como antes: o endereço se reconhece pelo
+  que diz.
 
 ### Mudou
 
@@ -24,7 +27,10 @@ O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco de
 
 * A resposta que se perdia ao salvar virava "outra pessoa mudou". Agora a tela diz que a tentativa anterior pode ter gravado, e ao
   abrir a versão de agora confere se já está lá.
-* Duas pessoas na mesma ficha: o que se digitou vai para a versão de agora, com o aviso do que as duas mudaram.
+* Duas pessoas na mesma ficha: o que se digitou vai para a versão de agora, com o aviso do que as duas mudaram. Nos endereços, cada
+  parte se junta por si: uma corrige a rua, a outra o bairro, e ficam as duas.
+* O número (`id`) do contato que saía da ficha podia voltar em outro, e a tela aberta em outro computador mexeria no errado.
+* API: dois contatos com o mesmo `id` no mesmo pedido viravam um só, sem aviso. Agora o segundo entra como contato novo.
 * Nota, mensagem, formulário e edição continuam na tela se a sessão vence ou se a pessoa vai a outra tela e volta.
 * A senha redefinida e o segredo girado aparecem mesmo se a janela fechou ou a tela mudou antes da resposta.
 * Data ou hora pela metade apagava a data gravada, ou virava hoje no pedido do titular. Agora a tela recusa, no campo.

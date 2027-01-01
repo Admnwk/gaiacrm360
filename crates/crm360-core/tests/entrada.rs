@@ -963,6 +963,39 @@ async fn juntar_acrescenta_so_o_contato_que_falta_e_grava_os_eventos() {
 }
 
 #[tokio::test]
+async fn o_contato_juntado_nao_leva_o_id_do_que_saiu_da_ficha() {
+    let b = banco().await;
+    let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;
+    let p = ficha_com(&b, "Ana", "", &[(TipoContato::Whatsapp, "34999990000")]).await;
+    let ver = || async {
+        pessoa::ficha(&b, p, Visao { ver_pii: true }, agora())
+            .await
+            .unwrap()
+    };
+    let saiu = ver().await.contatos[0].id;
+    let e = PessoaEntrada {
+        nome: "Ana".into(),
+        rev: 1,
+        ..PessoaEntrada::default()
+    };
+    pessoa::salvar(&b, Some(p), e, &Autor::sistema())
+        .await
+        .unwrap();
+    let id = receber(&b, o, envio("Ana", "34 98888-0000", "")).await;
+    let j = Juntar {
+        rev: 1,
+        pessoa_id: p,
+        abrir_negocio: false,
+    };
+    entrada::juntar(&b, id, &j, &Autor::sistema())
+        .await
+        .unwrap();
+    let contatos = ver().await.contatos;
+    assert_eq!(contatos.len(), 1);
+    assert!(contatos[0].id > saiu, "{} {saiu}", contatos[0].id);
+}
+
+#[tokio::test]
 async fn juntar_sem_nada_novo_nao_muda_a_ficha() {
     let b = banco().await;
     let (o, _, _) = canal(&b, TipoOrigem::Webhook, "").await;

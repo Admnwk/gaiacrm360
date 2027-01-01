@@ -2913,6 +2913,14 @@
             "description": "Complemento.",
             "type": "string"
           },
+          "id": {
+            "description": "O id do endereco gravado; vazio no endereco novo. Com o id, mudar a rua ou o numero corrige o mesmo endereco.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "logradouro": {
             "description": "Rua, avenida.",
             "type": "string"

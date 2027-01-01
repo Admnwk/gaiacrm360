@@ -1081,25 +1081,35 @@ async fn duas_anas(b: &Banco) -> (i64, i64, i64) {
 
 #[tokio::test]
 async fn desfazer_devolve_endereco_e_vinculo_mesmo_com_a_ficha_editada_no_meio() {
-    let b = banco().await;
-    let (f, s, id) = duas_anas(&b).await;
-    editar(&b, f, |e| {
-        e.nome = "Ana Souza Lima".into();
-        // corrigir a rua e o cargo nao faz deles outro endereco nem outro vinculo
-        for en in &mut e.enderecos {
-            en.complemento = "casa".into();
-        }
-        e.vinculos[0].cargo = "gerente".into();
-    })
-    .await;
-    let d = desfazer(&b, id).await;
-    assert_eq!(d.faltaram, 0);
-    let (ff, fs) = (ficha(&b, f).await, ficha(&b, s).await);
-    assert_eq!(ruas(&ff), ["Rua da Ana"]);
-    assert_eq!(ruas(&fs), ["Rua da outra"]);
-    assert!(ff.vinculos.is_empty());
-    assert_eq!(fs.vinculos.len(), 1);
-    assert_eq!(fs.vinculos[0].cargo, "gerente");
+    for com_id in [true, false] {
+        let b = banco().await;
+        let (f, s, id) = duas_anas(&b).await;
+        editar(&b, f, |e| {
+            e.nome = "Ana Souza Lima".into();
+            // corrigir o endereco e o cargo nao faz deles outro endereco nem outro vinculo
+            for en in &mut e.enderecos {
+                en.complemento = "casa".into();
+                if com_id {
+                    // com o id, nem mudar a rua e o numero
+                    en.logradouro = en.logradouro.replace("Rua", "Avenida");
+                    en.numero.push('0');
+                } else {
+                    en.id = None;
+                }
+            }
+            e.vinculos[0].cargo = "gerente".into();
+        })
+        .await;
+        let d = desfazer(&b, id).await;
+        assert_eq!(d.faltaram, 0, "{com_id}");
+        let (ff, fs) = (ficha(&b, f).await, ficha(&b, s).await);
+        let via = if com_id { "Avenida" } else { "Rua" };
+        assert_eq!(ruas(&ff), [format!("{via} da Ana")]);
+        assert_eq!(ruas(&fs), [format!("{via} da outra")]);
+        assert!(ff.vinculos.is_empty());
+        assert_eq!(fs.vinculos.len(), 1);
+        assert_eq!(fs.vinculos[0].cargo, "gerente");
+    }
 }
 
 #[tokio::test]
