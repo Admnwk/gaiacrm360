@@ -1062,28 +1062,32 @@ pub async fn registrar(
             .execute(&mut *tx)
             .await?;
         } else {
+            // o endereco mudou com este envio no ar: a falha (e o 410) e' do antigo, e nao conta contra o novo
             let d = sqlx::query(
                 // o comeco la' na frente foi gravado com o relogio adiantado: conta de agora
                 "UPDATE saida_destino SET falhas_seguidas = falhas_seguidas + 1,
                         falhas_desde = CASE WHEN falhas_desde <= ?1 THEN falhas_desde ELSE ?1 END
-                 WHERE id = ?2 RETURNING ativo, falhas_desde",
+                 WHERE id = ?2 AND url = ?3 RETURNING ativo, falhas_desde",
             )
             .bind(&em)
             .bind(destino_id)
-            .fetch_one(&mut *tx)
+            .bind(&p.url)
+            .fetch_optional(&mut *tx)
             .await?;
-            let ativo = d.get::<i64, _>(0) == 1;
-            let desde = tempo::ler(&d.get::<String, _>(1)).unwrap_or(agora);
-            let motivo = if removido {
-                Some("removido")
-            } else if desfecho == Desfecho::Falhou && agora - desde >= DIAS_SEM_SUCESSO {
-                Some("falhas")
-            } else {
-                None
-            };
-            if let (true, Some(motivo)) = (ativo, motivo) {
-                desligar(&mut tx, destino_id, motivo, &em).await?;
-                desfecho = Desfecho::Desligou;
+            if let Some(d) = d {
+                let ativo = d.get::<i64, _>(0) == 1;
+                let desde = tempo::ler(&d.get::<String, _>(1)).unwrap_or(agora);
+                let motivo = if removido {
+                    Some("removido")
+                } else if desfecho == Desfecho::Falhou && agora - desde >= DIAS_SEM_SUCESSO {
+                    Some("falhas")
+                } else {
+                    None
+                };
+                if let (true, Some(motivo)) = (ativo, motivo) {
+                    desligar(&mut tx, destino_id, motivo, &em).await?;
+                    desfecho = Desfecho::Desligou;
+                }
             }
         }
     }

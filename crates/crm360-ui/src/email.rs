@@ -7,8 +7,8 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::email::{
-    AvisoEmail, ConfigEmail, EstadoAviso, PreferenciaAvisos, SalvaEmail, SalvaPreferenciaAvisos,
-    Seguranca, TesteEmail, TipoAviso,
+    servidor_normalizado, AvisoEmail, ConfigEmail, EstadoAviso, PreferenciaAvisos, SalvaEmail,
+    SalvaPreferenciaAvisos, Seguranca, TesteEmail, TipoAviso,
 };
 use dioxus::prelude::*;
 
@@ -43,10 +43,7 @@ pub(crate) fn senha_do_pedido(apagar: bool, refazendo: bool, digitada: &str) -> 
 
 /// O servidor digitado nao e' o gravado: a senha gravada nao serve para ele (o servidor recusaria o pedido sem senha).
 pub(crate) fn outro_servidor(digitado: &str, gravado: &str) -> bool {
-    let d = digitado.trim();
-    !d.strip_suffix('.')
-        .unwrap_or(d)
-        .eq_ignore_ascii_case(gravado)
+    digitado.trim() != gravado && servidor_normalizado(digitado).as_deref() != Some(gravado)
 }
 
 /// O pedido tem mudanca em relacao ao gravado (a senha pendente conta).
@@ -562,6 +559,8 @@ mod testes {
         ));
         assert!(outro_servidor("smtp.outro.com.br", "smtp.exemplo.com.br"));
         assert!(outro_servidor("", "smtp.exemplo.com.br"));
+        assert!(!outro_servidor("[::1]", "::1"));
+        assert!(!outro_servidor("0:0:0:0:0:0:0:1", "::1"));
     }
 
     #[test]

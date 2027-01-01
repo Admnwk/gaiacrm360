@@ -16,9 +16,7 @@
 //! * o resultado da conversa e' um codigo de [`codigo::RESULTADOS`], por etapa (conectar, cifrar, entrar, enviar),
 //!   nunca o texto cru do servidor.
 
-use std::net::IpAddr;
-
-use crm360_tipos::email::{ConfigEmail, SalvaEmail, Seguranca};
+use crm360_tipos::email::{servidor_normalizado, ConfigEmail, SalvaEmail, Seguranca};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -288,27 +286,6 @@ pub fn message_id(remetente: &str) -> Resultado<String> {
         .filter(|d| !d.is_empty())
         .unwrap_or(DOMINIO_RESERVA);
     Ok(format!("<{}@{dominio}>", crate::acaso::hex(&b)))
-}
-
-/// O servidor como fica gravado: nome em minuscula (sem o ponto final) ou o numero; `None` se nao for nenhum dos
-/// dois (com esquema, porta, espaco, arroba, rotulo vazio, tamanho fora do DNS).
-fn servidor_normalizado(texto: &str) -> Option<String> {
-    let s = texto.trim().to_ascii_lowercase();
-    let sem_colchete = s
-        .strip_prefix('[')
-        .and_then(|x| x.strip_suffix(']'))
-        .unwrap_or(&s);
-    if let Ok(ip) = sem_colchete.parse::<IpAddr>() {
-        return Some(ip.to_string());
-    }
-    let nome = s.strip_suffix('.').unwrap_or(&s);
-    let rotulo_ok = |r: &str| {
-        (1..=63).contains(&r.len())
-            && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            && !r.starts_with('-')
-            && !r.ends_with('-')
-    };
-    (nome.len() <= 253 && nome.split('.').all(rotulo_ok)).then(|| nome.to_string())
 }
 
 /// O que aconteceu com a senha, para a trilha.

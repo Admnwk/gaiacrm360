@@ -319,9 +319,11 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
             .enviar::<Reenviadas, _>(Metodo::Post, &format!("/saidas/{id}/reenviar"), &())
             .await
         {
-            Ok(_) => recarga.write().0 += 1,
+            Ok(_) => {}
             Err(e) => erro.set(Some(e)),
         }
+        // recusado tambem: a fila pode ter entregue tudo enquanto a tela estava aberta
+        recarga.write().0 += 1;
         enviando.set(false);
     };
     let girar = move |_| {
@@ -424,6 +426,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                 input { r#type: "checkbox", "data-ligado": "{id}", checked: ativo(), onchange: move |ev| ativo.set(ev.checked()) }
                 {t("avisos.enviando")}
             }
+            if !d.ativo { p { class: "legenda", "data-desligado-nao-guarda": "{id}", {t("avisos.desligado_nao_guarda")} } }
             label { class: "campo",
                 span { {t("avisos.nome")} }
                 input { "data-nome-destino": "{id}", value: "{nome}", oninput: move |ev| nome.set(ev.value()) }

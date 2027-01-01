@@ -448,7 +448,7 @@ const PT_BR: &[(Codigo, &str)] = &[
     ("saida.anonimizado", "Cancelada: a ficha foi anonimizada a pedido do titular."),
     ("saida.entrega_encerrada", "Esta entrega já foi encerrada."),
     ("saida.nao_reenvia", "Só se reenvia entrega que falhou ou foi cancelada, com o destino ligado."),
-    ("saida.nada_a_reenviar", "Nada a reenviar: tudo chegou ou já está na fila."),
+    ("saida.nada_a_reenviar", "Nada a reenviar: o que entrou na fila já chegou ou está saindo."),
     ("saida.entregue", "Entregue."),
     ("saida.recusada", "O outro sistema recusou o aviso."),
     ("saida.removido", "O outro sistema disse que o endereço não existe mais. O destino foi desligado."),

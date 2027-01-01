@@ -1222,6 +1222,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("avisos.desligado", "Desligado"),
     ("avisos.desligado_sozinho", "Desligado sozinho"),
     ("avisos.desligado_em", "Desligado em {quando}."),
+    ("avisos.desligado_nao_guarda", "Com o destino desligado, o que acontece aqui não entra na fila nem é enviado depois."),
     ("avisos.religar", "Confira o outro sistema, use Testar e ligue de novo."),
     ("avisos.pendentes", "{n} esperando a vez"),
     ("avisos.enviando", "Enviando"),
