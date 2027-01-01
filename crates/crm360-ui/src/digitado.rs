@@ -92,6 +92,7 @@ impl Digitados {
     }
 
     fn vezes_por_fora(&self, chave: &str) -> u32 {
+        // CALADO-OK: caixa que nunca mudou por fora; nada falhou
         self.por_fora.get(chave).copied().unwrap_or(0)
     }
 
