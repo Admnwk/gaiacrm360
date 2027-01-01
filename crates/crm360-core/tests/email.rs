@@ -247,6 +247,15 @@ async fn servidor_novo_pede_a_senha_de_novo() {
             "{outro}"
         );
     }
+    // o nome que nao vale e' so' isso: pedir a senha junto confundiria
+    let invalido = SalvaEmail {
+        servidor: "https://smtp.exemplo.com.br".into(),
+        ..sem_senha.clone()
+    };
+    match salvar_config(&b, &invalido, &eu()).await {
+        Err(Erro::Campos(v)) => assert_eq!(v.len(), 1, "{v:?}"),
+        outro => panic!("{outro:?}"),
+    }
     let g = email::servidor(&b).await.unwrap();
     assert_eq!(
         (g.servidor.as_str(), g.senha.as_str()),

@@ -640,6 +640,52 @@ async fn religar_comeca_a_contagem_de_novo() {
     assert!(saida::por_id(&b, d.id, t).await.unwrap().ativo);
 }
 
+/// O computador do servidor passou a semana desligado com um aviso na fila: a primeira falha da volta (a rede ainda nem
+/// subiu) nao desliga o destino.
+#[tokio::test]
+async fn servidor_desligado_por_dias_nao_desliga_o_destino() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let t = agora();
+    let p = uma_rodada(&b, t).await.remove(0);
+    saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    let t = t + Duration::days(7);
+    let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    let r = saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    assert_eq!(r, Desfecho::Tentar);
+    assert!(saida::por_id(&b, d.id, t).await.unwrap().ativo);
+}
+
+/// A falha de antes da ultima entrega, ou de antes de religar, nao entra na conta dos 5 dias.
+#[tokio::test]
+async fn entrega_aceita_e_religar_apagam_as_falhas_de_antes() {
+    for religar in [false, true] {
+        let b = banco().await;
+        let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+        ficha(&b, "Ana").await;
+        let t = agora();
+        let p = uma_rodada(&b, t).await.remove(0);
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+        let t = t + Duration::minutes(1);
+        if religar {
+            for ativo in [false, true] {
+                let mut a = altera(&saida::por_id(&b, d.id, t).await.unwrap());
+                a.ativo = ativo;
+                saida::alterar(&b, d.id, &a, &eu(), t).await.unwrap();
+            }
+        } else {
+            let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+            saida::registrar(&b, &p, resposta(200), t).await.unwrap();
+        }
+        ficha(&b, "Bia").await;
+        let t = t + Duration::days(6);
+        let p = uma_rodada(&b, t).await.remove(0);
+        let (fim, _) = falhar_ate_o_fim(&b, p, t).await;
+        assert_eq!(fim, Desfecho::Falhou, "religar = {religar}");
+    }
+}
+
 /// As falhas do endereco antigo nao contam contra o novo.
 #[tokio::test]
 async fn endereco_novo_comeca_a_contagem_de_novo() {
@@ -874,11 +920,16 @@ async fn reenviar_todas_pega_tudo_o_que_nao_chegou() {
     // a da Eva chegou; a do Fabio espera a segunda tentativa; a do Gil esta' saindo agora
     saida::registrar(&b, &v[5], resposta(503), t).await.unwrap();
 
+    // a da Helena acabou de entrar na fila: ainda nao falhou
+    ficha(&b, "Helena").await;
+    saida::enfileirar(&b, t).await.unwrap();
+
     let d = saida::por_id(&b, d.id, t).await.unwrap();
     assert_eq!(d.nao_entregues, 3);
     assert_eq!(saida::listar(&b, t).await.unwrap()[0].nao_entregues, 3);
     assert_eq!(saida::reenviar_todas(&b, d.id, &eu(), t).await.unwrap(), 3);
-    let de_novo = saida::reservar(&b, t, 100).await.unwrap();
+    let mut de_novo = saida::reservar(&b, t, 100).await.unwrap();
+    de_novo.retain(|p| v.iter().any(|x| x.entrega_id == p.entrega_id));
     let mut ids: Vec<&str> = de_novo.iter().map(|p| p.msg_id.as_str()).collect();
     let mut esperados = vec![&v[0].msg_id[..], &v[1].msg_id[..], &v[5].msg_id[..]];
     ids.sort_unstable();
