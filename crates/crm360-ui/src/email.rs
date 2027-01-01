@@ -7,8 +7,8 @@
 
 use crm360_tipos::acesso::Permissao;
 use crm360_tipos::email::{
-    AvisoEmail, ConfigEmail, EstadoAviso, PreferenciaAvisos, SalvaEmail, SalvaPreferenciaAvisos,
-    Seguranca, TesteEmail, TipoAviso,
+    servidor_normalizado, AvisoEmail, ConfigEmail, EstadoAviso, PreferenciaAvisos, SalvaEmail,
+    SalvaPreferenciaAvisos, Seguranca, TesteEmail, TipoAviso,
 };
 use dioxus::prelude::*;
 
@@ -39,6 +39,11 @@ pub(crate) fn senha_do_pedido(apagar: bool, refazendo: bool, digitada: &str) -> 
     } else {
         Some(digitada.to_string())
     }
+}
+
+/// O servidor digitado nao e' o gravado: a senha gravada nao serve para ele (o servidor recusaria o pedido sem senha).
+pub(crate) fn outro_servidor(digitado: &str, gravado: &str) -> bool {
+    digitado.trim() != gravado && servidor_normalizado(digitado).as_deref() != Some(gravado)
 }
 
 /// O pedido tem mudanca em relacao ao gravado (a senha pendente conta).
@@ -442,8 +447,12 @@ fn EditorEmail(
                 span { {t("email_cfg.senha")} }
                 input { id: "email-senha", r#type: "password", autocomplete: "new-password", disabled: apagar(),
                     value: "{senha}", oninput: move |ev| senha.set(ev.value()) }
-                if g.senha_definida {
-                    small { class: "legenda", id: "email-senha-gravada", {t("email_cfg.senha_gravada")} }
+                if g.senha_definida && erro_de("senha").is_none() {
+                    if outro_servidor(&servidor(), &g.servidor) && !apagar() {
+                        small { class: "legenda", id: "email-senha-de-outro", {t("email_cfg.senha_de_outro")} }
+                    } else {
+                        small { class: "legenda", id: "email-senha-gravada", {t("email_cfg.senha_gravada")} }
+                    }
                 }
                 if let Some(m) = erro_de("senha") { small { class: "erro-campo", id: "erro-senha", "{m}" } }
             }
@@ -540,6 +549,18 @@ mod testes {
         // refazendo, o servidor sem senha tambem grava
         assert_eq!(senha_do_pedido(false, true, ""), Some(String::new()));
         assert_eq!(senha_do_pedido(false, true, "x y"), Some("x y".into()));
+    }
+
+    #[test]
+    fn o_servidor_escrito_de_outro_jeito_e_o_mesmo() {
+        assert!(!outro_servidor(
+            " SMTP.Exemplo.com.br. ",
+            "smtp.exemplo.com.br"
+        ));
+        assert!(outro_servidor("smtp.outro.com.br", "smtp.exemplo.com.br"));
+        assert!(outro_servidor("", "smtp.exemplo.com.br"));
+        assert!(!outro_servidor("[::1]", "::1"));
+        assert!(!outro_servidor("0:0:0:0:0:0:0:1", "::1"));
     }
 
     #[test]

@@ -590,6 +590,7 @@ pub const MAPA: &[Tabela] = &[
             ("ligado_em", Fora),
             ("ultimo_sucesso_em", Fora),
             ("falhas_seguidas", Fora),
+            ("falhas_desde", Fora),
             ("rev", Fora),
             ("criado_em", Fora),
             ("atualizado_em", Fora),

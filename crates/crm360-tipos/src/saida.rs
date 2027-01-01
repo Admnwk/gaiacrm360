@@ -73,6 +73,9 @@ pub struct Destino {
     pub falhas_seguidas: i64,
     /// Entregas esperando a vez.
     pub pendentes: i64,
+    /// Entregas dos ultimos 30 dias que nao chegaram: falharam, foram canceladas ou esperam depois de uma falha.
+    #[serde(default)]
+    pub nao_entregues: i64,
     /// Ate' quando o segredo anterior ainda vale (UTC), depois de girar.
     pub segredo_anterior_ate: Option<String>,
     /// A revisao.
@@ -92,6 +95,14 @@ pub struct DestinoCriado {
 }
 
 debug_sem_segredo!(DestinoCriado { destino ; segredo });
+
+/// Quantas entregas voltaram para a fila.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Reenviadas {
+    /// As entregas.
+    pub entregas: u64,
+}
 
 /// Um tipo de evento que um destino pode assinar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

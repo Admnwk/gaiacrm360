@@ -584,7 +584,6 @@ async fn servir(o: Opcoes) -> Result<(), String> {
             "--saida-local: os avisos aceitam este computador como destino (so' para teste)"
         );
     }
-    let _fila_de_avisos = crm360_saida::iniciar(banco.clone(), envio.clone());
     let mut consulta = crm360_saida::consulta::Consulta::nova(o.saida_local)?;
     match (&o.consulta_base, o.saida_local) {
         (Some(base), true) => {
@@ -608,7 +607,6 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         (None, _) => {}
     }
     let email = Arc::new(email);
-    let _fila_de_emails = crm360_saida::avisos::iniciar(banco.clone(), email.clone());
     if let Some(senha) = usuario::semear_administrador(&banco)
         .await
         .map_err(|e| e.to_string())?
@@ -627,14 +625,17 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     )
     .com_face(FACE)
     .com_backup(agenda, o.backup_horas)
-    .com_saida(envio)
+    .com_saida(envio.clone())
     .com_consulta(Arc::new(consulta))
-    .com_email(email);
+    .com_email(email.clone());
     let (estado, da_rede) = uso_pela_rede(&banco, estado).await?;
     let app = roteador(estado);
     let ouvinte = tokio::net::TcpListener::bind(o.endereco)
         .await
         .map_err(|e| format!("nao consegui abrir {}: {e}", o.endereco))?;
+    // as filas por ultimo: a partida que desiste antes daqui (porta ocupada) nao larga um envio no meio
+    let fila_de_avisos = crm360_saida::iniciar(banco.clone(), envio);
+    let fila_de_emails = crm360_saida::avisos::iniciar(banco.clone(), email);
     if FACE.is_empty() {
         tracing::warn!("este executavel nao traz a interface: so' a API responde");
     }
@@ -646,6 +647,13 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     if o.duplo_clique && !FACE.is_empty() {
         abrir_navegador(&url);
     }
+    let filas = async {
+        pedido_de_parar().await;
+        tokio::join!(
+            fila_de_avisos.parar(PRAZO_DO_ENVIO),
+            fila_de_emails.parar(PRAZO_DO_ENVIO)
+        );
+    };
     let atender = async {
         atendimento::atender(ouvinte, app, Limites::default(), pedido_de_parar()).await;
         // o ouvinte da rede ouve o mesmo sinal, e espera os pedidos dele em andamento
@@ -656,12 +664,12 @@ async fn servir(o: Opcoes) -> Result<(), String> {
         }
     };
     let com_pressa = tokio::select! {
-        () = atender => false,
+        ((), ()) = async { tokio::join!(atender, filas) } => false,
         () = prazo_da_janela() => true,
     };
     // o SQLCipher pede as conexoes fechadas antes de o processo sair
     if com_pressa {
-        tracing::warn!("a janela fechou com pedido em andamento: ele nao termina");
+        tracing::warn!("a janela fechou com pedido ou envio em andamento: ele nao termina");
         fechar_ate(&banco, PRAZO_DA_JANELA).await;
     } else {
         banco.fechar().await;
@@ -669,6 +677,9 @@ async fn servir(o: Opcoes) -> Result<(), String> {
     tracing::info!("gaiacrm360 parou");
     Ok(())
 }
+
+/// Quanto as filas tem para terminar o envio que esta' no ar: o de e-mail, o mais longo, leva ate' 15 s, e sobra para gravar.
+const PRAZO_DO_ENVIO: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Fechada a janela, o Windows da' uns 5 segundos ao processo: este tanto para os pedidos em andamento, e outro tanto para o
 /// banco.

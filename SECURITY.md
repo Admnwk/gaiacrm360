@@ -137,8 +137,8 @@ medida que entrarem no código.
   Levar o contato é uma escolha do administrador por destino, com aviso na tela. O corpo é montado na hora do envio
   e nunca é guardado; evento ou ficha anonimizados a pedido do titular cancelam a entrega sem sair nada. O registro
   das tentativas guarda só o número da resposta e o código do resultado, nunca o que o outro sistema respondeu.
-* A resposta 410 desliga o destino na hora; 5 dias seguidos sem nenhuma entrega aceita também. Desligar cancela o
-  que esperava, e o desligamento fica na trilha.
+* A resposta 410 desliga o destino na hora; 5 dias seguidos só de falha, quando uma entrega acaba as tentativas, também.
+  Dias sem evento não contam. Desligar cancela o que esperava, e o desligamento fica na trilha.
 * `servir --saida-local` aceita o próprio computador como destino: é só para teste e o servidor avisa no registro.
 * Limites: a conferência é por endereço, não por serviço; um destino na internet que encaminha para dentro da rede
   dele está fora do alcance deste servidor. A fila entrega pelo menos uma vez, sem ordem garantida: o outro sistema

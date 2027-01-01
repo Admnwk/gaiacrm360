@@ -12,7 +12,8 @@ use crm360_tipos::acesso::Permissao;
 use crm360_tipos::entrada::SegredoGirado;
 use crm360_tipos::pessoa::Revisao;
 use crm360_tipos::saida::{
-    AlteraDestino, Destino, DestinoCriado, EventoAssinavel, NovoDestino, Tentativa, TesteSaida,
+    AlteraDestino, Destino, DestinoCriado, EventoAssinavel, NovoDestino, Reenviadas, Tentativa,
+    TesteSaida,
 };
 use dioxus::prelude::*;
 
@@ -308,6 +309,23 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
         }
         enviando.set(false);
     };
+    let reenviar = move |_| async move {
+        if enviando() {
+            return;
+        }
+        enviando.set(true);
+        erro.set(None);
+        match api
+            .enviar::<Reenviadas, _>(Metodo::Post, &format!("/saidas/{id}/reenviar"), &())
+            .await
+        {
+            Ok(_) => {}
+            Err(e) => erro.set(Some(e)),
+        }
+        // recusado tambem: a fila pode ter entregue tudo enquanto a tela estava aberta
+        recarga.write().0 += 1;
+        enviando.set(false);
+    };
     let girar = move |_| {
         let nome = nome_de_agora.clone();
         async move {
@@ -393,10 +411,22 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                     " " {t("avisos.religar")}
                 }
             }
+            if d.nao_entregues > 0 {
+                div { class: "aviso", "data-nao-entregues": "{id}", role: "status",
+                    {t("avisos.nao_entregues").replace("{n}", &d.nao_entregues.to_string())}
+                    " "
+                    if d.ativo {
+                        button { class: "botao pequeno", "data-reenviar-todas": "{id}", disabled: enviando(), onclick: reenviar, {t("avisos.reenviar_todas")} }
+                    } else {
+                        {t("avisos.reenviar_ligue")}
+                    }
+                }
+            }
             label { class: "marcar",
                 input { r#type: "checkbox", "data-ligado": "{id}", checked: ativo(), onchange: move |ev| ativo.set(ev.checked()) }
                 {t("avisos.enviando")}
             }
+            if !d.ativo { p { class: "legenda", "data-desligado-nao-guarda": "{id}", {t("avisos.desligado_nao_guarda")} } }
             label { class: "campo",
                 span { {t("avisos.nome")} }
                 input { "data-nome-destino": "{id}", value: "{nome}", oninput: move |ev| nome.set(ev.value()) }
@@ -469,11 +499,10 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
     let api = use_api();
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
-    let mut volta = use_signal(|| 0u32);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let lista = use_resource(move || async move {
-        let _ = volta();
+        recarga();
         api.ler::<Vec<Tentativa>>(&format!("/saidas/{id}/tentativas"))
             .await
     });
@@ -510,12 +539,11 @@ fn Entregas(id: i64, recarga: Signal<Recarga>) -> Element {
                                             enviando.set(true);
                                             erro.set(None);
                                             match api.fazer::<()>(Metodo::Post, &format!("/saidas/entregas/{}/reenviar", x.entrega_id), None).await {
-                                                Ok(()) => {
-                                                    volta += 1;
-                                                    recarga.write().0 += 1;
-                                                }
+                                                Ok(()) => {}
                                                 Err(e) => erro.set(Some(e)),
                                             }
+                                            // recusado tambem: outra pessoa pode ter reenviado esta ou desligado o destino
+                                            recarga.write().0 += 1;
                                             enviando.set(false);
                                         },
                                         {t("avisos.reenviar")}
@@ -569,6 +597,7 @@ mod testes {
             ultimo_sucesso_em: None,
             falhas_seguidas: 0,
             pendentes: 0,
+            nao_entregues: 0,
             segredo_anterior_ate: None,
             rev: 1,
             criado_em: String::new(),

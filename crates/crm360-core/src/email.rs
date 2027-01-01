@@ -8,16 +8,15 @@
 //! * nasce DESLIGADO; quem liga, preenche e testa e' o administrador;
 //! * a conexao e' sempre cifrada: desde o inicio (porta 465) ou STARTTLS obrigatorio (porta 587). Nao existe opcao
 //!   em claro nem "cifra se der": servidor que nao oferece a cifra e' recusado antes de receber usuario e senha;
-//! * a senha do servidor so' entra: a tela recebe `senha_definida`; ausente no pedido mantem, vazia apaga. A trilha
-//!   diz o que aconteceu com ela (trocada, mantida, apagada), nunca o valor;
+//! * a senha do servidor so' entra: a tela recebe `senha_definida`; ausente no pedido mantem, vazia apaga. Mudou o
+//!   servidor, a gravada nao segue: outro administrador a receberia no servidor dele, pelo Testar. A trilha diz o
+//!   que aconteceu com ela (trocada, mantida, apagada), nunca o valor;
 //! * todo texto que vira cabecalho passa por [`linha`] (nada de quebra de linha nem caractere de controle: ninguem
 //!   acrescenta destinatario pelo nome do remetente) e todo e-mail sai com [`message_id`] proprio;
 //! * o resultado da conversa e' um codigo de [`codigo::RESULTADOS`], por etapa (conectar, cifrar, entrar, enviar),
 //!   nunca o texto cru do servidor.
 
-use std::net::IpAddr;
-
-use crm360_tipos::email::{ConfigEmail, SalvaEmail, Seguranca};
+use crm360_tipos::email::{servidor_normalizado, ConfigEmail, SalvaEmail, Seguranca};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -54,6 +53,8 @@ pub mod codigo {
     pub const REMETENTE_INVALIDO: Codigo = "email.remetente_invalido";
     /// O e-mail de teste vai para quem pediu, e quem pediu nao tem e-mail.
     pub const USUARIO_SEM_EMAIL: Codigo = "email.usuario_sem_email";
+    /// O servidor mudou e a senha nao veio: a gravada era do outro.
+    pub const SENHA_DE_OUTRO_SERVIDOR: Codigo = "email.senha_de_outro_servidor";
     /// Testar sem servidor preenchido.
     pub const SEM_SERVIDOR: Codigo = "email.sem_servidor";
     /// O servidor foi aberto sem a rede de saida.
@@ -287,27 +288,6 @@ pub fn message_id(remetente: &str) -> Resultado<String> {
     Ok(format!("<{}@{dominio}>", crate::acaso::hex(&b)))
 }
 
-/// O servidor como fica gravado: nome em minuscula (sem o ponto final) ou o numero; `None` se nao for nenhum dos
-/// dois (com esquema, porta, espaco, arroba, rotulo vazio, tamanho fora do DNS).
-fn servidor_normalizado(texto: &str) -> Option<String> {
-    let s = texto.trim().to_ascii_lowercase();
-    let sem_colchete = s
-        .strip_prefix('[')
-        .and_then(|x| x.strip_suffix(']'))
-        .unwrap_or(&s);
-    if let Ok(ip) = sem_colchete.parse::<IpAddr>() {
-        return Some(ip.to_string());
-    }
-    let nome = s.strip_suffix('.').unwrap_or(&s);
-    let rotulo_ok = |r: &str| {
-        (1..=63).contains(&r.len())
-            && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            && !r.starts_with('-')
-            && !r.ends_with('-')
-    };
-    (nome.len() <= 253 && nome.split('.').all(rotulo_ok)).then(|| nome.to_string())
-}
-
 /// O que aconteceu com a senha, para a trilha.
 fn destino_da_senha(pedido: Option<&str>, tinha: bool) -> &'static str {
     match pedido {
@@ -384,6 +364,13 @@ pub async fn salvar_config(b: &Banco, s: &SalvaEmail, autor: &Autor) -> Resultad
         Some(nova) => nova.to_string(),
         None => antes.senha.clone(),
     };
+    if s.senha.is_none()
+        && !antes.senha.is_empty()
+        && servidor != antes.servidor
+        && !problemas.iter().any(|p| p.campo == "servidor")
+    {
+        problemas.push(Problema::novo("senha", codigo::SENHA_DE_OUTRO_SERVIDOR));
+    }
     if !usuario.is_empty() && senha.is_empty() {
         problemas.push(Problema::novo("senha", "geral.obrigatorio"));
     }

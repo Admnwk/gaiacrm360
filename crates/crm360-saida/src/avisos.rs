@@ -16,6 +16,7 @@ use crm360_core::panico::SemPanico;
 use time::OffsetDateTime;
 
 use crate::email::Email;
+use crate::rotina::Rotina;
 
 /// De quanto em quanto tempo a rotina olha a fila.
 pub const INTERVALO: Duration = Duration::from_secs(30);
@@ -26,11 +27,27 @@ pub const POR_RODADA: i64 = 10;
 /// O aviso que da' erro (montar, ler o servidor, gravar) fica no registro de erros e na reserva, que vence e gasta a
 /// tentativa dele; os outros da rodada seguem.
 pub async fn rodada(b: &Banco, e: &Email, agora: OffsetDateTime) -> Resultado<usize> {
+    rodada_ate(b, e, agora, || false).await
+}
+
+/// A [`rodada`] que acaba antes do proximo aviso quando `parar` diz que sim. Cada aviso so' e' reservado na vez dele: o
+/// que fica para depois continua na fila, sem gastar tentativa.
+async fn rodada_ate(
+    b: &Banco,
+    e: &Email,
+    agora: OffsetDateTime,
+    parar: impl Fn() -> bool,
+) -> Resultado<usize> {
     aviso::expurgar(b, agora).await?;
     aviso::enfileirar(b, agora).await?;
-    let reservados = aviso::reservar(b, agora, POR_RODADA).await?;
     let mut enviados = 0;
-    for r in reservados {
+    for _ in 0..POR_RODADA {
+        if parar() {
+            break;
+        }
+        let Some(r) = aviso::reservar(b, agora, 1).await?.pop() else {
+            break;
+        };
         enviados += usize::from(isolado(r.id, um(b, e, &r, agora)).await);
     }
     Ok(enviados)
@@ -92,19 +109,15 @@ async fn um(b: &Banco, e: &Email, r: &Reserva, agora: OffsetDateTime) -> Resulta
     Ok(true)
 }
 
-/// A rotina: uma [`rodada`] a cada [`INTERVALO`], ate' o programa sair.
-pub fn iniciar(b: Banco, e: Arc<Email>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut relogio = tokio::time::interval(INTERVALO);
-        relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            relogio.tick().await;
-            crm360_core::panico::volta("fila de avisos por e-mail", async {
-                if let Err(err) = rodada(&b, &e, crm360_core::tempo::agora()).await {
-                    tracing::error!(codigo = err.codigo(), "fila de avisos por e-mail falhou");
-                }
-            })
-            .await;
+/// A rotina: uma [`rodada`] a cada [`INTERVALO`]. Ao parar, termina o e-mail que esta' no ar e deixa os outros na fila.
+pub fn iniciar(b: Banco, e: Arc<Email>) -> Rotina {
+    Rotina::nova("fila de avisos por e-mail", INTERVALO, move |parada| {
+        let (b, e) = (b.clone(), Arc::clone(&e));
+        async move {
+            let agora = crm360_core::tempo::agora();
+            if let Err(err) = rodada_ate(&b, &e, agora, || parada.pedida()).await {
+                tracing::error!(codigo = err.codigo(), "fila de avisos por e-mail falhou");
+            }
         }
     })
 }

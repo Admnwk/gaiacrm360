@@ -4,6 +4,8 @@
 
 //! O servidor de e-mail (SMTP) que manda os avisos: a configuracao, o Testar e o e-mail de teste.
 
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
 
 /// Como a conexao com o servidor e' cifrada. Nao existe conexao em claro: a senha e o e-mail sempre vao cifrados.
@@ -32,6 +34,27 @@ impl Seguranca {
             Seguranca::Starttls => 587,
         }
     }
+}
+
+/// O servidor como fica gravado: nome em minuscula (sem o ponto final) ou o numero; `None` se nao for nenhum dos
+/// dois (com esquema, porta, espaco, arroba, rotulo vazio, tamanho fora do DNS).
+pub fn servidor_normalizado(texto: &str) -> Option<String> {
+    let s = texto.trim().to_ascii_lowercase();
+    let sem_colchete = s
+        .strip_prefix('[')
+        .and_then(|x| x.strip_suffix(']'))
+        .unwrap_or(&s);
+    if let Ok(ip) = sem_colchete.parse::<IpAddr>() {
+        return Some(ip.to_string());
+    }
+    let nome = s.strip_suffix('.').unwrap_or(&s);
+    let rotulo_ok = |r: &str| {
+        (1..=63).contains(&r.len())
+            && r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !r.starts_with('-')
+            && !r.ends_with('-')
+    };
+    (nome.len() <= 253 && nome.split('.').all(rotulo_ok)).then(|| nome.to_string())
 }
 
 /// O servidor de e-mail como a tela mostra. A senha nunca volta: so' se ha' uma gravada.

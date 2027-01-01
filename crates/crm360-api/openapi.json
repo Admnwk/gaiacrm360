@@ -2775,6 +2775,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "nao_entregues": {
+            "description": "Entregas dos ultimos 30 dias que nao chegaram: falharam, foram canceladas ou esperam depois de uma falha.",
+            "format": "int64",
+            "type": "integer"
+          },
           "nome": {
             "description": "Nome.",
             "type": "string"
@@ -8392,6 +8397,21 @@
         "required": [
           "id",
           "repetida"
+        ],
+        "type": "object"
+      },
+      "Reenviadas": {
+        "description": "Quantas entregas voltaram para a fila.",
+        "properties": {
+          "entregas": {
+            "description": "As entregas.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entregas"
         ],
         "type": "object"
       },
@@ -20532,6 +20552,82 @@
           }
         ],
         "summary": "Muda o destino. Ligar de novo zera as falhas e comeca do evento mais novo; desligar cancela o que esperava.",
+        "tags": [
+          "saida"
+        ]
+      }
+    },
+    "/saidas/{id}/reenviar": {
+      "post": {
+        "operationId": "reenviar_todas_do_destino",
+        "parameters": [
+          {
+            "description": "Id do destino",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reenviadas"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Poe na fila, para ja', tudo o que nao chegou a este destino nos ultimos 30 dias (os mesmos ids de mensagem). So' com\no destino ligado.",
         "tags": [
           "saida"
         ]

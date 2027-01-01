@@ -524,7 +524,7 @@ async fn desiste_na_ultima_tentativa() {
         let d = saida::registrar(&b, &p, resposta(503), t).await.unwrap();
         if i < TENTATIVAS_MAX {
             assert_eq!(d, Desfecho::Tentar, "tentativa {i}");
-            t += Duration::hours(11);
+            t = tempo::ler(&estado(&b, p.entrega_id).await.2).unwrap();
             p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
             assert_eq!(p.tentativa, i + 1);
         } else {
@@ -558,26 +558,227 @@ async fn resposta_410_desliga_na_hora_e_cancela_o_resto() {
     assert_eq!(conflito(tarde), "saida.entrega_encerrada");
 }
 
+/// Falha a entrega em toda tentativa, da hora `t` em diante, ate' ela acabar. Devolve o ultimo desfecho e quando foi.
+async fn falhar_ate_o_fim(
+    b: &Banco,
+    mut p: Pacote,
+    mut t: OffsetDateTime,
+) -> (Desfecho, OffsetDateTime) {
+    loop {
+        let d = saida::registrar(b, &p, resposta(500), t).await.unwrap();
+        if d != Desfecho::Tentar {
+            return (d, t);
+        }
+        t = tempo::ler(&estado(b, p.entrega_id).await.2).unwrap();
+        p = saida::reservar(b, t, 100).await.unwrap().remove(0);
+    }
+}
+
 #[tokio::test]
-async fn cinco_dias_sem_sucesso_desliga() {
+async fn cinco_dias_seguidos_de_falha_desligam() {
     let b = banco().await;
     let d = ligado(&b, &["pessoa.cadastrada"], false).await;
     ficha(&b, "Ana").await;
-    let t = agora() + Duration::days(4);
+    let t = agora();
     let p = uma_rodada(&b, t).await.remove(0);
-    assert_eq!(
-        saida::registrar(&b, &p, resposta(500), t).await.unwrap(),
-        Desfecho::Tentar,
-        "4 dias ainda nao"
-    );
-    let t = agora() + Duration::days(5) + Duration::minutes(1);
-    let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
-    assert_eq!(
-        saida::registrar(&b, &p, resposta(500), t).await.unwrap(),
-        Desfecho::Desligou
-    );
+    let (fim, quando) = falhar_ate_o_fim(&b, p, t).await;
+    assert_eq!(fim, Desfecho::Falhou, "a primeira acaba antes dos 5 dias");
+    assert!(quando - t < saida::DIAS_SEM_SUCESSO);
+    ficha(&b, "Bia").await;
+    let t = quando + Duration::hours(1);
+    let p = uma_rodada(&b, t).await.remove(0);
+    let (fim, _) = falhar_ate_o_fim(&b, p, t).await;
+    assert_eq!(fim, Desfecho::Desligou, "nada entrou em mais de 5 dias");
     let d = saida::por_id(&b, d.id, agora()).await.unwrap();
+    assert!(!d.ativo);
     assert_eq!(d.desligado_motivo.as_deref(), Some("falhas"));
+}
+
+/// Dias sem evento nao sao dias de falha: a primeira recusa depois deles so' espera a proxima tentativa.
+#[tokio::test]
+async fn dias_sem_evento_nao_contam_como_falha() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let p = uma_rodada(&b, agora()).await.remove(0);
+    saida::registrar(&b, &p, resposta(200), agora())
+        .await
+        .unwrap();
+    ficha(&b, "Bia").await;
+    let t = agora() + Duration::days(30);
+    let p = uma_rodada(&b, t).await.remove(0);
+    let r = saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    assert_eq!(r, Desfecho::Tentar, "um mes calmo, uma falha");
+    assert!(saida::por_id(&b, d.id, t).await.unwrap().ativo);
+    // nem quando essa entrega acaba as tentativas: ainda nao faz 5 dias que falha
+    let t = t + Duration::minutes(1);
+    let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    let (fim, _) = falhar_ate_o_fim(&b, p, t).await;
+    assert_eq!(fim, Desfecho::Falhou);
+}
+
+#[tokio::test]
+async fn religar_comeca_a_contagem_de_novo() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let p = uma_rodada(&b, agora()).await.remove(0);
+    saida::registrar(&b, &p, resposta(200), agora())
+        .await
+        .unwrap();
+    let mut a = altera(&saida::por_id(&b, d.id, agora()).await.unwrap());
+    a.ativo = false;
+    let d = saida::alterar(&b, d.id, &a, &eu(), agora()).await.unwrap();
+    let t = agora() + Duration::days(10);
+    let mut a = altera(&d);
+    a.ativo = true;
+    let d = saida::alterar(&b, d.id, &a, &eu(), t).await.unwrap();
+    ficha(&b, "Bia").await;
+    let p = uma_rodada(&b, t).await.remove(0);
+    let r = saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    assert_eq!(r, Desfecho::Tentar);
+    assert!(saida::por_id(&b, d.id, t).await.unwrap().ativo);
+}
+
+/// O computador do servidor passou a semana desligado com um aviso na fila: a primeira falha da volta (a rede ainda nem
+/// subiu) nao desliga o destino.
+#[tokio::test]
+async fn servidor_desligado_por_dias_nao_desliga_o_destino() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let t = agora();
+    let p = uma_rodada(&b, t).await.remove(0);
+    saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    let t = t + Duration::days(7);
+    let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    let r = saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+    assert_eq!(r, Desfecho::Tentar);
+    assert!(saida::por_id(&b, d.id, t).await.unwrap().ativo);
+}
+
+/// A falha de antes da ultima entrega, ou de antes de religar, nao entra na conta dos 5 dias.
+#[tokio::test]
+async fn entrega_aceita_e_religar_apagam_as_falhas_de_antes() {
+    for religar in [false, true] {
+        let b = banco().await;
+        let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+        ficha(&b, "Ana").await;
+        let t = agora();
+        let p = uma_rodada(&b, t).await.remove(0);
+        saida::registrar(&b, &p, resposta(500), t).await.unwrap();
+        let t = t + Duration::minutes(1);
+        if religar {
+            for ativo in [false, true] {
+                let mut a = altera(&saida::por_id(&b, d.id, t).await.unwrap());
+                a.ativo = ativo;
+                saida::alterar(&b, d.id, &a, &eu(), t).await.unwrap();
+            }
+        } else {
+            let p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+            saida::registrar(&b, &p, resposta(200), t).await.unwrap();
+        }
+        ficha(&b, "Bia").await;
+        let t = t + Duration::days(6);
+        let p = uma_rodada(&b, t).await.remove(0);
+        let (fim, _) = falhar_ate_o_fim(&b, p, t).await;
+        assert_eq!(fim, Desfecho::Falhou, "religar = {religar}");
+    }
+}
+
+/// As falhas do endereco antigo nao contam contra o novo.
+#[tokio::test]
+async fn endereco_novo_comeca_a_contagem_de_novo() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let t = agora();
+    let p = uma_rodada(&b, t).await.remove(0);
+    falhar_ate_o_fim(&b, p, t).await;
+    let t = t + Duration::days(6);
+    let mut a = altera(&saida::por_id(&b, d.id, t).await.unwrap());
+    a.url = "https://novo.exemplo.com.br/avisos".into();
+    let d = saida::alterar(&b, d.id, &a, &eu(), t).await.unwrap();
+    assert_eq!(d.falhas_seguidas, 0);
+    ficha(&b, "Bia").await;
+    let p = uma_rodada(&b, t).await.remove(0);
+    assert_eq!(falhar_ate_o_fim(&b, p, t).await.0, Desfecho::Falhou);
+    // mudar so' o nome nao perdoa
+    let mut a = altera(&saida::por_id(&b, d.id, t).await.unwrap());
+    a.nome = "ERP novo".into();
+    let d = saida::alterar(&b, d.id, &a, &eu(), t).await.unwrap();
+    assert_eq!(d.falhas_seguidas, TENTATIVAS_MAX);
+}
+
+/// O envio ao endereco antigo que ainda estava no ar: nem a falha nem o 410 dele contam contra o novo.
+#[tokio::test]
+async fn resposta_do_endereco_antigo_nao_mexe_no_novo() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    ficha(&b, "Bia").await;
+    ficha(&b, "Caio").await;
+    ficha(&b, "Davi").await;
+    let v = uma_rodada(&b, agora()).await;
+    let mut a = altera(&saida::por_id(&b, d.id, agora()).await.unwrap());
+    a.url = "https://novo.exemplo.com.br/avisos".into();
+    saida::alterar(&b, d.id, &a, &eu(), agora()).await.unwrap();
+    for (p, n) in v.iter().take(2).zip([410, 500]) {
+        let r = saida::registrar(&b, p, resposta(n), agora()).await;
+        assert_eq!(r.unwrap(), Desfecho::Tentar, "{n}: vai ao endereco novo");
+    }
+    let d = saida::por_id(&b, d.id, agora()).await.unwrap();
+    assert!(d.ativo);
+    assert_eq!((d.falhas_seguidas, d.pendentes), (0, 4));
+    // o novo falha; o sucesso do antigo, que chega depois, nao perdoa nem vira o ultimo sucesso dele
+    let t = agora() + Duration::minutes(1);
+    let novo = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    saida::registrar(&b, &novo, resposta(500), t).await.unwrap();
+    let r = saida::registrar(&b, &v[2], resposta(200), t).await;
+    assert_eq!(r.unwrap(), Desfecho::Entregue);
+    let d = saida::por_id(&b, d.id, t).await.unwrap();
+    assert_eq!((d.falhas_seguidas, d.ultimo_sucesso_em), (1, None));
+}
+
+/// A falha gravada com o relogio adiantado nao segura a contagem ate' aquele dia.
+#[tokio::test]
+async fn falha_com_o_relogio_adiantado_conta_de_agora() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let p = uma_rodada(&b, agora()).await.remove(0);
+    saida::registrar(&b, &p, resposta(500), agora() + Duration::days(300))
+        .await
+        .unwrap();
+    let p = saida::reservar(&b, agora(), 100).await.unwrap().remove(0);
+    saida::registrar(&b, &p, resposta(500), agora())
+        .await
+        .unwrap();
+    let desde: String = sqlx::query_scalar("SELECT falhas_desde FROM saida_destino WHERE id = ?")
+        .bind(d.id)
+        .fetch_one(b.pool())
+        .await
+        .unwrap();
+    assert!(tempo::ler(&desde).unwrap() <= agora(), "{desde}");
+}
+
+/// A internet que cai na sexta e volta no domingo: a entrega ainda tem tentativa para a volta.
+#[tokio::test]
+async fn dois_dias_fora_do_ar_ainda_entregam() {
+    let b = banco().await;
+    ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    let inicio = agora();
+    let mut t = inicio;
+    let mut p = uma_rodada(&b, t).await.remove(0);
+    while t - inicio < Duration::days(2) {
+        let d = saida::registrar(&b, &p, resposta(503), t).await.unwrap();
+        assert_eq!(d, Desfecho::Tentar, "desistiu em {}", t - inicio);
+        t = tempo::ler(&estado(&b, p.entrega_id).await.2).unwrap();
+        p = saida::reservar(&b, t, 100).await.unwrap().remove(0);
+    }
+    let d = saida::registrar(&b, &p, resposta(200), t).await.unwrap();
+    assert_eq!(d, Desfecho::Entregue);
 }
 
 #[tokio::test]
@@ -646,7 +847,7 @@ async fn reenviar_o_que_falhou_com_o_destino_ligado() {
     let mut p = uma_rodada(&b, t).await.remove(0);
     for _ in 0..TENTATIVAS_MAX {
         saida::registrar(&b, &p, resposta(500), t).await.unwrap();
-        t += Duration::hours(11);
+        t = tempo::ler(&estado(&b, p.entrega_id).await.2).unwrap();
         if let Some(x) = saida::reservar(&b, t, 100).await.unwrap().pop() {
             p = x;
         }
@@ -669,6 +870,123 @@ async fn reenviar_o_que_falhou_com_o_destino_ligado() {
     assert_eq!(de_novo.msg_id, primeiro);
     assert_eq!(de_novo.tentativa, 1);
     let _ = d;
+}
+
+/// Depois de dias fora do ar, um clique poe de novo na fila tudo o que nao chegou: o que desistiu, o que foi cancelado
+/// com o destino e o que esperava a proxima tentativa. O teste, a ficha anonimizada e o que e' velho demais ficam.
+#[tokio::test]
+async fn reenviar_todas_pega_tudo_o_que_nao_chegou() {
+    let b = banco().await;
+    let d = ligado(&b, &["pessoa.cadastrada"], false).await;
+    for n in ["Ana", "Bia", "Caio", "Davi", "Eva", "Fabio", "Gil"] {
+        ficha(&b, n).await;
+    }
+    let t = agora();
+    let v = uma_rodada(&b, t).await;
+    assert_eq!(v.len(), 7);
+    let teste = saida::teste(&b, d.id, t).await.unwrap();
+    saida::registrar(&b, &teste, resposta(500), t)
+        .await
+        .unwrap();
+    let marcar = |id: i64, estado: &'static str, codigo: &'static str, criada: OffsetDateTime| {
+        let b = b.clone();
+        async move {
+            sqlx::query(
+                "UPDATE saida_entrega SET estado = ?, ultimo_codigo = ?, criada_em = ?, tentativas = 3,
+                        encerrada_em = ?, reservada_ate = NULL WHERE id = ?",
+            )
+            .bind(estado)
+            .bind(codigo)
+            .bind(tempo::texto(criada))
+            .bind(tempo::texto(t))
+            .bind(id)
+            .execute(b.pool())
+            .await
+            .unwrap();
+        }
+    };
+    let dias = |n: i64| t - Duration::days(n);
+    marcar(v[0].entrega_id, "falhou", "saida.sem_resposta", dias(2)).await;
+    marcar(
+        v[1].entrega_id,
+        "cancelada",
+        "saida.destino_desligado",
+        dias(29),
+    )
+    .await;
+    marcar(v[2].entrega_id, "cancelada", "saida.anonimizado", dias(2)).await;
+    marcar(v[3].entrega_id, "falhou", "saida.sem_resposta", dias(31)).await;
+    marcar(v[4].entrega_id, "entregue", "saida.entregue", dias(2)).await;
+    // a da Eva chegou; a do Fabio espera a segunda tentativa; a do Gil esta' saindo agora
+    saida::registrar(&b, &v[5], resposta(503), t).await.unwrap();
+
+    // a da Helena acabou de entrar na fila: ainda nao falhou
+    ficha(&b, "Helena").await;
+    saida::enfileirar(&b, t).await.unwrap();
+
+    let d = saida::por_id(&b, d.id, t).await.unwrap();
+    assert_eq!(d.nao_entregues, 3);
+    assert_eq!(saida::listar(&b, t).await.unwrap()[0].nao_entregues, 3);
+    assert_eq!(saida::reenviar_todas(&b, d.id, &eu(), t).await.unwrap(), 3);
+    let mut de_novo = saida::reservar(&b, t, 100).await.unwrap();
+    de_novo.retain(|p| v.iter().any(|x| x.entrega_id == p.entrega_id));
+    let mut ids: Vec<&str> = de_novo.iter().map(|p| p.msg_id.as_str()).collect();
+    let mut esperados = vec![&v[0].msg_id[..], &v[1].msg_id[..], &v[5].msg_id[..]];
+    ids.sort_unstable();
+    esperados.sort_unstable();
+    assert_eq!(ids, esperados, "os mesmos ids de mensagem");
+    assert!(de_novo.iter().all(|p| p.tentativa == 1));
+    // o segundo clique nao poe nada de novo
+    assert_eq!(
+        conflito(saida::reenviar_todas(&b, d.id, &eu(), t).await),
+        "saida.nada_a_reenviar"
+    );
+    let trilha: Vec<String> = sqlx::query_scalar(
+        "SELECT dados FROM evento WHERE tipo = 'saida.destino' AND dados LIKE '%reenviado%'",
+    )
+    .fetch_all(b.pool())
+    .await
+    .unwrap();
+    assert_eq!(trilha.len(), 1);
+    assert!(trilha[0].contains("\"entregas\":3"), "{}", trilha[0]);
+}
+
+#[tokio::test]
+async fn reenviar_todas_pede_o_destino_ligado_e_so_mexe_no_dele() {
+    let b = banco().await;
+    let um = ligado(&b, &["pessoa.cadastrada"], false).await;
+    let outro = ligado(&b, &["pessoa.cadastrada"], false).await;
+    ficha(&b, "Ana").await;
+    for p in uma_rodada(&b, agora()).await {
+        saida::registrar(&b, &p, resposta(500), agora())
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        saida::reenviar_todas(&b, um.id, &eu(), agora())
+            .await
+            .unwrap(),
+        1
+    );
+    let o = saida::por_id(&b, outro.id, agora()).await.unwrap();
+    assert_eq!(o.nao_entregues, 1, "o outro destino nao mudou");
+    let mut a = altera(&o);
+    a.ativo = false;
+    saida::alterar(&b, o.id, &a, &eu(), agora()).await.unwrap();
+    assert_eq!(
+        conflito(saida::reenviar_todas(&b, o.id, &eu(), agora()).await),
+        "saida.nao_reenvia"
+    );
+    // ligado de novo, o que foi cancelado com ele ainda se reenvia
+    let mut a = altera(&saida::por_id(&b, o.id, agora()).await.unwrap());
+    a.ativo = true;
+    saida::alterar(&b, o.id, &a, &eu(), agora()).await.unwrap();
+    assert_eq!(
+        saida::reenviar_todas(&b, o.id, &eu(), agora())
+            .await
+            .unwrap(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -732,7 +1050,7 @@ async fn reenviar_com_o_destino_desligado_e_recusado() {
     let mut p = uma_rodada(&b, t).await.remove(0);
     for _ in 0..TENTATIVAS_MAX {
         saida::registrar(&b, &p, resposta(500), t).await.unwrap();
-        t += Duration::hours(11);
+        t = tempo::ler(&estado(&b, p.entrega_id).await.2).unwrap();
         if let Some(x) = saida::reservar(&b, t, 100).await.unwrap().pop() {
             p = x;
         }
