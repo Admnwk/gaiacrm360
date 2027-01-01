@@ -36,6 +36,7 @@ pub(crate) fn Confirmar(
                     disabled: ocupado,
                     // quem chegou pelo teclado continua na pergunta
                     onmounted: move |e: MountedEvent| async move {
+                        // CALADO-OK: sem o foco a pergunta continua na tela, e o botao tambem
                         let _ = e.data().set_focus(true).await;
                     },
                     onclick: move |_| desistiu.call(()),

@@ -303,6 +303,7 @@ pub(crate) async fn datas_pela_metade(ids: &[&str]) -> Vec<String> {
                     .iter()
                     .filter_map(|c| c.dyn_ref::<web_sys::HtmlInputElement>())
                     .filter(|c| c.validity().bad_input())
+                    // CALADO-OK: caixa sem nome: a tela mostra a mensagem geral
                     .map(|c| c.get_attribute("data-campo").unwrap_or_default()),
             );
         }
@@ -310,13 +311,13 @@ pub(crate) async fn datas_pela_metade(ids: &[&str]) -> Vec<String> {
     }
     #[cfg(app)]
     {
+        let achadas = app::perguntar_ja(script_pela_metade(ids)).await;
         // CALADO-OK: a pagina do aplicativo que nao responde tambem nao mostra nem salva nada
-        app::perguntar_ja(script_pela_metade(ids))
-            .await
-            .unwrap_or_default()
+        achadas.unwrap_or_default()
     }
     #[cfg(not(any(target_arch = "wasm32", app)))]
     {
+        // CALADO-OK: fora da pagina nao ha' caixa nenhuma
         let _ = ids;
         Vec::new()
     }

@@ -112,6 +112,7 @@ pub(crate) fn Usuarios() -> Element {
     let sorteada = use_context::<Signal<SenhaSorteada>>();
     let lista = use_resource(move || async move {
         // a senha sorteada muda a situacao do usuario: rele quando ela aparece e quando some
+        // CALADO-OK: so' liga a releitura
         let _ = (recarga(), sorteada());
         api.ler::<Vec<Usuario>>("/usuarios").await
     });
@@ -348,6 +349,7 @@ fn FolhaEditar(u: Usuario, aberta: Signal<Aberta>, recarga: Signal<u32>) -> Elem
     let chave = use_revisao(&format!("usuario-{id}"), rev);
     let mut nome = use_digitado(format!("{chave}nome"), || u.nome.clone());
     let mut email = use_digitado(format!("{chave}email"), || {
+        // CALADO-OK: usuario sem e-mail abre a caixa vazia
         u.email.clone().unwrap_or_default()
     });
     let perfil = use_digitado(format!("{chave}perfil"), || u.perfil);

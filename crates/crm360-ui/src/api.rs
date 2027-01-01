@@ -249,6 +249,7 @@ impl Incertos {
                     rota.split('/').filter(|p| !p.is_empty()).take(2).collect();
                 format!("{}#{r}", registro.join("/"))
             }
+            // CALADO-OK: pedido sem corpo; nada falhou
             None => format!("{caminho}#{}", corpo.unwrap_or_default()),
         })
     }
