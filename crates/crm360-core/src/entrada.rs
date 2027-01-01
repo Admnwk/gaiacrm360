@@ -1489,17 +1489,19 @@ pub async fn juntar(b: &Banco, id: i64, j: &Juntar, autor: &Autor) -> Resultado<
     }
     for (t, valor, chave) in &novos {
         // o primeiro do tipo vira o principal; os outros ficam como estao
-        sqlx::query(
-            "INSERT INTO pessoa_contato (pessoa_id, tipo, valor, chave, rotulo, principal)
-             VALUES (?1, ?2, ?3, ?4, '',
+        let sql = format!(
+            "INSERT INTO pessoa_contato (id, pessoa_id, tipo, valor, chave, rotulo, principal)
+             VALUES ({}, ?1, ?2, ?3, ?4, '',
                      NOT EXISTS (SELECT 1 FROM pessoa_contato WHERE pessoa_id = ?1 AND tipo = ?2))",
-        )
-        .bind(j.pessoa_id)
-        .bind(t.codigo())
-        .bind(*valor)
-        .bind(*chave)
-        .execute(&mut *tx)
-        .await?;
+            pessoa::ID_DO_CONTATO
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(j.pessoa_id)
+            .bind(t.codigo())
+            .bind(*valor)
+            .bind(*chave)
+            .execute(&mut *tx)
+            .await?;
     }
     if !novos.is_empty() {
         campos.push("contatos");

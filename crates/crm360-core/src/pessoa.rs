@@ -242,7 +242,7 @@ async fn contatos_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<LinhaCo
 
 async fn enderecos_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<Endereco>> {
     let linhas = sqlx::query(
-        "SELECT rotulo, cep, logradouro, numero, complemento, bairro, cidade, uf, principal FROM pessoa_endereco
+        "SELECT id, rotulo, cep, logradouro, numero, complemento, bairro, cidade, uf, principal FROM pessoa_endereco
          WHERE pessoa_id = ? ORDER BY principal DESC, id",
     )
     .bind(id)
@@ -251,17 +251,42 @@ async fn enderecos_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<Endere
     Ok(linhas
         .into_iter()
         .map(|r| Endereco {
-            rotulo: r.get(0),
-            cep: r.get(1),
-            logradouro: r.get(2),
-            numero: r.get(3),
-            complemento: r.get(4),
-            bairro: r.get(5),
-            cidade: r.get(6),
-            uf: r.get(7),
-            principal: r.get::<i64, _>(8) == 1,
+            id: Some(r.get(0)),
+            rotulo: r.get(1),
+            cep: r.get(2),
+            logradouro: r.get(3),
+            numero: r.get(4),
+            complemento: r.get(5),
+            bairro: r.get(6),
+            cidade: r.get(7),
+            uf: r.get(8),
+            principal: r.get::<i64, _>(9) == 1,
         })
         .collect())
+}
+
+/// O id do proximo contato, e o do proximo endereco, para o INSERT. O banco daria de novo o maior id apagado, e a tela
+/// aberta, que reconhece a linha pelo id, mexeria na de outro: [`guardar_ids`] lembra dos que sairam.
+pub(crate) const ID_DO_CONTATO: &str = "(SELECT 1 + max(
+    COALESCE((SELECT max(id) FROM pessoa_contato), 0),
+    COALESCE((SELECT json_extract(valor, '$.contato') FROM configuracao WHERE chave = 'pessoa.ids'), 0)))";
+const ID_DO_ENDERECO: &str = "(SELECT 1 + max(
+    COALESCE((SELECT max(id) FROM pessoa_endereco), 0),
+    COALESCE((SELECT json_extract(valor, '$.endereco') FROM configuracao WHERE chave = 'pessoa.ids'), 0)))";
+
+/// Lembra o maior id que o contato e o endereco ja' tiveram. Antes de apagar, na transacao de quem apaga.
+async fn guardar_ids(c: &mut SqliteConnection) -> Resultado<()> {
+    let sql = format!(
+        "INSERT INTO configuracao (chave, valor, atualizado_em)
+         VALUES ('pessoa.ids', json_object('contato', {ID_DO_CONTATO} - 1, 'endereco', {ID_DO_ENDERECO} - 1), ?)
+         ON CONFLICT (chave) DO UPDATE SET valor = excluded.valor, atualizado_em = excluded.atualizado_em"
+    );
+    // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(tempo::agora_texto())
+        .execute(c)
+        .await?;
+    Ok(())
 }
 
 async fn tags_de(c: &mut SqliteConnection, id: i64) -> Resultado<Vec<String>> {
@@ -319,12 +344,15 @@ fn maximo(problemas: &mut Vec<Problema>, campo: &str, valor: &str, max: usize) {
     }
 }
 
-/// Normaliza e confere o que nao depende do banco. `atuais` = contatos gravados (para restaurar o mascarado).
+/// Normaliza e confere o que nao depende do banco. `atuais` = contatos gravados (para restaurar o mascarado);
+/// `gravados` = enderecos gravados. O id que nao e' desta ficha nao vale, e o repetido fica com a primeira linha: a outra
+/// e' nova.
 fn limpar(
     b: &Banco,
     e: PessoaEntrada,
     atual: Option<&LinhaPessoa>,
     atuais: &[LinhaContato],
+    gravados: &[Endereco],
     hoje: time::Date,
     problemas: &mut Vec<Problema>,
 ) -> Limpa {
@@ -369,7 +397,7 @@ fn limpar(
         }
     };
 
-    let mut contatos = Vec::new();
+    let mut contatos: Vec<ContatoLimpo> = Vec::new();
     for (i, c) in e.contatos.into_iter().enumerate() {
         let campo = format!("contatos.{i}.valor");
         let mut valor = c.valor.trim().to_string();
@@ -406,7 +434,9 @@ fn limpar(
             }),
             TipoContato::Site | TipoContato::Rede => String::new(),
         };
-        let id = c.id.filter(|id| atuais.iter().any(|o| o.id == *id));
+        let id = c.id.filter(|id| {
+            atuais.iter().any(|o| o.id == *id) && !contatos.iter().any(|x| x.id == Some(*id))
+        });
         contatos.push(ContatoLimpo {
             id,
             tipo: c.tipo,
@@ -431,9 +461,12 @@ fn limpar(
         }
     }
 
-    let mut enderecos = Vec::new();
+    let mut enderecos: Vec<Endereco> = Vec::new();
     for (i, en) in e.enderecos.into_iter().enumerate() {
         let mut en = Endereco {
+            id: en.id.filter(|_| {
+                gravados.iter().any(|g| g.id == en.id) && !enderecos.iter().any(|x| x.id == en.id)
+            }),
             rotulo: texto::espacos_simples(&en.rotulo),
             cep: en.cep.trim().to_string(),
             logradouro: texto::espacos_simples(&en.logradouro),
@@ -661,7 +694,13 @@ fn campos_alterados(antes: &Limpa, depois: &Limpa) -> Vec<&'static str> {
             .collect()
     };
     se(contatos(antes) != contatos(depois), "contatos");
-    se(antes.enderecos != depois.enderecos, "enderecos");
+    // como no contato, o id nao conta: quem chama pode nao mandar
+    let enderecos = |l: &Limpa| -> Vec<Endereco> {
+        (l.enderecos.iter().cloned())
+            .map(|e| Endereco { id: None, ..e })
+            .collect()
+    };
+    se(enderecos(antes) != enderecos(depois), "enderecos");
     se(antes.tags != depois.tags, "tags");
     se(antes.vinculos != depois.vinculos, "vinculos");
     v
@@ -741,7 +780,11 @@ async fn preparar(
         &mut problemas,
     )
     .await?;
-    let nova = limpar(b, e, atual, atuais, hoje, &mut problemas);
+    let gravados = match id {
+        Some(id) => enderecos_de(&mut *c, id).await?,
+        None => Vec::new(),
+    };
+    let nova = limpar(b, e, atual, atuais, &gravados, hoje, &mut problemas);
     let responsavel_gravado = atual.and_then(|a| a.responsavel_id);
     conferir_no_banco(&mut *c, id, responsavel_gravado, &nova, &mut problemas).await?;
     if !problemas.is_empty() {
@@ -947,6 +990,9 @@ async fn gravar_filhas(
     atuais: &[LinhaContato],
 ) -> Resultado<()> {
     let ficam: HashSet<i64> = l.contatos.iter().filter_map(|x| x.id).collect();
+    if atuais.iter().any(|x| !ficam.contains(&x.id)) {
+        guardar_ids(&mut *c).await?;
+    }
     for velho in atuais.iter().filter(|x| !ficam.contains(&x.id)) {
         sqlx::query("DELETE FROM pessoa_contato WHERE id = ?")
             .bind(velho.id)
@@ -972,18 +1018,19 @@ async fn gravar_filhas(
                 .await?;
             }
             None => {
-                sqlx::query(
-                    "INSERT INTO pessoa_contato (pessoa_id, tipo, valor, chave, rotulo, principal)
-                     VALUES (?, ?, ?, ?, ?, ?)",
-                )
-                .bind(id)
-                .bind(x.tipo.codigo())
-                .bind(&x.valor)
-                .bind(&x.chave)
-                .bind(&x.rotulo)
-                .bind(i64::from(x.principal))
-                .execute(&mut *c)
-                .await?;
+                let sql = format!(
+                    "INSERT INTO pessoa_contato (id, pessoa_id, tipo, valor, chave, rotulo, principal)
+                     VALUES ({ID_DO_CONTATO}, ?, ?, ?, ?, ?, ?)"
+                );
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .bind(id)
+                    .bind(x.tipo.codigo())
+                    .bind(&x.valor)
+                    .bind(&x.chave)
+                    .bind(&x.rotulo)
+                    .bind(i64::from(x.principal))
+                    .execute(&mut *c)
+                    .await?;
             }
         }
     }
@@ -1061,24 +1108,16 @@ fn distancia(gravado: &Endereco, novo: &Endereco) -> Option<u8> {
     (igual(|e| &e.numero) && complemento_serve && lugar).then_some(1)
 }
 
-/// Os enderecos nao tem id na tela: o que ja' estava se acha pelo que diz, e so' o que mudou de lugar vira linha nova.
+/// O endereco que veio com o id e' o mesmo, diga o que disser agora. O que veio sem ele se acha pelo que diz, e so' o que
+/// mudou de lugar vira linha nova.
 async fn gravar_enderecos(
     c: &mut SqliteConnection,
     id: i64,
     enderecos: &[Endereco],
 ) -> Resultado<()> {
-    let linhas: Vec<i64> = sqlx::query_scalar(
-        "SELECT id FROM pessoa_endereco WHERE pessoa_id = ? ORDER BY principal DESC, id",
-    )
-    .bind(id)
-    .fetch_all(&mut *c)
-    .await?;
-    // na mesma ordem
-    let mut sobram: Vec<(i64, Endereco)> = linhas
-        .into_iter()
-        .zip(enderecos_de(&mut *c, id).await?)
-        .collect();
-    let mut fica: Vec<Option<i64>> = vec![None; enderecos.len()];
+    let mut sobram = enderecos_de(&mut *c, id).await?;
+    sobram.retain(|g| !enderecos.iter().any(|novo| novo.id == g.id));
+    let mut fica: Vec<Option<i64>> = enderecos.iter().map(|novo| novo.id).collect();
     for aceita in [0, 1] {
         for (i, novo) in enderecos.iter().enumerate() {
             if fica[i].is_some() {
@@ -1086,11 +1125,14 @@ async fn gravar_enderecos(
             }
             let achou = sobram
                 .iter()
-                .position(|(_, g)| distancia(g, novo).is_some_and(|d| d <= aceita));
-            fica[i] = achou.map(|k| sobram.remove(k).0);
+                .position(|g| distancia(g, novo).is_some_and(|d| d <= aceita));
+            fica[i] = achou.and_then(|k| sobram.remove(k).id);
         }
     }
-    for (velho, _) in sobram {
+    if !sobram.is_empty() {
+        guardar_ids(&mut *c).await?;
+    }
+    for velho in sobram.iter().filter_map(|g| g.id) {
         // GRAVA-OK: na transacao de quem chama, que ja' tem a trava de escrita (BEGIN IMMEDIATE)
         sqlx::query("DELETE FROM pessoa_endereco WHERE id = ?")
             .bind(velho)
@@ -1099,29 +1141,30 @@ async fn gravar_enderecos(
         mescla::esquecer(&mut *c, id, "enderecos", velho).await?;
     }
     for (en, linha) in enderecos.iter().zip(fica) {
-        // `linha` vazia = o banco da' o id
-        sqlx::query(
+        // `linha` vazia = um id que ninguem teve
+        let sql = format!(
             "INSERT INTO pessoa_endereco (id, pessoa_id, rotulo, cep, logradouro, numero, complemento, bairro,
                                           cidade, uf, principal)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (COALESCE(?, {ID_DO_ENDERECO}), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET rotulo = excluded.rotulo, cep = excluded.cep,
                  logradouro = excluded.logradouro, numero = excluded.numero, complemento = excluded.complemento,
                  bairro = excluded.bairro, cidade = excluded.cidade, uf = excluded.uf,
-                 principal = excluded.principal",
-        )
-        .bind(linha)
-        .bind(id)
-        .bind(&en.rotulo)
-        .bind(&en.cep)
-        .bind(&en.logradouro)
-        .bind(&en.numero)
-        .bind(&en.complemento)
-        .bind(&en.bairro)
-        .bind(&en.cidade)
-        .bind(&en.uf)
-        .bind(i64::from(en.principal))
-        .execute(&mut *c)
-        .await?;
+                 principal = excluded.principal"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(linha)
+            .bind(id)
+            .bind(&en.rotulo)
+            .bind(&en.cep)
+            .bind(&en.logradouro)
+            .bind(&en.numero)
+            .bind(&en.complemento)
+            .bind(&en.bairro)
+            .bind(&en.cidade)
+            .bind(&en.uf)
+            .bind(i64::from(en.principal))
+            .execute(&mut *c)
+            .await?;
     }
     Ok(())
 }

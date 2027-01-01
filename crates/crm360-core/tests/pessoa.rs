@@ -664,6 +664,175 @@ async fn endereco_parcial_fica_e_o_principal_enviado_e_respeitado() {
     assert_eq!(f.enderecos[1].bairro, "Centro");
 }
 
+fn rua(logradouro: &str, numero: &str) -> Endereco {
+    Endereco {
+        logradouro: logradouro.into(),
+        numero: numero.into(),
+        cidade: "Uberaba".into(),
+        uf: "MG".into(),
+        ..Default::default()
+    }
+}
+
+/// A ficha com os enderecos, e o id de cada um na ordem em que entraram.
+async fn com_enderecos(b: &Banco, nome: &str, enderecos: Vec<Endereco>) -> (i64, Vec<Endereco>) {
+    let e = PessoaEntrada {
+        enderecos,
+        ..pf(nome)
+    };
+    let id = pessoa::salvar(b, None, e, &eu()).await.unwrap().id;
+    (id, enderecos_da(b, id).await)
+}
+
+async fn enderecos_da(b: &Banco, id: i64) -> Vec<Endereco> {
+    let f = pessoa::ficha(b, id, tudo(), agora()).await.unwrap();
+    f.enderecos
+}
+
+#[tokio::test]
+async fn com_o_id_o_endereco_corrigido_e_o_mesmo() {
+    let b = banco().await;
+    let (id, antes) = com_enderecos(
+        &b,
+        "Helena Prado",
+        vec![rua("Rua A", "1"), rua("Rua B", "2")],
+    )
+    .await;
+    let ids: Vec<i64> = antes.iter().filter_map(|e| e.id).collect();
+    assert_eq!(ids.len(), 2, "{antes:?}");
+    let salvar = |enderecos: Vec<Endereco>, rev| {
+        let e = PessoaEntrada {
+            enderecos,
+            rev,
+            ..pf("Helena Prado")
+        };
+        let b = b.clone();
+        async move { pessoa::salvar(&b, Some(id), e, &eu()).await.unwrap().rev }
+    };
+    // devolver como veio, com ou sem o id, nao muda nada
+    let sem_id: Vec<Endereco> = (antes.iter().cloned())
+        .map(|e| Endereco { id: None, ..e })
+        .collect();
+    assert_eq!(salvar(antes.clone(), 1).await, 1);
+    assert_eq!(salvar(sem_id, 1).await, 1);
+    assert_eq!(tipos_de_evento(&b, id).await, ["pessoa.cadastrada"]);
+    // outra rua e outro numero; o novo, sem id, e' igual ao que o primeiro era
+    let corrigido = Endereco {
+        id: antes[0].id,
+        ..rua("Avenida C", "30")
+    };
+    let rev = salvar(
+        vec![rua("Rua A", "1"), antes[1].clone(), corrigido.clone()],
+        1,
+    )
+    .await;
+    assert_eq!(rev, 2);
+    let depois = enderecos_da(&b, id).await;
+    assert_eq!(depois.len(), 3);
+    let do_id = |i: i64| depois.iter().find(|e| e.id == Some(i)).unwrap();
+    assert_eq!(do_id(ids[0]).logradouro, "Avenida C");
+    assert_eq!(do_id(ids[1]).logradouro, "Rua B");
+}
+
+#[tokio::test]
+async fn o_id_de_outra_ficha_nao_toca_nela_e_o_repetido_vira_linha_nova() {
+    let b = banco().await;
+    let (outra, dela) = com_enderecos(&b, "Bruno Lima", vec![rua("Rua da outra", "7")]).await;
+    let (id, meus) = com_enderecos(&b, "Helena Prado", vec![rua("Rua A", "1")]).await;
+    let com = |e: &Endereco, r: &str| Endereco {
+        id: e.id,
+        ..rua(r, "9")
+    };
+    let fone = |id, valor| Contato {
+        id,
+        ..contato(TipoContato::Telefone, valor)
+    };
+    let e = PessoaEntrada {
+        enderecos: vec![
+            com(&dela[0], "Invasora"),
+            com(&meus[0], "Primeira"),
+            com(&meus[0], "Segunda"),
+        ],
+        contatos: vec![fone(None, "(34) 99999-0001")],
+        rev: 1,
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, Some(id), e, &eu()).await.unwrap();
+    assert_eq!(enderecos_da(&b, outra).await, dela);
+    let ficou = enderecos_da(&b, id).await;
+    let mut ruas: Vec<&str> = ficou.iter().map(|e| e.logradouro.as_str()).collect();
+    ruas.sort_unstable();
+    assert_eq!(ruas, ["Invasora", "Primeira", "Segunda"]);
+    let primeira = ficou.iter().find(|e| e.logradouro == "Primeira").unwrap();
+    assert_eq!(primeira.id, meus[0].id);
+
+    // o contato com o id repetido tambem: os dois ficam
+    let f = pessoa::ficha(&b, id, tudo(), agora()).await.unwrap();
+    let gravado = Some(f.contatos[0].id);
+    let e = PessoaEntrada {
+        enderecos: ficou,
+        contatos: vec![
+            fone(gravado, "(34) 99999-0002"),
+            fone(gravado, "(34) 99999-0003"),
+        ],
+        rev: 2,
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, Some(id), e, &eu()).await.unwrap();
+    let f = pessoa::ficha(&b, id, tudo(), agora()).await.unwrap();
+    let valores: Vec<&str> = f.contatos.iter().map(|c| c.valor.as_str()).collect();
+    assert_eq!(valores, ["(34) 99999-0002", "(34) 99999-0003"]);
+    assert_eq!(Some(f.contatos[0].id), gravado);
+}
+
+/// A tela aberta reconhece cada um pelo id: se o do que saiu voltasse em outro, ela mexeria no errado.
+#[tokio::test]
+async fn o_id_do_que_saiu_da_ficha_nao_volta_em_outro() {
+    let b = banco().await;
+    let com = |valor: &str, numero: &str, rev| PessoaEntrada {
+        enderecos: vec![rua("Rua A", numero)],
+        contatos: vec![contato(TipoContato::Telefone, valor)],
+        rev,
+        ..pf("Helena Prado")
+    };
+    let id = pessoa::salvar(&b, None, com("(34) 99999-0001", "1", 0), &eu())
+        .await
+        .unwrap()
+        .id;
+    let mut antes = (0, 0);
+    for (valor, numero, rev) in [
+        ("(34) 99999-0001", "1", 1),
+        ("(34) 99999-0002", "2", 1),
+        ("", "", 2),
+        ("(34) 99999-0003", "3", 3),
+    ] {
+        let mut e = com(valor, numero, rev);
+        if valor.is_empty() {
+            (e.enderecos, e.contatos) = (vec![], vec![]);
+        }
+        pessoa::salvar(&b, Some(id), e, &eu()).await.unwrap();
+        let f = pessoa::ficha(&b, id, tudo(), agora()).await.unwrap();
+        if let (Some(c), Some(en)) = (f.contatos.first(), f.enderecos.first()) {
+            let agora = (c.id, en.id.unwrap());
+            assert!(
+                agora.0 > antes.0 && agora.1 > antes.1,
+                "{antes:?} {agora:?}"
+            );
+            antes = agora;
+        }
+    }
+    // em outra ficha tambem nao: a mescla pode trazer a linha para esta
+    let e = PessoaEntrada {
+        enderecos: vec![],
+        contatos: vec![],
+        rev: 4,
+        ..pf("Helena Prado")
+    };
+    pessoa::salvar(&b, Some(id), e, &eu()).await.unwrap();
+    let (_, outra) = com_enderecos(&b, "Bruno Lima", vec![rua("Rua B", "9")]).await;
+    assert!(outra[0].id.unwrap() > antes.1);
+}
+
 #[tokio::test]
 async fn responsavel_tem_de_ser_usuario_ativo() {
     let b = banco().await;

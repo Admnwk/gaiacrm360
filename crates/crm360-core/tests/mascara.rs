@@ -67,6 +67,7 @@ fn ficha_completa() -> PessoaEntrada {
             contato(TipoContato::Site, "https://exemplo.com.br"),
         ],
         enderecos: vec![Endereco {
+            id: None,
             rotulo: "casa".into(),
             cep: "38400-123".into(),
             logradouro: "Rua das Acacias".into(),

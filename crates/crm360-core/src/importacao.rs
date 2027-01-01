@@ -521,6 +521,7 @@ fn entrada_da_linha(
         contatos.push(contato(TipoContato::Email, email));
     }
     let endereco = Endereco {
+        id: None,
         rotulo: String::new(),
         cep: valor(CampoPlanilha::Cep),
         logradouro: valor(CampoPlanilha::Logradouro),
