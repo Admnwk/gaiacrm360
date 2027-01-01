@@ -222,14 +222,13 @@ pub(crate) fn focar_no_erro(id: &str) {
     let _ = id; // CALADO-OK: fora da pagina nao ha' foco
 }
 
-/// A caixa do primeiro `.erro-campo`. `false` = nao ha'.
+/// A caixa do primeiro `.erro-campo` que e' de uma caixa (ha' aviso vermelho solto). `false` = nao ha'.
 #[cfg(target_arch = "wasm32")]
 fn focar_erro_em(raiz: &web_sys::Element) -> bool {
-    let Some(caixa) = elementos(raiz, ".erro-campo")
-        .first()
-        .and_then(|m| m.closest(".campo, .linha-ed, .item").ok().flatten())
-        .and_then(|c| elementos(&c, "input, select, textarea").into_iter().next())
-    else {
+    let Some(caixa) = elementos(raiz, ".erro-campo").iter().find_map(|m| {
+        let c = m.closest(".campo, .linha-ed, .item").ok().flatten()?;
+        elementos(&c, "input, select, textarea").into_iter().next()
+    }) else {
         return false;
     };
     caixa.focus().is_ok()
@@ -1106,7 +1105,7 @@ const SCRIPT_DEVOLVER_FOCO: &str =
 
 /// `erro` = a caixa do primeiro campo recusado dentro de `raiz`.
 #[cfg(any(test, app))]
-const JS_CAIXA_DO_ERRO: &str = "const m = raiz && [...raiz.querySelectorAll('.erro-campo')].find(x => x.offsetWidth > 0); const c = m && m.closest('.campo, .linha-ed, .item'); const erro = c && c.querySelector('input, select, textarea');";
+const JS_CAIXA_DO_ERRO: &str = "const erro = raiz && [...raiz.querySelectorAll('.erro-campo')].filter(x => x.offsetWidth > 0).map(m => m.closest('.campo, .linha-ed, .item')).map(c => c && c.querySelector('input, select, textarea')).find(c => c);";
 
 #[cfg(any(test, app))]
 fn script_focar_na_folha(id: &str) -> String {

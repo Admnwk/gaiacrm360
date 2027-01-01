@@ -96,12 +96,23 @@ pub(crate) fn rolagem_na_borda(x: f64, esquerda: f64, direita: f64) -> f64 {
 /// Um aviso no pe' do quadro, com "Desfazer" quando da'.
 #[derive(Debug, Clone, PartialEq)]
 struct Aviso {
+    /// O que falhou (vazio = nada).
+    falha: String,
+    /// O que deu certo (vazio = nada).
     texto: String,
     /// O negocio de que o aviso fala.
     titulo: String,
     /// (negocio, revisao) para reabrir.
     desfazer: Option<(i64, i64)>,
-    erro: bool,
+}
+
+impl Aviso {
+    fn tudo(&self) -> String {
+        [self.falha.as_str(), self.texto.as_str()]
+            .join(" ")
+            .trim()
+            .to_string()
+    }
 }
 
 /// Move o cartao para a etapa no quadro local, acertando os numeros das duas colunas. Devolve `false` se o cartao
@@ -230,16 +241,31 @@ fn aviso_da_falha(
     texto: &str,
     desfazer: Option<(i64, i64)>,
 ) -> Aviso {
-    let texto = format!("{titulo}: {texto}");
-    let (texto, titulo, desfazer) = match atual {
-        Some(a) if a.desfazer.is_some() => (format!("{texto} {}", a.texto), a.titulo, a.desfazer),
-        _ => (texto, titulo, desfazer),
-    };
+    let falha = format!("{titulo}: {texto}");
+    match atual {
+        // o botao e' de uma falha anterior: ela continua dita, ao lado dele
+        Some(a) if a.desfazer.is_some() && a.texto.is_empty() => Aviso {
+            falha: format!("{falha} {}", a.falha),
+            ..a
+        },
+        Some(a) if a.desfazer.is_some() => Aviso { falha, ..a },
+        _ => Aviso {
+            falha,
+            texto: String::new(),
+            titulo,
+            desfazer,
+        },
+    }
+}
+
+/// O aviso do ganho, sem tirar da tela a falha de outro negocio que ninguem leu ainda.
+fn aviso_do_ganho(atual: Option<Aviso>, titulo: String, desfazer: (i64, i64)) -> Aviso {
     Aviso {
-        texto,
+        // CALADO-OK: sem aviso na tela nao ha' falha a guardar
+        falha: atual.map(|a| a.falha).unwrap_or_default(),
+        texto: t("funil.ganho").replace("{titulo}", &titulo),
         titulo,
-        desfazer,
-        erro: true,
+        desfazer: Some(desfazer),
     }
 }
 
@@ -318,7 +344,7 @@ pub(crate) fn Funil() -> Element {
     let mut aviso = use_context::<Signal<AvisoDoQuadro>>();
     // de volta a' tela: a recusa ainda interessa, o "Desfazer" de antes nao
     use_hook(move || {
-        if aviso.peek().0.as_ref().is_some_and(|a| !a.erro) {
+        if aviso.peek().0.as_ref().is_some_and(|a| a.falha.is_empty()) {
             aviso.set(AvisoDoQuadro(None));
         }
     });
@@ -452,14 +478,10 @@ fn Vista(
                     }
                 }
                 if passo == Passo::Ganhar {
-                    let texto = t("funil.ganho").replace("{titulo}", &c.titulo);
-                    se_na_tela(anuncio, |a| a.clone_from(&texto));
-                    aviso.set(AvisoDoQuadro(Some(Aviso {
-                        texto,
-                        titulo: c.titulo.clone(),
-                        desfazer: Some((id, rev)),
-                        erro: false,
-                    })));
+                    let atual = aviso.peek().0.clone();
+                    let ganho = aviso_do_ganho(atual, c.titulo.clone(), (id, rev));
+                    se_na_tela(anuncio, |a| a.clone_from(&ganho.texto));
+                    aviso.set(AvisoDoQuadro(Some(ganho)));
                 }
                 let mesma_vista = se_na_tela(vista, |q| acertar_rev(q, id, rev));
                 let proximo = proximo_passo(&mut fila.write(), id, passo);
@@ -681,8 +703,8 @@ fn Vista(
             }
         }
         if let Some(av) = aviso().0 {
-            div { class: if av.erro { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
-                span { "{av.texto}" }
+            div { class: if !av.falha.is_empty() { "falha" } else { "aviso" }, id: "aviso-quadro", role: "status",
+                span { {av.tudo()} }
                 if let Some((id, rev)) = av.desfazer {
                     button { class: "link", id: "desfazer", onclick: move |_| desfazer(id, rev), {t("funil.desfazer")} }
                 }
@@ -995,22 +1017,26 @@ mod testes {
 
     #[test]
     fn a_falha_nao_tira_o_desfazer_de_outro_negocio() {
-        let ganho = Aviso {
-            texto: "B: ganho.".into(),
-            titulo: "B".into(),
-            desfazer: Some((2, 5)),
-            erro: false,
-        };
-        let a = aviso_da_falha(Some(ganho), "A".into(), "Sem resposta.", Some((1, 3)));
+        let ganho = |atual| aviso_do_ganho(atual, "B".into(), (2, 5));
+        let falha = |atual| aviso_da_falha(atual, "A".into(), "Sem resposta.", Some((1, 3)));
+        let a = falha(Some(ganho(None)));
         assert_eq!(
-            (a.texto.as_str(), a.titulo.as_str(), a.desfazer, a.erro),
-            ("A: Sem resposta. B: ganho.", "B", Some((2, 5)), true)
+            (a.tudo().as_str(), a.titulo.as_str(), a.desfazer),
+            ("A: Sem resposta. B: ganho.", "B", Some((2, 5)))
         );
-        let a = aviso_da_falha(None, "A".into(), "Sem resposta.", Some((1, 3)));
+        let a = falha(None);
         assert_eq!(
-            (a.texto.as_str(), a.desfazer),
+            (a.tudo().as_str(), a.desfazer),
             ("A: Sem resposta.", Some((1, 3)))
         );
+        // na outra ordem: o ganho que chega depois nao apaga o motivo da falha
+        let a = ganho(Some(a));
+        assert_eq!(
+            (a.tudo().as_str(), a.desfazer),
+            ("A: Sem resposta. B: ganho.", Some((2, 5)))
+        );
+        // e a falha seguinte toma o lugar da anterior, sem empilhar
+        assert_eq!(falha(Some(a)).tudo(), "A: Sem resposta. B: ganho.");
     }
 
     #[test]

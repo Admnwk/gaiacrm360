@@ -722,16 +722,16 @@ fn endereco_vazio(e: &Endereco) -> bool {
     .all(|c| c.trim().is_empty())
 }
 
-/// A linha em que se pediu a busca do CEP. Enquanto a resposta vinha, a linha `i` pode ter saido ou mudado de CEP.
-fn linha_do_cep<'a>(linhas: &'a mut [Endereco], i: usize, cep: &str) -> Option<&'a mut Endereco> {
-    let cep = so_digitos(cep);
-    let e_a_mesma = |e: &Endereco| so_digitos(&e.cep) == cep;
-    let onde = if linhas.get(i).is_some_and(e_a_mesma) {
-        i
-    } else {
-        linhas.iter().position(e_a_mesma)?
-    };
-    linhas.get_mut(onde)
+/// A linha em que se pediu a busca do CEP, no lugar `i` de agora (`None` = saiu). Enquanto a resposta vinha, ela pode ter
+/// mudado de CEP.
+fn linha_do_cep<'a>(
+    linhas: &'a mut [Endereco],
+    i: Option<usize>,
+    cep: &str,
+) -> Option<&'a mut Endereco> {
+    linhas
+        .get_mut(i?)
+        .filter(|e| so_digitos(&e.cep) == so_digitos(cep))
 }
 
 /// Usa o endereco que a consulta achou, so' nos campos vazios da linha. Devolve quantos campos mudaram.
@@ -828,7 +828,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     let rascunhos = use_context::<Signal<Rascunhos>>();
     let base = use_signal(|| Edicao::da_ficha(&f));
     // o nome de cada linha de endereco (endereco nao tem numero) e o proximo: removida uma, a busca de CEP da outra segue
-    let mut chaves = use_hook(|| CopyValue::new((Vec::<u32>::new(), 0_u32)));
+    let mut chaves: ChavesDasLinhas = use_hook(|| CopyValue::new((Vec::new(), 0)));
     let id = f.pessoa.id;
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -976,7 +976,13 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                     "observacao",
                     "tags",
                     "contatos.*",
+                    "enderecos.*.bairro",
                     "enderecos.*.cep",
+                    "enderecos.*.cidade",
+                    "enderecos.*.complemento",
+                    "enderecos.*.logradouro",
+                    "enderecos.*.numero",
+                    "enderecos.*.rotulo",
                     "enderecos.*.uf",
                     "vinculos.*",
                 ],
@@ -1182,7 +1188,7 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                         p { class: "suave", {t("edicao.sem_enderecos")} }
                     }
                     for (i, (en, chave)) in ed.enderecos.iter().cloned().zip(chaves_das_linhas).enumerate() {
-                        LinhaEndereco { key: "{chave}", i, en, rascunhos, base, consulta,
+                        LinhaEndereco { key: "{chave}", i, chave, chaves, en, rascunhos, base, consulta,
                             remover: move |i| {
                                 let linhas = &mut chaves.write().0;
                                 if i < linhas.len() {
@@ -1190,8 +1196,9 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                                 }
                                 mexer(rascunhos, base, |e| { if i < e.enderecos.len() { e.enderecos.remove(i); } });
                             },
-                            erro_cep: do_campo(&format!("enderecos.{i}.cep")),
-                            erro_uf: do_campo(&format!("enderecos.{i}.uf")) }
+                            erros: CAIXAS_DO_ENDERECO.iter()
+                                .filter_map(|c| Some((*c, do_campo(&format!("enderecos.{i}.{c}"))?)))
+                                .collect::<Vec<_>>() }
                     }
                     button { r#type: "button", class: "botao contorno", id: "ed-mais-endereco",
                         onclick: move |_| mexer(rascunhos, base, |e| e.enderecos.push(Endereco::default())),
@@ -1458,16 +1465,32 @@ fn LinhaContato(
     }
 }
 
+/// As caixas de cada linha de endereco, com o nome do campo do pedido.
+const CAIXAS_DO_ENDERECO: [&str; 8] = [
+    "rotulo",
+    "cep",
+    "logradouro",
+    "numero",
+    "complemento",
+    "bairro",
+    "cidade",
+    "uf",
+];
+
+/// O nome de cada linha de endereco da tela, e o proximo nome.
+type ChavesDasLinhas = CopyValue<(Vec<u32>, u32)>;
+
 #[component]
 fn LinhaEndereco(
     i: usize,
+    chave: u32,
+    chaves: ChavesDasLinhas,
     en: Endereco,
     rascunhos: Signal<Rascunhos>,
     base: Signal<Edicao>,
     consulta: bool,
     remover: Callback<usize>,
-    erro_cep: Option<String>,
-    erro_uf: Option<String>,
+    erros: Vec<(&'static str, String)>,
 ) -> Element {
     let api = use_api();
     let mut aviso = use_signal(|| None::<String>);
@@ -1497,8 +1520,9 @@ fn LinhaEndereco(
                 }) => {
                     // a linha pode ter mudado de lugar ou de CEP enquanto a resposta vinha
                     let mut usou = None;
+                    let onde = chaves.peek().0.iter().position(|c| *c == chave);
                     mexer(rascunhos, base, |e| {
-                        if let Some(linha) = linha_do_cep(&mut e.enderecos, i, &pedido) {
+                        if let Some(linha) = linha_do_cep(&mut e.enderecos, onde, &pedido) {
                             usou = Some(usar_endereco(linha, &achado));
                         }
                     });
@@ -1518,37 +1542,37 @@ fn LinhaEndereco(
         }
     };
     // cada campo do endereco escreve no proprio pedaco da linha `i`
-    let campo =
-        move |nome: &'static str, valor: String, rotulo: &'static str, classe: &'static str| {
-            rsx! {
-                label { class: "campo {classe}",
-                    span { {t(rotulo)} }
-                    input { class: "ed-end-{nome}", autocomplete: "off", value: "{valor}",
-                        oninput: move |v| mexer(rascunhos, base, |e| {
-                            if let Some(en) = e.enderecos.get_mut(i) {
-                                let alvo = match nome {
-                                    "cep" => &mut en.cep,
-                                    "logradouro" => &mut en.logradouro,
-                                    "numero" => &mut en.numero,
-                                    "complemento" => &mut en.complemento,
-                                    "bairro" => &mut en.bairro,
-                                    "cidade" => &mut en.cidade,
-                                    "uf" => &mut en.uf,
-                                    _ => &mut en.rotulo,
-                                };
-                                *alvo = v.value();
-                            }
-                        }) }
-                }
+    let campo = |nome: &'static str, valor: String, rotulo: &'static str, classe: &'static str| {
+        let erro = erros.iter().find(|e| e.0 == nome).map(|e| e.1.clone());
+        rsx! {
+            label { class: "campo {classe}",
+                span { {t(rotulo)} }
+                input { class: "ed-end-{nome}", autocomplete: "off", value: "{valor}",
+                    oninput: move |v| mexer(rascunhos, base, |e| {
+                        if let Some(en) = e.enderecos.get_mut(i) {
+                            let alvo = match nome {
+                                "cep" => &mut en.cep,
+                                "logradouro" => &mut en.logradouro,
+                                "numero" => &mut en.numero,
+                                "complemento" => &mut en.complemento,
+                                "bairro" => &mut en.bairro,
+                                "cidade" => &mut en.cidade,
+                                "uf" => &mut en.uf,
+                                _ => &mut en.rotulo,
+                            };
+                            *alvo = v.value();
+                        }
+                    }) }
+                if let Some(m) = erro { small { class: "erro-campo", "{m}" } }
             }
-        };
+        }
+    };
     rsx! {
         div { class: "linha-ed ed-endereco",
             div { class: "lado-a-lado",
                 {campo("cep", en.cep.clone(), "edicao.cep", "")}
                 {campo("rotulo", en.rotulo.clone(), "edicao.rotulo", "")}
             }
-            if let Some(m) = erro_cep { small { class: "erro-campo", "{m}" } }
             if consulta {
                 div { class: "acoes",
                     button { r#type: "button", class: "botao contorno pequeno ed-buscar-cep",
@@ -1569,7 +1593,6 @@ fn LinhaEndereco(
                 {campo("cidade", en.cidade.clone(), "edicao.cidade", "")}
                 {campo("uf", en.uf.clone(), "edicao.uf", "uf")}
             }
-            if let Some(m) = erro_uf { small { class: "erro-campo", "{m}" } }
             div { class: "acoes",
                 button { r#type: "button", class: if en.principal { "chip ativo" } else { "chip" },
                     "aria-pressed": if en.principal { "true" } else { "false" },
@@ -1979,16 +2002,16 @@ mod testes {
             ..Endereco::default()
         };
         let mut l = vec![com("38400-000"), com("38400-100"), com("38400-100")];
-        linha_do_cep(&mut l, 2, "38400100").unwrap().cidade = "A".into();
-        assert_eq!(l[2].cidade, "A");
-        // a linha de cima saiu: a mesma agora e' a anterior
-        l.remove(0);
-        l.remove(1);
-        linha_do_cep(&mut l, 1, "38400-100").unwrap().cidade = "B".into();
-        assert_eq!(l[0].cidade, "B");
-        // o CEP mudou: nao ha' para onde ir
-        assert!(linha_do_cep(&mut l, 0, "01000-000").is_none());
-        assert!(linha_do_cep(&mut [], 0, "01000-000").is_none());
+        linha_do_cep(&mut l, Some(2), "38400100").unwrap().cidade = "A".into();
+        assert_eq!(
+            (l[1].cidade.as_str(), l[2].cidade.as_str()),
+            ("", "A"),
+            "a vizinha de mesmo CEP"
+        );
+        // o CEP mudou, ou a linha saiu: nao ha' para onde ir
+        assert!(linha_do_cep(&mut l, Some(0), "01000-000").is_none());
+        assert!(linha_do_cep(&mut l, None, "38400-100").is_none());
+        assert!(linha_do_cep(&mut [], Some(0), "01000-000").is_none());
     }
 
     #[test]

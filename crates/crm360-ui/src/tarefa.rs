@@ -49,7 +49,7 @@ pub(crate) struct RascunhoTarefa {
     pub(crate) hora: String,
     /// `None` = quem esta logado.
     pub(crate) responsavel: Option<i64>,
-    /// A tarefa gravada, como abriu para editar.
+    /// Como a folha abriu: a tarefa gravada, ou a nova em branco.
     como_veio: Option<Box<RascunhoTarefa>>,
     /// As tarefas novas pela metade que deram lugar a esta: voltam quando ela se resolve.
     guardadas: Vec<RascunhoTarefa>,
@@ -68,6 +68,7 @@ impl RascunhoTarefa {
             dia: dia.to_string(),
             ..Default::default()
         }
+        .lembrando_como_veio()
     }
 
     /// A tarefa gravada, para editar.
@@ -143,7 +144,12 @@ impl RascunhoTarefa {
             Some(antes) => {
                 let agora = Self {
                     como_veio: None,
-                    busca: String::new(),
+                    // na edicao a busca aberta nao muda a tarefa; na nova, e' a pessoa que se procurava
+                    busca: if self.editando.is_some() {
+                        String::new()
+                    } else {
+                        self.busca.clone()
+                    },
                     guardadas: Vec::new(),
                     ..self.clone()
                 };
