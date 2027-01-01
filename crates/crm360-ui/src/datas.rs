@@ -43,6 +43,69 @@ fn erro_das(caixas: Vec<String>) -> Option<ErroApi> {
     })
 }
 
+/// A caixa de data ou de hora de um formulario. Enquanto esta' pela metade ela avisa e `ao_mudar` nao recebe o vazio: o
+/// rascunho fica com o que estava, e quem sai da tela no meio nao apaga a data gravada. Vazio so' quando se apaga tudo.
+#[component]
+pub(crate) fn CaixaData(
+    id: String,
+    /// O nome que o servidor usa para o campo.
+    campo: String,
+    valor: String,
+    #[props(default)] hora: bool,
+    min: Option<String>,
+    max: Option<String>,
+    erro: Option<String>,
+    ao_mudar: Callback<String>,
+) -> Element {
+    let mut meia = use_signal(|| false);
+    let caixa = id.clone();
+    let preenchida = !valor.is_empty();
+    let ver = use_callback(move |()| {
+        let caixa = caixa.clone();
+        spawn(async move {
+            let metade = !crate::plataforma::datas_pela_metade(&[&caixa])
+                .await
+                .is_empty();
+            if *meia.peek() != metade {
+                meia.set(metade);
+            }
+            if !metade && preenchida && crate::plataforma::caixa_vazia(&caixa).await {
+                ao_mudar.call(String::new());
+            }
+        });
+    });
+    rsx! {
+        input {
+            id: "{id}",
+            r#type: if hora { "time" } else { "date" },
+            "data-campo": "{campo}",
+            min,
+            max,
+            value: "{valor}",
+            oninput: move |ev| {
+                if ev.value().is_empty() {
+                    ver.call(());
+                } else {
+                    meia.set(false);
+                    ao_mudar.call(ev.value());
+                }
+            },
+            // apagar o que restou de uma data ja' pela metade nao avisa a pagina
+            onkeyup: move |_| {
+                if meia() {
+                    ver.call(());
+                }
+            },
+            onblur: move |_| ver.call(()),
+        }
+        if let Some(m) = erro {
+            small { class: "erro-campo", "{m}" }
+        } else if meia() {
+            small { class: "erro-campo", {t("data.pela_metade")} }
+        }
+    }
+}
+
 /// Num filtro a data pela metade nao grava nada, mas o filtro some calado. Devolve se a caixa `id` esta' assim e o que
 /// chamar quando a pessoa sai dela.
 pub(crate) fn use_meia_data(id: &'static str) -> (Signal<bool>, Callback<()>) {
@@ -72,30 +135,40 @@ mod testes {
         assert!(!e.incerto());
     }
 
-    /// Toda caixa de data ou hora fica numa tela que confere antes de gravar, ou avisa quando e' filtro.
+    /// Toda caixa de data ou hora de formulario e' a [`CaixaData`], e quem salva confere antes; a de filtro avisa.
     #[test]
     fn toda_tela_com_data_confere() {
         let pasta = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        // quem desenha a caixa nem sempre e' quem salva; o botao de levar tarefas so' acende com a data inteira
-        let fora = ["extras.rs", "hoje.rs", "datas.rs"];
+        // o botao de levar tarefas so' acende com a data inteira; quem salva o segmento confere a folha toda
+        let sem_aviso = ["hoje.rs", "segmentos.rs"];
         let mut vistas = 0;
         for e in std::fs::read_dir(&pasta).unwrap() {
             let p = e.unwrap().path();
             let nome = p.file_name().unwrap().to_string_lossy().into_owned();
+            if nome == "datas.rs" {
+                continue;
+            }
             let texto = std::fs::read_to_string(&p).unwrap();
             let tela = texto.split("#[cfg(test)]\nmod testes").next().unwrap();
-            let caixas = tela
+            let soltas = tela
                 .lines()
                 .filter(|l| l.contains("r#type: "))
                 .filter(|l| l.contains("\"date\"") || l.contains("\"time\""))
                 .count();
-            if caixas == 0 || fora.contains(&nome.as_str()) {
-                continue;
+            if soltas > 0 && !sem_aviso.contains(&nome.as_str()) {
+                assert!(
+                    tela.matches("use_meia_data(").count() >= soltas,
+                    "{nome}: data pela metade passa calada"
+                );
             }
-            vistas += 1;
-            let salva = tela.contains("datas::conferir(&[");
-            let filtra = tela.matches("use_meia_data(").count() >= caixas;
-            assert!(salva || filtra, "{nome}: data pela metade passa calada");
+            // a caixa dos campos customizados mora na tela de quem salva
+            if tela.contains("CaixaData {") && nome != "extras.rs" {
+                vistas += 1;
+                assert!(
+                    tela.contains("datas::conferir(&["),
+                    "{nome}: salva sem conferir"
+                );
+            }
             for lista in tela.split("datas::conferir(&[").skip(1) {
                 for id in lista.split(']').next().unwrap().split(',') {
                     let id = id.trim().trim_matches('"');
@@ -106,6 +179,6 @@ mod testes {
                 }
             }
         }
-        assert!(vistas >= 9, "{vistas}");
+        assert_eq!(vistas, 6);
     }
 }

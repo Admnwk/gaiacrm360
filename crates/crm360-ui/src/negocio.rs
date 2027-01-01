@@ -320,14 +320,13 @@ pub(crate) fn Folha() -> Element {
                     }
                     label { class: "campo",
                         span { {t("negocio.previsao")} }
-                        input {
+                        crate::datas::CaixaData {
                             id: "negocio-previsao",
-                            r#type: "date",
-                            "data-campo": "previsao",
-                            value: "{r.previsao}",
-                            oninput: move |ev| rascunho.write().previsao = ev.value(),
+                            campo: "previsao",
+                            valor: r.previsao.clone(),
+                            erro: erro_de("previsao"),
+                            ao_mudar: move |v| rascunho.write().previsao = v,
                         }
-                        if let Some(m) = erro_de("previsao") { small { class: "erro-campo", "{m}" } }
                     }
                 }
                 div { class: "lado-a-lado",
@@ -1072,8 +1071,13 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
                 }
                 label { class: "campo",
                     span { {t("negocio.previsao")} }
-                    input { id: "editar-previsao", r#type: "date", "data-campo": "previsao", value: "{previsao}", oninput: move |ev| previsao.set(ev.value()) }
-                    if let Some(m) = erro_de("previsao") { small { class: "erro-campo", "{m}" } }
+                    crate::datas::CaixaData {
+                        id: "editar-previsao",
+                        campo: "previsao",
+                        valor: previsao(),
+                        erro: erro_de("previsao"),
+                        ao_mudar: move |v| previsao.set(v),
+                    }
                 }
             }
             label { class: "campo",

@@ -406,16 +406,13 @@ fn NovoPedidoForm(pessoa_id: i64, gravado: Callback<()>, cancelar: Callback<()>)
             }
             label { class: "campo",
                 span { {t("titular.quando_chegou")} }
-                input {
-                    r#type: "date",
-                    "data-campo": "recebido_em",
+                crate::datas::CaixaData {
                     id: "recebido-pedido",
-                    max: "{hoje}",
-                    value: "{recebido}",
-                    oninput: move |ev| recebido.set(ev.value()),
-                }
-                if let Some(m) = erro().as_ref().and_then(|e| e.do_campo("recebido_em").map(str::to_string)) {
-                    span { class: "erro-campo", "{m}" }
+                    campo: "recebido_em",
+                    max: hoje,
+                    valor: recebido(),
+                    erro: erro().as_ref().and_then(|e| e.do_campo("recebido_em").map(str::to_string)),
+                    ao_mudar: move |v| recebido.set(v),
                 }
             }
             p { class: "legenda", {t("titular.prazo_conta")} }

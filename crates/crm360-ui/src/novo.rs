@@ -34,6 +34,14 @@ pub(crate) struct Rascunho {
 }
 
 impl Rascunho {
+    /// A pessoa ja' escreveu alguma coisa na ficha nova.
+    pub(crate) fn digitou(&self) -> bool {
+        [&self.nome, &self.contato, &self.origem]
+            .into_iter()
+            .chain(self.extras.values())
+            .any(|v| !v.trim().is_empty())
+    }
+
     /// Pode salvar quando ha' nome, sem contar espacos (o contato e' opcional: ha' quem chegue so' com o nome).
     pub(crate) fn completo(&self) -> bool {
         !self.nome.trim().is_empty()

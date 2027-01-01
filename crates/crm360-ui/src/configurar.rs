@@ -485,7 +485,7 @@ fn LinhaEtapa(
 fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
     let api = use_api();
     let mut nome = use_digitado(format!("etapa-nova-{funil_id}-nome"), String::new);
-    let mut dias = use_signal(|| "7".to_string());
+    let mut dias = use_digitado(format!("etapa-nova-{funil_id}-dias"), || "7".to_string());
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -510,10 +510,7 @@ fn NovaEtapaForm(funil_id: i64, mudou: Callback<()>) -> Element {
             )
             .await
         {
-            Ok(_) => {
-                nome.set(String::new());
-                mudou.call(());
-            }
+            Ok(_) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -577,8 +574,6 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
             .await
         {
             Ok(c) => {
-                nome.set(String::new());
-                etapas.set(String::new());
                 aberto.set(false);
                 ao_criar.call(c.id);
             }
@@ -647,7 +642,7 @@ fn NovoFunilForm(ao_criar: EventHandler<i64>) -> Element {
 fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
     let api = use_api();
     let mut novo = use_digitado("motivo-novo-novo", String::new);
-    let mut pede = use_signal(|| false);
+    let mut pede = use_digitado("motivo-novo-pede", || false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -665,11 +660,7 @@ fn Motivos(lista: Vec<MotivoPerda>, mudou: Callback<()>) -> Element {
             .gravar::<Value, _>(Metodo::Post, "/motivos-perda", &pedido, "motivo-novo-")
             .await
         {
-            Ok(_) => {
-                novo.set(String::new());
-                pede.set(false);
-                mudou.call(());
-            }
+            Ok(_) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);

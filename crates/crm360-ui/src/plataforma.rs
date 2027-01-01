@@ -323,6 +323,27 @@ pub(crate) async fn datas_pela_metade(ids: &[&str]) -> Vec<String> {
     }
 }
 
+/// A caixa `id` esta' mesmo vazia: nada digitado, nem pela metade.
+pub(crate) async fn caixa_vazia(id: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        web_sys::window()
+            .and_then(|j| j.document())
+            .and_then(|d| d.get_element_by_id(id))
+            .and_then(|c| c.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .is_some_and(|c| c.value().is_empty() && !c.validity().bad_input())
+    }
+    #[cfg(app)]
+    {
+        app::perguntar_ja::<bool>(script_caixa_vazia(id)).await == Some(true)
+    }
+    #[cfg(not(any(target_arch = "wasm32", app)))]
+    {
+        id.is_empty()
+    }
+}
+
 /// Liga a camera de tras no `video` `id`. `Err` leva o nome do erro do navegador (`NotAllowedError`...).
 pub(crate) async fn camera_ligar(id: &str) -> Result<(), String> {
     #[cfg(app)]
@@ -861,6 +882,14 @@ fn script_pela_metade(ids: &[&str]) -> String {
 }
 
 #[cfg(any(test, app))]
+fn script_caixa_vazia(id: &str) -> String {
+    format!(
+        "const c = document.getElementById({}); return !!c && c.value === '' && !c.validity.badInput;",
+        literal(id)
+    )
+}
+
+#[cfg(any(test, app))]
 fn script_focar(id: &str) -> String {
     format!(
         "const el = document.getElementById({}); if (el) {{ el.scrollIntoView(); if (el.focus) el.focus(); }}",
@@ -1302,6 +1331,7 @@ mod testes {
     fn os_scripts_so_levam_o_valor_como_literal() {
         so_como_literal(&script_focar(MALVADO), MALVADO);
         so_como_literal(&script_pela_metade(&[MALVADO]), MALVADO);
+        so_como_literal(&script_caixa_vazia(MALVADO), MALVADO);
         so_como_literal(&script_copiar(MALVADO), MALVADO);
         so_como_literal(&script_abrir(MALVADO), MALVADO);
         so_como_literal(&script_prender(MALVADO, 3), MALVADO);

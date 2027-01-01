@@ -156,7 +156,7 @@ pub(crate) fn Canais() -> Element {
 #[component]
 fn NovoCanal(recarga: Signal<Recarga>) -> Element {
     let api = use_api();
-    let mut tipo = use_signal(|| TipoOrigem::Formulario);
+    let mut tipo = use_digitado("canal-novo-tipo", || TipoOrigem::Formulario);
     let mut nome = use_digitado("canal-novo-nome", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut segredos = use_context::<Signal<Segredos>>();
@@ -173,8 +173,7 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
             ..NovaOrigem::default()
         };
         match api
-            .enviar_e::<OrigemCriada, _>(Metodo::Post, "/canais", &n, move |c| {
-                api.esquecer_digitado("canal-novo-");
+            .gravar_e::<OrigemCriada, _>(Metodo::Post, "/canais", &n, "canal-novo-", move |c| {
                 if !c.segredo.is_empty() {
                     let novo = SegredoNovo {
                         nome: c.origem.nome.clone(),
@@ -186,10 +185,7 @@ fn NovoCanal(recarga: Signal<Recarga>) -> Element {
             })
             .await
         {
-            Ok(_) => {
-                nome.set(String::new());
-                recarga.write().0 += 1;
-            }
+            Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -246,8 +242,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
     let api = use_api();
     let catalogo = use_context::<Signal<Catalogo>>();
     let id = o.id;
-    // girar o segredo muda a revisao sem reler a lista (relida, o que se digitou no cartao sumiria)
-    let mut rev = use_signal(|| o.rev);
+    let rev = o.rev;
     let chave = use_revisao(&format!("canal-{id}"), o.rev);
     let mut nome = use_digitado(format!("{chave}nome"), || o.nome.clone());
     let mut ativo = use_digitado(format!("{chave}ativo"), || o.ativo);
@@ -279,7 +274,7 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
             ativo: ativo(),
             pede_marketing: pede(),
             sites: sites_do_texto(&sites()),
-            rev: rev(),
+            rev,
         };
         match api
             .gravar::<Gravado, _>(
@@ -325,17 +320,19 @@ fn EditorCanal(o: Origem, marketing: Option<i64>, recarga: Signal<Recarga>) -> E
                     anterior_ate: Some(g.anterior_ate.clone()),
                 };
                 segredos.write().0.insert(Dono::Canal(id), novo);
+                // a revisao mudou por ela mesma: o que digitou no cartao segue junto
+                api.seguir_revisao(&format!("canal-{id}"), rev, g.rev);
             };
             match api
                 .enviar_e::<SegredoGirado, _>(
                     Metodo::Post,
                     &format!("/canais/{id}/segredo"),
-                    &Revisao { rev: rev() },
+                    &Revisao { rev },
                     gravou,
                 )
                 .await
             {
-                Ok(g) => rev.set(g.rev),
+                Ok(_) => recarga.write().0 += 1,
                 Err(e) => erro.set(Some(e)),
             }
             girando.set(false);

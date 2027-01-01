@@ -218,7 +218,7 @@ pub(crate) fn EntradaExtra(
                         value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
                 },
                 TipoCampo::Data => rsx! {
-                    input { id: "{id}", r#type: "date", "data-campo": "campos.{v.chave}", value: "{valor}", oninput: move |e| ao_mudar.call(e.value()) }
+                    crate::datas::CaixaData { id: id.clone(), campo: format!("campos.{}", v.chave), valor: valor.clone(), erro: erro.clone(), ao_mudar }
                 },
                 TipoCampo::SimNao => rsx! {
                     select { id: "{id}", onchange: move |e| ao_mudar.call(e.value()),
@@ -242,7 +242,8 @@ pub(crate) fn EntradaExtra(
                     {if negocio { t("extra.pendente_explica_negocio") } else { t("extra.pendente_explica") }}
                 }
             }
-            if let Some(m) = erro { small { class: "erro-campo", "{m}" } }
+            // a caixa de data mostra o seu
+            if let Some(m) = erro.filter(|_| v.tipo != TipoCampo::Data) { small { class: "erro-campo", "{m}" } }
         }
     }
 }
@@ -658,10 +659,10 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
     let api = use_api();
     let novo = format!("campo-novo-{}-", alvo.codigo());
     let mut rotulo = use_digitado(format!("{novo}rotulo"), String::new);
-    let mut tipo = use_signal(|| TipoCampo::Texto);
+    let mut tipo = use_digitado(format!("{novo}tipo"), || TipoCampo::Texto);
     let mut ajuda = use_digitado(format!("{novo}ajuda"), String::new);
-    let mut obrigatorio = use_signal(|| false);
-    let mut sensivel = use_signal(|| false);
+    let mut obrigatorio = use_digitado(format!("{novo}obrigatorio"), || false);
+    let mut sensivel = use_digitado(format!("{novo}sensivel"), || false);
     let mut opcoes = use_digitado(format!("{novo}opcoes"), String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -693,15 +694,7 @@ fn NovoCampoForm(alvo: AlvoCampo, cheio: bool, mudou: Callback<()>) -> Element {
             )
             .await
         {
-            Ok(_) => {
-                rotulo.set(String::new());
-                ajuda.set(String::new());
-                opcoes.set(String::new());
-                obrigatorio.set(false);
-                sensivel.set(false);
-                tipo.set(TipoCampo::Texto);
-                mudou.call(());
-            }
+            Ok(_) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);

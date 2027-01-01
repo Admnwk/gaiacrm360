@@ -83,10 +83,13 @@ impl SituacaoUsuario {
 /// A senha que acabou de ser sorteada, para quem criou ou redefiniu entregar. Mora acima das telas: a senha ja' trocou no
 /// servidor, e a resposta que chega com a folha fechada ainda tem de aparecer. Some no "Ja' anotei".
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct SenhaSorteada(pub(crate) Option<Sorteada>);
+pub(crate) struct SenhaSorteada(pub(crate) Vec<Sorteada>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Sorteada {
+    /// De quem a sorteou. O servidor encerra a sessao dessa pessoa, e so' com esta senha ela entra de novo: aparece
+    /// tambem na tela de entrada.
+    pub(crate) propria: bool,
     nome: String,
     login: String,
     senha: String,
@@ -245,7 +248,7 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
     let mut nome = use_digitado("usuario-novo-nome", String::new);
     let mut login = use_digitado("usuario-novo-login", String::new);
     let mut email = use_digitado("usuario-novo-email", String::new);
-    let perfil = use_signal(|| Perfil::Vendedor);
+    let perfil = use_digitado("usuario-novo-perfil", || Perfil::Vendedor);
     let mut sorteada = use_context::<Signal<SenhaSorteada>>();
     let mut enviando = use_signal(|| false);
     // com o pedido no ar a folha nao fecha: a senha sorteada so' aparece na resposta
@@ -271,14 +274,18 @@ fn FolhaNovo(aberta: Signal<Aberta>) -> Element {
         };
         let (nome, login) = (nome(), novo.login.clone());
         let gravou = move |c: &UsuarioCriado| {
-            api.esquecer_digitado("usuario-novo-");
             // sem senha na resposta nao acontece (o pedido foi sem senha); a lista mostra o novo
             if let Some(senha) = c.senha.clone() {
-                sorteada.set(SenhaSorteada(Some(Sorteada { nome, login, senha })));
+                sorteada.write().0.push(Sorteada {
+                    propria: false,
+                    nome,
+                    login,
+                    senha,
+                });
             }
         };
         match api
-            .enviar_e::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo, gravou)
+            .gravar_e::<UsuarioCriado, _>(Metodo::Post, "/usuarios", &novo, "usuario-novo-", gravou)
             .await
         {
             Ok(_) => aberta.set(Aberta::Nenhuma),
@@ -450,6 +457,7 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
     };
     let mut erro = use_signal(|| None::<ErroApi>);
     let id = u.id;
+    let propria = id == use_eu().id;
     let nome = u.nome.clone();
     let login = u.login.clone();
     let redefinir = move |_| {
@@ -461,11 +469,12 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
             enviando.set(true);
             erro.set(None);
             let gravou = move |s: &SenhaProvisoria| {
-                sorteada.set(SenhaSorteada(Some(Sorteada {
+                sorteada.write().0.push(Sorteada {
+                    propria,
                     nome,
                     login,
                     senha: s.senha.clone(),
-                })));
+                });
             };
             match api
                 .enviar_e::<SenhaProvisoria, _>(
@@ -506,7 +515,10 @@ fn FolhaRedefinir(u: Usuario, aberta: Signal<Aberta>) -> Element {
 /// A casca a mostra por cima de qualquer tela.
 #[component]
 pub(crate) fn FolhaSenha(s: Sorteada) -> Element {
-    let Sorteada { nome, login, senha } = s;
+    let esta = s.clone();
+    let Sorteada {
+        nome, login, senha, ..
+    } = s;
     let mut sorteada = use_context::<Signal<SenhaSorteada>>();
     // None = nao tentou; Some(false) = o navegador nao deixou copiar
     let copiada = use_signal(|| None::<bool>);
@@ -538,7 +550,10 @@ pub(crate) fn FolhaSenha(s: Sorteada) -> Element {
                     button {
                         class: "botao cheio",
                         id: "ja-anotei",
-                        onclick: move |_| sorteada.set(SenhaSorteada::default()),
+                        onclick: move |_| {
+                            // so' esta: a proxima, se houver, aparece em seguida
+                            sorteada.write().0.retain(|x| *x != esta);
+                        },
                         {t("usuarios.ja_anotei")}
                     }
                 }
@@ -619,7 +634,7 @@ mod testes {
             assert!(!trecho.contains("onclick: move |_| aberta.set"), "{folha}");
         }
         assert_eq!(
-            fonte.matches(".enviar_e::<").count(),
+            fonte.matches(".enviar_e::<").count() + fonte.matches(".gravar_e::<").count(),
             2,
             "a senha espera a folha"
         );

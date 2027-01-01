@@ -261,6 +261,7 @@ estado_do_usuario! {
     eliminada: titular::Eliminada,
     pendentes: api::Pendentes,
     incertos: api::Incertos,
+    no_ar: api::NoAr,
     digitados: digitado::Digitados,
     // a senha e o segredo sorteados aparecem uma vez: a resposta que chega depois de a pessoa sair da tela espera aqui
     senha_sorteada: usuarios::SenhaSorteada,
@@ -278,13 +279,12 @@ impl DoUsuario {
 
     /// Ha' algo que sair (ou recarregar a pagina) perderia.
     pub(crate) fn perderia_algo(self) -> bool {
-        let pessoa = self.pessoa_nova.read();
         !self.digitados.read().vazio()
             || self.edicoes.read().0.values().any(|r| r.mudou())
-            || !(pessoa.nome.trim().is_empty() && pessoa.contato.trim().is_empty())
+            || self.pessoa_nova.read().digitou()
             || self.negocio_novo.read().digitou()
             || self.tarefa_nova.read().digitou()
-            || self.senha_sorteada.read().0.is_some()
+            || !self.senha_sorteada.read().0.is_empty()
             || !self.segredos.read().0.is_empty()
     }
 
@@ -464,7 +464,13 @@ fn App() -> Element {
                         }
                     }
                 },
-                Situacao::Fora { aviso } => rsx! { entrar::Entrar { aviso } },
+                Situacao::Fora { aviso } => rsx! {
+                    entrar::Entrar { aviso }
+                    // quem redefiniu a propria senha so' entra com ela
+                    if let Some(s) = do_usuario.senha_sorteada.read().0.iter().find(|s| s.propria).cloned() {
+                        usuarios::FolhaSenha { s }
+                    }
+                },
                 Situacao::Dentro(eu) if eu.trocar_senha => rsx! { entrar::TrocarSenha { eu } },
                 Situacao::Dentro(_) => rsx! { Router::<Rota> {} },
             }

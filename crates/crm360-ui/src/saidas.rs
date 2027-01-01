@@ -146,9 +146,9 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
     let api = use_api();
     let mut nome = use_digitado("destino-novo-nome", String::new);
     let mut url = use_digitado("destino-novo-url", String::new);
-    let eventos = use_signal(Vec::<String>::new);
-    let mut interna = use_signal(|| false);
-    let mut contato = use_signal(|| false);
+    let eventos = use_digitado("destino-novo-eventos", Vec::<String>::new);
+    let mut interna = use_digitado("destino-novo-interna", || false);
+    let mut contato = use_digitado("destino-novo-contato", || false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut segredos = use_context::<Signal<Segredos>>();
     let mut enviando = use_signal(|| false);
@@ -166,8 +166,7 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
             rede_interna: interna(),
         };
         match api
-            .enviar_e::<DestinoCriado, _>(Metodo::Post, "/saidas", &n, move |c| {
-                api.esquecer_digitado("destino-novo-");
+            .gravar_e::<DestinoCriado, _>(Metodo::Post, "/saidas", &n, "destino-novo-", move |c| {
                 let novo = SegredoNovo {
                     nome: c.destino.nome.clone(),
                     segredo: c.segredo.clone(),
@@ -177,11 +176,7 @@ fn NovoDestinoCartao(recarga: Signal<Recarga>, todos: Vec<EventoAssinavel>) -> E
             })
             .await
         {
-            Ok(_) => {
-                nome.set(String::new());
-                url.set(String::new());
-                recarga.write().0 += 1;
-            }
+            Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -241,8 +236,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
     let eu = use_eu();
     let catalogo = use_context::<Signal<Catalogo>>();
     let id = d.id;
-    // girar o segredo muda a revisao sem reler a lista (relida, o que se digitou no cartao sumiria)
-    let mut rev = use_signal(|| d.rev);
+    let rev = d.rev;
     let chave = use_revisao(&format!("destino-{id}"), d.rev);
     let mut nome = use_digitado(format!("{chave}nome"), || d.nome.clone());
     let mut url = use_digitado(format!("{chave}url"), || d.url.clone());
@@ -282,7 +276,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
             com_contato: contato(),
             rede_interna: interna(),
             ativo: ativo(),
-            rev: rev(),
+            rev,
         };
         match api
             .gravar::<Destino, _>(
@@ -328,17 +322,19 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
                     anterior_ate: Some(g.anterior_ate.clone()),
                 };
                 segredos.write().0.insert(Dono::Destino(id), novo);
+                // a revisao mudou por ela mesma: o que digitou no cartao segue junto
+                api.seguir_revisao(&format!("destino-{id}"), rev, g.rev);
             };
             match api
                 .enviar_e::<SegredoGirado, _>(
                     Metodo::Post,
                     &format!("/saidas/{id}/segredo"),
-                    &Revisao { rev: rev() },
+                    &Revisao { rev },
                     gravou,
                 )
                 .await
             {
-                Ok(g) => rev.set(g.rev),
+                Ok(_) => recarga.write().0 += 1,
                 Err(e) => erro.set(Some(e)),
             }
             girando.set(false);
@@ -352,7 +348,7 @@ fn EditorDestino(d: Destino, todos: Vec<EventoAssinavel>, recarga: Signal<Recarg
         enviando.set(true);
         erro.set(None);
         match api
-            .fazer::<()>(Metodo::Delete, &format!("/saidas/{id}?rev={}", rev()), None)
+            .fazer::<()>(Metodo::Delete, &format!("/saidas/{id}?rev={rev}"), None)
             .await
         {
             Ok(()) => {

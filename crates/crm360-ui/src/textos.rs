@@ -82,6 +82,14 @@ const PT_BR: &[(&str, &str)] = &[
         "O servidor demorou demais para responder. O que você pediu pode ter sido feito: confira antes de repetir.",
     ),
     (
+        "erro.no_ar",
+        "O pedido anterior deste formulário ainda está sendo gravado. Espere a resposta.",
+    ),
+    (
+        "erro.talvez_criado",
+        "A tentativa anterior ficou sem resposta e pode ter gravado. Confira antes: salvar de novo pode criar outro.",
+    ),
+    (
         "data.pela_metade",
         "Falta completar: preencha inteiro, ou apague tudo.",
     ),

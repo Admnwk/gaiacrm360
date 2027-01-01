@@ -76,6 +76,15 @@ impl ErroApi {
         }
     }
 
+    /// Recusado aqui mesmo, sem falar com o servidor.
+    fn local(codigo: &str, texto: &'static str) -> Self {
+        Self {
+            codigo: codigo.into(),
+            mensagem: t(texto).into(),
+            ..Default::default()
+        }
+    }
+
     /// O servidor nao respondeu a tempo: o que foi pedido pode ter sido feito.
     pub(crate) fn demorou() -> Self {
         Self {
@@ -254,9 +263,24 @@ impl Incertos {
         })
     }
 
-    /// Anota como o pedido `qual` terminou. Devolve o erro como a pessoa deve ler: o conflito depois de uma tentativa sem
+    /// O pedido vai sair: ate' a resposta chegar ele e' duvida, mesmo que a tela saia antes. Devolve se ja' era.
+    fn vai_sair(&mut self, qual: &str) -> bool {
+        !self.0.insert(qual.to_string())
+    }
+
+    /// Criar de novo o que ficou sem resposta faria dois: avisa uma vez, e o pedido seguinte vai.
+    fn avisar_antes_de_repetir(&mut self, qual: &str) -> bool {
+        self.0.remove(qual)
+    }
+
+    /// Anota como o pedido `qual` terminou (`duvida` = ja' havia um igual sem resposta). Devolve o erro como a pessoa deve ler: o conflito depois de uma tentativa sem
     /// resposta diz que ela mesma pode ter gravado. Fica anotado ate' gravar ou a tela passar a outra revisao.
-    fn respondido(&mut self, qual: &str, r: Result<String, ErroApi>) -> Result<String, ErroApi> {
+    fn respondido(
+        &mut self,
+        qual: &str,
+        duvida: bool,
+        r: Result<String, ErroApi>,
+    ) -> Result<String, ErroApi> {
         match r {
             Ok(v) => {
                 self.0.remove(qual);
@@ -266,11 +290,18 @@ impl Incertos {
                 self.0.insert(qual.to_string());
                 Err(e)
             }
-            Err(e) if self.0.contains(qual) => Err(e.talvez_nosso()),
-            Err(e) => Err(e),
+            Err(e) if duvida => Err(e.talvez_nosso()),
+            Err(e) => {
+                self.0.remove(qual);
+                Err(e)
+            }
         }
     }
 }
+
+/// Os formularios com o pedido no ar, pelo prefixo das caixas deles.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct NoAr(BTreeSet<String>);
 
 /// O que uma tela pediu para se completar (listas de escolha, sugestoes) e nao chegou. A casca avisa.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -502,11 +533,68 @@ impl Api {
         corpo: &C,
         prefixo: impl Into<String>,
     ) -> Result<T, ErroApi> {
+        self.gravar_e(metodo, caminho, corpo, prefixo, |_: &T| ())
+            .await
+    }
+
+    /// Como [`Self::gravar`], e `gravou` recebe a resposta mesmo que a tela ja' tenha saido. Valem as regras do
+    /// [`Self::criar_e`].
+    pub(crate) async fn gravar_e<T: DeserializeOwned + 'static, C: Serialize>(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &C,
+        prefixo: impl Into<String>,
+        gravou: impl FnOnce(&T) + 'static,
+    ) -> Result<T, ErroApi> {
         let prefixo = prefixo.into();
-        self.enviar_e(metodo, caminho, corpo, move |_: &T| {
-            self.esquecer_digitado(&prefixo);
-        })
+        let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
+        self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
+        let caminho = caminho.to_string();
+        ate_o_fim(
+            async move { self.enviar::<T, _>(metodo, &caminho, &v).await },
+            move |r| {
+                self.terminou(metodo, &prefixo, r.is_ok());
+                if let Ok(g) = r {
+                    gravou(g);
+                }
+            },
+        )
         .await
+    }
+
+    /// Um formulario de cada vez: quem saiu e voltou com o pedido no ar encontra as caixas cheias, e salvar de novo
+    /// criaria outro. O que ficou sem resposta tambem avisa antes de repetir.
+    fn pode_gravar(
+        self,
+        metodo: Metodo,
+        caminho: &str,
+        corpo: &str,
+        prefixo: &str,
+    ) -> Result<(), ErroApi> {
+        let (mut no_ar, mut incertos) = (self.do_usuario.no_ar, self.do_usuario.incertos);
+        if no_ar.peek().0.contains(prefixo) {
+            return Err(ErroApi::local("rede.no_ar", "erro.no_ar"));
+        }
+        let repete = metodo == Metodo::Post
+            && Incertos::qual(metodo, caminho, Some(corpo))
+                .is_some_and(|q| incertos.write().avisar_antes_de_repetir(&q));
+        if repete {
+            return Err(ErroApi::local("rede.talvez_criado", "erro.talvez_criado"));
+        }
+        no_ar.write().0.insert(prefixo.to_string());
+        Ok(())
+    }
+
+    fn terminou(self, metodo: Metodo, prefixo: &str, gravou: bool) {
+        let (mut no_ar, mut digitados) = (self.do_usuario.no_ar, self.do_usuario.digitados);
+        no_ar.write().0.remove(prefixo);
+        match metodo {
+            _ if !gravou => (),
+            // criou: o formulario volta ao comeco. Alterou: a tela fica como esta' ate' reler o registro
+            Metodo::Post => digitados.write().zerar(prefixo),
+            _ => digitados.write().esquecer(prefixo),
+        }
     }
 
     /// Como [`Self::gravar`], quando a resposta nao tem corpo (204).
@@ -518,14 +606,12 @@ impl Api {
         prefixo: impl Into<String>,
     ) -> Result<(), ErroApi> {
         let v = serde_json::to_value(corpo).map_err(|_| ErroApi::rede())?;
-        let (caminho, prefixo) = (caminho.to_string(), prefixo.into());
+        let prefixo = prefixo.into();
+        self.pode_gravar(metodo, caminho, &v.to_string(), &prefixo)?;
+        let caminho = caminho.to_string();
         ate_o_fim(
             async move { self.fazer(metodo, &caminho, Some(&v)).await },
-            move |r| {
-                if r.is_ok() {
-                    self.esquecer_digitado(&prefixo);
-                }
-            },
+            move |r| self.terminou(metodo, &prefixo, r.is_ok()),
         )
         .await
     }
@@ -534,6 +620,18 @@ impl Api {
     pub(crate) fn esquecer_digitado(self, prefixo: &str) {
         let mut digitados = self.do_usuario.digitados;
         digitados.write().esquecer(prefixo);
+    }
+
+    /// Criou: as caixas guardadas com o `prefixo` voltam ao comeco, tambem na tela que se abriu de novo.
+    pub(crate) fn zerar_digitado(self, prefixo: &str) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().zerar(prefixo);
+    }
+
+    /// A pessoa mudou a revisao do registro sem passar pelo formulario dele: o digitado segue para a nova.
+    pub(crate) fn seguir_revisao(self, registro: &str, de: i64, para: i64) {
+        let mut digitados = self.do_usuario.digitados;
+        digitados.write().mudar_revisao(registro, de, para);
     }
 
     /// Ha' algo que sair (ou recarregar a pagina) perderia: rascunho, texto digitado, senha ou segredo por anotar.
@@ -577,8 +675,9 @@ impl Api {
             return self.pedir_de(metodo, caminho, corpo, false).await;
         };
         let mut incertos = self.do_usuario.incertos;
+        let duvida = incertos.write().vai_sair(&qual);
         let r = self.pedir_de(metodo, caminho, corpo, false).await;
-        let r = incertos.write().respondido(&qual, r);
+        let r = incertos.write().respondido(&qual, duvida, r);
         r
     }
 
@@ -812,35 +911,62 @@ mod testes {
         let qual =
             |caminho: &str, corpo: &str| Incertos::qual(Metodo::Put, caminho, Some(corpo)).unwrap();
         let mut i = Incertos::default();
+        // o pedido sai e a resposta chega
+        fn responder(
+            i: &mut Incertos,
+            q: &str,
+            r: Result<String, ErroApi>,
+        ) -> Result<String, ErroApi> {
+            let duvida = i.vai_sair(q);
+            i.respondido(q, duvida, r)
+        }
         let q = qual("/pessoas/7", r#"{"nome":"Ana","rev":3}"#);
         // sem tentativa antes, foi mesmo outra pessoa
-        let e = i.respondido(&q, Err(conflito())).unwrap_err();
+        let e = responder(&mut i, &q, Err(conflito())).unwrap_err();
         assert!(!e.talvez_gravado && e.mensagem != nosso);
         // ficou sem resposta; a pessoa muda mais uma letra e salva de novo sobre a mesma revisao
-        assert!(i.respondido(&q, Err(ErroApi::rede())).is_err());
+        assert!(responder(&mut i, &q, Err(ErroApi::rede())).is_err());
         let q2 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":3}"#);
-        let e = i.respondido(&q2, Err(conflito())).unwrap_err();
+        let e = responder(&mut i, &q2, Err(conflito())).unwrap_err();
         assert!(e.talvez_gravado && e.mensagem == nosso, "{e:?}");
         // tentou outra vez sem recarregar: continua valendo
         assert!(
-            i.respondido(&q2, Err(conflito()))
+            responder(&mut i, &q2, Err(conflito()))
                 .unwrap_err()
                 .talvez_gravado
         );
         // recarregou: a revisao e' outra, e o conflito agora e' de outra pessoa
         let q3 = qual("/pessoas/7", r#"{"nome":"Ana S.","rev":4}"#);
         assert!(
-            !i.respondido(&q3, Err(conflito()))
+            !responder(&mut i, &q3, Err(conflito()))
                 .unwrap_err()
                 .talvez_gravado
         );
         // gravou: esquece
-        assert!(i.respondido(&q, Ok(String::new())).is_ok());
+        assert!(responder(&mut i, &q, Ok(String::new())).is_ok());
         assert!(
-            !i.respondido(&q, Err(conflito()))
+            !responder(&mut i, &q, Err(conflito()))
                 .unwrap_err()
                 .talvez_gravado
         );
+        // a tela saiu no meio do pedido e ninguem viu a resposta: e' duvida do mesmo jeito
+        let q4 = qual("/negocios/9", r#"{"rev":1}"#);
+        i.vai_sair(&q4);
+        assert!(
+            responder(&mut i, &q4, Err(conflito()))
+                .unwrap_err()
+                .talvez_gravado
+        );
+        // criar de novo o que ficou sem resposta avisa uma vez so'
+        let novo = Incertos::qual(Metodo::Post, "/canais", Some(r#"{"nome":"Loja"}"#)).unwrap();
+        assert!(!i.avisar_antes_de_repetir(&novo));
+        assert!(responder(&mut i, &novo, Err(ErroApi::rede())).is_err());
+        assert!(i.avisar_antes_de_repetir(&novo));
+        assert!(!i.avisar_antes_de_repetir(&novo));
+        // o servidor recusou: nada foi criado, nada a avisar
+        let recusa = ErroApi::da_resposta(422, "");
+        assert!(responder(&mut i, &novo, Err(recusa)).is_err());
+        assert!(!i.avisar_antes_de_repetir(&novo));
     }
 
     #[test]

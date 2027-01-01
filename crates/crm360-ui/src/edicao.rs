@@ -317,17 +317,19 @@ impl RascunhoEdicao {
 
     /// As mudancas desta pessoa por cima da ficha de agora (`nova`), que outra pessoa gravou no meio. O que so' um dos
     /// dois mudou fica como ele deixou; onde os dois mudaram a mesma coisa fica o desta pessoa, e o nome do campo volta
-    /// na lista para ela conferir. Se o que ela mudou ja' esta' gravado (a resposta se perdeu), nao sobra nada a salvar.
+    /// na lista para ela conferir. Se o que ela mudou ja' esta' gravado (a resposta se perdeu), nao sobra nada a salvar e
+    /// a lista vem vazia.
     pub(crate) fn sobre(&self, nova: Edicao) -> (Self, Vec<String>) {
         let (antes, meu) = (&self.original, &self.atual);
         let mut fica = nova.clone();
         let mut dos_dois: Vec<String> = Vec::new();
         // os nomes com que a tela mostra os campos
         let pj = meu.tipo == TipoPessoa::Juridica;
+        // o servidor arruma o que grava (espacos, pontuacao): `$mesmo` compara o digitado com o arrumado
         macro_rules! simples {
-            ($($campo:ident: $nome:expr),* $(,)?) => {$(
-                if meu.$campo != antes.$campo {
-                    if nova.$campo != antes.$campo && nova.$campo != meu.$campo {
+            ($($campo:ident, $mesmo:expr, $nome:expr;)*) => {$(
+                if meu.$campo != antes.$campo && !$mesmo(&meu.$campo, &nova.$campo) {
+                    if nova.$campo != antes.$campo {
                         dos_dois.push($nome.to_string());
                     }
                     fica.$campo = meu.$campo.clone();
@@ -335,111 +337,58 @@ impl RascunhoEdicao {
             )*};
         }
         simples! {
-            tipo: t("campo.tipo"),
-            nome: if pj { t("edicao.razao_social") } else { t("novo.nome") },
-            fantasia: if pj { t("edicao.fantasia") } else { t("edicao.apelido") },
-            documento: if pj { t("ficha.cnpj") } else { t("ficha.cpf") },
-            nascimento: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") },
-            estagio: t("campo.estagio"),
-            origem: t("campo.origem"),
-            responsavel_id: t("campo.responsavel_id"),
-            observacao: t("campo.observacao"),
+            tipo, PartialEq::eq, t("campo.tipo");
+            nome, mesmo_texto, if pj { t("edicao.razao_social") } else { t("novo.nome") };
+            fantasia, mesmo_texto, if pj { t("edicao.fantasia") } else { t("edicao.apelido") };
+            documento, mesmo_documento, if pj { t("ficha.cnpj") } else { t("ficha.cpf") };
+            nascimento, PartialEq::eq, if pj { t("ficha.fundacao") } else { t("ficha.nascimento") };
+            estagio, PartialEq::eq, t("campo.estagio");
+            origem, mesmo_texto, t("campo.origem");
+            responsavel_id, PartialEq::eq, t("campo.responsavel_id");
+            observacao, mesma_observacao, t("campo.observacao");
         }
-        if meu.responsavel_id != antes.responsavel_id {
+        if fica.responsavel_id == meu.responsavel_id {
             fica.responsavel_nome = meu.responsavel_nome.clone();
         }
         juntar(&antes.tags, &meu.tags, &mut fica.tags, |a, b| a == b);
-        juntar(
-            &antes.enderecos,
-            &meu.enderecos,
-            &mut fica.enderecos,
-            mesmo_endereco,
-        );
-        let contatos = &mut fica.contatos;
-        // primeiro os que ja' existiam: cada um tem numero, e a mudanca volta para o mesmo
-        for c in &meu.contatos {
-            let Some(era) =
-                c.id.and_then(|id| antes.contatos.iter().find(|a| a.id == Some(id)))
-            else {
-                continue;
-            };
-            if era == c {
-                continue;
-            }
-            match contatos.iter_mut().find(|n| n.id == c.id) {
-                Some(n) => {
-                    if n != era && n != c {
-                        dos_dois.push(nome_do_contato(c.tipo).to_string());
-                    }
-                    *n = c.clone();
-                }
-                // o outro tirou o contato que esta pessoa mudou: volta como contato novo
-                None => contatos.push(Contato {
-                    id: None,
-                    ..c.clone()
-                }),
-            }
+        if juntar_contatos(antes, meu, &mut fica, &mut dos_dois) {
+            dos_dois.push(t("campo.contatos").to_string());
         }
-        contatos.retain(|n| {
-            n.id.is_none()
-                || !antes.contatos.iter().any(|a| a.id == n.id)
-                || meu.contatos.iter().any(|c| c.id == n.id)
-        });
-        for c in meu.contatos.iter().filter(|c| c.id.is_none()) {
-            if !contatos.iter().any(|n| mesmo_contato(n, c)) {
-                contatos.push(c.clone());
-            }
+        if juntar_enderecos(antes, meu, &mut fica) {
+            dos_dois.push(t("campo.enderecos").to_string());
         }
-        // um principal por tipo: vale o que esta pessoa marcou
-        for c in meu.contatos.iter().filter(|c| c.principal) {
-            let era = antes.contatos.iter().any(|a| a.id == c.id && a.principal);
-            if let Some(i) = fica
-                .contatos
-                .iter()
-                .position(|n| mesmo_contato(n, c))
-                .filter(|_| !era)
-            {
-                fica.principal_contato(i);
-            }
-        }
-        if let Some(i) = meu
-            .enderecos
-            .iter()
-            .filter(|e| e.principal && !antes.enderecos.contains(e))
-            .find_map(|e| fica.enderecos.iter().position(|n| mesmo_endereco(n, e)))
-        {
-            fica.principal_endereco(i);
-        }
-        // um vinculo por empresa: o cargo mudado volta para a mesma
-        juntar(
-            &antes.vinculos,
-            &meu.vinculos,
-            &mut fica.vinculos,
-            |a, b| a.empresa_id == b.empresa_id,
-        );
-        for v in meu.vinculos.iter().filter(|v| !antes.vinculos.contains(v)) {
-            if let Some(n) = fica
-                .vinculos
-                .iter_mut()
-                .find(|n| n.empresa_id == v.empresa_id)
-            {
-                n.cargo = v.cargo.clone();
-            }
+        if juntar_vinculos(antes, meu, &mut fica) {
+            dos_dois.push(t("campo.vinculos").to_string());
         }
         for (chave, valor) in meu.campos_mudados() {
-            let era = meu.campos_gravados.get(&chave);
-            if let Some(n) = fica.campos.iter().find(|c| c.chave == chave) {
-                if Some(&n.valor) != era && n.valor != valor {
-                    dos_dois.push(n.rotulo.clone());
+            match nova.campos.iter().find(|c| c.chave == chave) {
+                Some(n) if mesmo_valor(&n.valor, &valor) => (),
+                Some(n) => {
+                    if Some(&n.valor) != meu.campos_gravados.get(&chave) {
+                        dos_dois.push(n.rotulo.clone());
+                    }
+                    fica.mudar_campo(&chave, valor);
                 }
+                // o campo saiu da ficha: o que se digitou nele nao tem onde ficar
+                None => dos_dois.extend(
+                    meu.campos
+                        .iter()
+                        .filter(|c| c.chave == chave)
+                        .map(|c| c.rotulo.clone()),
+                ),
             }
-            fica.mudar_campo(&chave, valor);
         }
         let fica = Self {
             original: nova,
             atual: fica,
         };
         (fica, dos_dois)
+    }
+
+    /// O que a pessoa mudou ja' esta' na ficha de agora.
+    fn ja_gravado(&self, nova: Edicao) -> bool {
+        let (fica, dos_dois) = self.sobre(nova);
+        !fica.mudou() && dos_dois.is_empty()
     }
 }
 
@@ -452,6 +401,192 @@ fn juntar<T: Clone>(antes: &[T], meu: &[T], fica: &mut Vec<T>, mesmo: impl Fn(&T
             fica.push(x.clone());
         }
     }
+}
+
+/// Os contatos: o que ja' existia tem numero, e cada parte dele se junta por si (mudar o rotulo nao traz de volta o
+/// numero antigo). O nome do tipo entra em `dos_dois` quando os dois mudaram a mesma parte; `true` = um tirou o contato
+/// em que o outro mexeu.
+fn juntar_contatos(
+    antes: &Edicao,
+    meu: &Edicao,
+    fica: &mut Edicao,
+    dos_dois: &mut Vec<String>,
+) -> bool {
+    let mut um_tirou = false;
+    for era in &antes.contatos {
+        let meu = meu.contatos.iter().find(|c| c.id == era.id);
+        let dele = fica.contatos.iter().position(|c| c.id == era.id);
+        match (meu, dele) {
+            (None, None) => (),
+            (None, Some(i)) => {
+                let n = fica.contatos.remove(i);
+                um_tirou |= (n.tipo, &n.valor, &n.rotulo) != (era.tipo, &era.valor, &era.rotulo);
+            }
+            (Some(c), None) => {
+                let mexi = (c.tipo, &c.valor, &c.rotulo) != (era.tipo, &era.valor, &era.rotulo);
+                um_tirou |= mexi || (c.principal && !era.principal);
+                if mexi {
+                    fica.contatos.push(Contato {
+                        id: None,
+                        ..c.clone()
+                    });
+                }
+            }
+            (Some(c), Some(i)) => {
+                let n = &mut fica.contatos[i];
+                let mut os_dois = false;
+                if (c.tipo, &c.valor) != (era.tipo, &era.valor) && !mesmo_contato(c, n) {
+                    os_dois |= (n.tipo, &n.valor) != (era.tipo, &era.valor);
+                    (n.tipo, n.valor) = (c.tipo, c.valor.clone());
+                }
+                if c.rotulo != era.rotulo && !mesmo_texto(&c.rotulo, &n.rotulo) {
+                    os_dois |= n.rotulo != era.rotulo;
+                    n.rotulo = c.rotulo.clone();
+                }
+                if os_dois {
+                    dos_dois.push(nome_do_contato(c.tipo).to_string());
+                }
+            }
+        }
+    }
+    for c in meu.contatos.iter().filter(|c| c.id.is_none()) {
+        if !fica.contatos.iter().any(|n| mesmo_contato(n, c)) {
+            fica.contatos.push(c.clone());
+        }
+    }
+    // um principal por tipo: vale o que esta pessoa marcou
+    for c in meu.contatos.iter().filter(|c| c.principal) {
+        if antes.contatos.iter().any(|a| a.id == c.id && a.principal) {
+            continue;
+        }
+        let i = (fica
+            .contatos
+            .iter()
+            .position(|n| n.id.is_some() && n.id == c.id))
+        .or_else(|| fica.contatos.iter().position(|n| mesmo_contato(n, c)));
+        if let Some(i) = i {
+            fica.principal_contato(i);
+        }
+    }
+    um_tirou
+}
+
+/// Os enderecos nao tem numero: cada um se reconhece pelo que diz. `true` = os dois mexeram no mesmo.
+fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
+    let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
+    // um endereco que nem estava la' nem e' meu: o outro pos, ou e' o que ele fez do que estava la'
+    let dele = fica
+        .enderecos
+        .iter()
+        .any(|n| !tem(&antes.enderecos, n) && !tem(&meu.enderecos, n));
+    let sumiu = antes
+        .enderecos
+        .iter()
+        .any(|e| !tem(&meu.enderecos, e) && !tem(&fica.enderecos, e));
+    let quantos = fica.enderecos.len();
+    juntar(
+        &antes.enderecos,
+        &meu.enderecos,
+        &mut fica.enderecos,
+        mesmo_endereco,
+    );
+    let pus = fica.enderecos.len() > quantos;
+    let mut os_dois = sumiu && (dele || pus);
+    let era_o_principal = |e: &Endereco| {
+        antes
+            .enderecos
+            .iter()
+            .any(|a| a.principal && mesmo_endereco(a, e))
+    };
+    if let Some(e) = meu
+        .enderecos
+        .iter()
+        .find(|e| e.principal && !era_o_principal(e))
+    {
+        match fica.enderecos.iter().position(|n| mesmo_endereco(n, e)) {
+            Some(i) => fica.principal_endereco(i),
+            None => os_dois = true,
+        }
+    }
+    os_dois
+}
+
+/// Um vinculo por empresa: o cargo mudado volta para a mesma. `true` = os dois mexeram no mesmo.
+fn juntar_vinculos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
+    let mut os_dois = false;
+    juntar(
+        &antes.vinculos,
+        &meu.vinculos,
+        &mut fica.vinculos,
+        |a, b| a.empresa_id == b.empresa_id,
+    );
+    for v in &meu.vinculos {
+        let era = antes.vinculos.iter().find(|a| a.empresa_id == v.empresa_id);
+        if era.is_some_and(|a| a.cargo == v.cargo) {
+            continue;
+        }
+        match fica
+            .vinculos
+            .iter_mut()
+            .find(|n| n.empresa_id == v.empresa_id)
+        {
+            Some(n) if mesmo_texto(&n.cargo, &v.cargo) => (),
+            Some(n) => {
+                os_dois |= era.is_none_or(|a| a.cargo != n.cargo);
+                n.cargo = v.cargo.clone();
+            }
+            // o outro tirou o vinculo em que esta pessoa mudou o cargo
+            None => {
+                os_dois = true;
+                fica.vinculos.push(v.clone());
+            }
+        }
+    }
+    os_dois
+}
+
+/// O mesmo texto de uma linha: o servidor tira os espacos que sobram.
+fn mesmo_texto(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+fn mesma_observacao(a: &str, b: &str) -> bool {
+    a.trim() == b.trim()
+}
+
+/// O mesmo CPF ou CNPJ (que tem letra), com ou sem a pontuacao.
+fn mesmo_documento(a: &str, b: &str) -> bool {
+    let limpo = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect()
+    };
+    limpo(a) == limpo(b)
+}
+
+/// O mesmo valor de campo customizado: "R$ 1.500" digitado volta "1500,00".
+fn mesmo_valor(a: &str, b: &str) -> bool {
+    let numero = |s: &str| -> Option<(String, String)> {
+        let s: String = s
+            .trim()
+            .trim_start_matches("R$")
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '.')
+            .collect();
+        let (inteiro, resto) = s.split_once(',').unwrap_or((&s, ""));
+        let so_numero = |p: &str| p.chars().all(|c| c.is_ascii_digit());
+        let sem_sinal = inteiro.trim_start_matches('-');
+        if sem_sinal.is_empty() || !so_numero(sem_sinal) || !so_numero(resto) {
+            return None;
+        }
+        let sinal = if inteiro.starts_with('-') { "-" } else { "" };
+        Some((
+            format!("{sinal}{}", sem_sinal.trim_start_matches('0')),
+            resto.trim_end_matches('0').to_string(),
+        ))
+    };
+    mesmo_texto(a, b) || numero(a).is_some_and(|n| Some(n) == numero(b))
 }
 
 /// O mesmo telefone ou e-mail, com ou sem a mascara que o servidor poe.
@@ -659,10 +794,11 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
     // a ficha mudou no servidor e o que esta pessoa tinha mudado ja' esta' la' (a resposta do Salvar se perdeu)
     let ja_gravado = use_hook(|| {
         let agora = base.peek().clone();
-        let feito =
-            rascunhos.peek().0.get(&id).is_some_and(|r| {
-                r.mudou() && r.original.rev != agora.rev && !r.sobre(agora).0.mudou()
-            });
+        let feito = rascunhos
+            .peek()
+            .0
+            .get(&id)
+            .is_some_and(|r| r.mudou() && r.original.rev != agora.rev && r.ja_gravado(agora));
         if feito {
             let mut w = rascunhos;
             w.write().0.remove(&id);
@@ -864,10 +1000,14 @@ fn Formulario(f: DadosFicha, recarregar: Callback<()>) -> Element {
                                 readonly: ed.mascarado, value: "{ed.documento}",
                                 oninput: move |v| mexer(rascunhos, base, |e| e.documento = v.value()) }
                         }
-                        Campo { rotulo: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") }, erro: do_campo("nascimento"),
-                            input { id: "ed-nascimento", r#type: if ed.mascarado { "text" } else { "date" }, "data-campo": "nascimento",
-                                readonly: ed.mascarado, value: "{ed.nascimento}",
-                                oninput: move |v| mexer(rascunhos, base, |e| e.nascimento = v.value()) }
+                        Campo { rotulo: if pj { t("ficha.fundacao") } else { t("ficha.nascimento") }, erro: None,
+                            if ed.mascarado {
+                                input { id: "ed-nascimento", readonly: true, value: "{ed.nascimento}" }
+                            } else {
+                                crate::datas::CaixaData { id: "ed-nascimento", campo: "nascimento", valor: ed.nascimento.clone(),
+                                    erro: do_campo("nascimento"),
+                                    ao_mudar: move |v: String| mexer(rascunhos, base, |e| e.nascimento = v) }
+                            }
                         }
                     }
                     if ed.mascarado {
@@ -1668,6 +1808,89 @@ mod testes {
     }
 
     #[test]
+    fn o_que_o_servidor_arrumou_ao_gravar_nao_parece_mudanca_de_outro() {
+        let mut f = ficha(TipoPessoa::Fisica);
+        f.campos = vec![ValorCampo {
+            id: 1,
+            chave: "limite".into(),
+            rotulo: "Limite".into(),
+            ..ValorCampo::default()
+        }];
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
+        r.atual.nome = " Helena  Lima ".into();
+        r.atual.documento = "111.444.777-35".into();
+        r.atual.observacao = "ligar\n".into();
+        r.atual.vinculos[0].cargo = "Gerente ".into();
+        r.atual.mudar_campo("limite", "R$ 1.500".into());
+        f.pessoa.rev = 5;
+        f.pessoa.nome = "Helena Lima".into();
+        f.pessoa.documento = "11144477735".into();
+        f.pessoa.observacao = "ligar".into();
+        f.vinculos[0].cargo = "Gerente".into();
+        f.campos[0].valor = "1500,00".into();
+        assert!(
+            r.ja_gravado(Edicao::da_ficha(&f)),
+            "{:?}",
+            r.sobre(Edicao::da_ficha(&f))
+        );
+        f.campos[0].valor = "1500,01".into();
+        assert!(!r.ja_gravado(Edicao::da_ficha(&f)));
+        // o campo saiu da ficha: nao se diz que gravou
+        f.campos.clear();
+        assert!(!r.ja_gravado(Edicao::da_ficha(&f)));
+    }
+
+    #[test]
+    fn os_dois_mexeram_no_mesmo_endereco() {
+        let casa = |numero: &str, principal| Endereco {
+            logradouro: "Rua A".into(),
+            numero: numero.into(),
+            principal,
+            ..Endereco::default()
+        };
+        let com = |lista: Vec<Endereco>, rev| {
+            let mut f = ficha(TipoPessoa::Fisica);
+            f.pessoa.rev = rev;
+            f.enderecos = lista;
+            Edicao::da_ficha(&f)
+        };
+        let antes = vec![casa("1", true), casa("2", false)];
+        let caso = |meu: Vec<Endereco>, nova: Vec<Endereco>| {
+            let mut r = RascunhoEdicao::novo(com(antes.clone(), 4));
+            r.atual.enderecos = meu;
+            let gravou = r.ja_gravado(com(nova.clone(), 5));
+            let (r, dos_dois) = r.sobre(com(nova, 5));
+            let ficou: Vec<(String, bool)> = (r.atual.enderecos.into_iter())
+                .map(|e| (e.numero, e.principal))
+                .collect();
+            (gravou, dos_dois.len(), ficou)
+        };
+        let n = |x: &str, p| (x.to_string(), p);
+        // tirei o 2 e o outro corrigiu o 2
+        let (gravou, avisos, _) = caso(
+            vec![casa("1", true)],
+            vec![casa("1", true), casa("22", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        // pus o 2 como principal e o outro corrigiu o 2
+        let (gravou, avisos, _) = caso(
+            vec![casa("1", false), casa("2", true)],
+            vec![casa("1", true), casa("22", false)],
+        );
+        assert_eq!((gravou, avisos), (false, 1));
+        // so' o principal, e o outro nao mexeu
+        let (gravou, avisos, ficou) = caso(vec![casa("1", false), casa("2", true)], antes.clone());
+        assert_eq!((gravou, avisos), (false, 0));
+        assert_eq!(ficou, [n("1", false), n("2", true)]);
+        // corrigi o 2 e a resposta se perdeu
+        let meu = vec![casa("1", true), casa("3", false)];
+        assert_eq!(caso(meu.clone(), meu.clone()).0, true);
+        // corrigimos o 2, cada um de um jeito
+        let (gravou, avisos, _) = caso(meu, vec![casa("1", true), casa("22", false)]);
+        assert_eq!((gravou, avisos), (false, 1));
+    }
+
+    #[test]
     fn os_dois_mexeram_no_mesmo_contato_e_no_mesmo_campo() {
         let mut f = ficha(TipoPessoa::Fisica);
         f.campos = vec![ValorCampo {
@@ -1701,11 +1924,26 @@ mod testes {
             .collect();
         assert_eq!(principais, ["34 95555-0000"]);
 
-        // o outro apagou o contato que eu mudei: ele volta como contato novo
+        // mudar so' o rotulo, ou so' o principal, nao traz de volta o numero que o outro corrigiu
+        let mut antes = f.clone();
+        antes.contatos[0].valor = "(34) 90000-0000".into();
+        let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&antes));
+        r.atual.contatos[0].rotulo = "recado".into();
+        r.atual
+            .contatos
+            .push(novo_contato(TipoContato::Telefone, "34 95555-0000"));
+        r.atual.principal_contato(2);
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(r.atual.contatos[0].valor, "(34) 94444-0000");
+        assert_eq!(r.atual.contatos[0].rotulo, "recado");
+        assert!(dos_dois.is_empty(), "{dos_dois:?}");
+
+        // o outro apagou o contato que eu mudei: ele volta como contato novo, e a tela diz
         let mut r = RascunhoEdicao::novo(Edicao::da_ficha(&f));
         r.atual.contatos[0].rotulo = "recado".into();
         f.contatos.remove(0);
-        let (r, _) = r.sobre(Edicao::da_ficha(&f));
+        let (r, dos_dois) = r.sobre(Edicao::da_ficha(&f));
+        assert_eq!(dos_dois, [t("campo.contatos")]);
         let volta = r
             .atual
             .contatos

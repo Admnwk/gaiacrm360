@@ -358,15 +358,13 @@ pub(crate) fn FolhaLote(filtro: Filtro, feito: Callback<()>, fechar: Callback<()
                                 div { class: "lado-a-lado",
                                     label { class: "campo",
                                         span { class: "so-leitor", {t("tarefa.dia")} }
-                                        input { id: "lote-dia", r#type: "date", "data-campo": "dia", min: "{hoje}", value: "{rr.dia}",
-                                            oninput: move |ev| r.write().dia = ev.value() }
-                                        if let Some(m) = do_campo("dia") { small { class: "erro-campo", "{m}" } }
+                                        crate::datas::CaixaData { id: "lote-dia", campo: "dia", min: hoje.to_string(), valor: rr.dia.clone(),
+                                            erro: do_campo("dia"), ao_mudar: move |v| r.write().dia = v }
                                     }
                                     label { class: "campo",
                                         span { {t("tarefa.hora")} }
-                                        input { id: "lote-hora", r#type: "time", "data-campo": "hora", value: "{rr.hora}",
-                                            oninput: move |ev| r.write().hora = ev.value() }
-                                        if let Some(m) = do_campo("hora") { small { class: "erro-campo", "{m}" } }
+                                        crate::datas::CaixaData { id: "lote-hora", campo: "hora", hora: true, valor: rr.hora.clone(),
+                                            erro: do_campo("hora"), ao_mudar: move |v| r.write().hora = v }
                                     }
                                 }
                             }

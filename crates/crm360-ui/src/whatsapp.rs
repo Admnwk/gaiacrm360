@@ -39,9 +39,14 @@ pub(crate) fn contagem(texto: &str, max: i64) -> String {
 #[component]
 pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callback<()>) -> Element {
     let api = use_api();
-    let mut modelo = use_digitado(format!("whatsapp-{pessoa_id}-modelo"), || None::<i64>);
-    let mut contato = use_signal(|| None::<i64>);
-    let mut texto = use_digitado(format!("whatsapp-{pessoa_id}-texto"), String::new);
+    // so' se guarda o que a pessoa escreveu, com o modelo e o numero escolhidos: o texto que o modelo poe na caixa muda
+    // com ele (um preco corrigido), e nao ha' o que perder
+    let seu_texto = use_digitado(format!("whatsapp-{pessoa_id}-texto"), String::new);
+    let seu_modelo = use_digitado(format!("whatsapp-{pessoa_id}-modelo"), || None::<i64>);
+    let seu_numero = use_digitado(format!("whatsapp-{pessoa_id}-numero"), || None::<i64>);
+    let mut modelo = use_signal(|| *seu_modelo.peek());
+    let mut contato = use_signal(|| *seu_numero.peek());
+    let mut texto = use_signal(|| seu_texto.peek().clone());
     let mut aberta = use_signal(|| None::<ConversaAberta>);
     let mut bloqueada = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -63,6 +68,40 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             if contato.peek().is_none() {
                 contato.set(p.numeros.first().map(|n| n.contato_id));
             }
+        }
+    });
+    let do_modelo = move || match &*previa.read() {
+        Some(Ok(p)) if p.modelo_id == modelo() => Some(p.texto.clone()),
+        _ => None,
+    };
+    use_effect(move || {
+        let (agora, m, n) = (texto(), modelo(), contato());
+        let Some(do_modelo) = do_modelo() else {
+            return;
+        };
+        let (mut seu_texto, mut seu_modelo, mut seu_numero) = (seu_texto, seu_modelo, seu_numero);
+        let escreveu = !agora.trim().is_empty() && agora != do_modelo;
+        let (agora, m, n) = if escreveu {
+            (agora, m, n)
+        } else {
+            Default::default()
+        };
+        if *seu_texto.peek() != agora {
+            seu_texto.set(agora);
+        }
+        if *seu_modelo.peek() != m {
+            seu_modelo.set(m);
+        }
+        if *seu_numero.peek() != n {
+            seu_numero.set(n);
+        }
+    });
+    // registrou enquanto a pessoa estava noutra tela: a caixa aberta de novo nao repete o que ja' foi
+    use_effect(move || {
+        let foi = seu_texto.read().is_empty();
+        let ficou = texto.peek().clone();
+        if foi && !ficou.trim().is_empty() && do_modelo().is_some_and(|m| m != ficou) {
+            texto.set(String::new());
         }
     });
     let p = match &*previa.read() {
@@ -87,15 +126,15 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
             texto: texto(),
         };
         match api
-            .enviar::<ConversaAberta, _>(
+            .gravar::<ConversaAberta, _>(
                 Metodo::Post,
                 &format!("/pessoas/{pessoa_id}/whatsapp"),
                 &pedido,
+                format!("whatsapp-{pessoa_id}-"),
             )
             .await
         {
             Ok(r) => {
-                api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
                 bloqueada.set(!crate::plataforma::abrir_fora(&r.url));
                 aberta.set(Some(r));
             }
@@ -468,7 +507,7 @@ fn NovoModeloForm(
     let api = use_api();
     let primeira = finalidades.first().map_or(0, |f| f.0);
     let mut nome = use_digitado("modelo-novo-nome", String::new);
-    let mut finalidade = use_signal(|| primeira);
+    let mut finalidade = use_digitado("modelo-novo-finalidade", || primeira);
     let mut corpo = use_digitado("modelo-novo-corpo", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -487,11 +526,7 @@ fn NovoModeloForm(
             .gravar::<Value, _>(Metodo::Post, "/modelos", &pedido, "modelo-novo-")
             .await
         {
-            Ok(_) => {
-                nome.set(String::new());
-                corpo.set(String::new());
-                mudou.call(());
-            }
+            Ok(_) => mudou.call(()),
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);

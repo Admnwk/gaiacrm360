@@ -49,6 +49,8 @@ pub(crate) struct RascunhoTarefa {
     pub(crate) hora: String,
     /// `None` = quem esta logado.
     pub(crate) responsavel: Option<i64>,
+    /// A tarefa gravada, como abriu para editar.
+    como_veio: Option<Box<RascunhoTarefa>>,
 }
 
 impl RascunhoTarefa {
@@ -78,6 +80,15 @@ impl RascunhoTarefa {
             dia: t.dia.clone(),
             hora: t.hora.clone(),
             responsavel: Some(t.responsavel_id),
+            como_veio: None,
+        }
+        .lembrando_como_veio()
+    }
+
+    fn lembrando_como_veio(self) -> Self {
+        Self {
+            como_veio: Some(Box::new(self.clone())),
+            ..self
         }
     }
 
@@ -91,9 +102,19 @@ impl RascunhoTarefa {
         }
     }
 
-    /// A pessoa ja' escreveu alguma coisa na tarefa nova (a editada vem preenchida com o gravado e nao conta).
+    /// A pessoa ja' escreveu alguma coisa na tarefa nova, ou mudou a que esta' editando.
     pub(crate) fn digitou(&self) -> bool {
-        self.editando.is_none() && !(self.titulo.trim().is_empty() && self.hora.is_empty())
+        match &self.como_veio {
+            Some(antes) => {
+                let agora = Self {
+                    como_veio: None,
+                    busca: String::new(),
+                    ..self.clone()
+                };
+                agora != **antes
+            }
+            None => !(self.titulo.trim().is_empty() && self.hora.is_empty()),
+        }
     }
 
     /// Os campos a corrigir antes de mandar (campo, chave do texto) e a hora arrumada.
@@ -363,13 +384,20 @@ fn erro_do(campo: &str, local: &[(&str, &str)], servidor: Option<&ErroApi>) -> O
     servidor.and_then(|e| e.do_campo(campo)).map(str::to_string)
 }
 
-/// Abre a folha com o rascunho dado (troca o que estava).
+/// Abre a folha com o rascunho dado (troca o que estava). Fechada com mudancas por salvar, a mesma tarefa na mesma
+/// revisao reabre com elas.
 pub(crate) fn abrir_folha(
     mut folha: Signal<FolhaTarefa>,
     mut rascunho: Signal<RascunhoTarefa>,
     novo: RascunhoTarefa,
 ) {
-    rascunho.set(novo);
+    let continua = {
+        let r = rascunho.peek();
+        r.editando.is_some() && r.editando == novo.editando && r.digitou()
+    };
+    if !continua {
+        rascunho.set(novo);
+    }
     folha.set(FolhaTarefa(true));
 }
 
@@ -571,28 +599,27 @@ pub(crate) fn Folha() -> Element {
                     div { class: "lado-a-lado",
                         label { class: "campo",
                             span { class: "so-leitor", {t("tarefa.dia")} }
-                            input {
+                            crate::datas::CaixaData {
                                 id: "tarefa-dia",
-                                r#type: "date",
-                                "data-campo": "dia",
-                                min: "{hoje}",
-                                value: "{r.dia}",
-                                oninput: move |ev| rascunho.write().dia = ev.value(),
+                                campo: "dia",
+                                min: hoje.to_string(),
+                                valor: r.dia.clone(),
+                                erro: erro_de("dia"),
+                                ao_mudar: move |v| rascunho.write().dia = v,
                             }
                             if !escolhido.is_empty() { small { class: "legenda", id: "dia-escolhido", "{escolhido}" } }
-                            if let Some(m) = erro_de("dia") { small { class: "erro-campo", "{m}" } }
                         }
                         label { class: "campo",
                             span { {t("tarefa.hora")} }
-                            input {
+                            crate::datas::CaixaData {
                                 id: "tarefa-hora",
-                                r#type: "time",
-                                "data-campo": "hora",
-                                value: "{r.hora}",
-                                oninput: move |ev| rascunho.write().hora = ev.value(),
+                                campo: "hora",
+                                hora: true,
+                                valor: r.hora.clone(),
+                                erro: erro_de("hora"),
+                                ao_mudar: move |v| rascunho.write().hora = v,
                             }
                             small { class: "legenda", {t("tarefa.hora_dica")} }
-                            if let Some(m) = erro_de("hora") { small { class: "erro-campo", "{m}" } }
                         }
                     }
                 }

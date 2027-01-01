@@ -712,7 +712,20 @@ fn Nota(id: i64, recarregar: Callback<()>) -> Element {
     let mut texto = use_digitado(format!("nota-{id}-texto"), String::new);
     let digitados = use_context::<Signal<Digitados>>();
     // o meio fica escolhido depois de gravar: quem registra uma ligacao costuma registrar outra
-    let mut meio = use_signal(TipoRegistro::default);
+    let guardado = use_digitado(format!("nota-{id}-meio"), TipoRegistro::default);
+    let mut meio = use_signal(|| *guardado.peek());
+    use_effect(move || {
+        // o meio so' se guarda com texto na caixa: sozinho, nao ha' o que perder
+        let agora = if texto.read().trim().is_empty() {
+            TipoRegistro::default()
+        } else {
+            meio()
+        };
+        if *guardado.peek() != agora {
+            let mut guardado = guardado;
+            guardado.set(agora);
+        }
+    });
     let mut enviando = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
 

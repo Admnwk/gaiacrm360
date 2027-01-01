@@ -456,7 +456,7 @@ fn TermoVigente(termo: Termo, fuso: i32) -> Element {
 fn NovaFinalidadeForm(recarga: Signal<Recarga>) -> Element {
     let api = use_api();
     let mut nome = use_digitado("finalidade-nova-nome", String::new);
-    let base = use_signal(|| BaseLegal::Consentimento);
+    let base = use_digitado("finalidade-nova-base", || BaseLegal::Consentimento);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let criar = move |_| async move {
@@ -474,10 +474,7 @@ fn NovaFinalidadeForm(recarga: Signal<Recarga>) -> Element {
             .gravar::<Finalidade, _>(Metodo::Post, "/finalidades", &n, "finalidade-nova-")
             .await
         {
-            Ok(_) => {
-                nome.set(String::new());
-                recarga.write().0 += 1;
-            }
+            Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);
@@ -682,7 +679,7 @@ fn EditorFinalidade(f: Finalidade, recarga: Signal<Recarga>) -> Element {
 fn PublicarTermo(finalidade_id: i64, versao_atual: i64, recarga: Signal<Recarga>) -> Element {
     let api = use_api();
     let mut texto = use_digitado(format!("termo-{finalidade_id}-texto"), String::new);
-    let mut pede_renovar = use_signal(|| false);
+    let mut pede_renovar = use_digitado(format!("termo-{finalidade_id}-renovar"), || false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let publicar = move |_| async move {
@@ -705,10 +702,7 @@ fn PublicarTermo(finalidade_id: i64, versao_atual: i64, recarga: Signal<Recarga>
             )
             .await
         {
-            Ok(_) => {
-                texto.set(String::new());
-                recarga.write().0 += 1;
-            }
+            Ok(_) => recarga.write().0 += 1,
             Err(e) => erro.set(Some(e)),
         }
         enviando.set(false);

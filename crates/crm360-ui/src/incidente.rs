@@ -211,7 +211,7 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
             ocorrido_em: ocorrido(),
             chave_pedido: String::new(),
         };
-        let gravou = move |_: &Incidente| api.esquecer_digitado("incidente-novo-");
+        let gravou = move |_: &Incidente| api.zerar_digitado("incidente-novo-");
         match api.criar_e::<Incidente, _>("/incidentes", &n, gravou).await {
             Ok(i) => {
                 nav.push(Rota::IncidenteDetalhe { id: i.id });
@@ -237,14 +237,14 @@ fn NovoIncidenteForm(enviando: Signal<bool>, cancelar: Callback<()>) -> Element 
             div { class: "grade g2",
                 label { class: "campo",
                     span { {t("incidente.campo.conhecido_em")} }
-                    input { r#type: "date", id: "conhecido-incidente", "data-campo": "conhecido_em", max: "{hoje}", value: "{conhecido}", oninput: move |ev| conhecido.set(ev.value()) }
+                    crate::datas::CaixaData { id: "conhecido-incidente", campo: "conhecido_em", max: hoje.clone(), valor: conhecido(),
+                        erro: erro_de("conhecido_em"), ao_mudar: move |v| conhecido.set(v) }
                     span { class: "legenda", {t("incidente.conhecido_explica")} }
-                    if let Some(m) = erro_de("conhecido_em") { span { class: "erro-campo", "{m}" } }
                 }
                 label { class: "campo",
                     span { {t("incidente.campo.ocorrido_em")} }
-                    input { r#type: "date", id: "ocorrido-incidente", "data-campo": "ocorrido_em", max: "{hoje}", value: "{ocorrido}", oninput: move |ev| ocorrido.set(ev.value()) }
-                    if let Some(m) = erro_de("ocorrido_em") { span { class: "erro-campo", "{m}" } }
+                    crate::datas::CaixaData { id: "ocorrido-incidente", campo: "ocorrido_em", max: hoje.clone(), valor: ocorrido(),
+                        erro: erro_de("ocorrido_em"), ao_mudar: move |v| ocorrido.set(v) }
                 }
             }
             if let Some(e) = erro() { if e.campos.is_empty() { Falha { erro: e } } }
@@ -263,21 +263,26 @@ fn ControladorForm(fechar: Callback<()>) -> Element {
     let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
     // a revisao que acabou de ser gravada: o aviso aparece no formulario ja' montado sobre ela
     let salvo = use_signal(|| None::<i64>);
+    // a resposta do Salvar ja' e' o gravado: vale sem reler, e a leitura que falhasse depois pareceria falha de gravar
+    let gravado = use_signal(|| None::<ConfigIncidente>);
     let atual = use_resource(move || async move {
         recarga();
         api.ler::<ConfigIncidente>("/controlador").await
     });
-    let estado = atual.read().clone();
+    let estado = match gravado() {
+        Some(c) => Some(Ok(c)),
+        None => atual.read().clone(),
+    };
     match estado {
         None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
         Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
             div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro, salvo }
+            ControladorCampos { c: ConfigIncidente::default(), fechar, recarga, erro, salvo, gravado }
         },
         Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
         Some(Ok(c)) => rsx! {
             for c in [c] {
-                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro, salvo }
+                ControladorCampos { key: "{c.rev}", c, fechar, recarga, erro, salvo, gravado }
             }
         },
     }
@@ -290,6 +295,7 @@ fn ControladorCampos(
     recarga: Signal<u32>,
     erro: Signal<Option<ErroApi>>,
     salvo: Signal<Option<i64>>,
+    gravado: Signal<Option<ConfigIncidente>>,
 ) -> Element {
     let api = use_api();
     let chave = use_revisao("incidente-controlador", c.rev);
@@ -299,7 +305,7 @@ fn ControladorCampos(
     let mut encarregado = use_digitado(format!("{chave}encarregado"), || c.encarregado.clone());
     let mut contato = use_digitado(format!("{chave}contato"), || c.contato_encarregado.clone());
     let mut feriados = use_digitado(format!("{chave}feriados"), || c.feriados.join("\n"));
-    let (mut recarga, mut erro, mut salvo) = (recarga, erro, salvo);
+    let (mut recarga, mut erro, mut salvo, mut gravado) = (recarga, erro, salvo, gravado);
     let mut enviando = use_signal(|| false);
     let rev = c.rev;
     let salvar = move |_| async move {
@@ -327,13 +333,14 @@ fn ControladorCampos(
             .gravar::<ConfigIncidente, _>(Metodo::Put, "/controlador", &n, "incidente-controlador-")
             .await
         {
-            // o que voltou e' o gravado (arrumado): a recarga monta o formulario sobre ele
+            // o que voltou e' o gravado (arrumado): o formulario nasce de novo sobre ele
             Ok(c) => {
                 salvo.set(Some(c.rev));
-                recarga += 1;
+                gravado.set(Some(c));
             }
             Err(e) => {
                 if e.status == 409 {
+                    gravado.set(None);
                     recarga += 1;
                 }
                 erro.set(Some(e));
@@ -1131,13 +1138,13 @@ fn PassoForm(
             if com_data {
                 label { class: "campo",
                     span { {t("incidente.campo.em")} }
-                    input { r#type: "date", id: "em-passo", "data-campo": "em", max: "{hoje}", value: "{em}", oninput: move |ev| em.set(ev.value()) }
+                    crate::datas::CaixaData { id: "em-passo", campo: "em", max: hoje.clone(), valor: em(),
+                        erro: erro_de("em"), ao_mudar: move |v| em.set(v) }
                     if let Some(p) = prazo.as_deref() {
                         span { class: if atrasado { "legenda t-perigo" } else { "legenda" }, id: "prazo-passo",
                             {t("incidente.ate").replace("{dia}", &data_do_dia(p))}
                         }
                     }
-                    if let Some(m) = erro_de("em") { span { class: "erro-campo", "{m}" } }
                 }
             }
             if tipo == TipoPasso::ComunicadoAnpd {

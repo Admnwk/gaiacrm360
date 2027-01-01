@@ -254,6 +254,8 @@ pub(crate) fn ServidorDeEmail() -> Element {
     let (recarga, erro) = (use_signal(|| 0u32), use_signal(|| None::<ErroApi>));
     // a revisao que acabou de ser gravada: o aviso aparece no formulario ja' montado sobre ela
     let ok = use_signal(|| None::<i64>);
+    // a resposta do Salvar ja' e' o gravado: vale sem reler, e a leitura que falhasse depois pareceria falha de gravar
+    let gravado = use_signal(|| None::<ConfigEmail>);
     let config = use_resource(move || async move {
         recarga();
         api.ler::<ConfigEmail>("/email/config").await
@@ -265,7 +267,10 @@ pub(crate) fn ServidorDeEmail() -> Element {
             }
         };
     }
-    let estado = config.read().clone();
+    let estado = match gravado() {
+        Some(c) => Some(Ok(c)),
+        None => config.read().clone(),
+    };
     rsx! {
         div { class: "cabeca quebra",
             div {
@@ -278,12 +283,12 @@ pub(crate) fn ServidorDeEmail() -> Element {
             None => rsx! { div { class: "cartao suave", {t("geral.carregando")} } },
             Some(Err(e)) if e.codigo == ILEGIVEL => rsx! {
                 div { class: "cartao", Falha { erro: e } p { class: "legenda", {t("geral.refazer_config")} } }
-                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro, ok }
+                EditorEmail { c: ConfigEmail::default(), refazer: true, recarga, erro, ok, gravado }
             },
             Some(Err(e)) => rsx! { div { class: "cartao", Falha { erro: e } } },
             Some(Ok(c)) => rsx! {
                 for c in [c] {
-                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro, ok }
+                    EditorEmail { key: "{c.rev}", c, refazer: false, recarga, erro, ok, gravado }
                 }
             },
         }
@@ -298,6 +303,7 @@ fn EditorEmail(
     recarga: Signal<u32>,
     erro: Signal<Option<ErroApi>>,
     ok: Signal<Option<i64>>,
+    gravado: Signal<Option<ConfigEmail>>,
 ) -> Element {
     let api = use_api();
     let chave = use_revisao("email", c.rev);
@@ -316,7 +322,7 @@ fn EditorEmail(
     let mut hora_resumo = use_digitado(format!("{chave}hora_resumo"), || c.hora_resumo);
     let mut endereco = use_digitado(format!("{chave}endereco"), || c.endereco.clone());
     let gravada = use_signal(|| c.clone());
-    let (mut recarga, mut erro, mut ok) = (recarga, erro, ok);
+    let (mut recarga, mut erro, mut ok, mut gravado) = (recarga, erro, ok, gravado);
     let mut resultado = use_signal(|| None::<Result<TesteEmail, ErroApi>>);
     let mut enviando = use_signal(|| false);
     let pedido = move || SalvaEmail {
@@ -344,13 +350,14 @@ fn EditorEmail(
             .gravar::<ConfigEmail, _>(Metodo::Put, "/email/config", &pedido(), "email-")
             .await
         {
-            // o que voltou e' o gravado (arrumado): a recarga monta o formulario sobre ele
+            // o que voltou e' o gravado (arrumado): o formulario nasce de novo sobre ele
             Ok(g) => {
                 ok.set(Some(g.rev));
-                recarga += 1;
+                gravado.set(Some(g));
             }
             Err(e) => {
                 if e.status == 409 {
+                    gravado.set(None);
                     recarga += 1;
                 }
                 erro.set(Some(e));
