@@ -492,7 +492,7 @@ fn que_endereco_era(antes: &[Endereco], lista: &[Endereco]) -> Vec<(usize, usize
 }
 
 /// Como [`que_endereco_era`], na lista que o servidor devolve com o principal na frente: ali o lugar nao diz nada. Alem
-/// do igual, so' casa o par certo: o unico corrigido na mesma rua ou no mesmo CEP. Na duvida nao casa.
+/// do igual, so' casa o que parece correcao: o unico mudado na mesma rua ou no mesmo CEP. Na duvida nao casa.
 fn o_que_o_outro_fez(antes: &[Endereco], nova: &[Endereco]) -> Vec<(usize, usize)> {
     let tem = |lista: &[Endereco], x: &Endereco| lista.iter().any(|y| mesmo_endereco(x, y));
     let perto = |a: &Endereco, b: &Endereco| {
@@ -541,7 +541,13 @@ fn juntar_enderecos(antes: &Edicao, meu: &Edicao, fica: &mut Edicao) -> bool {
         (None, None) => meu_principal
             .filter(|e| tem(&fica.enderecos, e))
             .map(|e| (e, None)),
-        (Some(minha), None) => Some(minha),
+        (Some(minha), None) => {
+            // o principal dele tem outro texto: parece a correcao do que ja' era, mas pode ser um endereco que ele escolheu
+            os_dois |= nova
+                .iter()
+                .any(|e| e.principal && !tem(antes, e) && !mesmo_endereco(e, &minha.0));
+            Some(minha)
+        }
         // cada um escolheu o seu: fica o desta pessoa, com o aviso
         (Some((e, era)), Some((d, era_dele))) => {
             let o_mesmo = mesmo_endereco(&e, &d) || (era.is_some() && era == era_dele);
@@ -2138,6 +2144,11 @@ mod testes {
             (vec![casa("1", true), casa("3", false), longe], "1"),
             // um so' no lugar de dois: pode ser o 2 ou o 3
             (vec![casa("1", true), casa("23", false)], "1"),
+            // o principal dele, na mesma rua: a correcao do 1, ou um novo que ele escolheu? fica o meu, com o aviso
+            (
+                vec![casa("7", true), casa("2", false), casa("3", false)],
+                "2",
+            ),
         ] {
             let (fica, dos_dois) = r.sobre(com(nova, 5));
             let principais: Vec<&str> = (fica.atual.enderecos.iter())
