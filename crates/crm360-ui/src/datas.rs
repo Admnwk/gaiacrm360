@@ -58,6 +58,20 @@ pub(crate) fn CaixaData(
     ao_mudar: Callback<String>,
 ) -> Element {
     let mut meia = use_signal(|| false);
+    // `value` se regrava a cada redesenho, e isso devolveria a data inteira no meio da digitacao. A caixa nasce com o
+    // valor e so' nasce de novo quando ele muda por fora dela (um atalho, a ficha relida)
+    let (mut dela, mut nascida) = use_hook(|| {
+        (
+            CopyValue::new(valor.clone()),
+            CopyValue::new((0_u32, valor.clone())),
+        )
+    });
+    if *dela.peek() != valor {
+        dela.set(valor.clone());
+        let vez = nascida.peek().0 + 1;
+        nascida.set((vez, valor.clone()));
+    }
+    let (vez, inicial) = nascida.peek().clone();
     let caixa = id.clone();
     let preenchida = !valor.is_empty();
     let ver = use_callback(move |()| {
@@ -70,23 +84,27 @@ pub(crate) fn CaixaData(
                 meia.set(metade);
             }
             if !metade && preenchida && crate::plataforma::caixa_vazia(&caixa).await {
+                dela.set(String::new());
                 ao_mudar.call(String::new());
             }
         });
     });
     rsx! {
+        for vez in [vez] {
         input {
+            key: "{vez}",
             id: "{id}",
             r#type: if hora { "time" } else { "date" },
             "data-campo": "{campo}",
-            min,
-            max,
-            value: "{valor}",
+            min: min.clone(),
+            max: max.clone(),
+            initial_value: "{inicial}",
             oninput: move |ev| {
                 if ev.value().is_empty() {
                     ver.call(());
                 } else {
                     meia.set(false);
+                    dela.set(ev.value());
                     ao_mudar.call(ev.value());
                 }
             },
@@ -97,6 +115,7 @@ pub(crate) fn CaixaData(
                 }
             },
             onblur: move |_| ver.call(()),
+        }
         }
         if let Some(m) = erro {
             small { class: "erro-campo", "{m}" }
