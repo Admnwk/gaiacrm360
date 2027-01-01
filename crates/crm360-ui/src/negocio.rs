@@ -245,6 +245,7 @@ pub(crate) fn Folha() -> Element {
                 "titulo",
                 "valor_centavos",
             ],
+            // CALADO-OK: sem a lista nenhuma caixa foi desenhada, e a recusa aparece no geral
             &extras.read().clone().unwrap_or_default(),
         )
     });

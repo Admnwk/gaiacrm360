@@ -186,6 +186,7 @@ pub(crate) fn Folha() -> Element {
         .map(str::to_string);
     let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
     let geral = e.clone().filter(|e| e.parecidas.is_empty()).and_then(|e| {
+        // CALADO-OK: sem a lista nenhuma caixa foi desenhada, e a recusa aparece no geral
         let desenhados = obrigatorios.read().clone().unwrap_or_default();
         e.sem_caixa_com(&["nome", CAMPO_CONTATO], &desenhados)
     });

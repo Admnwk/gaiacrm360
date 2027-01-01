@@ -34,6 +34,7 @@ pub(crate) fn FusoHorario() -> Element {
     let gravado = use_signal(|| false);
     let pode = eu.perfil.pode(Permissao::UsuarioGerir);
     let atual = use_resource(move || async move {
+        // CALADO-OK: so' liga a leitura ao contador; quem falha e' o pedido abaixo, e a tela mostra
         let _ = recarga();
         api.ler::<FusoDaOrganizacao>("/fuso").await
     });
