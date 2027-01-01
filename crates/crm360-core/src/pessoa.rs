@@ -1758,11 +1758,11 @@ async fn onde_da_lista(
     let mut binds: Vec<Valor> = Vec::new();
     let t = busca.texto.trim();
     if !t.is_empty() {
-        let mut ou = vec!["p.nome_busca LIKE ? ESCAPE char(92)".to_string()];
-        binds.push(Valor::Texto(format!(
-            "%{}%",
-            texto::escapar_like(&texto::comparavel(t))
-        )));
+        // palavra por palavra, como a busca do topo: quem nao acha "maria silva" aqui cadastra a Maria da Silva de novo
+        let palavras = texto::palavras_do_like(t);
+        let nome = vec!["p.nome_busca LIKE ? ESCAPE char(92)"; palavras.len()].join(" AND ");
+        let mut ou = vec![format!("({nome})")];
+        binds.extend(palavras.iter().map(|p| Valor::Texto(format!("%{p}%"))));
         let doc = documento::normalizar(t);
         if doc.len() >= 11 {
             ou.push("p.documento = ?".into());
