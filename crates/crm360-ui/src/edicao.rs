@@ -2005,6 +2005,8 @@ mod testes {
             (Moeda, "15,00", "1.5", false),
             (Moeda, "R$ 0,50", "0,5", true),
             (Moeda, "1,50", "1,500", false),
+            (Moeda, "mil", "dois mil", false),
+            (Numero, "mil", "dois mil", false),
         ] {
             assert_eq!(mesmo_valor(tipo, a, b), mesmo, "{a} {b}");
         }
@@ -2056,6 +2058,9 @@ mod testes {
             Edicao::da_ficha(&f)
         };
         let antes = vec![casa("1", true), casa("2", false)];
+        // o novo no comeco nao e' correcao do que continua la'
+        let com_novo = [casa("9", false), casa("1", true), casa("2", false)];
+        assert_eq!(que_endereco_era(&antes, &com_novo), [(0, 1), (1, 2)]);
         let caso = |meu: Vec<Endereco>, nova: Vec<Endereco>| {
             let mut r = RascunhoEdicao::novo(com(antes.clone(), 4));
             r.atual.enderecos = meu;
