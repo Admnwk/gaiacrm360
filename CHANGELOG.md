@@ -2,6 +2,43 @@
 
 O formato segue a ideia de "mantenha um registro de mudanças": uma seção por versão, a mais nova em cima.
 
+## Não publicado
+
+O banco da 0.10.0 abre nesta versão sem passo extra, e a 0.10.0 abre o banco depois dela: o formato não mudou.
+
+### Adicionado
+
+* Fuso horário da empresa em Configurações (UTC−2 a UTC−5; o padrão é o de Brasília). Vale na hora, sem reiniciar. Antes, no
+  Amazonas, no Mato Grosso ou no Acre, a tarefa atrasava e o "hoje" virava uma ou duas horas cedo. API: `GET` e `PUT /fuso`.
+
+### Mudou
+
+* A lista de pessoas acha as palavras soltas, como a busca do topo: "maria silva" acha "Maria da Silva".
+* As janelas que abrem por cima da tela prendem o foco do teclado, fecham com Esc e devolvem o foco a quem as abriu. Campo
+  recusado leva o cursor até ele.
+* Sair do sistema, recarregar a página ou fechar a edição de uma tarefa com algo por salvar pergunta antes. Arquivar, excluir, girar
+  segredo e desfazer mescla também.
+
+### Corrigido
+
+* A resposta que se perdia ao salvar virava "outra pessoa mudou". Agora a tela diz que a tentativa anterior pode ter gravado, e ao
+  abrir a versão de agora confere se já está lá.
+* Duas pessoas na mesma ficha: o que se digitou vai para a versão de agora, com o aviso do que as duas mudaram.
+* Nota, mensagem, formulário e edição continuam na tela se a sessão vence ou se a pessoa vai a outra tela e volta.
+* A senha redefinida e o segredo girado aparecem mesmo se a janela fechou ou a tela mudou antes da resposta.
+* Data ou hora pela metade apagava a data gravada, ou virava hoje no pedido do titular. Agora a tela recusa, no campo.
+* Lista que não carregou dizia "nenhum". Agora diz que falhou.
+* A história do negócio parava nos 50 eventos mais novos sem dizer.
+* Desfazer no funil sem rede: o botão volta para tentar de novo.
+* CNPJ ou CEP que respondia atrasado podia cair em outro documento ou em outro endereço.
+* Recusa do servidor em campo que a tela não mostra não aparecia em lugar nenhum.
+* No aplicativo do celular, baixar anexo, lista, cópia do titular e certificado, e o "Escrever" do e-mail, não faziam nada. Agora o
+  arquivo vai para a pasta Downloads (Android 10 ou mais novo) e o e-mail abre no aplicativo de e-mail.
+
+### Segurança
+
+* O Android não copia mais a pasta do aplicativo, onde fica a sessão, para a conta Google nem para outro aparelho.
+
 ## 0.10.0 - 2026-12-31
 
 O banco da 0.9.0 abre nesta versão sem passo extra, e a 0.9.0 abre o banco depois dela: o formato não mudou. O aplicativo 0.9.0

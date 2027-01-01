@@ -4782,6 +4782,32 @@ async fn uso_pela_rede_so_o_administrador_liga_e_a_autoridade_e_aberta() {
 }
 
 #[tokio::test]
+async fn o_fuso_e_do_administrador_e_a_sessao_de_todos_passa_a_ele() {
+    let api = Api::nova().await;
+    let admin = api.logado("admin", Perfil::Administrador).await;
+    let gestor = api.logado("gestor", Perfil::Gestor).await;
+    let corpo = json!({"minutos": -240, "rev": 0});
+    for (metodo, c) in [("GET", json!(null)), ("PUT", corpo.clone())] {
+        let r = api.enviar(metodo, "/api/v1/fuso", Some(&gestor), c).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{metodo}");
+    }
+    let r = api.get("/api/v1/fuso", Some(&admin)).await;
+    assert_eq!(r.corpo, json!({"minutos": -180, "rev": 0}));
+    let ruim = json!({"minutos": -200, "rev": 0});
+    let r = api.enviar("PUT", "/api/v1/fuso", Some(&admin), ruim).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(r.corpo["erro"]["campos"][0]["campo"], "minutos");
+    let r = api
+        .enviar("PUT", "/api/v1/fuso", Some(&admin), corpo.clone())
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.corpo);
+    let r = api.enviar("PUT", "/api/v1/fuso", Some(&admin), corpo).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "a revisao velha");
+    let r = api.get("/api/v1/eu", Some(&gestor)).await;
+    assert_eq!(r.corpo["fuso_minutos"], -240, "{:?}", r.corpo);
+}
+
+#[tokio::test]
 async fn com_a_rede_em_uso_a_tela_mostra_os_enderecos_e_o_cookie_e_seguro() {
     let banco = Banco::em_memoria().await.unwrap();
     let base = Estado::novo(

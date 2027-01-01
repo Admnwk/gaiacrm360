@@ -236,15 +236,17 @@ pub(crate) fn Folha() -> Element {
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
     let geral = e.clone().and_then(|e| {
-        e.sem_caixa(&[
-            "campos.*",
-            "etapa_id",
-            "pessoa_id",
-            "previsao",
-            "responsavel_id",
-            "titulo",
-            "valor_centavos",
-        ])
+        e.sem_caixa_com(
+            &[
+                "etapa_id",
+                "pessoa_id",
+                "previsao",
+                "responsavel_id",
+                "titulo",
+                "valor_centavos",
+            ],
+            &extras.read().clone().unwrap_or_default(),
+        )
     });
     let etapas: Vec<(i64, String)> = match &*funis.read() {
         Some(Ok(fs)) => {
@@ -1066,13 +1068,10 @@ fn Edicao(n: DadosNegocio, ao_terminar: EventHandler<FimDaFolha>) -> Element {
     let l = locais();
     let erro_de = |campo: &str| erro_do(campo, &l, e.as_ref());
     let geral = e.clone().and_then(|e| {
-        e.sem_caixa(&[
-            "campos.*",
-            "previsao",
-            "responsavel_id",
-            "titulo",
-            "valor_centavos",
-        ])
+        e.sem_caixa_com(
+            &["previsao", "responsavel_id", "titulo", "valor_centavos"],
+            &extras(),
+        )
     });
     let mut pessoas: Vec<Responsavel> = match &*responsaveis.read() {
         Some(Ok(v)) => v.clone(),

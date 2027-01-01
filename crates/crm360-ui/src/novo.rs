@@ -185,10 +185,10 @@ pub(crate) fn Folha() -> Element {
         .and_then(|e| e.do_campo(CAMPO_CONTATO))
         .map(str::to_string);
     let duplicidade = e.as_ref().filter(|e| !e.parecidas.is_empty()).cloned();
-    let geral = e
-        .clone()
-        .filter(|e| e.parecidas.is_empty())
-        .and_then(|e| e.sem_caixa(&["nome", CAMPO_CONTATO, "campos.*"]));
+    let geral = e.clone().filter(|e| e.parecidas.is_empty()).and_then(|e| {
+        let desenhados = obrigatorios.read().clone().unwrap_or_default();
+        e.sem_caixa_com(&["nome", CAMPO_CONTATO], &desenhados)
+    });
     // o aviso ao digitar some quando o erro de duplicidade ja' mostra as mesmas fichas
     let avisar: Vec<Parecida> = if duplicidade.is_some() {
         vec![]

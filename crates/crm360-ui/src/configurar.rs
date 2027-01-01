@@ -397,7 +397,7 @@ fn LinhaEtapa(
     let erro_etapa = erro_de(&e, "etapa");
     let geral = e
         .clone()
-        .and_then(|e| e.sem_caixa(&["nome", "dias_parado", "destino"]));
+        .and_then(|e| e.sem_caixa(&["nome", "dias_parado", "destino", "etapa"]));
     let alterado = nome().trim() != gravado.0 || dias_digitados(&dias()) != Some(gravado.1);
 
     rsx! {

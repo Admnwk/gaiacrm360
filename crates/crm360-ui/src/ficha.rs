@@ -408,6 +408,7 @@ fn Conteudo(
     let nome_para_tarefa = p.nome.clone();
     let digitados = use_context::<Signal<Digitados>>();
     // a mensagem que ficou digitada abre a conversa de novo
+    let mut sem_email = use_signal(|| false);
     let mut conversa = use_signal(|| digitados.peek().tem(&format!("whatsapp-{id}-")));
     // a conversa leva o numero e o nome: so' para quem escreve na ficha e ve dado pessoal, e com telefone na ficha
     let pode_whatsapp = pode_anotar
@@ -524,7 +525,20 @@ fn Conteudo(
                     }
                 }
                 if let Some(m) = email {
-                    a { class: "botao", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }
+                    if crate::plataforma::PELO_APARELHO {
+                        button {
+                            class: "botao",
+                            id: "escrever",
+                            onclick: { let m = m.clone(); move |_| crate::plataforma::escrever(&m, move |ok| sem_email.set(!ok)) },
+                            Icone { nome: NomeIcone::Email }
+                            {t("ficha.escrever")}
+                        }
+                        if sem_email() {
+                            small { class: "erro-campo", id: "sem-email", role: "status", {t("app.sem_email")} }
+                        }
+                    } else {
+                        a { class: "botao", id: "escrever", href: "mailto:{m}", Icone { nome: NomeIcone::Email } {t("ficha.escrever")} }
+                    }
                 }
                 if eu.perfil.pode(Permissao::PessoaMesclar) {
                     Link { class: "botao", id: "mesclar", to: Rota::Mesclar { id }, {t("ficha.mesclar")} }

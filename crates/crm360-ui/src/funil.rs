@@ -539,12 +539,19 @@ fn Vista(
             .await
         {
             Ok(_) => recarga.write().0 += 1,
-            // ficou sem resposta: o aviso volta com o botao, para tentar de novo
-            Err(e) if e.incerto() => aviso.set(AvisoDoQuadro(Some(Aviso {
-                texto: e.mensagem,
-                desfazer: Some((id, rev)),
-                erro: true,
-            }))),
+            Err(e) if e.incerto() => {
+                // ficou sem resposta: pode ter reaberto. Se nao se sabe, o aviso volta com o botao para tentar de novo
+                let agora = api.ler::<Revisao>(&format!("/negocios/{id}")).await;
+                if agora.is_ok_and(|n| n.rev != rev) {
+                    recarga.write().0 += 1;
+                    return;
+                }
+                aviso.set(AvisoDoQuadro(Some(Aviso {
+                    texto: e.mensagem,
+                    desfazer: Some((id, rev)),
+                    erro: true,
+                })));
+            }
             Err(e) => recusado(e),
         }
     };

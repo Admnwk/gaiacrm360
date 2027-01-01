@@ -6,6 +6,9 @@
 //! de proposito: gravar assim apaga a data que estava la', e a do pedido do titular vira hoje. So' a pagina sabe a
 //! diferenca; quem salva pergunta antes.
 
+// Mesmo motivo do `api.rs`: o erro carrega campos e fichas parecidas para a tela.
+#![allow(clippy::result_large_err)]
+
 use crm360_tipos::erro::ErroCampo;
 use dioxus::prelude::*;
 

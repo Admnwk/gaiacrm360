@@ -226,6 +226,30 @@ const PT_BR: &[(&str, &str)] = &[
     ),
     ("rede.qr_rotulo", "QR para ligar o aplicativo em {endereco}"),
     ("rede.app_ligar", "Ligue o uso pela rede (acima) para o aplicativo do celular se conectar."),
+    ("cfg.item.fuso", "Fuso horário"),
+    ("fuso.titulo", "Fuso horário"),
+    (
+        "fuso.explica",
+        "A hora do lugar onde a empresa trabalha. Define o que é \"hoje\" para todo mundo.",
+    ),
+    ("fuso.sem_acesso", "Só o administrador muda o fuso horário."),
+    ("fuso.campo", "Fuso da empresa"),
+    ("fuso.escolha", "Escolha"),
+    ("fuso.noronha", "Fernando de Noronha (UTC−2)"),
+    (
+        "fuso.brasilia",
+        "Brasília, Sul, Sudeste, Nordeste, GO, TO, PA e AP (UTC−3)",
+    ),
+    ("fuso.amazonas", "MT, MS, RO, RR e a maior parte do AM (UTC−4)"),
+    ("fuso.acre", "AC e o sudoeste do AM (UTC−5)"),
+    (
+        "fuso.muda_o_que",
+        "Muda quando a tarefa fica atrasada, os dias sem contato, a hora do resumo por e-mail e a hora que a tela mostra. O que já está gravado não muda.",
+    ),
+    (
+        "fuso.gravado",
+        "Gravado, e já vale. Quem está com o sistema aberto vê a hora nova ao recarregar a página.",
+    ),
     ("rede.titulo", "Uso pela rede"),
     (
         "rede.explica",
@@ -628,6 +652,14 @@ const PT_BR: &[(&str, &str)] = &[
     ("wa.sem_numero", "A ficha não tem WhatsApp nem celular. Cadastre um número na edição da ficha."),
     ("wa.numero", "Número"),
     ("wa.modelo", "Modelo"),
+    (
+        "wa.modelo_saiu",
+        "O modelo escolhido não está mais disponível. Escolha outro ou escreva a mensagem.",
+    ),
+    (
+        "wa.finalidade_saiu",
+        "A finalidade escolhida foi desativada. Escolha outra.",
+    ),
     ("wa.sem_modelo", "Sem modelo (escrever agora)"),
     ("wa.sem_modelo_evento", "Sem modelo · {finalidade}"),
     ("wa.texto", "Texto"),
@@ -1299,6 +1331,17 @@ const PT_BR: &[(&str, &str)] = &[
     (
         "consultar.mudou_no_meio",
         "O número mudou enquanto a resposta vinha. Busque de novo.",
+    ),
+    ("erro.campo_extra", "Campo \"{campo}\": {erro}"),
+    ("app.baixando", "Baixando..."),
+    ("app.guardado", "Guardado na pasta Downloads."),
+    (
+        "app.nao_salvou",
+        "Não deu para guardar o arquivo neste aparelho: é preciso o Android 10 ou mais novo, e espaço livre. Pelo computador ele abre normalmente.",
+    ),
+    (
+        "app.sem_email",
+        "Nenhum aplicativo de e-mail abriu neste aparelho.",
     ),
     ("consultar.nada_a_usar", "Nada a preencher: os campos já tinham valor."),
     ("consultar.cep_usado", "Endereço preenchido pelo CEP ({p}). Confira e complete o número."),

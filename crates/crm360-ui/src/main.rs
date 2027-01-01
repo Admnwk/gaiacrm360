@@ -35,6 +35,7 @@ mod ficha;
 mod folha;
 mod formato;
 mod funil;
+mod fuso;
 #[cfg(feature = "nativo")]
 mod guarda;
 mod hoje;
@@ -83,6 +84,7 @@ use exemplos::Exemplos;
 use extras::ConfigurarCampos;
 use ficha::Ficha;
 use funil::Funil;
+use fuso::FusoHorario;
 use hoje::Hoje;
 use importar::Importar;
 use incidente::{IncidenteDetalhe, Livro};
@@ -112,9 +114,9 @@ mod rota {
     use super::{
         Avisos, Backup, Canais, Casca, Configuracoes, ConfiguracoesInicio, Configurar,
         ConfigurarCampos, ConfigurarModelos, ConsultaExterna, Editar, Entradas, Exemplos, Ficha,
-        Finalidades, Funil, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar, NaoEncontrado,
-        Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular, Trilha,
-        TrilhaDaFicha, UsoPelaRede, Usuarios,
+        Finalidades, Funil, FusoHorario, Hoje, Importar, IncidenteDetalhe, Livro, Mesclar,
+        NaoEncontrado, Negocio, Negocios, Painel, Pessoas, Preferencias, ServidorDeEmail, Titular,
+        Trilha, TrilhaDaFicha, UsoPelaRede, Usuarios,
     };
     use dioxus::prelude::*;
 
@@ -154,6 +156,8 @@ mod rota {
         Usuarios {},
         #[route("/configuracoes/rede")]
         UsoPelaRede {},
+        #[route("/configuracoes/fuso")]
+        FusoHorario {},
         #[route("/importar")]
         Importar {},
         #[route("/campos")]

@@ -53,6 +53,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         None::<ConversaAberta>
     });
     let mut abriu = use_signal(|| false);
+    let mut modelo_saiu = use_signal(|| false);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
     let previa = use_resource(move || async move {
@@ -66,9 +67,13 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         if let Some(Ok(p)) = &*previa.read() {
             let m = *modelo.peek();
             if m.is_some() && p.modelo_id.is_none() {
-                // o modelo guardado saiu da lista: fica o que a pessoa escreveu
-                posto.set((!texto.peek().is_empty()).then_some(None));
+                // o modelo escolhido saiu da lista: fica so' o que a pessoa escreveu, e a tela diz
+                if seu_texto.peek().is_empty() {
+                    texto.set(String::new());
+                }
+                posto.set(Some(None));
                 modelo.set(None);
+                modelo_saiu.set(true);
             } else if p.modelo_id == m && *posto.peek() != Some(m) {
                 texto.set(p.texto.clone());
                 posto.set(Some(m));
@@ -162,16 +167,17 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
         let Some(a) = aberta() else { return };
         enviando.set(true);
         erro.set(None);
+        // `gravar`: marcou com a pessoa noutra tela, e o link nao volta
         match api
-            .enviar::<Value, _>(
+            .gravar::<Value, _>(
                 Metodo::Post,
                 &format!("/pessoas/{pessoa_id}/whatsapp/{}/enviada", a.evento_id),
                 &json!({}),
+                format!("whatsapp-{pessoa_id}-"),
             )
             .await
         {
             Ok(_) => {
-                api.esquecer_digitado(&format!("whatsapp-{pessoa_id}-"));
                 fechar.call(());
                 recarregar.call(());
             }
@@ -249,6 +255,7 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
                                 if v.is_none() {
                                     texto.set(String::new());
                                 }
+                                modelo_saiu.set(false);
                                 modelo.set(v);
                             },
                             option { value: "", selected: modelo().is_none(), {t("wa.sem_modelo")} }
@@ -257,6 +264,9 @@ pub(crate) fn Conversa(pessoa_id: i64, recarregar: Callback<()>, fechar: Callbac
                                     {format!("{} · {}", m.nome, m.finalidade_nome)}
                                 }
                             }
+                        }
+                        if modelo_saiu() {
+                            small { class: "erro-campo", id: "wa-modelo-saiu", role: "status", {t("wa.modelo_saiu")} }
                         }
                         if !bloqueados.is_empty() {
                             div { id: "wa-bloqueados",
@@ -402,9 +412,9 @@ fn LinhaModelo(
     let mut aberto = use_signal(|| digitados.peek().tem(&chave));
     let mut nome = use_digitado(format!("{chave}nome"), || m.nome.clone());
     let mut guardada = use_digitado(format!("{chave}finalidade"), || m.finalidade_id);
-    // a escolhida da outra vez pode ter sido desativada: vale a que a tela mostra
-    let existe = finalidades.iter().any(|f| f.0 == guardada());
-    let finalidade = if existe { guardada() } else { m.finalidade_id };
+    // a escolhida da outra vez pode ter sido desativada: a tela pede outra, em vez de trocar calada
+    let existe = guardada() == m.finalidade_id || finalidades.iter().any(|f| f.0 == guardada());
+    let finalidade = guardada();
     let mut corpo = use_digitado(format!("{chave}corpo"), || m.corpo.clone());
     let mut ativo = use_digitado(format!("{chave}ativo"), || m.ativo);
     let mut erro = use_signal(|| None::<ErroApi>);
@@ -483,11 +493,13 @@ fn LinhaModelo(
                         span { {t("wa.finalidade")} }
                         select { class: "finalidade-modelo",
                             onchange: move |ev| if let Ok(v) = ev.value().parse() { guardada.set(v) },
+                    if !existe { option { value: "", selected: true, disabled: true, {t("fuso.escolha")} } }
                             for (fid, fnome) in opcoes {
                                 option { value: "{fid}", selected: finalidade == fid, "{fnome}" }
                             }
                         }
-                        if let Some(x) = do_campo("finalidade_id") { small { class: "erro-campo", "{x}" } }
+                        if !existe { small { class: "erro-campo", role: "status", {t("wa.finalidade_saiu")} } }
+                if let Some(x) = do_campo("finalidade_id") { small { class: "erro-campo", "{x}" } }
                     }
                     label { class: "campo",
                         span { {t("wa.texto")} }
@@ -510,7 +522,7 @@ fn LinhaModelo(
                     }
                     if let Some(g) = geral { Falha { erro: g } }
                     div { class: "acoes",
-                        button { class: "botao cheio salvar-modelo", disabled: enviando(), onclick: salvar, {t("wa.salvar")} }
+                        button { class: "botao cheio salvar-modelo", disabled: enviando() || !existe, onclick: salvar, {t("wa.salvar")} }
                     }
                 }
             }
@@ -529,9 +541,9 @@ fn NovoModeloForm(
     let primeira = finalidades.first().map_or(0, |f| f.0);
     let mut nome = use_digitado("modelo-novo-nome", String::new);
     let mut guardada = use_digitado("modelo-novo-finalidade", || primeira);
-    // a finalidade guardada pode ter sido desativada: vale a que a tela mostra
+    // a finalidade guardada pode ter sido desativada: a tela pede outra, em vez de trocar calada
     let existe = finalidades.iter().any(|f| f.0 == guardada());
-    let finalidade = if existe { guardada() } else { primeira };
+    let finalidade = guardada();
     let mut corpo = use_digitado("modelo-novo-corpo", String::new);
     let mut erro = use_signal(|| None::<ErroApi>);
     let mut enviando = use_signal(|| false);
@@ -577,11 +589,13 @@ fn NovoModeloForm(
                 span { {t("wa.finalidade")} }
                 select { id: "novo-modelo-finalidade",
                     onchange: move |ev| if let Ok(v) = ev.value().parse() { guardada.set(v) },
+                    if !existe { option { value: "", selected: true, disabled: true, {t("fuso.escolha")} } }
                     for (fid, fnome) in finalidades.clone() {
                         option { value: "{fid}", selected: finalidade == fid, "{fnome}" }
                     }
                 }
                 small { class: "legenda", {t("wa.finalidade_explica")} }
+                if !existe && !finalidades.is_empty() { small { class: "erro-campo", role: "status", {t("wa.finalidade_saiu")} } }
                 if let Some(x) = do_campo("finalidade_id") { small { class: "erro-campo", "{x}" } }
             }
             label { class: "campo",
@@ -603,7 +617,7 @@ fn NovoModeloForm(
             if let Some(g) = geral { Falha { erro: g } }
             div { class: "acoes fim",
                 button { class: "botao cheio", id: "criar-modelo",
-                    disabled: enviando() || nome().trim().is_empty() || corpo().trim().is_empty(),
+                    disabled: enviando() || !existe || nome().trim().is_empty() || corpo().trim().is_empty(),
                     onclick: criar, {t("wa.criar")} }
             }
         }

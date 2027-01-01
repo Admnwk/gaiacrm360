@@ -37,6 +37,7 @@ pub mod erro;
 pub mod evento;
 pub mod exemplo;
 pub mod funil;
+pub mod fuso;
 pub mod importacao;
 pub mod incidente;
 pub mod lote;

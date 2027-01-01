@@ -662,3 +662,4 @@ nav .contador.atrasado{background:var(--perigo);color:var(--superficie)}
 .meios{padding-top:0}
 .evento.com-ladrilho::before{display:none}
 .evento .tipo-ladrilho{position:absolute;left:-33px;top:-4px}
+button.nome-anexo.baixa-aqui{background:none;border:0;padding:0;min-height:48px;font:inherit;text-align:left;color:var(--primaria);text-decoration:underline;cursor:pointer}

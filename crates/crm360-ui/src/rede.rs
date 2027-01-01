@@ -208,8 +208,8 @@ fn Autoridade(e: EstadoRede) -> Element {
                 p { class: "legenda", id: "rede-sem-autoridade", {t("rede.autoridade_ainda_nao")} }
             } else {
                 div { class: "acoes",
-                    a { class: "botao contorno", id: "rede-baixar", href: "/api/v1/rede/autoridade.crt",
-                        download: "gaiacrm360-autoridade.crt", {t("rede.baixar")} }
+                    crate::arquivo::LinkDeArquivo { class: "botao contorno", id: "rede-baixar", caminho: "/api/v1/rede/autoridade.crt",
+                        nome: "gaiacrm360-autoridade.crt", {t("rede.baixar")} }
                 }
                 p { class: "legenda", {t("rede.impressao")} }
                 code { class: "texto-livre", id: "rede-impressao", "{e.impressao}" }

@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::task::{Poll, Waker};
 
 use crm360_tipos::acesso::Eu;
+use crm360_tipos::campo::ValorCampo;
 use crm360_tipos::erro::{Envelope, ErroCampo};
 use crm360_tipos::pessoa::Parecida;
 use dioxus::prelude::*;
@@ -77,7 +78,7 @@ impl ErroApi {
     }
 
     /// Recusado aqui mesmo, sem falar com o servidor.
-    fn local(codigo: &str, texto: &'static str) -> Self {
+    pub(crate) fn local(codigo: &str, texto: &'static str) -> Self {
         Self {
             codigo: codigo.into(),
             mensagem: t(texto).into(),
@@ -178,7 +179,11 @@ impl ErroApi {
             .map(|p| {
                 let chave = format!("campo.{}", p.campo);
                 let nome = t(&chave);
-                if nome == chave {
+                if let Some(extra) = p.campo.strip_prefix("campos.") {
+                    t("erro.campo_extra")
+                        .replace("{campo}", extra)
+                        .replace("{erro}", &p.mensagem)
+                } else if nome == chave {
                     p.mensagem.clone()
                 } else {
                     format!("{nome}: {}", p.mensagem)
@@ -189,6 +194,16 @@ impl ErroApi {
             mensagem: fora.join(" "),
             ..self.clone()
         })
+    }
+
+    /// Como [`Self::sem_caixa`], com as caixas dos campos customizados que a tela desenhou (o oculto nao tem).
+    pub(crate) fn sem_caixa_com(&self, caixas: &[&str], extras: &[ValorCampo]) -> Option<Self> {
+        let extras: Vec<String> = (extras.iter().filter(|c| !c.oculto))
+            .map(|c| format!("campos.{}", c.chave))
+            .collect();
+        let mut todas = caixas.to_vec();
+        todas.extend(extras.iter().map(String::as_str));
+        self.sem_caixa(&todas)
     }
 
     /// A mensagem do campo `campo`, se o servidor apontou esse campo.
@@ -676,6 +691,13 @@ impl Api {
         digitados.write().zerar(prefixo);
     }
 
+    /// O fuso da organizacao mudou: esta tela passa a ele na hora.
+    pub(crate) fn mudou_o_fuso(mut self, minutos: i32) {
+        if let Situacao::Dentro(eu) = &mut *self.situacao.write() {
+            eu.fuso_minutos = minutos;
+        }
+    }
+
     /// A pessoa mudou a revisao do registro sem passar pelo formulario dele: o digitado segue para a nova.
     pub(crate) fn seguir_revisao(self, registro: &str, de: i64, para: i64) {
         let mut digitados = self.do_usuario.digitados;
@@ -741,7 +763,12 @@ impl Api {
         if (200..300).contains(&status) {
             return Ok(texto);
         }
-        let erro = ErroApi::da_resposta(status, &texto);
+        Err(self.recusado(status, &texto))
+    }
+
+    /// A recusa do servidor, com o que ela muda na sessao desta tela.
+    fn recusado(&mut self, status: u16, texto: &str) -> ErroApi {
+        let erro = ErroApi::da_resposta(status, texto);
         // so' quem estava dentro "perde" a sessao; na primeira carga, 401 e' so' "ainda nao entrou"
         let dentro = matches!(&*self.situacao.peek(), Situacao::Dentro(_));
         if dentro && erro.sessao_terminou() {
@@ -753,7 +780,16 @@ impl Api {
                 eu.trocar_senha = true;
             }
         }
-        Err(erro)
+        erro
+    }
+
+    /// O arquivo de `caminho` (com o `/api/v1`), no aplicativo: o tipo e o conteudo. No navegador quem baixa e' ele.
+    pub(crate) async fn baixar(mut self, caminho: &str) -> Result<(String, Vec<u8>), ErroApi> {
+        let (status, tipo, conteudo) = transporte::baixar(caminho).await?;
+        if (200..300).contains(&status) {
+            return Ok((tipo, conteudo));
+        }
+        Err(self.recusado(status, &String::from_utf8_lossy(&conteudo)))
     }
 }
 
@@ -808,6 +844,11 @@ mod transporte {
         let texto = r.text().await.map_err(|_| falhou())?;
         Ok((status, texto))
     }
+
+    /// No navegador o arquivo sai pelo link da pagina.
+    pub(super) async fn baixar(_: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
+        Err(ErroApi::rede())
+    }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "nativo"))]
@@ -825,6 +866,11 @@ mod transporte {
         _: Option<String>,
         _: bool,
     ) -> Result<(u16, String), ErroApi> {
+        Err(ErroApi::rede())
+    }
+
+    /// No navegador o arquivo sai pelo link da pagina.
+    pub(super) async fn baixar(_: &str) -> Result<(u16, String, Vec<u8>), ErroApi> {
         Err(ErroApi::rede())
     }
 }
@@ -1105,6 +1151,22 @@ mod testes {
         );
         assert_eq!(geral(&["enderecos.2.cidade"]).as_deref(), Some("Preencha."));
         assert_eq!(geral(&["nome.x"]).as_deref(), Some("Preencha."));
+        // o campo customizado so' tem caixa se a tela o desenhou
+        let extra = |chave: &str, oculto| super::ValorCampo {
+            chave: chave.into(),
+            oculto,
+            ..super::ValorCampo::default()
+        };
+        let extras = [extra("time", false), extra("renda", true)];
+        let geral_com = |campo: &str| {
+            let e = com(&[campo]).sem_caixa_com(&["nome"], &extras);
+            e.map(|e| e.mensagem)
+        };
+        assert_eq!(geral_com("campos.time"), None);
+        for c in ["renda", "novo"] {
+            let m = geral_com(&format!("campos.{c}")).unwrap();
+            assert!(m.contains(c) && m.contains("Preencha."), "{m}");
+        }
         assert_eq!(geral(&["campos"]).as_deref(), Some("Preencha."));
     }
 

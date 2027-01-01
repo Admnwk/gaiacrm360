@@ -59,6 +59,7 @@ pub mod email;
 pub mod entrada;
 pub mod erro;
 pub mod exemplo;
+pub mod fuso;
 pub mod importacao;
 pub mod incidente;
 pub mod lote;

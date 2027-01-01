@@ -269,6 +269,7 @@ fn montar() -> (Router<Estado>, utoipa::openapi::OpenApi) {
         .merge(rotas::consulta::rotas())
         .merge(rotas::email::rotas())
         .merge(rotas::rede::rotas())
+        .merge(rotas::fuso::rotas())
         .split_for_parts()
 }
 

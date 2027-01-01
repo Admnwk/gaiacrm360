@@ -321,6 +321,44 @@ pub(crate) fn compartilhar(titulo: &str, texto: &str) -> bool {
     }
 }
 
+/// Baixar um arquivo e escrever um e-mail passam pelo aparelho (no aplicativo): a WebView dele nao baixa nem entrega o
+/// `mailto:`, e o toque no link nao faria nada.
+pub(crate) const PELO_APARELHO: bool = cfg!(app);
+
+/// Abre o aplicativo de e-mail com o endereco. `quando(false)` = nao ha' aplicativo de e-mail, ou nao e' endereco.
+pub(crate) fn escrever(email: &str, quando: impl FnOnce(bool) + 'static) {
+    #[cfg(all(app, target_os = "android"))]
+    match Pedido::escrever(email) {
+        Some(p) => aparelho::pedir(p, quando),
+        None => quando(false),
+    }
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        // CALADO-OK: fora do aplicativo a tela usa o link `mailto:`
+        let _ = email;
+        quando(false);
+    }
+}
+
+/// Guarda o arquivo na pasta Downloads do aparelho; com `abrir`, mostra em seguida no aplicativo que souber abrir.
+/// `quando(false)` = nao guardou (Android anterior ao 10, sem espaco).
+pub(crate) fn salvar_arquivo(
+    nome: &str,
+    tipo: &str,
+    conteudo: Vec<u8>,
+    abrir: bool,
+    quando: impl FnOnce(bool) + 'static,
+) {
+    #[cfg(all(app, target_os = "android"))]
+    aparelho::pedir(Pedido::salvar(nome, tipo, conteudo, abrir), quando);
+    #[cfg(not(all(app, target_os = "android")))]
+    {
+        // CALADO-OK: fora do aplicativo quem baixa e' o navegador
+        let _ = (nome, tipo, conteudo, abrir);
+        quando(false);
+    }
+}
+
 // ---- arquivo escolhido e camera (no aplicativo, pela pagina) ----
 
 /// No aplicativo o arquivo escolhido e' lido pela pagina: o interpretador do dioxus fora do navegador troca o
@@ -538,6 +576,15 @@ const CHAVE_SENSIVEL: &str = "android.content.extra.IS_SENSITIVE";
 enum Pedido {
     /// Abrir o discador (`ACTION_DIAL`): `tel:` so' com digitos.
     Discar { uri: String },
+    /// Abrir o aplicativo de e-mail (`ACTION_SENDTO`): `mailto:` so' com o endereco.
+    Escrever { uri: String },
+    /// Guardar em Downloads (`MediaStore`, Android 10 em diante) e, se pedido, abrir.
+    Salvar {
+        nome: String,
+        tipo: String,
+        conteudo: Vec<u8>,
+        abrir: bool,
+    },
     /// A folha de compartilhar (`ACTION_SEND` de texto).
     Compartilhar { titulo: String, texto: String },
     /// Imprimir a pagina pela impressao do sistema.
@@ -550,6 +597,17 @@ enum Pedido {
 impl Pedido {
     fn discar(fone: &str) -> Option<Self> {
         uri_de_discar(fone).map(|uri| Pedido::Discar { uri })
+    }
+    fn escrever(email: &str) -> Option<Self> {
+        uri_de_escrever(email).map(|uri| Pedido::Escrever { uri })
+    }
+    fn salvar(nome: &str, tipo: &str, conteudo: Vec<u8>, abrir: bool) -> Self {
+        Pedido::Salvar {
+            nome: nome_de_arquivo(nome),
+            tipo: tipo.into(),
+            conteudo,
+            abrir,
+        }
     }
     fn compartilhar(titulo: &str, texto: &str) -> Self {
         Pedido::Compartilhar {
@@ -581,6 +639,35 @@ fn uri_de_discar(fone: &str) -> Option<String> {
     }
     let mais = if fone.starts_with('+') { "+" } else { "" };
     Some(format!("tel:{mais}{digitos}"))
+}
+
+/// `mailto:` com o endereco e nada mais: `?` e `&` (que acrescentariam copia, assunto e corpo) vao codificados.
+#[cfg(any(test, all(app, target_os = "android")))]
+fn uri_de_escrever(email: &str) -> Option<String> {
+    let (nome, dominio) = email.trim().split_once('@')?;
+    (!nome.is_empty() && !dominio.is_empty()).then(|| {
+        format!(
+            "mailto:{}@{}",
+            crate::formato::codificar(nome),
+            crate::formato::codificar(dominio)
+        )
+    })
+}
+
+/// O nome do arquivo sem pedaco de caminho nem caractere que o sistema de arquivos recusa.
+#[cfg(any(test, all(app, target_os = "android")))]
+fn nome_de_arquivo(nome: &str) -> String {
+    let limpo: String = nome
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if r#"/\:*?"<>|"#.contains(c) { '_' } else { c })
+        .collect();
+    let limpo = limpo.trim().trim_start_matches('.');
+    if limpo.is_empty() {
+        "arquivo".into()
+    } else {
+        limpo.into()
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -995,7 +1082,7 @@ fn literal(v: impl serde::Serialize) -> String {
 
 #[cfg(any(test, app))]
 fn script_pela_metade(ids: &[&str]) -> String {
-    let ids: Vec<String> = ids.iter().map(|id| literal(id)).collect();
+    let ids: Vec<String> = ids.iter().copied().map(literal).collect();
     format!(
         "return [{}].map(i => document.getElementById(i)).filter(r => r).flatMap(r => [r, ...r.querySelectorAll('input')]).filter(c => c.validity && c.validity.badInput).map(c => c.getAttribute('data-campo') || '');",
         ids.join(",")
@@ -1298,7 +1385,7 @@ mod aparelho {
         let (tx, rx) = tokio::sync::oneshot::channel();
         dispatch(move |env, atividade, webview| {
             let ok = env
-                .with_local_frame(16, |env| atender(env, atividade, webview, &p))
+                .with_local_frame(32, |env| atender(env, atividade, webview, &p))
                 .is_ok();
             if !ok {
                 // uma excecao do Java fica pendente no ambiente ate' ser limpa
@@ -1318,23 +1405,22 @@ mod aparelho {
         p: &Pedido,
     ) -> jni::errors::Result<()> {
         match p {
-            Pedido::Discar { uri } => {
-                let texto = env.new_string(uri)?;
-                let uri = env
-                    .call_static_method(
-                        "android/net/Uri",
-                        "parse",
-                        "(Ljava/lang/String;)Landroid/net/Uri;",
-                        &[(&texto).into()],
-                    )?
-                    .l()?;
-                let acao = env.new_string("android.intent.action.DIAL")?;
-                let intencao = env.new_object(
-                    "android/content/Intent",
-                    "(Ljava/lang/String;Landroid/net/Uri;)V",
-                    &[(&acao).into(), (&uri).into()],
-                )?;
-                abrir(env, atividade, &intencao)
+            Pedido::Discar { uri } => abrir_uri(env, atividade, "android.intent.action.DIAL", uri),
+            Pedido::Escrever { uri } => {
+                abrir_uri(env, atividade, "android.intent.action.SENDTO", uri)
+            }
+            Pedido::Salvar {
+                nome,
+                tipo,
+                conteudo,
+                abrir,
+            } => {
+                let uri = salvar(env, atividade, nome, tipo, conteudo)?;
+                if *abrir && mostrar(env, atividade, &uri, tipo).is_err() {
+                    // nenhum aplicativo abre este tipo: o arquivo esta' guardado, e e' o que a tela diz
+                    env.exception_clear()?;
+                }
+                Ok(())
             }
             Pedido::Compartilhar { titulo, texto } => {
                 let acao = env.new_string("android.intent.action.SEND")?;
@@ -1436,6 +1522,146 @@ mod aparelho {
                 Ok(())
             }
         }
+    }
+
+    /// Uma intencao com a `acao` sobre a `uri`.
+    fn abrir_uri(
+        env: &mut JNIEnv,
+        atividade: &JObject,
+        acao: &str,
+        uri: &str,
+    ) -> jni::errors::Result<()> {
+        let texto = env.new_string(uri)?;
+        let uri = env
+            .call_static_method(
+                "android/net/Uri",
+                "parse",
+                "(Ljava/lang/String;)Landroid/net/Uri;",
+                &[(&texto).into()],
+            )?
+            .l()?;
+        let acao = env.new_string(acao)?;
+        let intencao = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;Landroid/net/Uri;)V",
+            &[(&acao).into(), (&uri).into()],
+        )?;
+        abrir(env, atividade, &intencao)
+    }
+
+    /// Grava em Downloads e devolve o endereco do arquivo. Falhou no meio: o pedaco gravado sai.
+    fn salvar<'a>(
+        env: &mut JNIEnv<'a>,
+        atividade: &JObject,
+        nome: &str,
+        tipo: &str,
+        conteudo: &[u8],
+    ) -> jni::errors::Result<JObject<'a>> {
+        let pasta = env
+            .get_static_field(
+                "android/provider/MediaStore$Downloads",
+                "EXTERNAL_CONTENT_URI",
+                "Landroid/net/Uri;",
+            )?
+            .l()?;
+        let valores = env.new_object("android/content/ContentValues", "()V", &[])?;
+        for (chave, valor) in [("_display_name", nome), ("mime_type", tipo)] {
+            let (chave, valor) = (env.new_string(chave)?, env.new_string(valor)?);
+            env.call_method(
+                &valores,
+                "put",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                &[(&chave).into(), (&valor).into()],
+            )?;
+        }
+        let arquivos = env
+            .call_method(
+                atividade,
+                "getContentResolver",
+                "()Landroid/content/ContentResolver;",
+                &[],
+            )?
+            .l()?;
+        let uri = env
+            .call_method(
+                &arquivos,
+                "insert",
+                "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
+                &[(&pasta).into(), (&valores).into()],
+            )?
+            .l()?;
+        if uri.is_null() {
+            return Err(jni::errors::Error::NullPtr("insert"));
+        }
+        if let Err(e) = escrever_em(env, &arquivos, &uri, conteudo) {
+            env.exception_clear()?;
+            env.call_method(
+                &arquivos,
+                "delete",
+                "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I",
+                &[
+                    (&uri).into(),
+                    (&JObject::null()).into(),
+                    (&JObject::null()).into(),
+                ],
+            )?;
+            return Err(e);
+        }
+        Ok(uri)
+    }
+
+    fn escrever_em(
+        env: &mut JNIEnv,
+        arquivos: &JObject,
+        uri: &JObject,
+        conteudo: &[u8],
+    ) -> jni::errors::Result<()> {
+        let saida = env
+            .call_method(
+                arquivos,
+                "openOutputStream",
+                "(Landroid/net/Uri;)Ljava/io/OutputStream;",
+                &[uri.into()],
+            )?
+            .l()?;
+        if saida.is_null() {
+            return Err(jni::errors::Error::NullPtr("openOutputStream"));
+        }
+        let bytes = env.byte_array_from_slice(conteudo)?;
+        env.call_method(&saida, "write", "([B)V", &[(&bytes).into()])?;
+        env.call_method(&saida, "close", "()V", &[])?;
+        Ok(())
+    }
+
+    /// Mostra o arquivo no aplicativo que souber abrir o tipo dele (so' leitura).
+    fn mostrar(
+        env: &mut JNIEnv,
+        atividade: &JObject,
+        uri: &JObject,
+        tipo: &str,
+    ) -> jni::errors::Result<()> {
+        // Intent.FLAG_GRANT_READ_URI_PERMISSION
+        const SO_LER: i32 = 1;
+        let acao = env.new_string("android.intent.action.VIEW")?;
+        let intencao = env.new_object(
+            "android/content/Intent",
+            "(Ljava/lang/String;)V",
+            &[(&acao).into()],
+        )?;
+        let tipo = env.new_string(tipo)?;
+        env.call_method(
+            &intencao,
+            "setDataAndType",
+            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+            &[uri.into(), (&tipo).into()],
+        )?;
+        env.call_method(
+            &intencao,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[JValue::Int(SO_LER)],
+        )?;
+        abrir(env, atividade, &intencao)
     }
 
     /// `activity.startActivity(intencao)`.
@@ -1659,7 +1885,10 @@ mod testes {
     #[test]
     fn fora_do_aplicativo_o_aparelho_nao_atende_e_a_tela_usa_o_link() {
         // no navegador o "Ligar" e' o link `tel:` e o compartilhar nao aparece; imprimir existe nos dois
-        assert_eq!([DISCA, COMPARTILHA, IMPRIME], [false, false, true]);
+        assert_eq!(
+            [DISCA, COMPARTILHA, PELO_APARELHO, IMPRIME],
+            [false, false, false, true]
+        );
         assert!(!discar("11 98765-4321"));
         assert!(!compartilhar(
             "Formulario",
@@ -1700,6 +1929,39 @@ mod testes {
             Pedido::imprimir(),
             Pedido::Imprimir {
                 nome: "gaiacrm360".into()
+            }
+        );
+        assert_eq!(
+            Pedido::escrever(" ana+loja@exemplo.com.br "),
+            Some(Pedido::Escrever {
+                uri: "mailto:ana%2Bloja@exemplo.com.br".into()
+            })
+        );
+        // nada do endereco vira copia, assunto ou corpo
+        assert_eq!(
+            uri_de_escrever("a@b.com?bcc=x@y.com&body=oi").as_deref(),
+            Some("mailto:a@b.com%3Fbcc%3Dx%40y.com%26body%3Doi")
+        );
+        assert_eq!(
+            [uri_de_escrever("ana"), uri_de_escrever("@b.com")],
+            [None, None]
+        );
+        for (nome, fica) in [
+            ("contrato assinado.pdf", "contrato assinado.pdf"),
+            ("../../etc/passwd", "_.._etc_passwd"),
+            ("a\\b:c*?.pdf", "a_b_c__.pdf"),
+            (" \n", "arquivo"),
+            ("...", "arquivo"),
+        ] {
+            assert_eq!(nome_de_arquivo(nome), fica);
+        }
+        assert_eq!(
+            Pedido::salvar("a/b.pdf", "application/pdf", vec![1, 2], true),
+            Pedido::Salvar {
+                nome: "a_b.pdf".into(),
+                tipo: "application/pdf".into(),
+                conteudo: vec![1, 2],
+                abrir: true
             }
         );
         // a chave que o Android le para esconder a copia na previa (ClipDescription.EXTRA_IS_SENSITIVE)

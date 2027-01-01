@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +30,8 @@ static MIGRACOES: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub struct Banco {
     pool: SqlitePool,
     pais: Arc<dyn RegrasDoPais>,
-    fuso: UtcOffset,
+    /// Em segundos. Um so' para todas as copias deste banco: trocado na tela, vale na hora.
+    fuso: Arc<AtomicI32>,
     /// Quantos bytes os anexos podem ocupar somados; 0 = sem limite.
     teto_de_anexos: i64,
     /// O arquivo e a chave, quando o banco e' um arquivo cifrado (o backup precisa dos dois para conferir a copia).
@@ -44,7 +46,7 @@ pub struct Banco {
 impl std::fmt::Debug for Banco {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Banco")
-            .field("fuso", &self.fuso)
+            .field("fuso", &self.fuso())
             .finish_non_exhaustive()
     }
 }
@@ -60,6 +62,12 @@ pub const FUSO_PADRAO: UtcOffset = match UtcOffset::from_hms(-3, 0, 0) {
     Ok(f) => f,
     Err(_) => UtcOffset::UTC,
 };
+
+/// Os segundos guardados vieram de um `UtcOffset`.
+fn offset(segundos: i32) -> UtcOffset {
+    // CALADO-OK: nao acontece, o numero saiu de um fuso que existe
+    UtcOffset::from_whole_seconds(segundos).unwrap_or(FUSO_PADRAO)
+}
 
 impl Banco {
     /// Abre (ou cria) o arquivo cifrado com a chave do cofre e aplica as migracoes que faltam.
@@ -173,12 +181,13 @@ impl Banco {
         crate::pessoa::juntar_etiquetas_pool(&pool).await?;
         crate::mescla::completar_registros_pool(&pool).await?;
         crate::evento::preparar(&pool).await?;
+        let fuso = crate::fuso::ao_abrir(&pool).await?;
         let mut chave_supressao = [0u8; 32];
         crate::acaso::encher(&mut chave_supressao)?;
         Ok(Self {
             pool,
             pais: Arc::new(Brasil),
-            fuso: FUSO_PADRAO,
+            fuso: Arc::new(AtomicI32::new(fuso.whole_seconds())),
             teto_de_anexos: 0,
             arquivo: None,
             chave_supressao: Arc::new(chave_supressao),
@@ -196,10 +205,15 @@ impl Banco {
         &self.chave_supressao
     }
 
-    /// Troca o fuso da organizacao (o que define "hoje" e "dias sem contato").
+    /// O mesmo banco com outro fuso (o que define "hoje" e "dias sem contato"), sem gravar.
     pub fn com_fuso(mut self, fuso: UtcOffset) -> Self {
-        self.fuso = fuso;
+        self.fuso = Arc::new(AtomicI32::new(fuso.whole_seconds()));
         self
+    }
+
+    /// Troca o fuso em todas as copias deste banco. Devolve o de antes.
+    pub(crate) fn trocar_fuso(&self, fuso: UtcOffset) -> UtcOffset {
+        offset(self.fuso.swap(fuso.whole_seconds(), Ordering::Relaxed))
     }
 
     /// Limita quanto os anexos podem ocupar somados (0 = sem limite): eles moram no banco, e cada backup leva todos.
@@ -224,7 +238,7 @@ impl Banco {
 
     /// O fuso da organizacao.
     pub fn fuso(&self) -> UtcOffset {
-        self.fuso
+        offset(self.fuso.load(Ordering::Relaxed))
     }
 
     /// O pool, para os modulos do nucleo e para o teste que precisa provar uma regra do proprio banco.

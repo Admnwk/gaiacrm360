@@ -4176,6 +4176,26 @@
         ],
         "type": "object"
       },
+      "FusoDaOrganizacao": {
+        "description": "O fuso gravado.",
+        "properties": {
+          "minutos": {
+            "description": "A diferenca para o UTC, em minutos: -120, -180, -240 ou -300.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "rev": {
+            "description": "A revisao que a tela carregou (de `GET`). Se outra pessoa salvou no meio, a gravacao e' recusada (409).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutos",
+          "rev"
+        ],
+        "type": "object"
+      },
       "Gravado": {
         "description": "O resultado de gravar.",
         "properties": {
@@ -14454,6 +14474,133 @@
         "summary": "O quadro do funil: uma coluna por etapa ativa, com os negocios abertos.",
         "tags": [
           "negocios"
+        ]
+      }
+    },
+    "/fuso": {
+      "get": {
+        "operationId": "ler_fuso",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FusoDaOrganizacao"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "O fuso da organizacao (-180, o de Brasilia, se ninguem mudou).",
+        "tags": [
+          "sistema"
+        ]
+      },
+      "put": {
+        "operationId": "salvar_fuso",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FusoDaOrganizacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FusoDaOrganizacao"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "Muda o fuso da organizacao. Vale na hora, para todos; o que esta' gravado nao muda.",
+        "tags": [
+          "sistema"
         ]
       }
     },

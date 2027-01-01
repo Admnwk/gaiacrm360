@@ -318,18 +318,18 @@ pub(crate) fn CartaoDaFicha(pessoa_id: i64, recarregar: Callback<()>) -> Element
                 div { class: "acoes",
                     button { class: "botao pequeno", id: "novo-pedido", onclick: move |_| abrindo.set(Some(Abrindo::Novo)), {t("titular.registrar")} }
                     if exportar {
-                        a {
+                        crate::arquivo::LinkDeArquivo {
                             class: "botao pequeno contorno",
                             id: "exportar-json",
-                            href: endereco_da_copia(pessoa_id, "json", &confirmados.read()),
-                            download: "pessoa-{pessoa_id}.json",
+                            caminho: endereco_da_copia(pessoa_id, "json", &confirmados.read()),
+                            nome: "pessoa-{pessoa_id}.json",
                             {t("titular.exportar_json")}
                         }
-                        a {
+                        crate::arquivo::LinkDeArquivo {
                             class: "botao pequeno contorno",
                             id: "exportar-csv",
-                            href: endereco_da_copia(pessoa_id, "csv", &confirmados.read()),
-                            download: "pessoa-{pessoa_id}.csv",
+                            caminho: endereco_da_copia(pessoa_id, "csv", &confirmados.read()),
+                            nome: "pessoa-{pessoa_id}.csv",
                             {t("titular.exportar_csv")}
                         }
                     }

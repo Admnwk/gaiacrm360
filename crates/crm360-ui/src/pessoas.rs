@@ -574,7 +574,7 @@ pub(crate) fn Pessoas() -> Element {
                     Link { class: "botao contorno pequeno", id: "ir-importar", to: Rota::Importar {}, {t("pessoas.importar")} }
                 }
                 if eu.perfil.pode(Permissao::PessoaExportar) && eu.perfil.pode(Permissao::DadoPessoalVer) {
-                    a { class: "botao contorno pequeno", id: "exportar", href: "/api/v1/pessoas/exportar", download: "pessoas.csv", {t("pessoas.exportar")} }
+                    crate::arquivo::LinkDeArquivo { class: "botao contorno pequeno", id: "exportar", caminho: "/api/v1/pessoas/exportar", nome: "pessoas.csv", {t("pessoas.exportar")} }
                 }
             }
         }
